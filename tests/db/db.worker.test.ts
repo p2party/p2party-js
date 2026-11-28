@@ -1,7 +1,6 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { createHash } from "node:crypto";
 
 import { getDB } from "../../src/db/src/getDB";
 import { getWrapKey, wrapSecret } from "../../src/db/ratchetWrap";

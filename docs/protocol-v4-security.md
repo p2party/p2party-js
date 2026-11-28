@@ -208,8 +208,9 @@ designed to provide:
   transfer's first chunk adds, not for the declared total, which is still the
   most a transfer can hold (at most `MAX_MESSAGE_SIZE`, 10 GiB). Beyond what
   it delivered, one sender key can therefore make a member hold at most
-  64 × 3,962,368 bytes (about 242 MiB) per room. The bound is per room: a key
-  that is a member of several rooms can do so in each.
+  64 × 3,962,368 bytes (about 242 MiB) per room. The bound is per sender key
+  and room: a key that is a member of several rooms can do so in each, and a
+  party that presents several keys multiplies it by their number.
 
 These are implementation claims, not a claim of equivalence to Signal's PQXDH
 proofs or to a standardized X-Wing combiner. p2party's handshake is interactive,
@@ -268,8 +269,17 @@ already show to room-mates; it carries no address and no key.
 Fixed chunk cells hide exact plaintext length only within the frame-count
 bucket and chosen decoy allocation. With immediate delivery, observers still
 see when a message starts, how many cells/channels are active, when receipts
-flow, and when a transfer ends. Fixed cells without a room-wide schedule are
-not continuous cover traffic.
+flow, and when a transfer ends.
+An immediate pass sends its real cells in file order with decoys at random
+positions, and only real cells wait for receipts. A waiting pass resumes on
+the receipt of the first real cell not acknowledged, and the receiver answers
+frames one for one in arrival order. An observer of both directions (a TURN
+relay, a packet capture on the path) can therefore tell which cells of a pass
+were real, where before it could count them. It learns nothing from a cell's
+position, size or content, and the message's length no sooner.
+A transfer stopped before it completes leaves the recipient the beginning of
+the file instead of scattered chunks.
+Fixed cells without a room-wide schedule are not continuous cover traffic.
 
 The SDK keeps the 256-bit capability locally. Join and leave requests carry
 `roomLocator`, the lowercase hex SHA-512 digest of the 64-character canonical

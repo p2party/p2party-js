@@ -633,19 +633,35 @@ or a decoy; every cell is one 65,490-byte frame; every seal uses a fresh random
 nonce under the message key. A retransmit pass revealed the number of
 unacknowledged reals before and still does.
 
-**Given up.** Among real cells, send order now equals file order. Only the
-receiving peer can see which cell is which, and it reads every chunk's index
-from the decrypted metadata anyway; to an observer of the encrypted channel
-the real cells are not distinguishable from each other or from the decoys. No
-observer other than the receiving peer was found who learns anything from the
-order. This replaces the shuffle that entry C-14's rationale and the
-design-decisions table describe; C-14's per-message ratchet is unaffected,
-since chunks still arrive out of order within the window and on retransmit.
+**Given up.** Among real cells, send order now equals file order. The
+receiving peer reads every chunk's index from the decrypted metadata anyway.
+An observer of both directions of a relayed or captured connection learns
+more than before. Only real cells wait for receipts, and a waiting pass
+resumes on the receipt of one particular real cell, the first one not
+acknowledged. The receiver answers every frame with one receipt, in the order
+frames arrive. So the receipt that ends a pause, and the forward frame it
+answers, mark a real cell, and a stalled pass shows the ordinal of the cell
+it waits for. In a pass with decoys and at least 32 real cells the observer
+can therefore tell which cells were real, where before it could count them.
+It learns nothing from a cell's position, size or content, and the message's
+length no sooner than before.
+Making decoys wait as well would not hide this: the pause would still end on
+that real cell's receipt. The window has to key on that cell, because that is
+what bounds the receiver's prefix. Hiding it needs the sender to resume at
+times that do not depend on receipts, which is what scheduled delivery does.
+A transfer stopped before it completes, by a cancel or a lost connection,
+leaves the recipient the beginning of the file (its contiguous prefix)
+instead of chunks scattered through it.
+This replaces the shuffle that entry C-14's rationale and the design-decisions
+table describe. C-14's per-message ratchet is unaffected, since chunks still
+arrive out of order within the window and on retransmit.
 
 _Paper:_ The write-ahead bound turns "a member can make you reserve what it
 announces" into "what it delivers plus 64 chunks per transfer, 64 transfers
-per sender key and room"; the price is a fixed order among indistinguishable
-cells, which carries no information outside the endpoint that decrypts them.
+per sender key and room". The price is a fixed order among real cells: an
+observer of both directions can attribute cells to real or decoy from the
+receipt that ends each pause, and an interrupted transfer leaves its
+recipient the start of the file.
 
 _Source:_ coordinator ruling of 2026-11-28 on SEC-SDK-2;
 `src/handlers/immediateSendOrder.ts`, `sendChunks` in

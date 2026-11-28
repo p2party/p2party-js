@@ -425,10 +425,14 @@ is stored again.
   the chunks written into it, and a chunk is stored only while it ends at most
   3,962,368 bytes (64 chunks, `RECEIVE_WRITE_AHEAD_BYTES`) past the part of the
   file held from its start. A chunk further on is not acknowledged, and its
-  sender sends it again later. So a room member can make this device hold at
-  most what it delivered plus 64 × 3,962,368 bytes (about 242 MiB) per room,
-  until its transfers complete, are cancelled or expire 24 hours after the
-  last chunk that added to them (a repeated chunk does not renew one).
+  sender sends it again later. So one sender key can make this device hold
+  at most what it delivered plus 64 × 3,962,368 = 253,591,552 bytes (about
+  242 MiB) in one room, until its transfers complete, are cancelled or expire
+  24 hours after the last chunk that added to them (a repeated chunk does not
+  renew one). The bound is per sender key and room. A party that holds an
+  invitation can present more than one key, and can share more than one room
+  with this device, so what it can make this device hold is that many bytes
+  times the keys it presents times the rooms it shares.
 
 - `quota-exceeded`: the browser refused a write for lack of space.
 - `storage-failed`: any other storage fault, including the database worker

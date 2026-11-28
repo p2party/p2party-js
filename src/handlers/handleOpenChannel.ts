@@ -26,11 +26,6 @@ import {
 import { buildChannelInput } from "./handshakeCore";
 import { classifyFrame } from "./frameType";
 import {
-  RECEIPT_REPLAY_BATCH_SIZE,
-  sendReceiptFrame,
-  sendReceiptFramesPaced,
-} from "./receiptFrame";
-import {
   getRatchetGate,
   isCurrentRatchetGateLease,
   isRatchetGateOpen,
@@ -59,17 +54,14 @@ import {
   setPeerHandshakeStatus,
 } from "../reducers/roomSlice";
 
-import { crypto_hash_sha512_BYTES } from "../cryptography/interfaces";
-
 import {
   deleteReceiveTransfer,
-  getDBAllChunkLeafHashes,
   getDBMessageData,
   getPinAttemptState,
 } from "../db/api";
 
 import { hexToUint8Array } from "../utils/uint8array";
-import { createChunkReceiptToken } from "../utils/receiptToken";
+import { replayHaveSet } from "./haveSetReplay";
 import { getRoomPin } from "../roomPinVault";
 import { hashRoomPolicyV1 } from "../roomPolicy";
 import {
@@ -1210,14 +1202,6 @@ export const handleOpenChannel = async (
       })();
     }
 
-    if (incoming && !isCoverLane && merkleRootHex !== "") {
-      void awaitAuthenticatedTransport()
-        .then((authenticated) => {
-          if (authenticated) sendImmediateResumeCapability(extChannel);
-        })
-        .catch((error) => console.error(error));
-    }
-
     // Resume-on-reconnect (receiver side): a full reconnect hands us a brand-new
     // per-message channel. Re-emit root/index/leaf-bound receipts for chunks we
     // already hold so the sender rebuilds its acked-set and resends ONLY what we
@@ -1240,52 +1224,24 @@ export const handleOpenChannel = async (
     // root of another room, learns nothing. A cover lane never replays: in a
     // scheduled room resume runs on scheduled receipts, and a burst here
     // would go out off the room's schedule.
-    if (merkleRootHex !== "" && typeof channel !== "string" && !isCoverLane) {
+    //
+    // The capability echo goes out after the replay, so a sender that waits
+    // for it (waitForImmediateResumeEcho) has every receipt of what this side
+    // holds before its resumed pass sends anything.
+    if (
+      merkleRootHex !== "" &&
+      !isCoverLane &&
+      (incoming || typeof channel !== "string")
+    ) {
       void (async () => {
         try {
           if (!(await awaitAuthenticatedTransport())) return;
-          const sender = {
-            roomId,
-            fromPeerPublicKey: epc.withPeerPublicKey,
-          };
-          const stored = await getDBAllChunkLeafHashes(merkleRootHex, sender);
-          if (stored.length === 0) return;
-
-          let receiptBatch: Uint8Array[] = [];
-          for (const { chunkIndex, leafHash } of stored) {
-            if (leafHash?.length !== crypto_hash_sha512_BYTES * 2) continue;
-            receiptBatch.push(
-              await createChunkReceiptToken(
-                merkleRoot,
-                chunkIndex,
-                hexToUint8Array(leafHash),
-              ),
-            );
-            if (receiptBatch.length === RECEIPT_REPLAY_BATCH_SIZE) {
-              if (!(await sendReceiptFramesPaced(extChannel, receiptBatch)))
-                return;
-              receiptBatch = [];
-            }
-          }
-          if (
-            receiptBatch.length > 0 &&
-            !(await sendReceiptFramesPaced(extChannel, receiptBatch))
-          )
-            return;
-
-          // If we already hold the whole message, re-emit the final message-hash
-          // receipt too, so the sender reaches completion and closes cleanly.
-          const md = await getDBMessageData(merkleRootHex);
-          if (
-            md &&
-            md.roomId === sender.roomId &&
-            md.fromPeerPublicKey === sender.fromPeerPublicKey &&
-            md.totalSize > 0 &&
-            md.savedSize === md.totalSize &&
-            md.hash.length === crypto_hash_sha512_BYTES * 2
-          ) {
-            sendReceiptFrame(extChannel, hexToUint8Array(md.hash));
-          }
+          if (typeof channel !== "string")
+            await replayHaveSet(extChannel, merkleRoot, merkleRootHex, {
+              roomId,
+              fromPeerPublicKey: epc.withPeerPublicKey,
+            }).catch((error: unknown) => console.error(error));
+          if (incoming) sendImmediateResumeCapability(extChannel);
         } catch (error) {
           console.error(error);
         }

@@ -14,6 +14,11 @@ import {
   resetRatchetGate,
 } from "../../src/handlers/ratchetGate";
 import { FRAME_TYPE_RECEIPT } from "../../src/utils/constants";
+import { untilTurns } from "../db/fakeClock";
+import {
+  FRAME_TYPE_IMMEDIATE_DISPOSITION,
+  IMMEDIATE_RESUME_PROTOCOL,
+} from "../../src/handlers/immediateDisposition";
 
 import type {
   IRTCDataChannel,
@@ -164,7 +169,10 @@ const fakeApi = () =>
  * labelled with MERKLE_ROOT_HEX, and return every frame this side sent on it.
  * `coverLane` installs a cover runtime first, as a scheduled room's edge has.
  */
-const openPeerChannel = async (coverLane: boolean): Promise<Uint8Array[]> => {
+const openPeerChannel = async (
+  coverLane: boolean,
+  resumable = false,
+): Promise<Uint8Array[]> => {
   const lease = claimRatchetGate(ROOM_ID, PEER_ID);
   openRatchetGate(ROOM_ID, PEER_ID, lease);
   const epc = {
@@ -180,6 +188,7 @@ const openPeerChannel = async (coverLane: boolean): Promise<Uint8Array[]> => {
   let state: RTCDataChannelState = "open";
   const channel = {
     label: await compileChannelMessageLabel("chat", MERKLE_ROOT_HEX),
+    ...(resumable ? { protocol: IMMEDIATE_RESUME_PROTOCOL } : {}),
     binaryType: "blob",
     withPeerId: PEER_ID,
     roomIds: [ROOM_ID],
@@ -197,7 +206,7 @@ const openPeerChannel = async (coverLane: boolean): Promise<Uint8Array[]> => {
     removeEventListener: () => undefined,
   } as unknown as IRTCDataChannel;
   const opened = await handleOpenChannel(
-    { channel, epc, roomId: ROOM_ID, dataChannels: [] },
+    { channel, epc, roomId: ROOM_ID, dataChannels: [], incoming: resumable },
     fakeApi(),
   );
   (opened.onopen as () => void)();
@@ -247,5 +256,32 @@ describe("the reconnect have-set replay answers only the sender of that transfer
 
     expect(dbState.lookups).toEqual([]);
     expect(receipts(sent)).toEqual([]);
+  });
+});
+
+describe("the capability echo follows the replay", () => {
+  // Review of item 1, point 5: a resuming sender waits for the echo, so the
+  // echo must not precede any receipt of what this side holds.
+  test("every replayed receipt goes out before the echo", async () => {
+    dbState.leaves = Array.from({ length: 70 }, (_, chunkIndex) => ({
+      chunkIndex,
+      leafHash: (chunkIndex % 200).toString(16).padStart(2, "0").repeat(64),
+    }));
+    dbState.messageData = undefined;
+
+    const sent = await openPeerChannel(false, true);
+    // The replay paces itself; the echo is the last thing it sends.
+    await untilTurns(() =>
+      sent.some((frame) => frame[0] === FRAME_TYPE_IMMEDIATE_DISPOSITION),
+    );
+
+    const kinds = sent.map((frame) => frame[0]);
+    expect(kinds.filter((kind) => kind === FRAME_TYPE_RECEIPT)).toHaveLength(
+      70,
+    );
+    expect(kinds.at(-1)).toBe(FRAME_TYPE_IMMEDIATE_DISPOSITION);
+    expect(
+      kinds.filter((kind) => kind === FRAME_TYPE_IMMEDIATE_DISPOSITION),
+    ).toHaveLength(1);
   });
 });

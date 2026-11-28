@@ -6,7 +6,7 @@ import {
   WIRE_RECEIPT_FRAME_LEN,
 } from "../utils/constants";
 
-interface ReceiptSendChannel {
+export interface ReceiptSendChannel {
   readonly readyState: string;
   readonly bufferedAmount: number;
   send(data: ArrayBuffer): void;

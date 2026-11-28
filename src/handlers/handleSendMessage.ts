@@ -1,7 +1,12 @@
 import {
   hasImmediateRemoteCancel,
   sendImmediateCancel,
+  waitForImmediateResumeEcho,
 } from "./immediateDisposition";
+import {
+  RECEIPT_REPLAY_BATCH_SIZE,
+  RECEIPT_REPLAY_PAUSE_MS,
+} from "./receiptFrame";
 import { outboxRequest } from "../db/api";
 import {
   startOutboxSession,
@@ -112,6 +117,7 @@ import {
   MAX_RESUME_ATTEMPTS,
   MAX_SCHEDULED_SEND_RESUMES,
   RECEIPT_WINDOW_FALLBACK_MS,
+  RESUME_ECHO_BASE_WAIT_MS,
   MAX_TIMER_DELAY_MS,
   RECEIVER_SILENCE_LIMIT_MS,
   SEND_BUFFER_FALLBACK_MS,
@@ -966,8 +972,8 @@ export const waitForTransferConfirmation = async (
  * One pass over a message's cells on one per-message channel.
  *
  * Without `reconcileAcked` (the first pass, also the first pass of a resume
- * after a reload) every cell, real and decoy, is read once and sent once: the
- * real cells in ascending index order, which is file order, and the decoys at
+ * after a reload) every cell, real and decoy, is read and sent once, except
+ * reals already acknowledged: the real cells in ascending index order, which is file order, and the decoys at
  * positions drawn uniformly at random among the pass's sends, fresh for this
  * pass (planImmediatePass). With it (a retransmit or resume pass) only the real
  * cells the receiver has not acknowledged are sent, ascending, and no decoy is
@@ -977,12 +983,13 @@ export const waitForTransferConfirmation = async (
  *
  * A real cell goes out only while it is fewer than SEND_RECEIPT_WINDOW cells
  * past the first real cell the receiver has not acknowledged, so no cell is
- * ever sent where the receiver would refuse it. When the window has not moved
- * for SEND_WINDOW_STALL_MS, the first unacknowledged real cell is sent again,
- * once; its receipt was lost, or the receiver could not store it, and either
- * costs that one interval. If the window still has not moved one more
- * interval later, the pass ends and the caller's retransmit loop sends what is
- * missing.
+ * ever sent where the receiver would refuse it. A real cell already
+ * acknowledged when its turn comes is not sent: nothing needs it. When the
+ * window has not moved for SEND_WINDOW_STALL_MS, the first unacknowledged real
+ * cell is sent again, once; its receipt was lost, or the receiver could not
+ * store it, and either costs that one interval. If the window still has not
+ * moved one more interval later, the pass ends and the caller's retransmit
+ * loop sends what is missing.
  *
  * Exported only for a focused unit test of that read and proof pattern. It is
  * not part of the package's public root exports.
@@ -1141,10 +1148,13 @@ export const sendChunks = async (
   try {
     for (const index of order) {
       throwIfTransferAborted(signal);
-      // A cell already acknowledged (a resume's first pass sends those again)
-      // adds nothing ahead of the receiver.
-      if (index < realCount && !receipts?.isAcked(index))
+      if (index < realCount) {
+        // Acknowledged already (a resume after the receiver replayed its
+        // have-set): the receiver holds it, and sending it again would only
+        // fill the receiver's queue outside the window.
+        if (receipts?.isAcked(index)) continue;
         if (!(await waitForWindow(index))) break;
+      }
       if (!(await sendCell(index))) break;
     }
   } finally {
@@ -1752,7 +1762,17 @@ export interface ImmediateSendDependencies {
   readonly resumeClock?: PollClock;
   /** The clock of the waits between retransmit rounds. */
   readonly clock?: TransferWaitClock;
+  /**
+   * The transfer is a durable-outbox resume: the receiver may hold some of
+   * it, and replays what it holds when the channel opens.
+   */
+  readonly resuming?: boolean;
 }
+
+/** How long a resumed pass waits for the receiver's replay to end. */
+const resumeEchoWaitMs = (totalChunks: number): number =>
+  RESUME_ECHO_BASE_WAIT_MS +
+  Math.ceil(totalChunks / RECEIPT_REPLAY_BATCH_SIZE) * RECEIPT_REPLAY_PAUSE_MS;
 
 /**
  * One peer's immediate-mode transfer of one message, as described above.
@@ -1855,6 +1875,17 @@ export const sendWithReconcile = async (
     // initial frames aren't spilled to the WS relay while it is still connecting.
     if (!(await waitForOpen(currentChannel, undefined, undefined, signal)))
       throw new Error("Message DataChannel did not open before send timeout");
+    throwIfTransferAborted(signal);
+
+    // A resume: the receiver replays what it holds when the channel opens, and
+    // echoes its capability after that. Waiting for the echo lets the pass
+    // skip every chunk the receiver holds instead of racing the replay.
+    if (dependencies.resuming)
+      await waitForImmediateResumeEcho(
+        currentChannel,
+        resumeEchoWaitMs(message.totalChunks),
+        signal,
+      );
     throwIfTransferAborted(signal);
 
     // Initial pass: all chunks (real + decoy), real frames held inside the
@@ -1998,6 +2029,14 @@ export const sendWithReconcile = async (
           chunkSealer = sealer;
         }
         retries = 0; // fresh retransmit budget for the resumed transfer
+        // The receiver replays its have-set on the new channel; its echo
+        // follows the replay (see the first pass).
+        await waitForImmediateResumeEcho(
+          currentChannel,
+          resumeEchoWaitMs(message.totalChunks),
+          signal,
+        );
+        throwIfTransferAborted(signal);
 
         // Telemetry: surface the reconnect recovery to the UI as a reliability
         // event (the user validates the transfer survived a dropped connection).
@@ -2888,6 +2927,7 @@ export const handleSendMessage = async (
                   dataChannels,
                   signal,
                   session!.lease,
+                  { resuming: data === undefined },
                 );
                 await persistOutboundReceipt({
                   roomId,

@@ -19,6 +19,8 @@ interface Binding {
   peerSupportsPause: boolean;
   cancelledByPeer: boolean;
   cancelSent: boolean;
+  /** Woken when the receiver's capability echo arrives. */
+  echoWaiters: Set<() => void>;
 }
 const bindings = new WeakMap<IRTCDataChannel, Binding>();
 
@@ -39,10 +41,45 @@ export const bindImmediateDisposition = (
     peerSupportsPause: incoming,
     cancelledByPeer: false,
     cancelSent: false,
+    echoWaiters: new Set(),
   });
 };
 
-export const peerSupportsImmediateResume = (channel?: IRTCDataChannel): boolean =>
+/**
+ * Wait, on the sending end of a message channel, for the receiver's
+ * capability echo, at most `timeoutMs`. The receiver sends the echo only after
+ * it has replayed its have-set for the channel's root (handleOpenChannel), so
+ * once the echo is in, every chunk the receiver held is acknowledged and a
+ * resumed pass sends only what is missing, inside its receipt window. True when
+ * the echo arrived; false at the timeout, or at once on a channel that carries
+ * no echo (a raw channel, or one this side opened without the resume protocol).
+ */
+export const waitForImmediateResumeEcho = async (
+  channel: IRTCDataChannel,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<boolean> => {
+  const binding = bindings.get(channel);
+  if (!binding) return false;
+  if (binding.peerSupportsPause) return true;
+  return await new Promise<boolean>((resolve) => {
+    const finish = (echoed: boolean) => {
+      clearTimeout(timer);
+      binding.echoWaiters.delete(wake);
+      signal?.removeEventListener("abort", stop);
+      resolve(echoed);
+    };
+    const wake = () => finish(true);
+    const stop = () => finish(false);
+    const timer = setTimeout(stop, timeoutMs);
+    binding.echoWaiters.add(wake);
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+};
+
+export const peerSupportsImmediateResume = (
+  channel?: IRTCDataChannel,
+): boolean =>
   channel !== undefined && bindings.get(channel)?.peerSupportsPause === true;
 
 export const hasImmediateRemoteCancel = (channel?: IRTCDataChannel): boolean =>
@@ -92,6 +129,7 @@ export const acceptImmediateDisposition = (
     if (bytes[i + 2] !== binding.root[i]) return;
   if (bytes[1] === CAPABILITY) {
     binding.peerSupportsPause = true;
+    for (const wake of [...binding.echoWaiters]) wake();
     return "capability";
   }
   if (binding.cancelledByPeer) return;

@@ -9,6 +9,7 @@ import {
 } from "bun:test";
 
 import { loadTestModule } from "../../src/cryptography/testModule";
+import { untilTurns } from "../db/fakeClock";
 import { getMerkleRoot } from "../../src/cryptography/merkle";
 import { initRatchet, ratchetEncrypt } from "../../src/cryptography/ratchet";
 import { sealCoverCell } from "../../src/cryptography/coverCell";
@@ -2146,5 +2147,100 @@ describe("a sealed cell's plaintext does not outlive its sealing", () => {
       expect(allZero(row.data)).toBe(true);
       expect(allZero(row.metadata)).toBe(true);
     }
+  });
+});
+
+describe("a resumed immediate transfer waits for the receiver's echo", () => {
+  // Review of item 1, point 5: the receiver echoes its capability after it
+  // has replayed its have-set (handleOpenChannel), so a durable-outbox resume
+  // that waits for the echo starts its pass with every held chunk
+  // acknowledged, instead of racing the replay with frames the receiver
+  // already holds.
+  test("nothing is sent before the echo, and the pass starts when it arrives", async () => {
+    const staged = await stageMessage(3, 1, 1_000);
+    const channel = new TransferChannel(
+      await compileChannelMessageLabel("chat", staged.merkleRootHex),
+    );
+    channel.protocol = IMMEDIATE_RESUME_PROTOCOL;
+    bindImmediateDisposition(
+      channel as unknown as IRTCDataChannel,
+      hexToUint8Array(staged.merkleRootHex),
+      false,
+      () => true,
+    );
+    let sent = 0;
+    channel.send = () => {
+      sent++;
+    };
+    resetRatchetGate(ROOM, PEER);
+    const lease = claimRatchetGate(ROOM, PEER);
+    openRatchetGate(ROOM, PEER, lease);
+    const pq = new SparsePqHealingState({
+      module,
+      pqMode: "hybrid-mlkem512",
+      rootSuite: RATCHET_ROOT_SUITE_MLKEM512,
+      binding: new Uint8Array(32).fill(0x42),
+      rootKey: new Uint8Array(32).fill(0x19),
+      nextOfferer: "local",
+      amInitiator: true,
+      now: 0,
+    });
+    const epc = {
+      roomId: ROOM,
+      withPeerId: PEER,
+      withPeerPublicKey: "aa".repeat(32),
+      connectionState: "connected",
+      pqHealingState: pq,
+      ratchetGateLease: lease,
+      ratchetState: initRatchet(
+        rand(32),
+        true,
+        initRatchet(rand(32), false, null, module).dhSelfPub,
+        module,
+      ),
+    } as unknown as IRTCPeerConnection;
+    cleanups.push(() => {
+      resetRatchetGate(ROOM, PEER);
+      pq.destroy();
+    });
+    const sending = own(
+      sendWithReconcile(
+        channel as unknown as IRTCDataChannel,
+        {
+          dispatch: () => undefined,
+          getState: () => ({}),
+        } as unknown as Parameters<SendModule["sendWithReconcile"]>[1],
+        ROOM,
+        epc,
+        staged.message,
+        PEER,
+        module,
+        [epc],
+        [],
+        testEnd.signal,
+        undefined,
+        {
+          ratchetStep,
+          deleteSendQueue: async () => undefined,
+          persistCancellation: async () => true,
+          clock: new ManualClock(),
+          resumeClock: new ManualClock(),
+          resuming: true,
+        },
+      ).catch(() => undefined),
+    );
+    // Long enough for the pass to have run had it not waited.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(sent).toBe(0);
+    const echo = new Uint8Array(66);
+    echo[0] = 6;
+    echo.set(hexToUint8Array(staged.merkleRootHex), 2);
+    expect(
+      acceptImmediateDisposition(channel as unknown as IRTCDataChannel, echo),
+    ).toBe("capability");
+    await untilTurns(() => sent > 0);
+    expect(sent).toBeGreaterThan(0);
+    testEnd.abort(new Error("the test ended"));
+    await sending;
   });
 });

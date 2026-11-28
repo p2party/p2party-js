@@ -332,4 +332,21 @@ describe("the receipt window counts from the first unacknowledged real", () => {
       0,
     ]);
   });
+
+  test("a resume pass does not send reals the receiver already acknowledged", async () => {
+    const { message, channel, sent } = await stage(8, 2);
+    const acked = new Set([0, 1, 2, 5]);
+    const io = receiptsAckingAllBut(new Set(), acked);
+    await sendChunks(
+      channel,
+      sealer,
+      message,
+      undefined,
+      undefined,
+      io.receipts,
+    );
+    expect(sent.filter((index) => index < 8)).toEqual([3, 4, 6, 7]);
+    // The decoys of a first pass still go out.
+    expect(sent.filter((index) => index >= 8).sort()).toEqual([8, 9]);
+  });
 });

@@ -7,6 +7,7 @@ import {
   peerSupportsImmediateResume,
   sendImmediateCancel,
   sendImmediateResumeCapability,
+  waitForImmediateResumeEcho,
 } from "../../src/handlers/immediateDisposition";
 import type { IRTCDataChannel } from "../../src/api/webrtc/interfaces";
 
@@ -134,5 +135,49 @@ describe("immediate transfer pause and explicit cancellation", () => {
     Object.defineProperty(receiver.channel, "bufferedAmount", { value: 0 });
     await pending;
     expect(finished).toBe(true);
+  });
+});
+
+describe("a resuming sender waits for the receiver's echo", () => {
+  // Review of item 1, point 5: the receiver echoes after its have-set replay,
+  // so a resumed pass that waits for the echo starts knowing what it holds.
+  test("the wait ends when the echo arrives", async () => {
+    const sender = endpoint(false);
+    const receiver = endpoint(true);
+    let ended: boolean | undefined;
+    const waiting = waitForImmediateResumeEcho(sender.channel, 60_000).then(
+      (echoed) => {
+        ended = echoed;
+      },
+    );
+    await Promise.resolve();
+    expect(ended).toBeUndefined();
+    sendImmediateResumeCapability(receiver.channel);
+    acceptImmediateDisposition(sender.channel, receiver.sent[0]);
+    await waiting;
+    expect(ended).toBe(true);
+    // Once echoed, a later wait on the channel does not wait.
+    expect(await waitForImmediateResumeEcho(sender.channel, 60_000)).toBe(true);
+  });
+
+  test("the wait ends at its bound without an echo, and at once on a raw channel", async () => {
+    const sender = endpoint(false);
+    const started = Date.now();
+    expect(await waitForImmediateResumeEcho(sender.channel, 30)).toBe(false);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(25);
+    const raw = endpoint(false, "raw");
+    expect(await waitForImmediateResumeEcho(raw.channel, 60_000)).toBe(false);
+  });
+
+  test("an aborted transfer stops waiting", async () => {
+    const sender = endpoint(false);
+    const controller = new AbortController();
+    const waiting = waitForImmediateResumeEcho(
+      sender.channel,
+      60_000,
+      controller.signal,
+    );
+    controller.abort();
+    expect(await waiting).toBe(false);
   });
 });

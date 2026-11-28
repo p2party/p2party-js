@@ -164,6 +164,18 @@ export const DECRYPTED_LEN = CHUNK_PLAINTEXT_LEN;
 // first.
 // 64 × 61,912 = 3,962,368 bytes.
 export const RECEIVE_WRITE_AHEAD_BYTES = 64 * CHUNK_LEN;
+// How long a resuming immediate sender (a durable-outbox resume after a reload,
+// or a resume onto a replacement connection) waits for the receiver's
+// capability echo before its first pass, on top of the time the receiver's
+// have-set replay itself takes. The receiver sends the echo after the replay
+// (handleOpenChannel), so a pass that starts after it knows every chunk the
+// receiver holds, skips them, and keeps everything it sends inside one receipt
+// window. The replay paces itself at RECEIPT_REPLAY_BATCH_SIZE (32) receipts
+// per RECEIPT_REPLAY_PAUSE_MS (10 ms), so a transfer of n cells adds
+// n × 10 / 32 ms; 5 s covers the authentication gate and the have-set read
+// before the first receipt. A receiver that never echoes (a raw channel)
+// costs nothing: there is no binding to wait on.
+export const RESUME_ECHO_BASE_WAIT_MS = 5_000;
 // How many incomplete receives one sender key may hold on this device in one
 // room. The first chunk of a further new transfer from that key is refused
 // with `insufficient-quota` until one of them completes, is cancelled or

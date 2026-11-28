@@ -71,7 +71,12 @@ const onPage = async <T>(
   const previous = Object.getOwnPropertyDescriptor(holder, "location");
   Object.defineProperty(holder, "location", {
     configurable: true,
-    value: { href: page.href, protocol: page.protocol, host: page.host },
+    value: {
+      href: page.href,
+      protocol: page.protocol,
+      host: page.host,
+      hostname: page.hostname,
+    },
   });
   try {
     return await operation();

@@ -1,5 +1,9 @@
 import libcrypto from "./libcrypto";
 import { secureRandomUint32 } from "./random";
+import {
+  isLoopbackHostname,
+  runningPageLocation,
+} from "../utils/plaintextTransport";
 
 if (typeof WebAssembly != "object") {
   throw new Error("no native wasm support detected");
@@ -46,32 +50,6 @@ const REFUSED_WASM_SOURCE_SCHEMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Scheme and host of the document running the loader (in a worker, of the
- * worker's script URL). Node and Bun have none. The URL standard gives a
- * non-special scheme such as capacitor: an opaque `origin`, so the pair is
- * compared rather than `origin`.
- */
-const runningOrigin = (): { protocol: string; host: string } | null => {
-  const location = (
-    globalThis as { location?: { protocol?: unknown; host?: unknown } }
-  ).location;
-  if (
-    typeof location?.protocol !== "string" ||
-    typeof location.host !== "string" ||
-    location.host === ""
-  )
-    return null;
-  return { protocol: location.protocol, host: location.host };
-};
-
-// A loopback name or address, as the URL parser canonicalizes it: localhost,
-// 127.0.0.0/8 in dotted decimal, or [::1].
-const isLoopbackHostname = (hostname: string): boolean =>
-  hostname === "localhost" ||
-  hostname === "[::1]" ||
-  /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
-
-/**
  * https: from any host; any scheme on the running page's own origin (the
  * Capacitor iOS shell serves its page from capacitor://localhost); plain
  * http: otherwise only from a loopback host, so local stacks and tests work
@@ -83,7 +61,7 @@ const isLoopbackHostname = (hostname: string): boolean =>
 const isAcceptedWasmSource = (candidate: URL): boolean => {
   if (REFUSED_WASM_SOURCE_SCHEMES.has(candidate.protocol)) return false;
   if (candidate.protocol === "https:") return true;
-  const own = runningOrigin();
+  const own = runningPageLocation();
   if (
     own !== null &&
     candidate.protocol === own.protocol &&

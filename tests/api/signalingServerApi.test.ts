@@ -70,6 +70,76 @@ describe("signaling WebSocket boundary", () => {
     expect(() => canonicalSignalingServerUrl("not a URL")).toThrow();
   });
 
+  describe("SEC-SDK-8: plain ws: only where plain HTTP is already tolerated", () => {
+    // Run as if on a page served from `href`; Bun has no `location`.
+    const onPage = <T>(href: string, operation: () => T): T => {
+      const page = new URL(href);
+      const holder = globalThis as { location?: unknown };
+      const previous = Object.getOwnPropertyDescriptor(holder, "location");
+      Object.defineProperty(holder, "location", {
+        configurable: true,
+        value: {
+          href: page.href,
+          protocol: page.protocol,
+          host: page.host,
+          hostname: page.hostname,
+        },
+      });
+      try {
+        return operation();
+      } finally {
+        if (previous) Object.defineProperty(holder, "location", previous);
+        else delete holder.location;
+      }
+    };
+
+    test("ws: on a loopback host is accepted", () => {
+      for (const url of [
+        "ws://localhost:5811/ws",
+        "ws://127.0.0.1:5811/ws",
+        "ws://127.10.0.2/ws",
+        "ws://[::1]:5811/ws",
+      ])
+        expect(canonicalSignalingServerUrl(url)).toBe(url);
+    });
+
+    test("ws: on the page's own host is accepted, on any port", () => {
+      onPage("http://192.168.1.20:5173/app", () => {
+        expect(canonicalSignalingServerUrl("ws://192.168.1.20:5811/ws")).toBe(
+          "ws://192.168.1.20:5811/ws",
+        );
+        expect(canonicalSignalingServerUrl("ws://192.168.1.20/ws")).toBe(
+          "ws://192.168.1.20/ws",
+        );
+      });
+    });
+
+    test("ws: on a foreign host is refused, with or without a page", () => {
+      expect(() =>
+        canonicalSignalingServerUrl("ws://signaling.example.net/ws"),
+      ).toThrow("use wss:");
+      onPage("http://192.168.1.20:5173/app", () => {
+        expect(() =>
+          canonicalSignalingServerUrl("ws://192.168.1.21:5811/ws"),
+        ).toThrow("use wss:");
+        expect(() =>
+          canonicalSignalingServerUrl("ws://signaling.example.net/ws"),
+        ).toThrow("use wss:");
+      });
+    });
+
+    test("wss: is accepted on any host", () => {
+      expect(
+        canonicalSignalingServerUrl("wss://signaling.example.net/ws"),
+      ).toBe("wss://signaling.example.net/ws");
+      onPage("https://app.example/", () => {
+        expect(canonicalSignalingServerUrl("wss://other.example/ws")).toBe(
+          "wss://other.example/ws",
+        );
+      });
+    });
+  });
+
   test("first custom server is allowed, but retained rooms stay bound across disconnect", () => {
     expect(
       selectSignalingServerUrl({

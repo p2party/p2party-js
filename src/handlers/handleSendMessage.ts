@@ -1,6 +1,10 @@
 import {
   hasImmediateRemoteCancel,
+  forgiveUndrainedImmediateFrames,
+  noteImmediateFrameSent,
   sendImmediateCancel,
+  subscribeImmediateReceipts,
+  undrainedImmediateFrames,
   waitForImmediateResumeEcho,
 } from "./immediateDisposition";
 import {
@@ -149,25 +153,32 @@ import type { RoomPolicyV1 } from "../roomPolicy";
 import type { BaseQueryApi } from "@reduxjs/toolkit/query";
 import type { State } from "../store";
 
-// Sender-side flow control beyond SCTP. A real cell is sent only while it is
-// fewer than this many cells past the first real cell the receiver has not
-// acknowledged. That bounds how far ahead of the receiver's stored prefix an
-// honest transfer runs (the receiver refuses chunks more than
-// RECEIVE_WRITE_AHEAD_BYTES ahead), and with it the frames the receiver has
-// not yet drained: it enqueues at most MAX_QUEUED_FRAMES_PER_CHANNEL frames
-// before its budget CLOSES the channel — that budget is a DoS guard, not
-// backpressure — and SCTP pacing alone lets a fast link outrun its
-// decrypt+store drain (a 16 MiB send on localhost deterministically trips the
-// budget). Half that budget. Decoy receipts do not resolve to staged chunks on
-// the sender, so the window counts reals only (decoy-heavy messages are small
-// minChunks sends that cannot overflow the budget).
+// Sender-side flow control beyond SCTP, two windows of this size (sendChunks).
+// A real cell is sent only while it is fewer than this many cells past the
+// first real cell the receiver has not acknowledged. That bounds how far ahead
+// of the receiver's stored prefix an honest transfer runs (the receiver
+// refuses chunks more than RECEIVE_WRITE_AHEAD_BYTES ahead). And on a channel
+// with the resume protocol any cell, real or decoy, is sent only while fewer
+// than this many cells are undrained (undrainedImmediateFrames): the receiver
+// enqueues at most MAX_QUEUED_FRAMES_PER_CHANNEL frames before its budget
+// CLOSES the channel — that budget is a DoS guard, not backpressure — and SCTP
+// pacing alone lets a fast link outrun its decrypt+store drain (a 16 MiB send
+// on localhost deterministically trips the budget). The first window alone
+// does not bound that: a resume's replayed receipts move its front without the
+// receiver draining anything, and decoys are not in it. Half that budget, so a
+// stall's resends (at most one window) still fit beside a window of undrained
+// cells: 31 + 32 = 63 < 64.
 export const SEND_RECEIPT_WINDOW = MAX_QUEUED_FRAMES_PER_CHANNEL / 2;
-// How long a pass waits at a full window for the first unacknowledged real
-// cell's receipt before it acts (sendChunks): it sends that cell again once;
-// if the window still has not moved one more interval later, the pass ends
-// and the retransmit loop resends what is missing. A lost receipt or a chunk
-// the receiver could not store therefore costs one interval, not one per
-// later cell, and no cell goes past the window.
+// How long a pass waits at a full window with nothing moving before it acts
+// (sendChunks). If the receiver is answering its cells, the real cells below
+// the window's end it has not acknowledged were lost or not stored: all of
+// them go out again at once, each at most once per pass, and if the window
+// still has not moved one more interval later, the pass ends and the
+// retransmit loop resends what is missing. If the receiver answered none of a
+// window of undrained cells, the pass ends at once. So any number of chunks
+// lost or not stored within one window cost one interval, a receipt lost
+// costs one interval, a receiver gone costs at most two, and no cell goes past
+// either window.
 export const SEND_WINDOW_STALL_MS = 10_000;
 
 export interface ReceiptWindowParams {
@@ -983,13 +994,25 @@ export const waitForTransferConfirmation = async (
  *
  * A real cell goes out only while it is fewer than SEND_RECEIPT_WINDOW cells
  * past the first real cell the receiver has not acknowledged, so no cell is
- * ever sent where the receiver would refuse it. A real cell already
- * acknowledged when its turn comes is not sent: nothing needs it. When the
- * window has not moved for SEND_WINDOW_STALL_MS, the first unacknowledged real
- * cell is sent again, once; its receipt was lost, or the receiver could not
- * store it, and either costs that one interval. If the window still has not
- * moved one more interval later, the pass ends and the caller's retransmit
- * loop sends what is missing.
+ * ever sent where the receiver would refuse it, and on a channel with the
+ * resume protocol any cell goes out only while fewer than SEND_RECEIPT_WINDOW
+ * cells are undrained, so, unless cells were written off (below), the receiver
+ * never holds more than 2 × SEND_RECEIPT_WINDOW − 1 cells it has not drained,
+ * whatever order the replay, the echo and the cells arrive in. A real cell
+ * acknowledged when its turn comes, or while it waits for either window, is
+ * not sent: nothing needs it.
+ *
+ * When nothing has moved for SEND_WINDOW_STALL_MS:
+ * - if the receiver has answered its cells, every real cell below the window's
+ *   end it has not acknowledged goes out again at once, each once per pass
+ *   (their receipts were lost, or the receiver could not store them); if the
+ *   window has still not moved one more interval later, the pass ends, sends
+ *   the decoys it had not reached, and the caller's retransmit loop sends what
+ *   is missing;
+ * - if the receiver answered none of a window of undrained cells, those cells
+ *   are written off and the pass ends at once, with nothing more sent.
+ * A pass therefore sends each real cell at most twice and each decoy at most
+ * once, and ends within two intervals of the last time anything moved.
  *
  * Exported only for a focused unit test of that read and proof pattern. It is
  * not part of the package's public root exports.
@@ -1081,6 +1104,8 @@ export const sendChunks = async (
         );
         return false;
       }
+      // A real cell acknowledged while this send waited: nothing needs it.
+      if (index < realCount && receipts?.isAcked(index)) return true;
 
       try {
         frame = sealer.seal(chunk, message.merkleRoot);
@@ -1106,57 +1131,125 @@ export const sendChunks = async (
       if ((channel.readyState as string) !== "open") return false;
       throw error;
     }
+    noteImmediateFrameSent(channel);
     return true;
   };
 
-  // Hold a real cell inside the receipt window, so the transfer stays within
-  // the receiver's write-ahead distance and a fast link cannot outrun the
-  // receiver's decrypt+store drain into its queue-budget channel close. False
-  // when the pass must end: the channel closed, or the window did not move in
-  // the interval after the first unacknowledged cell was sent again.
-  const waitForWindow = async (index: number): Promise<boolean> => {
-    if (!receipts) return true;
-    let resent: number | undefined;
+  // The real cells this pass has sent, and those it has sent a second time.
+  // A real cell goes out at most twice in one pass, a decoy once.
+  const sentReals: number[] = [];
+  const resent = new Set<number>();
+  // Cells sent on this channel the receiver has not drained, as far as the
+  // sender can tell (undrainedImmediateFrames); undefined on a channel
+  // without the resume protocol.
+  const undrained = (): number | undefined => undrainedImmediateFrames(channel);
+
+  /**
+   * Hold the next cell (`index`, or a decoy when it is undefined) until both
+   * windows allow it, and say what to do with it:
+   * - "send";
+   * - "skip": a real cell the receiver acknowledged while it waited;
+   * - "closed": the channel left "open";
+   * - "end": nothing moved for SEND_WINDOW_STALL_MS after every
+   *   unacknowledged real cell below `index` had been sent again;
+   * - "draining": the receiver answered none of a window of undrained cells
+   *   for SEND_WINDOW_STALL_MS; those cells are written off.
+   * When nothing has moved for SEND_WINDOW_STALL_MS but the receiver answers
+   * its cells, the real cells below `index` it has not acknowledged are ones
+   * it lost or could not store: each of them not yet sent again goes out
+   * again now, together, so however many are missing within one window they
+   * cost one interval.
+   */
+  const waitForWindow = async (
+    index: number | undefined,
+  ): Promise<"send" | "skip" | "closed" | "end" | "draining"> => {
+    if (!receipts && undrained() === undefined) return "send";
     for (;;) {
       const outcome = await waitForReceiptWindow({
         windowSize: SEND_RECEIPT_WINDOW,
         stallTimeoutMs: SEND_WINDOW_STALL_MS,
         fallbackMs: RECEIPT_WINDOW_FALLBACK_MS,
         isOpen: () => (channel.readyState as string) === "open",
-        inFlight: () => distancePastFirstUnacknowledged(index),
+        inFlight: () =>
+          Math.max(
+            index !== undefined && receipts
+              ? distancePastFirstUnacknowledged(index)
+              : 0,
+            undrained() ?? 0,
+          ),
         subscribe: (wake) => {
-          const unsubscribe = receipts.subscribe(wake);
+          const unsubscribeAcks = receipts?.subscribe(wake);
+          const unsubscribeReceipts = subscribeImmediateReceipts(channel, wake);
           for (const type of CHANNEL_END_EVENTS)
             channel.addEventListener(type, wake);
           return () => {
-            unsubscribe();
+            unsubscribeAcks?.();
+            unsubscribeReceipts();
             for (const type of CHANNEL_END_EVENTS)
               channel.removeEventListener(type, wake);
           };
         },
         signal,
       });
-      if (outcome === "open") return true;
-      if (outcome === "closed") return false;
-      const front = firstUnacknowledged;
-      if (front === resent) return false;
-      resent = front;
-      if (!(await sendCell(front))) return false;
+      if (outcome === "closed") return "closed";
+      if (outcome === "open")
+        return index !== undefined && receipts?.isAcked(index)
+          ? "skip"
+          : "send";
+      if ((undrained() ?? 0) >= SEND_RECEIPT_WINDOW) {
+        forgiveUndrainedImmediateFrames(channel);
+        return "draining";
+      }
+      // The window moved as the wait ended: wait again, which returns at once.
+      if (index === undefined || !receipts) continue;
+      const distance = distancePastFirstUnacknowledged(index);
+      if (distance < SEND_RECEIPT_WINDOW) continue;
+      const front = index - distance;
+      const missing = sentReals.filter(
+        (cell) =>
+          cell >= front &&
+          cell < index &&
+          !resent.has(cell) &&
+          !receipts.isAcked(cell),
+      );
+      if (missing.length === 0) return "end";
+      for (const cell of missing) {
+        resent.add(cell);
+        if (!(await sendCell(cell))) return "end";
+      }
     }
   };
 
   try {
-    for (const index of order) {
+    let position = 0;
+    let ended: "closed" | "end" | "draining" | undefined;
+    for (; position < order.length; position++) {
       throwIfTransferAborted(signal);
-      if (index < realCount) {
-        // Acknowledged already (a resume after the receiver replayed its
-        // have-set): the receiver holds it, and sending it again would only
-        // fill the receiver's queue outside the window.
-        if (receipts?.isAcked(index)) continue;
-        if (!(await waitForWindow(index))) break;
+      const index = order[position];
+      const real = index < realCount;
+      // Acknowledged already (a resume after the receiver replayed its
+      // have-set): the receiver holds it, and sending it again would only
+      // fill the receiver's queue outside the window.
+      if (real && receipts?.isAcked(index)) continue;
+      const verdict = await waitForWindow(real ? index : undefined);
+      if (verdict === "skip") continue;
+      if (verdict !== "send") {
+        ended = verdict;
+        break;
       }
       if (!(await sendCell(index))) break;
+      if (real) sentReals.push(index);
     }
+    // A pass that ends because its resends did not move the window still
+    // sends the decoys it had not reached, so the cells of a first pass are
+    // always every real and every decoy. One that ends because the receiver
+    // stopped answering, or because the channel closed, sends nothing more.
+    if (ended === "end")
+      for (const index of order.slice(position)) {
+        if (index < realCount) continue;
+        if ((await waitForWindow(undefined)) !== "send") break;
+        if (!(await sendCell(index))) break;
+      }
   } finally {
     // Cell 0 read for the layout and not sent: a reconcile pass that found it
     // acknowledged, or a pass that ended first.
@@ -1769,7 +1862,10 @@ export interface ImmediateSendDependencies {
   readonly resuming?: boolean;
 }
 
-/** How long a resumed pass waits for the receiver's replay to end. */
+/**
+ * How long a resumed pass waits for the receiver's replayed receipts to be
+ * handled (waitForImmediateResumeEcho).
+ */
 const resumeEchoWaitMs = (totalChunks: number): number =>
   RESUME_ECHO_BASE_WAIT_MS +
   Math.ceil(totalChunks / RECEIPT_REPLAY_BATCH_SIZE) * RECEIPT_REPLAY_PAUSE_MS;
@@ -1878,8 +1974,9 @@ export const sendWithReconcile = async (
     throwIfTransferAborted(signal);
 
     // A resume: the receiver replays what it holds when the channel opens, and
-    // echoes its capability after that. Waiting for the echo lets the pass
-    // skip every chunk the receiver holds instead of racing the replay.
+    // then echoes how many receipts it replayed. Waiting until that many are
+    // handled lets the pass skip every chunk the receiver holds instead of
+    // racing the replay, whatever order they arrive in.
     if (dependencies.resuming)
       await waitForImmediateResumeEcho(
         currentChannel,
@@ -2029,8 +2126,8 @@ export const sendWithReconcile = async (
           chunkSealer = sealer;
         }
         retries = 0; // fresh retransmit budget for the resumed transfer
-        // The receiver replays its have-set on the new channel; its echo
-        // follows the replay (see the first pass).
+        // The receiver replays its have-set on the new channel and echoes how
+        // many receipts that was (see the first pass).
         await waitForImmediateResumeEcho(
           currentChannel,
           resumeEchoWaitMs(message.totalChunks),

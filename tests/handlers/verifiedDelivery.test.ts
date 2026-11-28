@@ -1755,7 +1755,7 @@ describe("immediate mode: completion and the receiver's CANCEL around a close", 
       () => true,
     );
     const disposition = (kind: number): Uint8Array => {
-      const frame = new Uint8Array(66);
+      const frame = new Uint8Array(kind === 0 ? 70 : 66);
       frame[0] = FRAME_TYPE_IMMEDIATE_DISPOSITION;
       frame[1] = kind;
       frame.set(merkleRoot, 2);
@@ -2232,7 +2232,7 @@ describe("a resumed immediate transfer waits for the receiver's echo", () => {
     // Long enough for the pass to have run had it not waited.
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(sent).toBe(0);
-    const echo = new Uint8Array(66);
+    const echo = new Uint8Array(70);
     echo[0] = 6;
     echo.set(hexToUint8Array(staged.merkleRootHex), 2);
     expect(

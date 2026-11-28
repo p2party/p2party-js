@@ -101,7 +101,7 @@ cannot wrap.
 The fixed frame geometry absorbs the ratchet and AEAD overhead into the cell
 budget. Random padding and decoy slots can hide the exact payload length within
 one transfer's chosen number of frames. Immediate receipts have a distinct
-65-byte geometry and immediate pause/cancel controls are 66 bytes. Scheduled
+65-byte geometry and the immediate resume echo is 70 bytes and CANCEL is 66 bytes. Scheduled
 receipt batches, terminal receipts and CANCELs occupy existing 65,490-byte
 cover slots. Handshake flights are suite- and step-dependent.
 
@@ -133,7 +133,7 @@ and scanning remain; this is not a claim of sublinear total file processing.
 Batching and selective resume reduce real work within the existing schedule,
 whose observable cell count remains fixed.
 
-Immediate resume uses the channel protocol `p2party-resume-v1` and a capability
+Immediate resume uses the channel protocol `p2party-resume-v2` and a capability
 echo to distinguish pause from explicit cancellation. Type-6 controls are
 authenticated by the concrete DTLS/SCTP channel and current identity gate,
 with an exact-root check; they do not have a separate application AEAD.

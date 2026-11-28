@@ -199,6 +199,19 @@ export interface ReceiptProcessingQueue {
   readonly seen: Set<string>;
   draining: boolean;
   released: boolean;
+  /**
+   * Receipts this queue has taken (enqueueReceipt answered true), including
+   * one dropped as a duplicate of a receipt still queued or in flight.
+   */
+  received: number;
+  /**
+   * Of those, the ones handled. A duplicate counts when it is taken, while
+   * its twin is not yet handled, so `settled === received` exactly when every
+   * receipt taken has been handled.
+   */
+  settled: number;
+  /** Called each time `received` or `settled` grows. */
+  onProgress?: () => void;
 }
 
 export const createReceiptProcessingQueue = (
@@ -211,6 +224,8 @@ export const createReceiptProcessingQueue = (
   seen: new Set<string>(),
   draining: false,
   released: false,
+  received: 0,
+  settled: 0,
 });
 
 const adjustQueuedReceipts = (
@@ -251,6 +266,8 @@ const drainReceipts = async (
         // Deduplicate only while queued/in flight. A later retransmit must be
         // allowed to retry after a transient worker/storage failure.
         state.seen.delete(k32(receipt));
+        state.settled += 1;
+        state.onProgress?.();
       }
     }
   } catch (error) {
@@ -277,7 +294,12 @@ export const enqueueReceipt = (
   if (state.released) return false;
 
   const fingerprint = k32(receipt);
-  if (state.seen.has(fingerprint)) return true;
+  if (state.seen.has(fingerprint)) {
+    state.received += 1;
+    state.settled += 1;
+    state.onProgress?.();
+    return true;
+  }
 
   const edgeCount =
     queuedReceiptsByEdge.get(edgeQueueKey(state.roomId, state.peerId)) ?? 0;
@@ -293,7 +315,9 @@ export const enqueueReceipt = (
   if (state.seen.size > MAX_QUEUED_RECEIPTS_PER_CHANNEL * 2) state.seen.clear();
 
   state.pending.push(receipt);
+  state.received += 1;
   adjustQueuedReceipts(state, 1);
+  state.onProgress?.();
   if (!state.draining) void drainReceipts(state, processReceipt);
   return true;
 };

@@ -25,6 +25,11 @@ export interface HaveSetReplayDependencies {
  * Only the sender of that transfer is answered: the worker returns the
  * have-set of a root only when it was received in `sender.roomId` from
  * `sender.fromPeerPublicKey`. Paced in batches (sendReceiptFramesPaced).
+ *
+ * Returns how many receipt frames it put on the channel, every one counted as
+ * it is sent: the count the capability echo carries
+ * (sendImmediateResumeCapability). A read that fails, or a channel that
+ * closes, ends the replay; the count is then what went out before it.
  */
 export const replayHaveSet = async (
   channel: ReceiptSendChannel,
@@ -32,6 +37,34 @@ export const replayHaveSet = async (
   merkleRootHex: string,
   sender: ReceiveSenderScope,
   dependencies: HaveSetReplayDependencies = {},
+): Promise<number> => {
+  let sent = 0;
+  const counting: ReceiptSendChannel = {
+    get readyState() {
+      return channel.readyState;
+    },
+    get bufferedAmount() {
+      return channel.bufferedAmount;
+    },
+    send: (data) => {
+      channel.send(data);
+      sent += 1;
+    },
+  };
+  try {
+    await replay(counting, merkleRoot, merkleRootHex, sender, dependencies);
+  } catch (error) {
+    console.error(error);
+  }
+  return sent;
+};
+
+const replay = async (
+  channel: ReceiptSendChannel,
+  merkleRoot: Uint8Array,
+  merkleRootHex: string,
+  sender: ReceiveSenderScope,
+  dependencies: HaveSetReplayDependencies,
 ): Promise<void> => {
   const getLeafHashes = dependencies.getLeafHashes ?? getDBAllChunkLeafHashes;
   const getMessageData = dependencies.getMessageData ?? getDBMessageData;

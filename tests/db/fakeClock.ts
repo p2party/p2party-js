@@ -14,6 +14,8 @@ export interface FakeClock {
   pending: () => number;
   /** Timers armed since the clock was installed. */
   armed: () => number;
+  /** When the next timer falls due; undefined when none is armed. */
+  next: () => number | undefined;
   /** Move time forward by `ms`, firing each timer that falls due, in order. */
   advance: (ms: number) => void;
   restore: () => void;
@@ -59,6 +61,10 @@ export const installFakeClock = (startAt: number = Date.now()): FakeClock => {
     now: () => now,
     pending: () => timers.size,
     armed: () => armed,
+    next: () =>
+      timers.size === 0
+        ? undefined
+        : Math.min(...[...timers].map((timer) => timer.at)),
     advance: (ms) => {
       const target = now + ms;
       for (;;) {

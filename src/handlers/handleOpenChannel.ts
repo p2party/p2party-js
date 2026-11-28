@@ -355,9 +355,15 @@ export const handleOpenChannel = async (
     throw labelError;
   }
   const { channelLabel, merkleRoot, merkleRootHex } = parsedLabel;
+  // The receipt queue's counts let a sender tell how many of its cells the
+  // receiver has drained, and when a resume's replayed receipts are handled.
   if (!isCoverLane && merkleRootHex !== "")
-    bindImmediateDisposition(extChannel, merkleRoot, incoming, () =>
-      isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease),
+    bindImmediateDisposition(
+      extChannel,
+      merkleRoot,
+      incoming,
+      () => isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease),
+      receiptQueue,
     );
   if (isCoverLane && extChannel.readyState === "closed") {
     unregisterConcreteCoverChannel();
@@ -1225,9 +1231,11 @@ export const handleOpenChannel = async (
     // scheduled room resume runs on scheduled receipts, and a burst here
     // would go out off the room's schedule.
     //
-    // The capability echo goes out after the replay, so a sender that waits
-    // for it (waitForImmediateResumeEcho) has every receipt of what this side
-    // holds before its resumed pass sends anything.
+    // The capability echo goes out after the replay and says how many
+    // receipt frames the replay sent. The channel is unordered and the sender
+    // matches receipts asynchronously, so the echo may be handled before some
+    // of them; a resuming sender therefore waits until it has handled that
+    // many receipts (waitForImmediateResumeEcho), not for the echo alone.
     if (
       merkleRootHex !== "" &&
       !isCoverLane &&
@@ -1236,12 +1244,14 @@ export const handleOpenChannel = async (
       void (async () => {
         try {
           if (!(await awaitAuthenticatedTransport())) return;
-          if (typeof channel !== "string")
-            await replayHaveSet(extChannel, merkleRoot, merkleRootHex, {
-              roomId,
-              fromPeerPublicKey: epc.withPeerPublicKey,
-            }).catch((error: unknown) => console.error(error));
-          if (incoming) sendImmediateResumeCapability(extChannel);
+          const replayed =
+            typeof channel !== "string"
+              ? await replayHaveSet(extChannel, merkleRoot, merkleRootHex, {
+                  roomId,
+                  fromPeerPublicKey: epc.withPeerPublicKey,
+                })
+              : 0;
+          if (incoming) sendImmediateResumeCapability(extChannel, replayed);
         } catch (error) {
           console.error(error);
         }

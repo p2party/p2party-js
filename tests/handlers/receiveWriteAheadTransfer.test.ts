@@ -1,8 +1,11 @@
 // SEC-SDK-2 end to end at the handler level: the real immediate sender
-// (sendChunks for every pass, waitForTransferConfirmation between them, as
-// the transfer loop in handleSendMessage.ts runs them) against the real
-// receive queue, receive handler and db.worker handler over fake-indexeddb,
-// on real sealed frames. The receiver stores a chunk only while it ends at
+// (sendChunks for every pass, waitForTransferConfirmation between them, and
+// the resume's wait for the replayed receipts, as the transfer loop in
+// handleSendMessage.ts runs them) against the real receive queue, receive
+// handler and db.worker handler over fake-indexeddb, on real sealed frames.
+// What the receiver sends back reaches the sender as handleOpenChannel routes
+// it: the capability echo at once, each receipt through the channel's real
+// receipt queue to an asynchronous matcher. The receiver stores a chunk only while it ends at
 // most RECEIVE_WRITE_AHEAD_BYTES past the part of the file it holds from the
 // start; these tests show honest transfers stay inside that, or recover from
 // it, with the order the sender now uses.
@@ -36,14 +39,29 @@ import { compileChannelMessageLabel } from "../../src/utils/channelLabel";
 import { installFakeClock, untilTurns } from "../db/fakeClock";
 import {
   CHUNK_LEN,
+  FRAME_TYPE_RECEIPT,
   MAX_INCOMPLETE_RECEIVES_PER_SENDER,
   MAX_RETRANSMITS,
   METADATA_LEN,
   PROOF_LEN,
   RECEIPT_WINDOW_FALLBACK_MS,
+  RESUME_ECHO_BASE_WAIT_MS,
   RETRANSMIT_TIMEOUT_MS,
   RECEIVE_WRITE_AHEAD_BYTES,
 } from "../../src/utils/constants";
+import { classifyFrame } from "../../src/handlers/frameType";
+import {
+  RECEIPT_REPLAY_BATCH_SIZE,
+  RECEIPT_REPLAY_PAUSE_MS,
+} from "../../src/handlers/receiptFrame";
+import {
+  FRAME_TYPE_IMMEDIATE_DISPOSITION,
+  IMMEDIATE_RESUME_PROTOCOL,
+  acceptImmediateDisposition,
+  bindImmediateDisposition,
+  sendImmediateResumeCapability,
+  waitForImmediateResumeEcho,
+} from "../../src/handlers/immediateDisposition";
 
 import type { LibCrypto } from "../../src/cryptography/libcrypto";
 import type { RatchetState } from "../../src/cryptography/ratchet";
@@ -90,7 +108,12 @@ const { store } = await import("../../src/store");
 const { deleteRoom, setRoom } = await import("../../src/reducers/roomSlice");
 const { DEFAULT_ROOM_POLICY_V1 } = await import("../../src/roomPolicy");
 const { normalizeRoomCapability } = await import("../../src/roomInvite");
-const { enqueue } = await import("../../src/handlers/handleMessageQueueing");
+const {
+  MAX_QUEUED_FRAMES_PER_CHANNEL,
+  createReceiptProcessingQueue,
+  enqueue,
+  enqueueReceipt,
+} = await import("../../src/handlers/handleMessageQueueing");
 const { replayHaveSet } = await import("../../src/handlers/haveSetReplay");
 const { MAX_MESSAGE_CHANNELS_PER_EDGE } =
   await import("../../src/handlers/handleOpenChannel");
@@ -173,23 +196,45 @@ const callWorker = async (
 };
 
 // The receive path's storage, every store's chunk and answer recorded. A
-// test may hold the first store at `firstStore` until it opens it.
-const storage = (firstStore?: Promise<void>, failOnce?: number) => {
+// test may hold the first store at `firstStore` until it opens it, hold every
+// store while `holdStores` is pending, and fail the first write of each chunk
+// in `failOnce`.
+const storage = (
+  firstStore?: Promise<void>,
+  failOnce?: number | ReadonlySet<number>,
+) => {
   const results: ReceiveChunkStoreResult[] = [];
   const stored: number[] = [];
-  let failed = false;
+  const failing = new Set(
+    typeof failOnce === "number" ? [failOnce] : (failOnce ?? []),
+  );
+  let gate: Promise<void> | undefined;
+  let waiting = 0;
   return {
     results,
     stored,
     deferred: () => results.filter((result) => result.deferred).length,
+    /** Hold every store from now until `until` settles. */
+    holdStores: (until: Promise<void>) => {
+      gate = until;
+      void until.then(() => {
+        if (gate === until) gate = undefined;
+      });
+    },
+    /** A store waits on `holdStores`: the receiver waits on time, not work. */
+    waiting: () => waiting > 0,
     dependencies: {
       beforeRatchetCommit: async () => undefined,
       storeReceiveChunk: async (chunk: ReceiveChunk) => {
         stored.push(chunk.chunkIndex);
         if (stored.length === 1) await firstStore;
-        if (chunk.chunkIndex === failOnce && !failed) {
+        if (gate) {
+          waiting += 1;
+          await gate;
+          waiting -= 1;
+        }
+        if (failing.delete(chunk.chunkIndex)) {
           // The device fails this one write; the chunk is not stored.
-          failed = true;
           const failure = { failure: "storage-failed" as const };
           results.push(failure);
           return failure;
@@ -331,8 +376,10 @@ const api = {
 
 // ── one connection between the sender and the receiver ───────────────────────
 
-// A fresh ratchet pair and receive queue, as a new connection has: the old
-// connection's frames in flight are lost with it.
+// A fresh ratchet pair, receive queue and receipt queue, as a new connection
+// has: the old connection's frames in flight are lost with it. When the
+// transfer's channel opens, the receiver replays its have-set and echoes how
+// many receipts that was, as handleOpenChannel does, racing the sender.
 const connect = async (
   file: File,
   transferId: string,
@@ -341,6 +388,13 @@ const connect = async (
     hold?: (index: number) => boolean;
     /** True to lose this receipt of a chunk on its way to the sender. */
     loseReceipt?: (index: number) => boolean;
+    /**
+     * The channel is unordered: a promise delays the receiver's `nth` frame
+     * on this connection (from 0) until it settles; undefined delivers it now.
+     */
+    toSender?: (frame: Uint8Array, nth: number) => Promise<void> | undefined;
+    /** Awaited before the sender's receipt handler looks a receipt up. */
+    beforeMatch?: () => Promise<void> | undefined;
   } = {},
 ) => {
   resetRatchetGate(ROOM, PEER);
@@ -362,6 +416,7 @@ const connect = async (
   } as unknown as IRTCPeerConnection;
   allowClassicalOnlyReceiveForTests(epc);
   openRatchetGate(ROOM, PEER, lease);
+  const label = await compileChannelMessageLabel("chat", file.rootHex);
 
   const receiving = new AbortController();
   const queue: Uint8Array[] = [];
@@ -369,26 +424,97 @@ const connect = async (
   const draining = { value: false };
   const receiptIndex = new Map(file.receipts.map((token, i) => [token, i]));
   const messageListeners = new Set<() => void>();
-  // What the receiver sends back on the channel: a chunk receipt marks that
-  // chunk acknowledged, the file's hash completes the transfer, as the
-  // sender's receipt handler does; any frame is activity on the channel.
+
+  // The sender's end of the channel and its receipt queue, bound as
+  // handleOpenChannel binds them.
+  const receiptQueue = createReceiptProcessingQueue(ROOM, RECEIVER);
+  const sends: number[] = [];
+  const held: Array<{ index: number; frame: Uint8Array }> = [];
+  let sealedIndex = -1;
+  let deliverToReceiver = (_frame: Uint8Array): void => undefined;
+  const senderChannel = {
+    label,
+    protocol: IMMEDIATE_RESUME_PROTOCOL,
+    readyState: "open" as RTCDataChannelState,
+    bufferedAmount: 0,
+    bufferedAmountLowThreshold: 0,
+    addEventListener: (type: string, listener: () => void) => {
+      if (type === "message") messageListeners.add(listener);
+    },
+    removeEventListener: (type: string, listener: () => void) => {
+      if (type === "message") messageListeners.delete(listener);
+    },
+    send: (data: ArrayBuffer) => {
+      const frame = new Uint8Array(data.slice(0));
+      sends.push(sealedIndex);
+      if (options.hold?.(sealedIndex)) held.push({ index: sealedIndex, frame });
+      else deliverToReceiver(frame);
+    },
+  } as unknown as IRTCDataChannel;
+  bindImmediateDisposition(
+    senderChannel,
+    file.root,
+    false,
+    () => true,
+    receiptQueue,
+  );
+  // As handleReadReceipt: a worker lookup per receipt, under the edge's
+  // processing lock, then the acknowledgement it resolves to.
+  let matchWaiting = false;
+  const matchReceipt = async (receipt: Uint8Array) => {
+    const held = options.beforeMatch?.();
+    if (held) {
+      matchWaiting = true;
+      await held;
+      matchWaiting = false;
+    }
+    await callWorker("getDBMessageData", [file.rootHex]);
+    const token = uint8ArrayToHex(receipt);
+    const index = receiptIndex.get(token);
+    if (index !== undefined) markChunkAcked(ROOM, RECEIVER, transferId, index);
+    if (token === file.hashHex)
+      markTransferComplete(ROOM, RECEIVER, transferId);
+  };
+  let receiptOverflow = 0;
+  // As handleOpenChannel's onmessage routes a frame on a message channel:
+  // the echo is accepted at once, a receipt is queued for the matcher.
+  const deliverToSender = (frame: Uint8Array) => {
+    if ((senderChannel.readyState as string) !== "open") return;
+    const classified = classifyFrame(frame);
+    if (classified.type === FRAME_TYPE_RECEIPT) {
+      const index = receiptIndex.get(uint8ArrayToHex(classified.payload));
+      if (index !== undefined && options.loseReceipt?.(index)) return;
+    }
+    for (const listener of [...messageListeners]) listener();
+    if (classified.type === FRAME_TYPE_IMMEDIATE_DISPOSITION)
+      acceptImmediateDisposition(senderChannel, frame);
+    else if (
+      classified.type === FRAME_TYPE_RECEIPT &&
+      !enqueueReceipt(classified.payload, receiptQueue, matchReceipt)
+    )
+      receiptOverflow += 1;
+  };
+
+  // The receiver's end: what it sends goes to the sender, in the order the
+  // test's `toSender` lets it.
+  let receiverFrames = 0;
   const receiverChannel = {
-    label: "d1",
+    label,
+    protocol: IMMEDIATE_RESUME_PROTOCOL,
     readyState: "open",
     bufferedAmount: 0,
     send: (data: ArrayBuffer) => {
-      const frame = uint8ArrayToHex(new Uint8Array(data).subarray(1));
-      const index = receiptIndex.get(frame);
-      if (index !== undefined && !options.loseReceipt?.(index))
-        markChunkAcked(ROOM, RECEIVER, transferId, index);
-      if (frame === file.hashHex)
-        markTransferComplete(ROOM, RECEIVER, transferId);
-      for (const listener of [...messageListeners]) listener();
+      const frame = new Uint8Array(data.slice(0));
+      const delay = options.toSender?.(frame, receiverFrames++);
+      if (delay) void delay.then(() => deliverToSender(frame));
+      else deliverToSender(frame);
     },
   } as unknown as IRTCDataChannel;
+  bindImmediateDisposition(receiverChannel, file.root, true, () => true);
+
   let overflow = 0;
   let deepest = 0;
-  const deliver = (frame: Uint8Array) => {
+  deliverToReceiver = (frame: Uint8Array) => {
     deepest = Math.max(deepest, queue.length + 1);
     if (
       !enqueue(
@@ -414,9 +540,6 @@ const connect = async (
 
   // Each sealed cell is tagged with its chunk index (read from its plaintext
   // before sealing) so a test can hold one back.
-  const sends: number[] = [];
-  const held: Array<{ index: number; frame: Uint8Array }> = [];
-  let sealedIndex = -1;
   const sealer: MessageChunkSealer = {
     seal: (chunk, root) => {
       sealedIndex = deserializeMetadata(
@@ -433,57 +556,81 @@ const connect = async (
     },
     wipe: () => undefined,
   };
-  const senderChannel = {
-    label: await compileChannelMessageLabel("chat", file.rootHex),
-    readyState: "open" as RTCDataChannelState,
-    bufferedAmount: 0,
-    bufferedAmountLowThreshold: 0,
-    addEventListener: (type: string, listener: () => void) => {
-      if (type === "message") messageListeners.add(listener);
+
+  // The receiver's side of the channel opening (handleOpenChannel): the
+  // receipt of every chunk it holds, then the echo with their number. While
+  // it replays it works, except that after every RECEIPT_REPLAY_BATCH_SIZE
+  // receipts it waits RECEIPT_REPLAY_PAUSE_MS on the clock
+  // (sendReceiptFramesPaced).
+  let opening = true;
+  let pausing = false;
+  let replayFrames = 0;
+  const replayChannel = {
+    get readyState() {
+      return receiverChannel.readyState;
     },
-    removeEventListener: (type: string, listener: () => void) => {
-      if (type === "message") messageListeners.delete(listener);
+    get bufferedAmount() {
+      return receiverChannel.bufferedAmount;
     },
     send: (data: ArrayBuffer) => {
-      const frame = new Uint8Array(data.slice(0));
-      sends.push(sealedIndex);
-      if (options.hold?.(sealedIndex)) held.push({ index: sealedIndex, frame });
-      else deliver(frame);
+      replayFrames += 1;
+      if (replayFrames % RECEIPT_REPLAY_BATCH_SIZE === 0) {
+        pausing = true;
+        // Armed before the replay's own pause, so it falls due first.
+        setTimeout(() => {
+          pausing = false;
+        }, RECEIPT_REPLAY_PAUSE_MS);
+      }
+      receiverChannel.send(data);
     },
-  } as unknown as IRTCDataChannel;
+  };
+  const opened = (async () => {
+    const replayed = await replayHaveSet(
+      replayChannel,
+      file.root,
+      file.rootHex,
+      { roomId: ROOM, fromPeerPublicKey: SENDER_KEY },
+      {
+        getLeafHashes: async (root, sender) =>
+          (await callWorker("getDBAllChunkLeafHashes", [
+            root,
+            sender,
+          ])) as never,
+        getMessageData: async (root) =>
+          (await callWorker("getDBMessageData", [root])) as never,
+      },
+    );
+    sendImmediateResumeCapability(receiverChannel, replayed);
+    return replayed;
+  })().finally(() => {
+    opening = false;
+    pausing = false;
+  });
   return {
     sealer,
     senderChannel,
     sends,
     held,
+    /** The receiver's replay and echo, done; how many receipts it replayed. */
+    opened,
     overflow: () => overflow,
+    receiptOverflow: () => receiptOverflow,
     /** The most frames the receiver held undrained at once. */
     deepest: () => deepest,
     /**
-     * The receiver's resume on this connection, as handleOpenChannel runs it
-     * when the transfer's channel opens: the receipt of every chunk it holds.
+     * Work, not time, is pending: the receiver has frames to process or is
+     * processing one, it is replaying and not pausing, or the sender has
+     * receipts to match and is not held up.
      */
-    replay: () =>
-      replayHaveSet(
-        receiverChannel,
-        file.root,
-        file.rootHex,
-        { roomId: ROOM, fromPeerPublicKey: SENDER_KEY },
-        {
-          getLeafHashes: async (root, sender) =>
-            (await callWorker("getDBAllChunkLeafHashes", [
-              root,
-              sender,
-            ])) as never,
-          getMessageData: async (root) =>
-            (await callWorker("getDBMessageData", [root])) as never,
-        },
-      ),
-    /** The receiver has frames to process or is processing one. */
-    busy: () => draining.value || queue.length > 0,
+    busy: () =>
+      draining.value ||
+      queue.length > 0 ||
+      (opening && !pausing) ||
+      ((receiptQueue.pending.length > 0 || receiptQueue.draining) &&
+        !matchWaiting),
     /** Deliver the frames held back, in the order they were sent. */
     release: () => {
-      for (const { frame } of held.splice(0)) deliver(frame);
+      for (const { frame } of held.splice(0)) deliverToReceiver(frame);
     },
     /** The connection ends: frames not yet processed are lost. */
     close: () => receiving.abort(),
@@ -495,25 +642,37 @@ const connect = async (
   };
 };
 
+// How long a resuming sender waits for the replayed receipts, as
+// handleSendMessage's resumeEchoWaitMs computes it.
+const resumeWaitMs = (totalChunks: number) =>
+  RESUME_ECHO_BASE_WAIT_MS +
+  Math.ceil(totalChunks / RECEIPT_REPLAY_BATCH_SIZE) * RECEIPT_REPLAY_PAUSE_MS;
+
 // The sender's loop for one connection, as handleSendMessage's runTransfer
 // runs it: a pass, then up to MAX_RETRANSMITS confirmation waits each
-// followed by a pass over the reals not acknowledged. `firstPass` is "all"
-// for a send's first pass and a reloaded sender's resume, "unacknowledged"
-// for a resume onto a replacement connection.
+// followed by a pass over the reals not acknowledged.
 const runPasses = async (
   wire: Awaited<ReturnType<typeof connect>>,
   message: InstanceType<typeof OutboundMessage>,
   transferId: string,
   /**
-   * "all": a send's first pass, and a reloaded sender's outbox resume. "resume":
-   * onto a replacement connection, where runTransfer goes straight to its
-   * confirmation wait and then sends the reals not acknowledged.
+   * "all": a send's first pass. "outbox": a reloaded sender's outbox resume,
+   * which waits for the replayed receipts and then sends a first pass.
+   * "resume": onto a replacement connection, where runTransfer waits for the
+   * replayed receipts and goes on to its confirmation wait, then sends the
+   * reals not acknowledged.
    */
-  firstPass: "all" | "resume",
+  firstPass: "all" | "outbox" | "resume",
   signal?: AbortSignal,
 ) => {
   let passes = 0;
-  if (firstPass === "all") {
+  if (firstPass !== "all")
+    await waitForImmediateResumeEcho(
+      wire.senderChannel,
+      resumeWaitMs(message.totalChunks),
+      signal,
+    );
+  if (firstPass !== "resume") {
     await sendChunks(
       wire.senderChannel,
       wire.sealer,
@@ -549,9 +708,10 @@ const runPasses = async (
   return { done: isTransferComplete(ROOM, RECEIVER, transferId), passes };
 };
 
-// Moves the fake clock in steps while `pending` runs, and only while nothing
-// but time is awaited: no worker call is answered yet and the receiver has no
-// frame to process. Time passes only while everything waits on it.
+// Moves the fake clock while `pending` runs, and only while nothing but time
+// is awaited: no worker call is answered yet and `busy` says no work is
+// pending. Time passes only while everything waits on it, to the next timer
+// due and at most RECEIPT_WINDOW_FALLBACK_MS at a time.
 const settle = async () => {
   for (let round = 0; round < 4; round++) {
     await crypto.subtle.digest("SHA-512", new Uint8Array(64));
@@ -570,8 +730,17 @@ const drive = async <T>(
   });
   while (!finished) {
     await settle();
-    if (!finished && !busy() && pendingReplies.size === 0)
-      clock.advance(RECEIPT_WINDOW_FALLBACK_MS);
+    if (!finished && !busy() && pendingReplies.size === 0) {
+      const next = clock.next();
+      clock.advance(
+        next === undefined
+          ? RECEIPT_WINDOW_FALLBACK_MS
+          : Math.min(
+              RECEIPT_WINDOW_FALLBACK_MS,
+              Math.max(0, next - clock.now()),
+            ),
+      );
+    }
   }
   return result;
 };
@@ -746,19 +915,79 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
     expect(run.wire.sends).toHaveLength(run.file.chunks + 2);
   }, 120_000);
 
-  // Review of item 1, point 5: the resumes as production runs them. The
-  // receiver replays its have-set on the new connection (replayHaveSet, as
-  // handleOpenChannel does when the transfer's channel opens), racing the
-  // sender's first frames; the sender loses what it knew of the receipts only
-  // where production does (a reload, or runTransfer's clearTransfer before a
-  // resume onto a replacement connection).
-  const interrupted = async (name: string) => {
+  // Review of item 1, fix round 2, F2: chunks lost or not stored within one
+  // window cost one stall interval together, not one each.
+  const timedLosses = async (
+    name: string,
+    lost: readonly number[],
+    how: "transit" | "store",
+  ) => {
+    const quiet = spyOn(console, "error").mockImplementation(() => undefined);
+    restores.push(() => quiet.mockRestore());
+    const pending = new Set(lost);
+    const run = await timed(
+      name,
+      storage(undefined, how === "store" ? new Set(lost) : undefined),
+      how === "transit"
+        ? { hold: (index) => pending.delete(index) }
+        : undefined,
+    );
+    expect(run.outcome.passes).toBe(1);
+    expect(run.elapsed).toBeLessThanOrEqual(SEND_WINDOW_STALL_MS + STEP_SLACK);
+    // n + k frames: each lost chunk went out again once, all together.
+    expect(run.wire.sends).toHaveLength(run.file.chunks + lost.length);
+    const resentAt = run.wire.sends.indexOf(lost[0], lost[0] + 1);
+    expect(run.wire.sends.slice(resentAt, resentAt + lost.length)).toEqual([
+      ...lost,
+    ]);
+    return run;
+  };
+
+  test("five consecutive chunks lost in transit cost one stall together", async () => {
+    await timedLosses(
+      "lost-five",
+      Array.from({ length: 5 }, (_, i) => LOST + i),
+      "transit",
+    );
+  }, 120_000);
+
+  test("five chunks lost in transit across one window cost one stall together", async () => {
+    await timedLosses("lost-scattered", [5, 11, 17, 23, 29], "transit");
+  }, 120_000);
+
+  test("a restarted receiver that cannot store 31 chunks in a row costs one stall", async () => {
+    // A receiver page that reloads mid-transfer refuses every chunk while
+    // its new worker waits out the dead page's write lease (task T2E, F1),
+    // answering each with a random receipt; then it stores again. 31 chunks
+    // of one window are refused, the most one window can hold past its front.
+    await timedLosses(
+      "restart-31",
+      Array.from({ length: SEND_RECEIPT_WINDOW - 1 }, (_, i) => 40 + i),
+      "store",
+    );
+  }, 120_000);
+
+  // Review of item 1, point 5, and of its fix (round 2, F4): the resumes as
+  // production runs them. When the transfer's channel opens, the receiver
+  // replays its have-set and then echoes how many receipts it replayed
+  // (connect's `opened`, as handleOpenChannel does); the resuming sender
+  // waits until it has handled that many (waitForImmediateResumeEcho), then
+  // runs its pass. The replay, the echo and the pass race; receipts are
+  // matched asynchronously through the channel's receipt queue; the channel
+  // is unordered. The sender loses what it knew of the receipts only where
+  // production does (a reload, or runTransfer's clearTransfer before a resume
+  // onto a replacement connection).
+  const interrupted = async (
+    name: string,
+    chunks = 2 * WINDOW_CHUNKS,
+    cutAt = WINDOW_CHUNKS,
+  ) => {
     const clock = installFakeClock();
     restores.push(clock.restore);
-    const file = await buildFile(2 * WINDOW_CHUNKS);
+    const file = await buildFile(chunks);
     const transferId = transferIdFor(name);
     const io = storage();
-    // The connection drops once chunk 64 is on its way: nothing later
+    // The connection drops once chunk `cutAt` is on its way: nothing later
     // arrives, and the sender's channel closes under it.
     let dropped = false;
     const first: Awaited<ReturnType<typeof connect>> = await connect(
@@ -768,7 +997,7 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
       {
         hold: (index) => {
           if (dropped) return true;
-          if (index === WINDOW_CHUNKS) {
+          if (index === cutAt) {
             dropped = true;
             first.closeSender();
           }
@@ -786,76 +1015,216 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
     first.close();
     await untilTurns(() => !first.busy());
     const held = (
-      (await callWorker("getDBMessageData", [file.rootHex])) as {
-        receiveManifest: { count: number };
-      }
-    ).receiveManifest.count;
-    expect(held).toBeGreaterThan(SEND_RECEIPT_WINDOW);
-    return { clock, file, transferId, io, held };
-  };
-  const resume = async (
-    run: Awaited<ReturnType<typeof interrupted>>,
-    message: InstanceType<typeof OutboundMessage>,
-    firstPass: "all" | "resume",
-  ) => {
-    const wire = await connect(run.file, run.transferId, run.io.dependencies);
-    const startedAt = run.clock.now();
-    // The receiver replays its have-set, then echoes its capability; the
-    // resuming sender waits for that echo (waitForImmediateResumeEcho) before
-    // its pass, so the pass starts with every held chunk acknowledged.
-    const outcome = await drive(
-      run.clock,
-      () => wire.busy(),
-      wire
-        .replay()
-        .then(() => runPasses(wire, message, run.transferId, firstPass)),
+      (await callWorker("getDBAllChunkLeafHashes", [
+        file.rootHex,
+        { roomId: ROOM, fromPeerPublicKey: SENDER_KEY },
+      ])) as Array<{ chunkIndex: number }>
+    )
+      .map(({ chunkIndex }) => chunkIndex)
+      .sort((a, b) => a - b);
+    expect(held.length).toBeGreaterThan(SEND_RECEIPT_WINDOW);
+    const lacking = Array.from({ length: chunks }, (_, i) => i).filter(
+      (index) => !held.includes(index),
     );
+    return { clock, file, transferId, io, held, lacking };
+  };
+  type Interrupted = Awaited<ReturnType<typeof interrupted>>;
+  const resume = async (
+    run: Interrupted,
+    message: InstanceType<typeof OutboundMessage>,
+    firstPass: "outbox" | "resume",
+    options: Parameters<typeof connect>[3] = {},
+  ) => {
+    const wire = await connect(
+      run.file,
+      run.transferId,
+      run.io.dependencies,
+      options,
+    );
+    const startedAt = run.clock.now();
+    const [replayed, outcome] = await drive(
+      run.clock,
+      () => wire.busy() && !run.io.waiting(),
+      Promise.all([
+        wire.opened,
+        runPasses(wire, message, run.transferId, firstPass),
+      ]),
+    );
+    expect(replayed).toBe(run.held.length);
     expect(outcome.done).toBe(true);
     expect(await heldWhole(run.file)).toBe(true);
     expect(run.io.deferred()).toBe(0);
-    // The channel never closed on its queue budget, the receiver never held
-    // more than a window of frames undrained, and no stall interval passed.
+    // Neither queue closed on its budget.
     expect(wire.overflow()).toBe(0);
-    expect(wire.deepest()).toBeLessThanOrEqual(SEND_RECEIPT_WINDOW);
-    expect(run.clock.now() - startedAt).toBeLessThan(SEND_WINDOW_STALL_MS);
-    // What it sent: exactly the chunks the receiver lacked.
-    expect(wire.sends).toHaveLength(run.file.chunks - run.held);
-    return { wire, outcome };
+    expect(wire.receiptOverflow()).toBe(0);
+    return { wire, outcome, elapsed: run.clock.now() - startedAt };
   };
+  // A resume that started once every replayed receipt was handled: the
+  // receiver never held more than a window of frames undrained, no stall
+  // interval passed, and it sent exactly the chunks the receiver lacked.
+  const exactly = (
+    run: Interrupted,
+    resumed: Awaited<ReturnType<typeof resume>>,
+  ) => {
+    expect(resumed.wire.deepest()).toBeLessThanOrEqual(SEND_RECEIPT_WINDOW);
+    expect(resumed.elapsed).toBeLessThan(SEND_WINDOW_STALL_MS);
+    expect(resumed.wire.sends).toEqual(run.lacking);
+  };
+  const forget = async (run: Interrupted, receiverReloads: boolean) => {
+    // A receiver page that reloads loses its queue and its worker lets go of
+    // the file; what it stored stays. A sender page that reloads loses what
+    // it knew of the receipts; a sender resuming onto a replacement
+    // connection forgets them in runTransfer.
+    if (receiverReloads)
+      await callWorker("closeReceiveFile", [run.file.rootHex]);
+    clearTransfer(ROOM, RECEIVER, run.transferId);
+  };
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => setTimeout(resolve, ms));
 
   test("a reloaded sender's outbox resume against a receiver that kept its chunks", async () => {
     const run = await interrupted("sender-reload");
-    // The page reloads: what it knew of the receipts is gone, and the staged
-    // rows are read into a new message on a new connection.
-    clearTransfer(ROOM, RECEIVER, run.transferId);
-    const { outcome } = await resume(
+    await forget(run, false);
+    const resumed = await resume(
       run,
       outbound(run.file, run.transferId),
-      "all",
+      "outbox",
     );
-    expect(outcome.passes).toBe(1);
+    expect(resumed.outcome.passes).toBe(1);
+    exactly(run, resumed);
   }, 120_000);
 
   test("a reloaded receiver replays its have-set, and the sender resumes onto the new connection", async () => {
     const run = await interrupted("receiver-reload");
-    // The receiver's page reloads: its queue is gone and its worker lets go
-    // of the file; what it stored stays. The sender keeps its message, and
-    // runTransfer forgets the old connection's receipts before it resumes.
-    await callWorker("closeReceiveFile", [run.file.rootHex]);
-    clearTransfer(ROOM, RECEIVER, run.transferId);
-    await resume(run, outbound(run.file, run.transferId), "resume");
+    await forget(run, true);
+    exactly(
+      run,
+      await resume(run, outbound(run.file, run.transferId), "resume"),
+    );
   }, 120_000);
 
   test("both reload: the outbox resume against a replayed have-set", async () => {
     const run = await interrupted("both-reload");
-    await callWorker("closeReceiveFile", [run.file.rootHex]);
-    clearTransfer(ROOM, RECEIVER, run.transferId);
-    const { outcome } = await resume(
+    await forget(run, true);
+    const resumed = await resume(
       run,
       outbound(run.file, run.transferId),
-      "all",
+      "outbox",
     );
-    expect(outcome.passes).toBe(1);
+    expect(resumed.outcome.passes).toBe(1);
+    exactly(run, resumed);
+  }, 120_000);
+
+  test("the echo overtakes the last eight replayed receipts on the wire", async () => {
+    const run = await interrupted("echo-first");
+    await forget(run, false);
+    // The channel is unordered: the replay's last eight receipts arrive a
+    // second after the echo that follows them.
+    const late = run.held.length - 8;
+    const resumed = await resume(
+      run,
+      outbound(run.file, run.transferId),
+      "outbox",
+      {
+        toSender: (frame, nth) =>
+          frame[0] === FRAME_TYPE_RECEIPT &&
+          nth >= late &&
+          nth < run.held.length
+            ? sleep(1_000)
+            : undefined,
+      },
+    );
+    exactly(run, resumed);
+  }, 120_000);
+
+  test("the sender handles the replayed receipts only after the echo is in", async () => {
+    const run = await interrupted("slow-match");
+    await forget(run, true);
+    // The sender's receipt handler is held up for a second (a busy worker):
+    // every replayed receipt is still queued when the echo is accepted.
+    const until = run.clock.now() + 1_000;
+    const resumed = await resume(
+      run,
+      outbound(run.file, run.transferId),
+      "resume",
+      {
+        beforeMatch: () => {
+          const left = until - run.clock.now();
+          return left > 0 ? sleep(left) : undefined;
+        },
+      },
+    );
+    exactly(run, resumed);
+  }, 120_000);
+
+  // The guarantee: during a resume the receiver never holds more than
+  // MAX_QUEUED_FRAMES_PER_CHANNEL frames it has not drained, whatever order
+  // the replay, the echo and the sender's cells arrive in. Each case holds
+  // the receiver's stores for a while (a slow device), so what the sender
+  // sends stays queued, and lets the replayed receipts in a piece at a time:
+  // each piece moves the sender's first unacknowledged chunk without the
+  // receiver draining anything.
+  const PIECES = 4;
+  const piecewise = async (
+    name: string,
+    order: "echo-first" | "after-the-bound",
+  ) => {
+    const run = await interrupted(name, THREE_WINDOWS, 160);
+    await forget(run, false);
+    const message = outbound(run.file, run.transferId);
+    const replayed = run.held.length;
+    const perPiece = Math.ceil(replayed / PIECES);
+    // When each piece of the replay, and the echo, reach the sender. Echo
+    // first, the pieces come 200 ms apart and all within the sender's bound;
+    // after the bound, a second apart.
+    const bound = resumeWaitMs(message.totalChunks);
+    let echoDelivered: (() => void) | undefined;
+    const echoed = new Promise<void>((resolve) => {
+      echoDelivered = resolve;
+    });
+    const pieceAt = (piece: number): Promise<void> =>
+      order === "echo-first"
+        ? echoed.then(() => sleep((piece + 1) * 200))
+        : sleep(bound + (piece + 1) * 1_000);
+    const pieces = Array.from({ length: PIECES }, (_, piece) => pieceAt(piece));
+    // The stores open a second after the last piece.
+    run.io.holdStores(
+      order === "echo-first"
+        ? echoed.then(() => sleep(PIECES * 200 + 1_000))
+        : sleep(bound + (PIECES + 1) * 1_000),
+    );
+    const resumed = await resume(run, message, "outbox", {
+      toSender: (frame, nth) => {
+        if (frame[0] === FRAME_TYPE_IMMEDIATE_DISPOSITION) {
+          if (order === "echo-first") {
+            echoDelivered?.();
+            return undefined;
+          }
+          return pieces[PIECES - 1];
+        }
+        return nth < replayed ? pieces[Math.floor(nth / perPiece)] : undefined;
+      },
+    });
+    expect(resumed.wire.deepest()).toBeLessThanOrEqual(
+      MAX_QUEUED_FRAMES_PER_CHANNEL,
+    );
+    // The sender's two windows: at most one window of cells undrained
+    // before a stall's resends, which add at most one window.
+    expect(resumed.wire.deepest()).toBeLessThan(2 * SEND_RECEIPT_WINDOW);
+    return { run, resumed };
+  };
+
+  test("the echo first, then the replay a piece at a time: never more than the queue holds", async () => {
+    const { run, resumed } = await piecewise(
+      "piecewise-echo-first",
+      "echo-first",
+    );
+    // The pass waited for every piece, so it sent only what was lacking.
+    expect(resumed.wire.sends).toEqual(run.lacking);
+  }, 120_000);
+
+  test("the replay arrives only after the sender's bound, a piece at a time: never more than the queue holds", async () => {
+    await piecewise("piecewise-late", "after-the-bound");
   }, 120_000);
 });
 

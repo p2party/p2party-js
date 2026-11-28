@@ -31,25 +31,16 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
   for the bytes a transfer's first chunk adds instead of the announced total.
 - Immediate transfers send their real chunks in file order, with the decoys
   at random positions drawn afresh for every pass, instead of shuffling every
-  cell. A pass waits while the receiver has not acknowledged the chunk 32
-  places back; after 10 s it sends that chunk again once, and after another
-  10 s it ends and the retransmit loop takes over, so a lost receipt costs one
-  interval rather than one per later chunk. The receive queue stores frames in
-  the order they arrive.
-- Between this version and 0.15.2 the wire is unchanged (`PROTOCOL_VERSION` is
-  not raised), but files larger than 3,962,368 bytes (64 full chunks, 71 at the
-  default 90% fill) behave differently:
-  - A 0.15.2 sender sending to this version shuffles every cell of every pass
-    and lets one cell past its receipt window every 10 s. This receiver stores
-    only chunks ending within 3,962,368 bytes of what it holds from the start,
-    so such a file has most of each pass refused and usually fails after the
-    sender's six passes with "Message transfer ended without receiver
-    confirmation". Smaller files, and every chat text, arrive as before.
-  - This version sending to a 0.15.2 receiver works as before. That receiver
-    pre-sizes its file and stores chunks in any order, so the ordered
-    passes and the resend on a stall are only faster for it. It sends its
-    capability echo before its have-set replay, so a resume can still race
-    the replay as it did between two 0.15.2 peers.
+  cell. A stall retries all missing chunks in that receipt window once. A
+  cluster of lost chunks can recover after one ten-second interval when their
+  retransmissions and receipts arrive. The receiver reports how many stored
+  chunk receipts it replayed. A resumed sender waits for those receipts to be
+  processed, up to the replay deadline, even if SCTP delivered the echo first.
+- The immediate data channel advertises `p2party-resume-v2`. Its capability
+  echo adds a four-byte count. Encrypted peer traffic uses protocol v4 and
+  room signaling uses v5. Upgrade both room peers for the counted replay.
+  A 0.15.2 sender shuffles chunks and its larger transfers can exceed this
+  receiver’s 3,962,368-byte write-ahead limit repeatedly.
 
 ## [0.15.2] — 2026-11-27
 

@@ -165,16 +165,21 @@ export const DECRYPTED_LEN = CHUNK_PLAINTEXT_LEN;
 // 64 × 61,912 = 3,962,368 bytes.
 export const RECEIVE_WRITE_AHEAD_BYTES = 64 * CHUNK_LEN;
 // How long a resuming immediate sender (a durable-outbox resume after a reload,
-// or a resume onto a replacement connection) waits for the receiver's
-// capability echo before its first pass, on top of the time the receiver's
-// have-set replay itself takes. The receiver sends the echo after the replay
-// (handleOpenChannel), so a pass that starts after it knows every chunk the
-// receiver holds, skips them, and keeps everything it sends inside one receipt
-// window. The replay paces itself at RECEIPT_REPLAY_BATCH_SIZE (32) receipts
-// per RECEIPT_REPLAY_PAUSE_MS (10 ms), so a transfer of n cells adds
-// n × 10 / 32 ms; 5 s covers the authentication gate and the have-set read
-// before the first receipt. A receiver that never echoes (a raw channel)
-// costs nothing: there is no binding to wait on.
+// or a resume onto a replacement connection) waits, before its first pass,
+// for the receipts the receiver replays, on top of the time the replay itself
+// takes. The receiver replays its have-set and then sends its capability echo
+// with the number of receipts it replayed (handleOpenChannel); the sender
+// waits until the echo is in and its receipt queue has taken and handled that
+// many receipts (waitForImmediateResumeEcho), so the pass knows every chunk the
+// receiver holds and skips them, whatever order the unordered channel brings
+// the echo and the receipts in. The replay paces itself at
+// RECEIPT_REPLAY_BATCH_SIZE (32) receipts per RECEIPT_REPLAY_PAUSE_MS (10 ms),
+// so a transfer of n cells adds n × 10 / 32 ms; 5 s covers the authentication
+// gate, the have-set read before the first receipt, and the sender's handling
+// of the last receipts. When the bound runs out first, the pass starts anyway;
+// it may then send chunks the receiver holds, and the undrained-cell window
+// (SEND_RECEIPT_WINDOW) still bounds what the receiver queues. A receiver that
+// never echoes (a raw channel) costs nothing: there is no binding to wait on.
 export const RESUME_ECHO_BASE_WAIT_MS = 5_000;
 // How many incomplete receives one sender key may hold on this device in one
 // room. The first chunk of a further new transfer of more than one cell from

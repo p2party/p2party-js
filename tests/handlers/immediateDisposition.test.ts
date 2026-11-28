@@ -37,7 +37,7 @@ describe("immediate transfer pause and explicit cancellation", () => {
     const receiver = endpoint(true);
     expect(peerSupportsImmediateResume(sender.channel)).toBe(false);
     expect(peerSupportsImmediateResume(receiver.channel)).toBe(true);
-    sendImmediateResumeCapability(receiver.channel);
+    sendImmediateResumeCapability(receiver.channel, 0);
     expect(acceptImmediateDisposition(sender.channel, receiver.sent[0])).toBe(
       "capability",
     );
@@ -48,7 +48,7 @@ describe("immediate transfer pause and explicit cancellation", () => {
   test("raw channels neither advertise nor consume the disposition protocol", async () => {
     const old = endpoint(true, "raw");
     const current = endpoint(true);
-    sendImmediateResumeCapability(old.channel);
+    sendImmediateResumeCapability(old.channel, 0);
     await sendImmediateCancel(old.channel);
     await sendImmediateCancel(current.channel);
     expect(old.sent).toHaveLength(0);
@@ -84,7 +84,7 @@ describe("immediate transfer pause and explicit cancellation", () => {
       acceptImmediateDisposition(sender.channel, receiver.sent[0]),
     ).toBeUndefined();
     await sendImmediateCancel(sender.channel);
-    sendImmediateResumeCapability(sender.channel);
+    sendImmediateResumeCapability(sender.channel, 0);
     expect(sender.sent).toHaveLength(0);
     expect(hasImmediateRemoteCancel(sender.channel)).toBe(false);
   });
@@ -152,7 +152,7 @@ describe("a resuming sender waits for the receiver's echo", () => {
     );
     await Promise.resolve();
     expect(ended).toBeUndefined();
-    sendImmediateResumeCapability(receiver.channel);
+    sendImmediateResumeCapability(receiver.channel, 0);
     acceptImmediateDisposition(sender.channel, receiver.sent[0]);
     await waiting;
     expect(ended).toBe(true);

@@ -19,7 +19,7 @@ One tag byte leads every frame on a data channel.
 | 3   | `RECEIPT`               | 65 B             | SHA-512 acknowledgement token         |
 | 4   | `COVER`                 | 65,490 B         | scheduled dummy or encrypted control  |
 | 5   | `PQ_CONTROL`            | 65,490 B         | sparse-PQ OFFER / ADVANCE / ACK       |
-| 6   | `IMMEDIATE_DISPOSITION` | 66 B             | immediate resume capability or CANCEL |
+| 6   | `IMMEDIATE_DISPOSITION` | 70 B / 66 B      | immediate resume capability / CANCEL |
 
 Tags 2, 4, and 5 have equal payload lengths. The frame tags travel inside
 WebRTC's DTLS transport; packetization, timing and total traffic remain
@@ -110,16 +110,17 @@ replay. Subtype 3 is never reused for chunk tokens, because earlier clients
 treated any subtype 3 receipt for a tracked root as completion. These additions
 do not introduce a fallback to an earlier cryptographic protocol version.
 
-## Immediate pause and cancellation — 66 bytes
+## Immediate pause and cancellation
 
 ```text
-type=6(1) || kind(1) || transfer Merkle root(64)
+type=6(1) || kind=0(1) || transfer Merkle root(64) || replayed receipt count(4, big-endian)
+type=6(1) || kind=1(1) || transfer Merkle root(64)
 ```
 
 Kind 0 announces resume support; kind 1 is explicit CANCEL. An immediate
-message channel opened with DCEP protocol `p2party-resume-v1` promises that a
+message channel opened with DCEP protocol `p2party-resume-v2` promises that a
 bare close may pause the transfer. A supporting receiver echoes kind 0 after
-the identity gate opens. The current client treats any bare close as an
+the identity gate opens and it has sent its stored chunk receipts. A resuming sender waits for this count of receipts to arrive and finish local processing, up to the configured replay deadline. The current client treats any bare close as an
 interruption, including a close before this echo. CANCEL is accepted once per concrete channel, only under its current
 authenticated gate and exact root. Malformed, unknown, stale and cross-root
 controls have no effect. This control relies on the authenticated DTLS/SCTP

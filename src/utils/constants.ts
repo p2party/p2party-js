@@ -594,5 +594,15 @@ export const MAX_TRANSPORT_REDIAL_ATTEMPTS = 6;
  */
 export const PURGE_ROOM_LEAVE_DEADLINE_MS = 3_000;
 
+/** How many retired socket generations one (room, peer) edge remembers. */
+export const MAX_RETIRED_GENERATIONS_PER_EDGE = 8;
+
+/**
+ * How many (room, peer) edges keep retired socket generations at once. A late
+ * frame naming a retired generation arrives within seconds of the retirement,
+ * so the edge retired least recently is forgotten first.
+ */
+export const MAX_RETIRED_GENERATION_EDGES = 1_024;
+
 /** Time for interrupted ICE connectivity or an in-place restart to recover. */
 export const ICE_REPAIR_GRACE_MS = 8000;

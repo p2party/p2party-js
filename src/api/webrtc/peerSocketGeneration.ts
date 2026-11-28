@@ -1,4 +1,8 @@
 import { isUUID } from "../../utils/formatValidation";
+import {
+  MAX_RETIRED_GENERATIONS_PER_EDGE,
+  MAX_RETIRED_GENERATION_EDGES,
+} from "../../utils/constants";
 
 /**
  * Whether a peerId still names the same signaling session.
@@ -60,14 +64,20 @@ export const comparePeerSocketGeneration = (
  * built. Comparing against the replacement's own generation would then call
  * the dead socket "changed" and tear the good edge down, oscillating forever.
  * Remembering what was retired makes the decision monotone.
+ *
+ * Keyed by edge, most recently retired last. An edge is forgotten when its
+ * room is left or purged and when its peer departs the room; past
+ * MAX_RETIRED_GENERATION_EDGES edges the least recently retired one goes.
  */
 const retired = new Map<string, Set<string>>();
 
-/** How many retired generations one edge remembers. */
-const MAX_RETIRED_GENERATIONS_PER_EDGE = 8;
+const EDGE_KEY_SEPARATOR = "|";
 
 const edgeKey = (roomId: string, peerId: string): string =>
-  `${roomId}|${peerId}`;
+  `${roomId}${EDGE_KEY_SEPARATOR}${peerId}`;
+
+const roomOfEdgeKey = (key: string): string =>
+  key.slice(0, key.indexOf(EDGE_KEY_SEPARATOR));
 
 export const markPeerSocketGenerationRetired = (
   roomId: string,
@@ -85,7 +95,14 @@ export const markPeerSocketGenerationRetired = (
     if (oldest.done) break;
     seen.delete(oldest.value);
   }
+  // Re-inserted, so this edge is now the most recently retired one.
+  retired.delete(key);
   retired.set(key, seen);
+  while (retired.size > MAX_RETIRED_GENERATION_EDGES) {
+    const oldest = retired.keys().next();
+    if (oldest.done) break;
+    retired.delete(oldest.value);
+  }
 };
 
 export const isPeerSocketGenerationRetired = (
@@ -96,12 +113,32 @@ export const isPeerSocketGenerationRetired = (
   isCanonicalSocketGeneration(generation) &&
   (retired.get(edgeKey(roomId, peerId))?.has(generation) ?? false);
 
+/** Forget one edge: its peer has departed the room. */
 export const clearRetiredPeerSocketGenerations = (
   roomId: string,
   peerId: string,
 ): void => {
   retired.delete(edgeKey(roomId, peerId));
 };
+
+/** Forget every edge of a room that has been left or purged. */
+export const clearRetiredPeerSocketGenerationsForRoom = (
+  roomId: string,
+): void => {
+  for (const key of retired.keys())
+    if (roomOfEdgeKey(key) === roomId) retired.delete(key);
+};
+
+/** Forget every edge except those of `keptRoomIds`: every other room is left. */
+export const clearRetiredPeerSocketGenerationsExcept = (
+  keptRoomIds: ReadonlySet<string>,
+): void => {
+  for (const key of retired.keys())
+    if (!keptRoomIds.has(roomOfEdgeKey(key))) retired.delete(key);
+};
+
+/** How many edges remember a retired generation now. Read by tests. */
+export const retiredPeerSocketGenerationEdgeCount = (): number => retired.size;
 
 export interface PeerSocketGenerationObservation {
   roomId: string;

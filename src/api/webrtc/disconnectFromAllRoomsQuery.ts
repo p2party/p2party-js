@@ -1,6 +1,7 @@
 import { deleteMessageStateOnly, deletePeer } from "../../reducers/roomSlice";
 import { deleteRoomDataTerminal } from "./deleteRoomData";
 import { forgetRetiredRemoteTransports } from "./retiredRemoteTransports";
+import { clearRetiredPeerSocketGenerationsExcept } from "./peerSocketGeneration";
 
 import type { BaseQueryFn } from "@reduxjs/toolkit/query";
 import type {
@@ -61,6 +62,7 @@ const webrtcDisconnectAllRoomsQuery: BaseQueryFn<
     // single-room path: their retired certificates are forgotten with them.
     forgetRetiredRemoteTransports(target.roomId, target.peerId);
   }
+  clearRetiredPeerSocketGenerationsExcept(exceptions);
 
   if (deleteMessages) {
     const { rooms } = api.getState() as State;

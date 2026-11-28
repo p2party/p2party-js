@@ -422,6 +422,58 @@ describe("peerLeft: reason left", () => {
   });
 });
 
+describe("peerLeft: the departed peer's retired socket generations", () => {
+  test("a removed member's edge forgets the generations it retired", async () => {
+    const {
+      clearRetiredPeerSocketGenerations,
+      markPeerSocketGenerationRetired,
+      isPeerSocketGenerationRetired,
+    } = await import("../../src/api/webrtc/peerSocketGeneration");
+    const harness = await joined("connecting");
+    markPeerSocketGenerationRetired(ROOM_ID, PEER_ID, RETURN_GENERATION);
+    markPeerSocketGenerationRetired(OTHER_ROOM_ID, PEER_ID, RETURN_GENERATION);
+    try {
+      await deliver(harness.store, peerLeft("left"));
+
+      expect(ids(room(harness.store).peers)).toEqual([]);
+      expect(
+        isPeerSocketGenerationRetired(ROOM_ID, PEER_ID, RETURN_GENERATION),
+      ).toBe(false);
+      // The same peer's edge in a room it did not leave keeps its own.
+      expect(
+        isPeerSocketGenerationRetired(
+          OTHER_ROOM_ID,
+          PEER_ID,
+          RETURN_GENERATION,
+        ),
+      ).toBe(true);
+    } finally {
+      clearRetiredPeerSocketGenerations(ROOM_ID, PEER_ID);
+      clearRetiredPeerSocketGenerations(OTHER_ROOM_ID, PEER_ID);
+    }
+  });
+
+  test("a member whose edge is still up keeps them", async () => {
+    const {
+      clearRetiredPeerSocketGenerations,
+      markPeerSocketGenerationRetired,
+      isPeerSocketGenerationRetired,
+    } = await import("../../src/api/webrtc/peerSocketGeneration");
+    const harness = await joined("connected");
+    markPeerSocketGenerationRetired(ROOM_ID, PEER_ID, RETURN_GENERATION);
+    try {
+      await deliver(harness.store, peerLeft("left"));
+      await deliver(harness.store, peerLeft("offline"));
+
+      expect(
+        isPeerSocketGenerationRetired(ROOM_ID, PEER_ID, RETURN_GENERATION),
+      ).toBe(true);
+    } finally {
+      clearRetiredPeerSocketGenerations(ROOM_ID, PEER_ID);
+    }
+  });
+});
+
 describe("peerLeft: reason offline", () => {
   test("offline keeps a connected edge", async () => {
     const harness = await joined("connected");

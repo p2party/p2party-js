@@ -20,6 +20,7 @@ import {
 import { requestRoomFromSignaling } from "./requestRoom";
 
 import webrtcApi, { snapshotPeerConnections } from "../api/webrtc";
+import { clearRetiredPeerSocketGenerations } from "../api/webrtc/peerSocketGeneration";
 import {
   getRoomIceConfigurationMutex,
   releaseRoomIceConfigurationMutex,
@@ -550,6 +551,10 @@ const handleWebSocketMessage = async (
           break;
         }
         api.dispatch(peerDeparted({ ...report, edgeConnected }));
+        // A member that is removed has departed for good: the socket
+        // generations retired on its edge are forgotten with it.
+        if (verdict === "remove")
+          clearRetiredPeerSocketGenerations(report.roomId, report.peerId);
         // "left" with no connected edge: a negotiation still in progress is
         // abandoned, so it is not completed against a departed member.
         if (verdict === "remove" && edges.length > 0)

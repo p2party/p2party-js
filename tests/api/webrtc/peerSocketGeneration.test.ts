@@ -2,12 +2,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 
 import {
   clearRetiredPeerSocketGenerations,
+  clearRetiredPeerSocketGenerationsForRoom,
   comparePeerSocketGeneration,
   isCanonicalSocketGeneration,
   isPeerSocketGenerationRetired,
   markPeerSocketGenerationRetired,
+  retiredPeerSocketGenerationEdgeCount,
   shouldRetireTransportForSocketGeneration,
 } from "../../../src/api/webrtc/peerSocketGeneration";
+import { MAX_RETIRED_GENERATION_EDGES } from "../../../src/utils/constants";
 
 const G1 = "11111111-1111-4111-8111-111111111111";
 const G2 = "22222222-2222-4222-8222-222222222222";
@@ -98,6 +101,100 @@ describe("retired peer socket generations", () => {
       expect(isPeerSocketGenerationRetired(ROOM, PEER, generation(i))).toBe(
         true,
       );
+  });
+});
+
+describe("the retired generations are pruned and bounded", () => {
+  const CHURN_ROOM = "00000000-0000-4000-8000-0000000000a4";
+  /** The n-th of many peers that come and go in one room. */
+  const churnPeer = (n: number): string =>
+    `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+  afterEach(() => {
+    clearRetiredPeerSocketGenerationsForRoom(CHURN_ROOM);
+  });
+
+  test("forgetting a room forgets its edges and only its edges", () => {
+    const otherRoom = "00000000-0000-4000-8000-0000000000a5";
+    markPeerSocketGenerationRetired(ROOM, PEER, G1);
+    markPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(1), G1);
+    markPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(2), G2);
+    markPeerSocketGenerationRetired(otherRoom, PEER, G3);
+
+    clearRetiredPeerSocketGenerationsForRoom(CHURN_ROOM);
+
+    expect(isPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(1), G1)).toBe(
+      false,
+    );
+    expect(isPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(2), G2)).toBe(
+      false,
+    );
+    expect(isPeerSocketGenerationRetired(ROOM, PEER, G1)).toBe(true);
+    expect(isPeerSocketGenerationRetired(otherRoom, PEER, G3)).toBe(true);
+    clearRetiredPeerSocketGenerationsForRoom(otherRoom);
+  });
+
+  test("under churn the map holds its bound and forgets the edge retired least recently", () => {
+    markPeerSocketGenerationRetired(ROOM, PEER, G1);
+    const churn = MAX_RETIRED_GENERATION_EDGES + 100;
+    for (let n = 0; n < churn; n++)
+      markPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(n), G1);
+
+    expect(retiredPeerSocketGenerationEdgeCount()).toBe(
+      MAX_RETIRED_GENERATION_EDGES,
+    );
+    // Whatever was retired before the churn went first, then the churn's own
+    // oldest edges; its newest ones are all kept.
+    expect(isPeerSocketGenerationRetired(ROOM, PEER, G1)).toBe(false);
+    const forgotten = churn - MAX_RETIRED_GENERATION_EDGES;
+    for (let n = 0; n < churn; n++)
+      expect(isPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(n), G1)).toBe(
+        n >= forgotten,
+      );
+  });
+
+  test("retiring on an edge again makes it the most recently retired", () => {
+    for (let n = 0; n < MAX_RETIRED_GENERATION_EDGES; n++)
+      markPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(n), G1);
+    // Edge 0 retires another generation: edge 1 is now the least recent.
+    markPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(0), G2);
+    markPeerSocketGenerationRetired(
+      CHURN_ROOM,
+      churnPeer(MAX_RETIRED_GENERATION_EDGES),
+      G1,
+    );
+
+    expect(isPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(0), G1)).toBe(
+      true,
+    );
+    expect(isPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(0), G2)).toBe(
+      true,
+    );
+    expect(isPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(1), G1)).toBe(
+      false,
+    );
+  });
+
+  test("within the bound a retired generation still refuses a late frame naming it", () => {
+    // The edge was rebuilt from G1 onto G2; then the rest of the bound's
+    // worth of edges retire generations of their own.
+    markPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(0), G1);
+    for (let n = 1; n < MAX_RETIRED_GENERATION_EDGES; n++)
+      markPeerSocketGenerationRetired(CHURN_ROOM, churnPeer(n), G3);
+
+    const lateFrame = {
+      roomId: CHURN_ROOM,
+      peerId: churnPeer(0),
+      recorded: G2,
+      observed: G1,
+      source: "connection" as const,
+      connectionState: "connected" as RTCPeerConnectionState,
+    };
+    // A connection frame naming a changed generation would retire even a
+    // connected transport; naming the retired one, it does not.
+    expect(shouldRetireTransportForSocketGeneration(lateFrame)).toBe(false);
+    expect(
+      shouldRetireTransportForSocketGeneration({ ...lateFrame, observed: G3 }),
+    ).toBe(true);
   });
 });
 

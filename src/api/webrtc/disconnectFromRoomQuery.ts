@@ -1,6 +1,7 @@
 import { deleteMessageStateOnly, deletePeer } from "../../reducers/roomSlice";
 import { deleteRoomDataTerminal } from "./deleteRoomData";
 import { forgetRetiredRemoteTransports } from "./retiredRemoteTransports";
+import { clearRetiredPeerSocketGenerationsForRoom } from "./peerSocketGeneration";
 
 import type { BaseQueryFn } from "@reduxjs/toolkit/query";
 import type {
@@ -49,6 +50,9 @@ const webrtcDisconnectRoomQuery: BaseQueryFn<
     // again unless the user rejoins, which must start from a clean slate.
     forgetRetiredRemoteTransports(roomId, peerId);
   }
+  // So are the socket generations retired on its edges, including those of
+  // peers whose transport is already gone.
+  clearRetiredPeerSocketGenerationsForRoom(roomId);
 
   if (deleteMessages)
     await deleteRoomDataTerminal(roomId, (merkleRootHex) => {

@@ -1,4 +1,5 @@
 import { deleteDB } from "../../db/api";
+import { clearRetiredPeerSocketGenerationsExcept } from "./peerSocketGeneration";
 
 import type { BaseQueryFn } from "@reduxjs/toolkit/query";
 import type {
@@ -35,6 +36,8 @@ const webrtcDisconnectQuery: BaseQueryFn<
     ...new Set(peerConnections.map((connection) => connection.withPeerId)),
   ];
   for (const peerId of peerIds) await disconnectPeer({ peerId });
+  // Every room is left.
+  clearRetiredPeerSocketGenerationsExcept(new Set());
 
   if (alsoDeleteDB) await deleteDB();
 

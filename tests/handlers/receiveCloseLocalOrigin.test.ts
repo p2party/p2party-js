@@ -59,8 +59,10 @@ mock.module("../../src/db/api", () => ({
     args[0] === MERKLE_ROOT_HEX
       ? dbState.messageData
       : realDb.getDBMessageData(...args),
-  getDBAllChunkLeafHashes: async (root: string) =>
-    root === MERKLE_ROOT_HEX ? [] : realDb.getDBAllChunkLeafHashes(root),
+  getDBAllChunkLeafHashes: async (
+    ...args: Parameters<typeof realDb.getDBAllChunkLeafHashes>
+  ) =>
+    args[0] === MERKLE_ROOT_HEX ? [] : realDb.getDBAllChunkLeafHashes(...args),
   deleteReceiveTransfer: async (
     root: string,
     guard?: Parameters<typeof realDb.deleteReceiveTransfer>[1],

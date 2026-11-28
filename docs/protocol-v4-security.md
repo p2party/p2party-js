@@ -134,7 +134,11 @@ authenticated by the concrete DTLS/SCTP channel and current identity gate,
 with an exact-root check; they do not have a separate application AEAD.
 The current receiver retains partial data on a bare channel close. Earlier peers may still discard their own partial on close. A fresh immediate attempt
 rebuilds its have-set from paced receiver receipts instead of assuming a
-legacy receiver retained its partial. Remote cancellation drains pending
+legacy receiver retained its partial. The receiver replays those receipts, and
+the terminal hash of a file it holds whole, only to the sender of that
+transfer: the root must have been received in the channel's room from the key
+the channel's edge authenticated. A cover lane in a scheduled room never
+replays; resume there runs on scheduled receipts. Remote cancellation drains pending
 writes, then atomically checks room, sender and incomplete status before
 deleting receiver data; completed files and sender self-copies are preserved.
 

@@ -1191,11 +1191,22 @@ export const handleOpenChannel = async (
     // the obj-4 hardening layer should pace these 1:1 with forward frames or pad
     // with decoy receipts. Content stays confidential (DTLS); only a size hint
     // leaks, only on reconnect.
-    if (merkleRootHex !== "" && typeof channel !== "string") {
+    //
+    // Only the sender of this transfer is answered: the worker returns the
+    // have-set of a root only when it was received in this room from the key
+    // this edge authenticated, so a peer naming another sender's root, or a
+    // root of another room, learns nothing. A cover lane never replays: in a
+    // scheduled room resume runs on scheduled receipts, and a burst here
+    // would go out off the room's schedule.
+    if (merkleRootHex !== "" && typeof channel !== "string" && !isCoverLane) {
       void (async () => {
         try {
           if (!(await awaitAuthenticatedTransport())) return;
-          const stored = await getDBAllChunkLeafHashes(merkleRootHex);
+          const sender = {
+            roomId,
+            fromPeerPublicKey: epc.withPeerPublicKey,
+          };
+          const stored = await getDBAllChunkLeafHashes(merkleRootHex, sender);
           if (stored.length === 0) return;
 
           let receiptBatch: Uint8Array[] = [];
@@ -1225,6 +1236,8 @@ export const handleOpenChannel = async (
           const md = await getDBMessageData(merkleRootHex);
           if (
             md &&
+            md.roomId === sender.roomId &&
+            md.fromPeerPublicKey === sender.fromPeerPublicKey &&
             md.totalSize > 0 &&
             md.savedSize === md.totalSize &&
             md.hash.length === crypto_hash_sha512_BYTES * 2

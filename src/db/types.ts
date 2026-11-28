@@ -313,6 +313,16 @@ export interface ChunkLeafHash {
   leafHash?: string;
 }
 
+/**
+ * Whose copy of a root a have-set lookup is about: the room of the channel
+ * that asks and the key its edge authenticated. Only a received transfer from
+ * that sender in that room answers.
+ */
+export interface ReceiveSenderScope {
+  roomId: string;
+  fromPeerPublicKey: string;
+}
+
 export interface NewChunk {
   /** Random 32-byte lowercase-hex identity of this logical outbound send. */
   transferId: string;
@@ -555,7 +565,7 @@ export type WorkerMessages =
   | {
       id: number;
       method: "getDBAllChunkLeafHashes";
-      args: [merkleRootHex: string];
+      args: [merkleRootHex: string, sender: ReceiveSenderScope];
     }
   | {
       id: number;

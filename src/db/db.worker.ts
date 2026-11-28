@@ -66,6 +66,7 @@ import type {
   ReceiveVerificationOutcome,
   ReceiveVerificationVerdict,
   ReceiveDeleteGuard,
+  ReceiveSenderScope,
   RoomMessageLoadOptions,
   ExpiredReceiveTransfer,
   FileRemovalNotice,
@@ -710,20 +711,38 @@ async function fnGetDBAllChunks(
 
 // Project (chunkIndex, leafHash) for every stored chunk of a message. Used by
 // the reconnect re-emit: the leaf hashes ARE the receiver's have-set, replayed
-// as receipts so the sender reconciles. NOTE: a value cursor deserializes each
-// full Chunk record (incl. its ~62KB `data`) one at a time, so peak *resident*
-// memory is one record but total I/O is O(held message bytes). Fine at today's
-// sizes; the GB-file streaming workstream should move leaf hashes into a
-// key-only index / dedicated store so this becomes O(#chunks) — see
-// [[p2party-arbitrary-big-files]].
+// as receipts so the sender reconciles. Only the sender of that transfer may
+// learn it: the message's row must be in the asking channel's room and name
+// as its sender the key that channel's edge authenticated; any other root, a
+// root of another room or another sender's copy, answers nothing. NOTE: a
+// value cursor deserializes each full Chunk record (incl. its ~62KB `data`)
+// one at a time, so peak *resident* memory is one record but total I/O is
+// O(held message bytes). Fine at today's sizes; the GB-file streaming
+// workstream should move leaf hashes into a key-only index / dedicated store
+// so this becomes O(#chunks).
 async function fnGetDBAllChunkLeafHashes(
   merkleRootHex: string,
+  sender: ReceiveSenderScope,
 ): Promise<ChunkLeafHash[]> {
   if (merkleRootHex.length !== 2 * crypto_hash_sha512_BYTES) return [];
 
   try {
     const db = await getDB();
-    const tx = db.transaction("chunks", "readonly");
+    const tx = db.transaction(["chunks", "messageData"], "readonly");
+    const message = await tx
+      .objectStore("messageData")
+      .index("merkleRoot")
+      .get(merkleRootHex);
+    if (
+      !message ||
+      message.roomId !== sender.roomId ||
+      message.fromPeerPublicKey !== sender.fromPeerPublicKey
+    ) {
+      await tx.done;
+      db.close();
+
+      return [];
+    }
     const index = tx.objectStore("chunks").index("merkleRoot");
     const result: ChunkLeafHash[] = [];
 

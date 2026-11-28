@@ -770,9 +770,10 @@ describe("whole-file verification", () => {
     const root = "70".repeat(64);
     const files = new Map<string, Uint8Array>();
     installOpfs(files);
-    await store(fileChunk(root, 0, 13));
-    await store(fileChunk(root, 1, 13));
-    const held = await store(fileChunk(root, 2, 13));
+    const sender = { fromPeerPublicKey: "a5".repeat(32) };
+    await store(fileChunk(root, 0, 13, sender));
+    await store(fileChunk(root, 1, 13, sender));
+    const held = await store(fileChunk(root, 2, 13, sender));
     const lost = (held as { verification: string }).verification;
     // The page dies mid-verification: its lease outlives it, nothing settles.
     const db = await getDB();
@@ -787,7 +788,13 @@ describe("whole-file verification", () => {
     // Not complete and not stuck: the held chunk is not in the have-set the
     // receiver replays on reconnect, so the sender sends it again.
     expect(await messageRow(root)).toMatchObject({ savedSize: 10 });
-    const replay = await callWorker("getDBAllChunkLeafHashes", [root]);
+    const replay = await callWorker("getDBAllChunkLeafHashes", [
+      root,
+      {
+        roomId: "00000000-0000-4000-8000-000000000a05",
+        fromPeerPublicKey: sender.fromPeerPublicKey,
+      },
+    ]);
     expect(
       (replay.result as { chunkIndex: number }[]).map((c) => c.chunkIndex),
     ).toEqual([0, 1]);
@@ -797,7 +804,9 @@ describe("whole-file verification", () => {
 
     // Once the dead page's lease has expired, that copy verifies the file.
     now += 120_001;
-    expect(await storeAndSettle(fileChunk(root, 2, 13))).toBe("complete");
+    expect(await storeAndSettle(fileChunk(root, 2, 13, sender))).toBe(
+      "complete",
+    );
     expect(await messageRow(root)).toMatchObject({ savedSize: 13 });
   });
 
@@ -1639,6 +1648,58 @@ describe("held files are verified at the next start", () => {
     await callWorker("getDBRoomMessageData", [ROOM, { verifyHeld: true }]);
     await waitForNotices(2);
     expect(notices[1]).toMatchObject({ merkleRoot: root, outcome: "complete" });
+  });
+});
+
+describe("the reconnect have-set answers only its sender", () => {
+  // SEC-SDK-4: the have-set a receiver replays on a reconnected channel is
+  // returned only for a root received in the asking channel's room from the
+  // key its edge authenticated.
+  const ROOM = "00000000-0000-4000-8000-000000000a05";
+  const OTHER_ROOM = "00000000-0000-4000-8000-000000000a06";
+  const SENDER = "c1".repeat(32);
+  const ASKER = "b2".repeat(32);
+  const leaves = async (
+    root: string,
+    roomId: string,
+    fromPeerPublicKey: string,
+  ): Promise<number[]> => {
+    const reply = await callWorker("getDBAllChunkLeafHashes", [
+      root,
+      { roomId, fromPeerPublicKey },
+    ]);
+    expect(reply.error).toBeUndefined();
+    return (reply.result as { chunkIndex: number }[]).map((c) => c.chunkIndex);
+  };
+  const storeThree = async (root: string): Promise<void> => {
+    for (const index of [0, 1, 2])
+      expect(
+        await store(
+          chunkOf(root, index, 20, 5, { fromPeerPublicKey: SENDER }),
+        ),
+      ).toMatchObject({ stored: true });
+  };
+
+  test("the sender of the transfer, in its room, gets the have-set", async () => {
+    const root = "6f".repeat(64);
+    await storeThree(root);
+    expect(await leaves(root, ROOM, SENDER)).toEqual([0, 1, 2]);
+  });
+
+  test("a peer asking about another sender's root gets nothing", async () => {
+    const root = "6e".repeat(64);
+    await storeThree(root);
+    expect(await leaves(root, ROOM, ASKER)).toEqual([]);
+  });
+
+  test("a peer asking about a root of another room gets nothing", async () => {
+    const root = "6d".repeat(64);
+    await storeThree(root);
+    expect(await leaves(root, OTHER_ROOM, SENDER)).toEqual([]);
+  });
+
+  test("a root this device holds nothing of gets nothing", async () => {
+    expect(await leaves("6c".repeat(64), ROOM, SENDER)).toEqual([]);
   });
 });
 

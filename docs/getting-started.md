@@ -342,6 +342,25 @@ forms: the 128 lower-case hexadecimal characters the SDK reports
 with `p2party.InvalidMessageHashError` (`code` is `"invalid-message-hash"`,
 `argument` is `"merkleRoot"` or `"hash"`) before anything is looked up.
 
+### A received file's name and type
+
+The filename and type of a received file are the sender's assertions. Nothing
+checks them against the bytes. The SDK removes every control, format (the
+bidirectional overrides and isolates, zero-width characters), line separator
+and paragraph separator character from a received name, so it cannot display
+as something else; a name with nothing left is empty, and the file is named by
+its Merkle root. The `File` or `Blob` that `readMessage` and `onMessage` return
+carries `application/octet-stream` when the declared type is one a browser
+would run script in or render as an active document (the list is exported as
+`p2party.ACTIVE_CONTENT_MIME_TYPES`: HTML, XHTML, SVG, XML and JavaScript);
+`readMessage` still reports the declared type as `mimeType`.
+
+Never open a received file as a same-origin document: a `blob:` URL inherits
+your page's origin, so a received HTML or SVG file opened in a tab runs its
+script with your origin's storage, where the SDK keeps the room capabilities
+and the identity key, wrapped under a key that script on this origin can use.
+Download it, or open only types that cannot carry script.
+
 ### When a received message cannot be stored
 
 A received chunk this device cannot store is not acknowledged. Its sender gets

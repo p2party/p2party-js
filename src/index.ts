@@ -66,8 +66,10 @@ import {
   getMimeType,
   MessageCategory,
   MessageType,
+  inertFileType,
 } from "./utils/messageTypes";
 import {
+  ACTIVE_CONTENT_MIME_TYPES,
   CHUNK_LEN,
   CHUNK_SIZE_FLOOR,
   WIRE_CHUNK_FRAME_LEN,
@@ -1331,6 +1333,11 @@ const readMessage = async (
 
     const messageType = rooms[roomIndex].messages[messageIndex].messageType;
     const mimeType = getMimeType(messageType);
+    // The type the returned File or Blob carries. A received file's type is
+    // its sender's choice: one a browser would run as an active document from
+    // this origin's blob: URL is returned as application/octet-stream (for a
+    // sent copy too), while `mimeType` below still reports what was declared.
+    const blobType = inertFileType(mimeType);
     const extension = getFileExtension(messageType);
     const category = getMessageCategory(messageType);
     const percentage =
@@ -1396,13 +1403,13 @@ const readMessage = async (
             rooms[roomIndex].messages[messageIndex].merkleRootHex,
             rooms[roomIndex].messages[messageIndex].totalSize,
             filename,
-            mimeType,
+            blobType,
           )
         : await getReceiveFile(
             rooms[roomIndex].messages[messageIndex].merkleRootHex,
             rooms[roomIndex].messages[messageIndex].totalSize,
             filename,
-            mimeType,
+            blobType,
           );
       if (opfsFile) {
         return {
@@ -1436,7 +1443,7 @@ const readMessage = async (
 
     try {
       const data = new Blob(dataChunks, {
-        type: mimeType,
+        type: blobType,
       });
 
       if (messageType === MessageType.Text) {
@@ -2306,6 +2313,8 @@ export const p2party = {
   ROOM_URL_LENGTH: 64,
   MessageType,
   MessageCategory,
+  // The declared types a received file's File or Blob never carries.
+  ACTIVE_CONTENT_MIME_TYPES,
   VERSION: pkg.version,
 };
 
@@ -2407,6 +2416,10 @@ export {
   validateRoomPolicyV1,
   WIRE_CHUNK_FRAME_LEN,
 };
+
+// The declared MIME types a received file's File or Blob is never given
+// (they are returned as application/octet-stream).
+export { ACTIVE_CONTENT_MIME_TYPES };
 
 export type { TransferAck } from "./handlers/reconcile";
 // One entry of `StorageFailedError.failures`: a file and the browser's error.

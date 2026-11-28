@@ -1,3 +1,5 @@
+import { ACTIVE_CONTENT_MIME_TYPES } from "./constants";
+
 // MessageType enum
 export const MessageType = {
   Text: 1,
@@ -410,6 +412,17 @@ export const getFileExtension = (messageType: number): FileExtension => {
       return "";
   }
 };
+
+/**
+ * The type a message's `File` or `Blob` carries: its declared type, unless
+ * that is one a browser would run or render as an active document from a
+ * same-origin `blob:` URL (ACTIVE_CONTENT_MIME_TYPES), which becomes
+ * `application/octet-stream`.
+ */
+export const inertFileType = (mimeType: MimeType): MimeType =>
+  ACTIVE_CONTENT_MIME_TYPES.includes(mimeType)
+    ? "application/octet-stream"
+    : mimeType;
 
 export const getMimeType = (messageType: number): MimeType => {
   switch (messageType) {

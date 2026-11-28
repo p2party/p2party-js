@@ -158,12 +158,16 @@ export const deserializeMetadata = (buffer: Uint8Array): Metadata => {
   // name (256 bytes)
   const nameBytes = buffer.slice(offset, offset + 256);
   let name = new TextDecoder().decode(nameBytes).replace(/\0+$/, "");
-  // Sanitize filename: strip path separators, control chars, and HTML-dangerous chars
+  // The name is the sender's assertion. Path separators and shell/HTML
+  // characters become "_"; every control (Cc, C0 and C1 alike), format (Cf:
+  // the bidirectional overrides and isolates, zero-width characters), line
+  // separator (Zl) and paragraph separator (Zp) character is removed, so a
+  // name cannot display as something other than it is. A name with nothing
+  // left is empty, and the received File is then named by its Merkle root.
   name = name
     .replace(/[/\\]/g, "_") // path separators
     .replace(/[<>:"'|?*]/g, "_") // shell/HTML-dangerous chars
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f]/g, ""); // control characters
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "");
   offset += 256;
 
   // chunkStartIndex (8 bytes)

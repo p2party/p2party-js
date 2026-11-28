@@ -40,6 +40,24 @@ export const PROTOTYPE_APP_LANE_MAX_FRAMES = 1024;
 export const PROTOTYPE_STOP_DRAIN_TIMEOUT_MS = 5_000;
 
 export const NAME_LEN = 256;
+/**
+ * MIME types a browser runs script in, or renders as an active document, when
+ * a file of that type is opened from a same-origin `blob:` URL: HTML, XHTML,
+ * SVG, XML (which can carry XHTML, SVG and an XSLT that does) and JavaScript.
+ * A received file's type is its sender's choice, so the `File` or `Blob` the
+ * SDK returns for a message (`readMessage`, `onMessage`) carries
+ * `application/octet-stream` instead of any of these, for a sent copy too;
+ * `readMessage` still reports the declared type as `mimeType`.
+ */
+export const ACTIVE_CONTENT_MIME_TYPES: readonly string[] = [
+  "text/html",
+  "application/xhtml+xml",
+  "image/svg+xml",
+  "application/xml",
+  "text/xml",
+  "application/javascript",
+  "text/javascript",
+];
 export const METADATA_LEN =
   8 + // schemaVersion (8 bytes)
   1 + // messageType (1 byte)

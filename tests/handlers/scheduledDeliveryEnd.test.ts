@@ -83,6 +83,15 @@ afterEach(() => {
   clearTransfer(ROOM, PEER, TRANSFER_ID);
 });
 
+/**
+ * Let everything already queued run: one event-loop turn, before which every
+ * microtask queued so far, and every one those queue in turn, has run. A fixed
+ * number of `await Promise.resolve()` would hold only while the chain it waits
+ * for stays exactly that long.
+ */
+const settleQueuedWork = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(resolve));
+
 /** Timers the test advances; the scheduler arms every slot on it. */
 class FakeClock implements CoverClock {
   private time = 0;
@@ -112,7 +121,7 @@ class FakeClock implements CoverClock {
 
   async advanceTo(target: number): Promise<void> {
     for (;;) {
-      for (let i = 0; i < 8; i++) await Promise.resolve();
+      await settleQueuedWork();
       const due = [...this.timers.values()]
         .filter(({ at }) => at <= target)
         .sort((a, b) => a.at - b.at || a.id - b.id)[0];
@@ -122,7 +131,7 @@ class FakeClock implements CoverClock {
       due.callback();
     }
     this.time = target;
-    for (let i = 0; i < 8; i++) await Promise.resolve();
+    await settleQueuedWork();
   }
 }
 
@@ -412,7 +421,7 @@ describe("a scheduled delivery that ends leaves the edge's schedule intact", () 
 
     // The read completes after the delivery ended.
     staged.releaseRead();
-    for (let i = 0; i < 20; i++) await Promise.resolve();
+    await settleQueuedWork();
     // Run the rest of this cycle and the whole next one.
     await edge.clock.advanceTo(t + 800);
 

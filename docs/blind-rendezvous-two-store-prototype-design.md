@@ -425,7 +425,21 @@ default), unchanged.
   with `appendSlotCoordinates`, binds the object hash atomically:
   empty slot → `stored`, same hash → `already-present`, other hash →
   `slot-conflict`; `admission: null` → `unallocated-cover` and discard;
-  after close → `window-finalized`. `finalize(window)` runs at
+  after close → `window-finalized`. Each signed write status also states the
+  store's own window (`storeIngressWindow`) and, on allocation, the hash of the
+  descriptor it was signed under (`descriptorHash`), decided from one clock
+  reading; a write naming a window the store finalized ahead of its own clock
+  is answered with an unsigned 503, as is any allocation or append while the
+  mutation queue holds `PROTOTYPE_STORE_MAX_MUTATION_QUEUE_DEPTH` (64) units of
+  work. An optional admission hook (`allocationAdmission`, loaded from
+  `P2PARTY_STORE_ADMISSION_MODULE`) is asked about each allocation, append and
+  witness request after the core's own checks; a 32-byte quota key admits, and
+  `null`, any other value or a throw refuses; the core commits at most one lease
+  per quota key per window. `sweepRetention()` deletes each window, with its
+  witness records, one window after it leaves the stated retention, at most
+  `PROTOTYPE_STORE_SWEEP_BATCH_WINDOWS` (16) per call and never the last
+  finalized window; the entrypoint calls it every
+  `PROTOTYPE_STORE_SWEEP_INTERVAL_MS` (1,000 ms). `finalize(window)` runs at
   `IngressWindowStart(w) + chunkFinalizationOffsetMs`: pads every absent
   position with a CSPRNG body of the exact class object length, signs
   exactly `publicChunksPerWindow` chunks per class (`previousChunkHash`
@@ -475,7 +489,10 @@ The descriptor is signed at start with `storeDescriptorSignedMessage`;
 DeliveryProfileHash)`, `supportedDeliveryProfileHashes = [profileHash]`,
 `checkpointChainStarts = [{ profileHash, chainStartIngressWindow = the
 window of first start }]`, a 30-day validity interval, and one signed
-`StoreRouteV1` whose `opaqueLocator` is the origin.
+`StoreRouteV1` whose `opaqueLocator` is the origin. The validity interval
+(`PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS`, stated in the start-up line) is a
+hard end: there is no rotation, and from its end the store answers every route
+with an unsigned `410 descriptor expired` and signs nothing.
 
 The protocol version is in every string the two halves exchange: the
 `x-p2party-store` header on every answer, the route prefix, the descriptor
@@ -493,12 +510,23 @@ Implements the spec's `PublicStoreOperationCarrierAdapter` shape over
 `fetch` for the prototype route family. On construction it fetches and
 validates the descriptor (`validateStoreDescriptor`, prototype
 `compatibilityHash`, profile support) and pins `storeId` and the signing key.
-Every signed response is verified under that key or rejected. Every request —
-the descriptor fetch included — carries an `AbortSignal.timeout` of one
-delivery window (`requestDeadlineMs`), the same value on every route: a
-request that has not answered by the time the fixed schedule reissues it can
-change nothing, and without a bound a store that accepts the connection and
-answers nothing would stall the union described in §4.5.
+Every signed response is verified under that key or rejected. `connect`
+refuses a descriptor that states more retention than
+`PROTOTYPE_STORE_MAX_RETENTION_WINDOWS` (160,000). Every request — the
+descriptor fetch included — carries a deadline of one delivery window
+(`requestDeadlineMs`), armed on the client's injected timers
+(`StoreClientOptions.timers`) and cleared when the answer is in, the same value
+on every route: a request that has not answered by the time the fixed schedule
+reissues it can change nothing, and without a bound a store that accepts the
+connection and answers nothing would stall the union described in §4.5. A
+signed answer to a write is judged in the same order as a read refusal
+(`judgeSignedRefusal`). After an unsigned 503 the client sends the store
+nothing until a back-off ends (`backoffUntilMs`): 250 ms, doubling with each
+further 503 up to 32,000 ms, ended by any other answer. It stops using the
+store, once and for good until a new `connect` (`StoreStopEvent`, via
+`onStopped` and `stopped`), when its own clock reaches the descriptor's end or
+after `PROTOTYPE_STORE_DISAGREEMENT_LIMIT` (8) consecutive reports of one kind
+of disagreement on one route.
 
 `reconcile({kind:"public-fixed-scan", window w})` issues the checkpoint GET
 and every chunk GET for `w` without awaiting, then: verifies each chunk
@@ -540,14 +568,19 @@ A timer delivered late fires its events late rather than dropping them;
 uploads more than one delivery window late are not sent and are reported
 `missed`, and reads more than one delivery window late are caught up one
 scan at a time per store (`#takeDue`, `#catchUp`; §3a item 15). A scheduled
-read is not retried (no same-window retry); a caught-up read is retried once.
+read is not retried (no same-window retry); a caught-up read is retried once,
+after the rest of the catch-up queue and not before the store's back-off after
+a 503 has ended.
 Outbox:
 operations queue with their `ServiceWorkKindV1`; role mapping and ordering follow
 `OperationServiceRole`/`OperationServiceOrder` from §4.3. Each publication
 wraps the **same operation bytes** per store with `sealCarrierEnvelope`
 under `carrierContextId = PublicCarrierContextId(storeId, profileHash)` and
 a fresh 24-byte nonce, so the two stores never receive byte-identical
-ciphertext.
+ciphertext. A dummy append that the store signs `stored` is tracked like a real
+one (`recordReceipt`), and the next scan checks its slot the same way, so
+hashing, receipt occupancy and omission detection do not depend on whether a
+slot carried room work.
 
 Inbound: every fixed object from every store is decoded, opened under
 `RoomRoot` (a failed open is cover), `decodeOperation` →
@@ -633,12 +666,16 @@ presence, an in-memory `pairLedger`, and one edge record.
     identity, peerIdentityEd25519PublicKey, channel: { channelId:
     RendezvousChannelId, localFingerprint, remoteFingerprint }, mode:
     "nopin", pqMode })`, then `verifyDtlsFingerprints` semantics via
-    `getStats()` where available. Bootstrap secrets are wiped after the
-    session exists. **The tripwire is fail-closed only in the harness.** A
-    genuine mismatch throws and ends the session (the peer connection
-    closes; the carrier schedule runs on until the run is stopped), but an
-    engine that reports no certificate statistics yields `unsupported`:
-    `index.ts` emits
+    `getStats()` where available. The channel has exactly one transport,
+    installed when the provider adopts the channel, so a HELLO the peer sends
+    before this side starts certificate verification is buffered rather than
+    lost; what arrives with no reader waiting is queued up to 16 frames or
+    64 KiB on the handshake lane and 1,024 frames or 16 MiB on the application
+    lane. Bootstrap secrets are wiped after the session exists. **The tripwire
+    is fail-closed only in the harness.** A genuine mismatch throws and ends
+    the session (the peer connection closes; the carrier schedule runs on
+    until the run is stopped), but an engine that reports no certificate
+    statistics yields `unsupported`: `index.ts` emits
     `dtls-unsupported` and proceeds to `createSession` anyway, and it is
     `run.mjs` — not the library — that treats a run without `dtls-verified` on
     both pages as failed. So "DTLS verified on both sides" is a statement about
@@ -735,7 +772,9 @@ profile, and stated as fixed and conditional rather than as one number.
 issued whether or not anything real was sent, while the client's timers
 fire within one delivery window of their instants (§3a item 15 states what
 late timers and suspensions change, and §3a item 16 what the first window
-carries):
+carries), and while the store's own answers have not stopped them: after an
+unsigned 503 the client sends that store nothing until its back-off ends, and
+after it has stopped using the store (`StoreStopEvent`) nothing at all:
 
 | Count | Request | Route | Offset in the window |
 |---:|---|---|---|
@@ -788,6 +827,16 @@ and never answers cannot hold the union — or this trace — open.
 
 - Store unreachable or signature invalid → event missed for that store;
   runtime keeps the other; `storeTopology` degrades honestly.
+- The client stops using a store (its descriptor expired on the client's clock,
+  or the disagreement limit was reached) → one `store-stopped` event to the
+  page, and no per-request or per-window events for that store after it.
+- A signed answer to a write that the window it states itself contradicts
+  (`writeStatusContradictsStoreWindow`) → a `write-window-breach` fault, which
+  is blame: the record keeps the signed answer, and `signedStatusProvesFault`
+  accepts it with only the descriptor beside it. A write refusal an honest
+  store also gives, inside the window's open interval → a `write-refusal`
+  report with the window the store states, which is no blame.
+
 - Store accepts the connection and then answers nothing → the same outcome as
   above, because every request carries a deadline of one delivery window
   (`storeClient.ts`, `requestDeadlineMs`): an `unreachable` fault, no `inert`,
@@ -812,6 +861,18 @@ and never answers cannot hold the union — or this trace — open.
 - Store startup without `P2PARTY_STORE_PROTOTYPE=1` or without
   `P2PARTY_STORE_OPEN_ALLOCATION=1` → refuses to start with a message naming
   both flags.
+
+The names these paths use: `StoreStopEvent`, with `reason:
+"descriptor-expired"` or `"disagreement-limit"`, given once through
+`onStopped` and kept as `stopped`; the scan status `stopped` (the client no
+longer uses the store and made no request); the page event `store-stopped`,
+which carries that event; `StoreAnswerRoute` (`read`, `allocation`, `append`)
+and `StoreDisagreementKind` (`store-clock-disagreement`,
+`descriptor-out-of-validity`, `signed-mismatch`), the two sides of the
+disagreement count; the client's `backoffUntilMs`; and, at the store,
+`StoreDescriptorExpiredError`, the unsigned `410 descriptor expired` every
+route answers past the descriptor's end, and the health status
+`descriptor-expired`.
 
 ## 7. Files
 
@@ -844,9 +905,11 @@ exactly what it is:
   it triggers a re-fetch and is logged as `checkpoint-split-view-hint`. It
   is not a proof (the spec's conflict proof needs two checkpoints signed by
   A); it is Certificate-Transparency-style gossip with the other store as
-  the gossip carrier and no witness network. Cost: one fixed POST and one
-  fixed GET per other store per window, so the trace stays fixed. Records
-  carry no room data.
+  the gossip carrier and no witness network. Cost: at most one POST and one
+  GET per other store per window, at a fixed offset, sent only when the
+  witnessed store's scan of that window came back `finalized` by then and
+  neither store is inert, so their presence is not fixed (§3a item 14).
+  Records carry no room data.
 - **Custody-breach detection on the fixed scan.** A client that holds a
   signed `stored` receipt for window `w` locates its own slot in the
   finalized chunk and compares the object hash. A mismatch is exactly the
@@ -862,18 +925,21 @@ exactly what it is:
 Blind-RSA allocation tokens (RFC 9474/9578; `@cloudflare/blindrsa-ts` is a
 viable implementation), the reservation/trial/admission kernel and its
 IndexedDB ports, persistent scheduler cursors and restart-safe outboxes,
-`STORE_HINT` discovery, SP1, assurance derivation, retention garbage
-collection, the frontend (B4), and every release-registry freeze.
+`STORE_HINT` discovery, SP1, assurance derivation, a specified retention policy
+beyond the prototype's sweep, the frontend (B4), and every release-registry
+freeze.
 
 Retention is the one of those that bites an operator immediately, so it gets a
-number. Every finalized window is padded to the profile's full geometry whether
-or not anything real was appended, and nothing ever deletes one. A store left
+number. The store keeps the windows its stated retention covers and the
+retention sweep (§4.3) deletes the rest; what is left open is choosing a
+retention, a size class and a window length for a real deployment. A store left
 running with no traffic at all was measured at **2,763,134 bytes of state per
 finalized window** (seven consecutive all-dummy windows, every row identical;
-19,390,464 bytes of SQLite file for the seven). At the pinned 4,000 ms window
-that is 21,600 windows a day, so **about 59.7 GB per store per day** — and the
-profile's own `carrierRetentionWindows` of 160,000, roughly 7.4 days, would be
-about 442 GB even once a sweep exists to enforce it. Reproduce with:
+19,390,464 bytes of SQLite file for the seven); a window with real appends was
+not measured here. At the default retention of 256 windows that is about
+707 MB of window rows per store, and the profile's own
+`carrierRetentionWindows` of 160,000, roughly 7.4 days, would be about 442 GB.
+Reproduce the idle figure with:
 
 ```sh
 P2PARTY_STORE_PROTOTYPE=1 P2PARTY_STORE_OPEN_ALLOCATION=1 \

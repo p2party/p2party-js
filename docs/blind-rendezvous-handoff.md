@@ -182,10 +182,9 @@ Do not “complete” steps 1 or 2 by trusting
 the pair-subject endpoint evidence bundle alone. Those are structural
 selectors/fences, not non-omission or key-custody authority.
 
-Last verification after stable-identity custody:
-`bun test tests/blindRendezvous` — 383 pass, 0 fail, 2,410 assertions across
-29 files. Both TypeScript configurations, focused ESLint, formatting, and
-`git diff --check` passed. `bun test tests` also passes: 1,027 tests and
+Last verification after stable-identity custody: the `tests/blindRendezvous`
+suite — 383 pass, 0 fail, 2,410 assertions across 29 files. Both TypeScript configurations, focused ESLint, formatting, and
+`git diff --check` passed. The whole `tests` suite also passed: 1,027 tests and
 18,448 assertions across 128 files. A separate read-only security review
 returned GO with no authorization, provenance, secret-exposure, or fail-open
 finding.
@@ -255,18 +254,19 @@ bunx tsc --noEmit -p tsconfig.json
 bunx tsc --noEmit -p tsconfig.test.json
 bunx eslint <touched TypeScript files>
 python3 tests/blindRendezvous/reference/pair_plaintext_vectors.py
-bun test tests/blindRendezvous
-bun test tests
+bun test ./tests/blindRendezvous
+bun run test
 ```
 
-Verification after the final review edits:
-`bun test tests/blindRendezvous` — 263 pass, 0 fail, 17 files; `bun test tests`
-— 838 pass, 0 fail, 109 files. Both TypeScript configurations, targeted ESLint,
-and `git diff --check` also pass.
+Verification after the final review edits: the `tests/blindRendezvous` suite
+— 263 pass, 0 fail, 17 files; the whole `tests` suite — 838 pass, 0 fail, 109
+files. Both TypeScript configurations, targeted ESLint, and `git diff --check`
+also pass.
 
 ## Two-store prototype on 2026-09-08
 
-Branch `feat/blind-two-store-prototype`, not merged, not pushed. Read
+Built on branch `feat/blind-two-store-prototype`; the work is now on `master`.
+Read
 [`blind-rendezvous-two-store-prototype.md`](blind-rendezvous-two-store-prototype.md)
 first — it is the document written for someone outside the project, and its
 first section is what the work does **not** claim.
@@ -305,7 +305,7 @@ secrets and found none.
 ### How to run it
 
 ```sh
-bun test tests/blindRendezvous          # 580 pass, 0 fail, 40 files
+bun test ./tests/blindRendezvous        # 821 pass, 0 fail, 48 files (2026-11-28)
 
 bash docs/e2e/blind-two-store/build.sh
 PLAYWRIGHT_BROWSERS_PATH=~/Library/Caches/ms-playwright \
@@ -326,8 +326,10 @@ P2PARTY_STORE_PROTOTYPE=1 P2PARTY_STORE_OPEN_ALLOCATION=1 \
 
 Both flags are required; the process names them when it refuses. The other
 variables are `P2PARTY_STORE_WINDOW_MS`, `P2PARTY_STORE_DB`,
-`P2PARTY_STORE_KEY_FILE`, `P2PARTY_STORE_CHAIN_START`, and the two test-only
-ones, `P2PARTY_STORE_LOG_BODIES` and `P2PARTY_STORE_FAULT=withhold`.
+`P2PARTY_STORE_KEY_FILE`, `P2PARTY_STORE_CHAIN_START`,
+`P2PARTY_STORE_RETENTION_WINDOWS` (how many windows the retention sweep keeps),
+`P2PARTY_STORE_ADMISSION_MODULE` (an optional admission hook), and the two
+test-only ones, `P2PARTY_STORE_LOG_BODIES` and `P2PARTY_STORE_FAULT=withhold`.
 
 Two environment facts the harness discovered, both load-bearing: headless
 Chromium needs `--disable-features=WebRtcHideLocalIpsWithMdns`, because the
@@ -488,17 +490,17 @@ it is not evidence for blind-rendezvous conformance.
 # p2party-js
 bunx tsc --noEmit -p tsconfig.json && bunx tsc --noEmit -p tsconfig.test.json
 bunx eslint .
-bun test tests/blindRendezvous
-bun test tests
+bun test ./tests/blindRendezvous
+bun run test
 
 # p2party.com   -- `tsc -p tsconfig.json` checks ZERO files here; only this is real
 npm run typecheck                   # tsc -b
-npm test                            # 25 pass
+npm test
 npm run build                       # full SSG
 
 # p2party-server
 bun run typecheck
-bun test tests                      # 48 pass
+bun test ./tests
 ```
 
 `prettier --check` over the whole `p2party-js` tree reports ~64 pre-existing

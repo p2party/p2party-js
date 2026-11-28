@@ -137,12 +137,11 @@ Answer-to-offer candidate matching, adapter-registry validation, and strict
 SHA-256 SDP fingerprint parsing are also state/integration gates, not
 implemented by the intrinsic candidate shape/order checks.
 
-Verification, re-run on 2026-09-08 on the prototype branch:
-`bun test tests/blindRendezvous` — **580 pass, 0 fail, 3,390 assertions across
-40 files**, of which nine files are the prototype's own. Both TypeScript
-configurations, targeted ESLint, and `git diff --check` also pass. (The
-2026-07-28 snapshot this document was first written against reported 259 pass
-across 17 files.)
+Verification, re-run on 2026-11-28:
+`bun test ./tests/blindRendezvous` — **821 pass, 0 fail, 7,375 assertions across
+48 files**, of which sixteen files, under `tests/blindRendezvous/prototype/`,
+are the prototype's own. (The 2026-07-28 snapshot this document was first
+written against reported 259 pass across 17 files.)
 
 ## Blockers
 

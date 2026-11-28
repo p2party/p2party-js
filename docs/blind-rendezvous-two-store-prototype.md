@@ -161,16 +161,17 @@ is the same one the released SDK uses.
 
 ## 3. How it is assembled
 
-Fifteen modules under `src/blindRendezvous/prototype/` (10,508 lines), with nine
-test files behind them, built on top of the thirty-two release-candidate modules
-that already existed in `src/blindRendezvous/`.
+Fifteen modules under `src/blindRendezvous/prototype/` (16,486 lines on
+2026-11-28), with sixteen test files behind them, built on top of the
+thirty-two release-candidate modules that already existed in
+`src/blindRendezvous/`.
 
 | Module | Owns |
 | --- | --- |
 | `profile.ts` | `PROTOTYPE_DELIVERY_PROFILE_V0`, the wire constants, `validateDeliveryProfileGeometry` (every inequality of the spec's §4.3 arithmetic), and `withDeliveryWindowMs`. |
 | `storeWire.ts` | Typed encode/decode wrappers over the `schemas.ts` descriptors — a projection, never a second authority for a wire field. Every decoder is strict-canonical. |
 | `storeRoutes.ts` | The `prototype-v1` route table and media types, shared by the browser client and the server. |
-| `store/storeCore.ts` | The pure per-window machine: allocation, append slot binding, finalization with CSPRNG dummies, the signed chunk chain and the checkpoint chain. |
+| `store/storeCore.ts` | The pure per-window machine: allocation, append slot binding, finalization with CSPRNG dummies, the signed chunk chain and the checkpoint chain, the retention sweep, and the optional admission hook. |
 | `store/storePersistence.ts`, `store/storeSqlite.ts` | The persistence port and its `bun:sqlite` implementation; a restarted store re-serves byte-identical signed objects. |
 | `store/storeHttp.ts` | The `Bun.serve` handler, the constant-shaped refusals, CORS for a cross-origin page, and the optional body log. |
 | `store/storeServer.ts` | The entrypoint and its two mandatory gate flags; the chain start is chosen once and then persisted. |
@@ -178,7 +179,7 @@ that already existed in `src/blindRendezvous/`.
 | `carrierRuntime.ts` | The fixed schedule, one per store: token, allocation, appends at the profile's offsets, and the union read — real work and cover byte-shaped and latency-matched by construction. |
 | `pairDriver.ts` | Presence, HELLO/ACCEPT, OFFER/ANSWER, the pair ledger, the established root, and the handoff facts. |
 | `workKinds.ts`, `transportCandidates.ts` | The service-role classifier, and the strict SDP validator and candidate ordering. |
-| `webrtcProvider.ts` | The browser transport: complete-gathering offer/answer, the bootstrap data channel created before the offer, and `verifyCertificates` over `getStats()`. |
+| `webrtcProvider.ts` | The browser transport: complete-gathering offer/answer, the bootstrap data channel created before the offer, `verifyCertificates` over `getStats()`, and the channel's one transport, installed when the channel is adopted so a HELLO the peer sends before certificate verification is buffered rather than lost (at most 16 frames or 64 KiB on the handshake lane, 1,024 frames or 16 MiB on the application lane). |
 | `index.ts` | The composition — `runBlindRendezvousPrototype(options)` — and the run's event vocabulary. |
 
 Three properties of the runtime are worth naming, because they are the ones an
@@ -188,7 +189,10 @@ edit could quietly remove.
 scheduled append happens whether or not the outbox has anything to send. Cover
 is sealed through the same HKDF and AEAD path as a real object, over a fresh
 throwaway root that is wiped afterwards, so it is byte-shaped like a real object
-and latency-matched to one, and it opens for nobody.
+and latency-matched to one, and it opens for nobody. A stored cover object gets
+the same signed `stored` receipt as a real one, and the next scan checks its
+slot the same way (`carrierRuntime.ts`, `recordReceipt`), so omission detection
+does not depend on whether a slot carried room work.
 
 **What a store actually sees, per client, per window: thirteen fixed requests,
 plus a conditional pair that is either both or neither.** Counted from
@@ -197,7 +201,18 @@ plus a conditional pair that is either both or neither.** Counted from
 expands into. In every window after the client's first, the thirteen go
 out whether the client is idle or mid-rendezvous, while its timers fire
 within one delivery window of their instants; what late timers and
-suspensions change is an item of "2–18, in brief" below. **The first
+suspensions change is an item of "2–18, in brief" below. Fewer leave for a
+store in two cases, both caused by that store's own answers and never by what
+the client has to say. After an unsigned 503 (the store's answer when its
+mutation queue is full, or when a write names a window it finalized ahead of
+its own clock) the client sends that store nothing until its back-off ends:
+250 ms after the first 503, doubling with each further one up to 32,000 ms,
+ended by any other answer (`PROTOTYPE_STORE_CLIENT_BACKOFF_MIN_MS`, `_MAX_MS`).
+And once the client has stopped using the store (`StoreStopEvent`), it sends it
+nothing at all until a new `connect`: it stops when its own clock reaches the
+pinned descriptor's end, or after `PROTOTYPE_STORE_DISAGREEMENT_LIMIT` (8)
+consecutive reports of one kind of disagreement on one route with no believed
+answer on that route between them. **The first
 window of a session is a different shape** and is not covered by that
 sentence: the scheduler skips any event whose instant has already passed,
 so a client that starts partway into a window issues only the part of the
@@ -244,7 +259,8 @@ finalization. Uploads more than one delivery window late are not sent and are
 reported `missed` (`#takeDue`). Reads more than one delivery window late are
 caught up (`#catchUp`): one scan in flight per store, newest first, none
 started while one of the current window's requests to that store is in
-flight, each failed one retried once after the rest, reaching back at most 64
+flight, each failed one retried once, after the rest of the queue and not
+before the store's back-off after a 503 has ended, reaching back at most 64
 windows. A scheduled read is not retried: there is no same-window retry,
 because retrying at the surviving store after an omission would be an active
 cross-store tagging channel. The application callback is called one batch at a
@@ -323,8 +339,13 @@ scenario produced 269 records that a report built from the fault list would have
 read as accusations against a store that was simply switched off. The 264 above
 are from a run after the fix and are a different run, not the same number
 recounted. A store that did not answer now files as `unreachable`;
-`signature-invalid` is reserved for an answer that arrived, decoded, carried a
-signature and failed to verify. Neither kind marks a store inert.
+`signature-invalid` is reserved for an answer that arrived, decoded and carried
+a signature that either fails to verify or verifies but names another store,
+profile, window, request or descriptor. When the signature verified and the
+answer is a signed status, the record keeps it as `evidence`, with the
+descriptor the client pinned, and such a verified mismatch counts towards the
+disagreement limit that stops the client using the store. Neither kind marks a
+store inert.
 
 **`withhold-a` shows the detection latency of the custody check: one delivery
 window.** Both pages reported `multi-store-union` at 3.8 s and dropped to
@@ -647,8 +668,10 @@ as a solved problem.
   a store sees as a silence followed by a run of extra scans (the late-timers
   item below).
 - **Retry oracle.** Retrying at the surviving store after an omission would be an
-  active cross-store tagging channel, so retries happen only at the next
-  scheduled slot.
+  active cross-store tagging channel, so no scheduled request is retried: an
+  upload that was not taken waits for the next scheduled slot of its role, and
+  the one retry there is, of a caught-up read, goes after the rest of the
+  catch-up queue and not before the store's back-off after a 503 has ended.
 - **The witness channel is itself a beacon.** Cross-store checkpoint writes are
   replicated writes, and are scheduled independently of user traffic for that
   reason. That is their *timing*; their *presence* is the next item.
@@ -735,13 +758,13 @@ architectures.
 ### The unit suite
 
 ```sh
-bun test tests/blindRendezvous
+bun test ./tests/blindRendezvous
 ```
 
-581 pass, 0 fail, 3,396 assertions across 40 files, as of this commit. Nine of
-those files are the prototype's own: the profile geometry, the store wire codecs,
-the store core, its SQLite persistence, its HTTP handler, its server entrypoint,
-the store client, the carrier runtime and the pair driver.
+821 pass, 0 fail, 7,375 assertions across 48 files on 2026-11-28. Sixteen of
+those files, under `tests/blindRendezvous/prototype/`, are the prototype's own.
+The leading `./` matters: without it the argument is a filter on file paths,
+not a path.
 
 ### A store process
 
@@ -758,15 +781,33 @@ naming them. The refusal is deliberate: nobody should be able to point at a
 running instance as evidence of the specified store.
 
 **Before running one anywhere but a scratch disk, read the storage number.**
-Every window is padded to the profile's full geometry whether or not anything
-real was appended, and nothing ever deletes one. A store left running with no
-traffic at all was measured at **2,763,134 bytes of state per finalized
-window** — seven consecutive all-dummy windows, every row byte-identical in
-size, 19,390,464 bytes of SQLite file for the seven. At the pinned 4,000 ms
-window that is 21,600 windows a day, so **about 59.7 GB per store per day, with
-no retention sweep to stop it**. The precomputed response rows (§6) add
-1,377,756 bytes per window on top, the window's finalized objects held a second
-time. §9 says what a next stage owes here.
+Every finalized window is stored padded to the profile's geometry. A store left
+running with no traffic at all was measured at **2,763,134 bytes of state per
+finalized window** — seven consecutive all-dummy windows, every row
+byte-identical in size, 19,390,464 bytes of SQLite file for the seven. That is
+the idle size; a window with real appends was not measured here. The
+precomputed response rows (§6) add 1,377,756 bytes per window on top, the
+window's finalized objects held a second time.
+
+What bounds it is the retention sweep (`PrototypeStoreCore.sweepRetention`).
+The store serves a window while it is at most `retentionWindows` windows old,
+the number its signed descriptor states, and deletes it one window after that:
+the window row with its allocation records, their admission quota keys and
+its precomputed responses, and the window's witness records with their
+per-key counts. It never deletes the last finalized window, which the next
+checkpoint links to. The entrypoint runs one sweep every
+`PROTOTYPE_STORE_SWEEP_INTERVAL_MS` (1,000 ms), each deleting at most
+`PROTOTYPE_STORE_SWEEP_BATCH_WINDOWS` (16) windows, smallest first, against one
+new window every 4,000 ms at the pinned profile, so a backlog drains and a
+steady store holds its retention plus a window or two.
+`P2PARTY_STORE_RETENTION_WINDOWS` sets the retention: by default
+`PROTOTYPE_STORE_DEFAULT_RETENTION_WINDOWS` (256, about 17 minutes at 4,000 ms),
+at least `PROTOTYPE_STORE_MIN_RETENTION_WINDOWS` (67, the furthest back an
+honest client reads) and at most the profile's `carrierRetentionWindows`
+(160,000, about 7.4 days); a client refuses a store whose descriptor states
+more than `PROTOTYPE_STORE_MAX_RETENTION_WINDOWS` (160,000). At the idle size
+the default keeps about 707 MB of window rows and about 353 MB of precomputed
+responses per store.
 
 | Variable | Meaning |
 | --- | --- |
@@ -777,6 +818,8 @@ time. §9 says what a next stage owes here.
 | `P2PARTY_STORE_DB` | SQLite path. A restart replays state; a finalized window is never re-signed. |
 | `P2PARTY_STORE_KEY_FILE` | 32-byte Ed25519 seed, created `0600` on first start or not at all. |
 | `P2PARTY_STORE_CHAIN_START` | the chain's first ingress window. Chosen once, then persisted; it cannot be moved afterwards. |
+| `P2PARTY_STORE_RETENTION_WINDOWS` | how many windows back the store serves before the sweep deletes them, stated in its signed descriptor; default 256, at least 67, at most 160,000. Pinned to the chain: a restart under a different value refuses to start. |
+| `P2PARTY_STORE_ADMISSION_MODULE` | optional: a module whose default export has `authorize(request)`. The store asks it about each allocation, append and witness request; a 32-byte quota key admits the request, `null`, any other value or a throw refuses it. The core commits at most one lease per quota key per window. Absent, admission is open. |
 | `P2PARTY_STORE_LOG_BODIES` | test-only: a path that receives the hex of every accepted POST body, before parsing. |
 | `P2PARTY_STORE_FAULT` | test-only: `withhold` — accept every append, finalize dummies. |
 
@@ -868,19 +911,19 @@ could be mistaken for implemented.
   `SP1` as protection against a global observer", so even where it exists it is
   not the blanket the name suggests. Both stores see every client IP on every
   request today, and nothing here changes that.
-- **Retention and garbage collection.** Windows accumulate; nothing expires,
-  and the bill is measurable rather than theoretical. An idle store — no
-  client, no real append — was measured at **2,763,134 bytes of state per
-  finalized window** (seven consecutive all-dummy windows, 19,390,464 bytes of
-  SQLite file between them), because every window is padded to the profile's
-  full geometry regardless. At the pinned 4,000 ms geometry that is 21,600
-  windows a day and **about 59.7 GB per store per day**. The profile's own
-  `carrierRetentionWindows` is 160,000 — roughly 7.4 days — which is about
-  442 GB even once something exists to enforce it. Reproduce it by starting one
-  store with the §8 command, stopping it after ~25 s, and reading
+- **Retention sized for a real deployment.** The sweep (§8) bounds what a
+  store keeps to its stated retention, and the bill is measurable rather than
+  theoretical. An idle store — no client, no real append — was measured at
+  **2,763,134 bytes of state per finalized window** (seven consecutive
+  all-dummy windows, 19,390,464 bytes of SQLite file between them). At the
+  default retention of 256 windows that is about 707 MB of window rows per
+  store; at the profile's own `carrierRetentionWindows` of 160,000 — roughly
+  7.4 days — it would be about 442 GB. The size of a window with real appends
+  was not measured here. Reproduce the idle figure by starting one store with
+  the §8 command, stopping it after ~25 s, and reading
   `select window, length(state) from window;` out of its SQLite file. Anyone
-  who runs a store for real needs the sweep first, and a size class or a window
-  length chosen with this number in front of them.
+  who runs a store for real needs a retention, a size class and a window length
+  chosen with this number in front of them.
 - **An end-to-end scenario for a stalled store.** The library now bounds every
   request (§3), and a unit test covers a store that accepts connections and
   answers nothing. `run.mjs` does not: its two fault modes, `kill-a` and

@@ -20,7 +20,7 @@ import {
 import { debugLog } from "../utils/debug";
 import { handleOpenChannel } from "./handleOpenChannel";
 
-import { fisherYatesShuffle } from "../cryptography/utils";
+import { planImmediatePass } from "./immediateSendOrder";
 import { startMerkleProofLevelsBuild } from "../cryptography/merkle";
 import {
   crypto_hash_sha512_BYTES,
@@ -143,14 +143,18 @@ import type { RoomPolicyV1 } from "../roomPolicy";
 import type { BaseQueryApi } from "@reduxjs/toolkit/query";
 import type { State } from "../store";
 
-// Sender-side flow control beyond SCTP. The receiver enqueues at most
-// MAX_QUEUED_FRAMES_PER_CHANNEL frames before its budget CLOSES the channel —
-// that budget is a DoS guard, not backpressure — and SCTP pacing alone lets a
-// fast link outrun the receiver's decrypt+store drain (a 16 MiB send on
-// localhost deterministically trips the budget). Cap sent-but-unreceipted REAL
-// frames at half the receiver's budget; decoy receipts do not resolve to
-// staged chunks on the sender, so the window counts reals only (decoy-heavy
-// messages are small minChunks sends that cannot overflow the budget).
+// Sender-side flow control beyond SCTP. A real cell is sent only while it is
+// fewer than this many cells past the first real cell the receiver has not
+// acknowledged. That bounds how far ahead of the receiver's stored prefix an
+// honest transfer runs (the receiver refuses chunks more than
+// RECEIVE_WRITE_AHEAD_BYTES ahead), and with it the frames the receiver has
+// not yet drained: it enqueues at most MAX_QUEUED_FRAMES_PER_CHANNEL frames
+// before its budget CLOSES the channel — that budget is a DoS guard, not
+// backpressure — and SCTP pacing alone lets a fast link outrun its
+// decrypt+store drain (a 16 MiB send on localhost deterministically trips the
+// budget). Half that budget. Decoy receipts do not resolve to staged chunks on
+// the sender, so the window counts reals only (decoy-heavy messages are small
+// minChunks sends that cannot overflow the budget).
 export const SEND_RECEIPT_WINDOW = MAX_QUEUED_FRAMES_PER_CHANNEL / 2;
 // After this long without any receipt progress the window unblocks and the
 // legacy behavior (receiver budget + reconcile retransmit) is the backstop,
@@ -247,9 +251,13 @@ export const waitForReceiptWindow = async (
   });
 };
 
-/** One edge's receipt count, and a way to be woken when it changes. */
+/**
+ * One edge's receipts for one transfer: how many cells are acknowledged,
+ * whether one cell is, and a way to be woken when that changes.
+ */
 export interface ReceiptProgress {
   readonly count: () => number;
+  readonly isAcked: (index: number) => boolean;
   readonly subscribe: (wake: () => void) => () => void;
 }
 
@@ -260,6 +268,7 @@ export const edgeReceiptProgress = (
   transferId: string,
 ): ReceiptProgress => ({
   count: () => getAckedChunkCount(roomId, peerId, transferId),
+  isAcked: (index) => hasChunkAcked(roomId, peerId, transferId, index),
   subscribe: (wake) => onTransferProgress(roomId, peerId, transferId, wake),
 });
 
@@ -369,6 +378,9 @@ export class OutboundMessage {
   #proven: Uint8Array;
   #provenCount = 0;
   #totalSize = 0;
+  // Real cells are 0..R−1 and decoys R..N−1, as splitToChunks stages them;
+  // R is read from cell 0's metadata, 0 until cell 0 has been read.
+  #realCount = 0;
   #levels: MerkleProofLevels | null = null;
   #levelsError: Error | null = null;
   // The build every caller awaits while it runs, and what it holds so far.
@@ -426,6 +438,14 @@ export class OutboundMessage {
   }
 
   /**
+   * How many of the cells are real: cells 0..R−1 carry the file in order and
+   * the rest are decoys. Known once cell 0 has been read (undefined before).
+   */
+  get realChunkCount(): number | undefined {
+    return this.#realCount > 0 ? this.#realCount : undefined;
+  }
+
+  /**
    * True once every cell has been read and every real one is acknowledged:
    * the receiver holds the whole file. False while any cell's kind is unknown.
    */
@@ -459,9 +479,28 @@ export class OutboundMessage {
       const real =
         metadata.chunkEndIndex > metadata.chunkStartIndex &&
         metadata.chunkEndIndex - metadata.chunkStartIndex <= metadata.totalSize;
+      // Cell 0 is always real, and its length is every full real cell's: the
+      // real cells are the first ceil(totalSize / that length). Every other
+      // cell is checked against that layout, which the send order relies on.
+      let realCount = this.#realCount;
+      if (index === 0) {
+        if (!real) throw new Error("Outbound cell 0 is not a real chunk");
+        const realLength = metadata.chunkEndIndex - metadata.chunkStartIndex;
+        realCount =
+          realLength >= metadata.totalSize
+            ? 1
+            : Math.ceil(metadata.totalSize / realLength);
+        if (realCount > this.totalChunks)
+          throw new Error("Outbound message has more real cells than cells");
+      }
+      if (realCount > 0 && real !== index < realCount)
+        throw new Error(
+          "Outbound staged cells are not the real chunks followed by decoys",
+        );
       if (!this.#closed) {
         this.#kinds[index] = real ? CHUNK_KIND_REAL : CHUNK_KIND_DECOY;
         this.#totalSize = metadata.totalSize;
+        this.#realCount = realCount;
       }
       return { index, row, metadataArray, metadata, real };
     } catch (error) {
@@ -911,13 +950,23 @@ export const waitForTransferConfirmation = async (
 };
 
 /**
- * One pass over a message's cells on one per-message channel, in a fresh
- * random order.
+ * One pass over a message's cells on one per-message channel.
  *
- * Without `reconcileAcked` (the first pass) every cell, real and decoy, is
- * read once and sent once. With it (a retransmit or resume pass) only the real
- * cells the receiver has not acknowledged are sent, and a cell already known
- * to be acknowledged or a decoy is skipped before it is read.
+ * Without `reconcileAcked` (the first pass, also the first pass of a resume
+ * after a reload) every cell, real and decoy, is read once and sent once: the
+ * real cells in ascending index order, which is file order, and the decoys at
+ * positions drawn uniformly at random among the pass's sends, fresh for this
+ * pass (planImmediatePass). With it (a retransmit or resume pass) only the real
+ * cells the receiver has not acknowledged are sent, ascending, and no decoy is
+ * read. The receiver stores a file only a bounded distance ahead of the part
+ * it holds from the start (RECEIVE_WRITE_AHEAD_BYTES); this order is what keeps
+ * an honest transfer inside that distance.
+ *
+ * A real cell goes out only while it is fewer than SEND_RECEIPT_WINDOW cells
+ * past the first real cell the receiver has not acknowledged, so a delayed or
+ * refused chunk holds the pass instead of letting it run ahead. After
+ * SEND_WINDOW_STALL_MS without an acknowledgement moving that point the pass
+ * goes on anyway (waitForReceiptWindow), one cell per stall.
  *
  * Exported only for a focused unit test of that read and proof pattern. It is
  * not part of the package's public root exports.
@@ -935,8 +984,8 @@ export const sendChunks = async (
   // When set (reconcile: selective retransmit / resume), resend ONLY the un-acked
   // real chunks — skip decoys and already-acked reals.
   reconcileAcked?: Set<number>,
-  // This transfer edge's receipts (live count + wake-up); enables the
-  // sender-side receipt window. Absent → legacy SCTP-only pacing.
+  // This transfer edge's receipts (live acknowledgements + wake-up); enables
+  // the sender-side receipt window. Absent → SCTP-only pacing.
   receipts?: ReceiptProgress,
   outboxLease?: OutboxLease,
 ): Promise<void> => {
@@ -945,108 +994,126 @@ export const sendChunks = async (
   if (merkleRootHex !== message.merkleRootHex)
     throw new Error("Outbound channel label does not match its Merkle root");
 
-  // Receipts landing during this pass shrink the window; acks that predate the
-  // pass (resume replays) must not count against frames sent in this pass.
-  const ackedAtPassStart = receipts?.count() ?? 0;
-  let sentRealThisPass = 0;
+  // Which cells are real is read from cell 0. Its read is kept for its turn
+  // in the pass, so no cell is read twice.
+  let first: StagedOutboundChunk | undefined;
+  if (message.realChunkCount === undefined) {
+    first = await message.read(0, signal);
+    if (!first) throw new Error("Missing staged outbound chunk 0");
+  }
+  const realCount = message.realChunkCount!;
+  const reals: number[] = [];
+  for (let index = 0; index < realCount; index++)
+    if (!reconcileAcked?.has(index)) reals.push(index);
+  const decoys: number[] = [];
+  if (reconcileAcked === undefined)
+    for (let index = realCount; index < message.totalChunks; index++)
+      decoys.push(index);
+  const order = planImmediatePass(reals, decoys);
 
-  const indexes = Array.from({ length: message.totalChunks }, (_, i) => i);
-  const indexesRandomized = fisherYatesShuffle(indexes);
-
-  for (let i = 0; i < message.totalChunks; i++) {
-    throwIfTransferAborted(signal);
-    const iRandom = indexesRandomized[i];
-
-    // Reconcile: resend only un-acked REAL chunks. Decoys are cover and never
-    // resent; acked reals are skipped. What is already known is skipped
-    // before the read, so a retransmit round reads only what it may send.
-    if (
-      reconcileAcked !== undefined &&
-      (reconcileAcked.has(iRandom) || message.isKnownDecoy(iRandom))
+  // The first real cell the receiver has not acknowledged. It only moves
+  // forward within a pass: acknowledgements are never withdrawn during one.
+  let firstUnacknowledged = 0;
+  const distancePastFirstUnacknowledged = (index: number): number => {
+    while (
+      firstUnacknowledged < realCount &&
+      receipts?.isAcked(firstUnacknowledged)
     )
-      continue;
+      firstUnacknowledged++;
+    return index - firstUnacknowledged;
+  };
 
-    const staged = await message.read(iRandom, signal);
-    if (!staged)
-      throw new Error(`Missing staged outbound chunk ${String(iRandom)}`);
-    let chunk: Uint8Array | undefined;
-    let frame: Uint8Array;
-    try {
-      if (reconcileAcked !== undefined && !staged.real) continue;
-
-      // Hold real frames inside the receipt window so a fast link cannot outrun
-      // the receiver's decrypt+store drain into its queue-budget channel close.
-      if (staged.real && receipts) {
-        await waitForReceiptWindow({
-          windowSize: SEND_RECEIPT_WINDOW,
-          stallTimeoutMs: SEND_WINDOW_STALL_MS,
-          fallbackMs: RECEIPT_WINDOW_FALLBACK_MS,
-          isOpen: () => (channel.readyState as string) === "open",
-          inFlight: () =>
-            sentRealThisPass - Math.max(0, receipts.count() - ackedAtPassStart),
-          subscribe: (wake) => {
-            const unsubscribe = receipts.subscribe(wake);
-            for (const type of CHANNEL_END_EVENTS)
-              channel.addEventListener(type, wake);
-            return () => {
-              unsubscribe();
-              for (const type of CHANNEL_END_EVENTS)
-                channel.removeEventListener(type, wake);
-            };
-          },
-          signal,
-        });
-      }
-
-      chunk = await message.cellPlaintext(staged, outboxLease, signal);
-
-      // protocol-v3: seal the DECRYPTED_LEN plaintext (metadata ‖ proof ‖ chunk)
-      // under the per-message ratchet key with a fresh random nonce, framed as
-      // FRAME_TYPE_CHUNK ‖ dhPub ‖ N ‖ PN ‖ PQ_EPOCH ‖ nonce ‖ ciphertext‖tag.
-      // Replaces the box scheme's per-chunk ephemeral keypair + signature + asymmetric
-      // encrypt. A retransmit re-seals the same plaintext (fresh nonce) — the receiver
-      // reuses its cached per-(dhPub,N) key, so no frame cache is required.
-      // Backpressure stays inside this logical send. Persisting ciphertext here is
-      // unsafe: a replacement RTCPeerConnection performs a fresh handshake, so
-      // ciphertext sealed under the dead transport's ratchet can never be replayed
-      // on the replacement. The durable resend source is the plaintext newChunks
-      // store; after reconnect those chunks are resealed under a fresh message key.
-      if (!(await waitForSendBuffer(channel, signal))) {
-        debugLog(
-          "Cannot send message because channel is " +
-            channel.readyState +
-            " and bufferedAmount is " +
-            String(channel.bufferedAmount),
-        );
-
-        break;
-      }
-
+  try {
+    for (const index of order) {
+      throwIfTransferAborted(signal);
+      let staged: StagedOutboundChunk | undefined;
+      if (first && index === 0) {
+        staged = first;
+        first = undefined;
+      } else staged = await message.read(index, signal);
+      if (!staged)
+        throw new Error(`Missing staged outbound chunk ${String(index)}`);
+      let chunk: Uint8Array | undefined;
+      let frame: Uint8Array;
       try {
-        frame = sealer.seal(chunk, message.merkleRoot);
-      } catch (error) {
-        throw new Error("Could not seal outbound message chunk", {
-          cause: error,
-        });
-      }
-    } finally {
-      // The cell's plaintext and the staged copy it was built from are this
-      // pass's own; nothing reads them once the cell is sealed or skipped.
-      chunk?.fill(0);
-      wipeStagedPlaintext(staged);
-    }
+        // Hold real frames inside the receipt window so the transfer stays
+        // within the receiver's write-ahead distance, and a fast link cannot
+        // outrun the receiver's decrypt+store drain into its queue-budget
+        // channel close. A cell already acknowledged (a resume's first pass
+        // sends those again) adds nothing ahead of the receiver.
+        if (staged.real && receipts && !receipts.isAcked(index)) {
+          await waitForReceiptWindow({
+            windowSize: SEND_RECEIPT_WINDOW,
+            stallTimeoutMs: SEND_WINDOW_STALL_MS,
+            fallbackMs: RECEIPT_WINDOW_FALLBACK_MS,
+            isOpen: () => (channel.readyState as string) === "open",
+            inFlight: () => distancePastFirstUnacknowledged(index),
+            subscribe: (wake) => {
+              const unsubscribe = receipts.subscribe(wake);
+              for (const type of CHANNEL_END_EVENTS)
+                channel.addEventListener(type, wake);
+              return () => {
+                unsubscribe();
+                for (const type of CHANNEL_END_EVENTS)
+                  channel.removeEventListener(type, wake);
+              };
+            },
+            signal,
+          });
+        }
 
-    throwIfTransferAborted(signal);
-    try {
-      channel.send(frame.buffer as ArrayBuffer);
-      if (staged.real) sentRealThisPass++;
-    } catch (error) {
-      // The channel can close between the readyState check and send(). Return to
-      // the reconcile loop so it can reopen/rekey instead of rejecting the whole
-      // logical send at this unavoidable async transport race.
-      if ((channel.readyState as string) !== "open") break;
-      throw error;
+        chunk = await message.cellPlaintext(staged, outboxLease, signal);
+
+        // protocol-v3: seal the DECRYPTED_LEN plaintext (metadata ‖ proof ‖ chunk)
+        // under the per-message ratchet key with a fresh random nonce, framed as
+        // FRAME_TYPE_CHUNK ‖ dhPub ‖ N ‖ PN ‖ PQ_EPOCH ‖ nonce ‖ ciphertext‖tag.
+        // A retransmit re-seals the same plaintext (fresh nonce) — the receiver
+        // reuses its cached per-(dhPub,N) key, so no frame cache is required.
+        // Backpressure stays inside this logical send. Persisting ciphertext here is
+        // unsafe: a replacement RTCPeerConnection performs a fresh handshake, so
+        // ciphertext sealed under the dead transport's ratchet can never be replayed
+        // on the replacement. The durable resend source is the plaintext newChunks
+        // store; after reconnect those chunks are resealed under a fresh message key.
+        if (!(await waitForSendBuffer(channel, signal))) {
+          debugLog(
+            "Cannot send message because channel is " +
+              channel.readyState +
+              " and bufferedAmount is " +
+              String(channel.bufferedAmount),
+          );
+
+          break;
+        }
+
+        try {
+          frame = sealer.seal(chunk, message.merkleRoot);
+        } catch (error) {
+          throw new Error("Could not seal outbound message chunk", {
+            cause: error,
+          });
+        }
+      } finally {
+        // The cell's plaintext and the staged copy it was built from are this
+        // pass's own; nothing reads them once the cell is sealed or skipped.
+        chunk?.fill(0);
+        wipeStagedPlaintext(staged);
+      }
+
+      throwIfTransferAborted(signal);
+      try {
+        channel.send(frame.buffer as ArrayBuffer);
+      } catch (error) {
+        // The channel can close between the readyState check and send(). Return to
+        // the reconcile loop so it can reopen/rekey instead of rejecting the whole
+        // logical send at this unavoidable async transport race.
+        if ((channel.readyState as string) !== "open") break;
+        throw error;
+      }
     }
+  } finally {
+    // Cell 0 read for the layout and not sent: a reconcile pass that found it
+    // acknowledged, or a pass that ended first.
+    if (first) wipeStagedPlaintext(first);
   }
   // protocol-v3: no box wasm scratch to free — each seal allocates + frees its
   // own transient buffers; the sealer and the message key are owned + wiped by

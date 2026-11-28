@@ -272,6 +272,12 @@ const stageMessage = async (
   const totalChunks = reals + decoys;
   const hash = rand(crypto_hash_sha512_BYTES);
   const rows = new Map<number, NewChunk>();
+  // The layout splitToChunks stages and the sender relies on: every real cell
+  // but the last carries the same length, the last the remainder, so the
+  // reals are the first ceil(totalSize / that length) cells.
+  const fullLength = Math.ceil(totalSize / reals);
+  const realLength = (i: number): number =>
+    i < reals - 1 ? fullLength : totalSize - fullLength * (reals - 1);
   const leaves = new Uint8Array(totalChunks * crypto_hash_sha512_BYTES);
   for (let i = 0; i < totalChunks; i++) {
     const data = rand(CHUNK_LEN);
@@ -294,7 +300,7 @@ const stageMessage = async (
         date: new Date(0),
         chunkStartIndex: 10,
         // A decoy's range is longer than the whole message.
-        chunkEndIndex: i < reals ? 110 : 10 + totalSize + 1,
+        chunkEndIndex: i < reals ? 10 + realLength(i) : 10 + totalSize + 1,
         chunkIndex: i,
       }).buffer as ArrayBuffer,
       merkleProof: new ArrayBuffer(0),

@@ -1171,6 +1171,7 @@ const windowedPass = async (
   let heldSubscriptions = 0;
   const receipts = {
     count: progress.count,
+    isAcked: progress.isAcked,
     subscribe: (wake: () => void) => {
       waits++;
       heldSubscriptions++;

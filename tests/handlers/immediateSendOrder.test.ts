@@ -1,0 +1,308 @@
+import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+
+import { loadTestModule } from "../../src/cryptography/testModule";
+import { getMerkleRoot } from "../../src/cryptography/merkle";
+import { crypto_hash_sha512_BYTES } from "../../src/cryptography/interfaces";
+import { hashMerkleLeafWasm } from "../../src/utils/leafHash";
+import {
+  deserializeMetadata,
+  serializeMetadata,
+} from "../../src/utils/metadata";
+import { MessageType } from "../../src/utils/messageTypes";
+import { uint8ArrayToHex } from "../../src/utils/uint8array";
+import { CHUNK_LEN, METADATA_LEN } from "../../src/utils/constants";
+import { planImmediatePass } from "../../src/handlers/immediateSendOrder";
+import { installFakeClock, untilTurns } from "../db/fakeClock";
+
+import type { LibCrypto } from "../../src/cryptography/libcrypto";
+import type { IRTCDataChannel } from "../../src/api/webrtc/interfaces";
+import type { MessageChunkSealer } from "../../src/handlers/messageChunkCrypto";
+import type { NewChunk } from "../../src/db/types";
+
+// SEC-SDK-2, the sender's half: an immediate pass sends its real cells in
+// ascending index order (file order), places decoys at positions drawn
+// uniformly at random among the pass's sends, and sends a real cell only
+// while it is fewer than SEND_RECEIPT_WINDOW cells past the first real cell
+// the receiver has not acknowledged.
+
+// handleSendMessage reaches the Redux store, whose keyPair slice reads
+// localStorage at module initialisation.
+const localStorageMemory: Record<string, string> = {};
+(globalThis as unknown as { localStorage?: Storage }).localStorage ??= {
+  getItem: (key: string) =>
+    key in localStorageMemory ? localStorageMemory[key] : null,
+  setItem: (key: string, value: string) => {
+    localStorageMemory[key] = String(value);
+  },
+  removeItem: (key: string) => {
+    delete localStorageMemory[key];
+  },
+  clear: () => {
+    for (const key of Object.keys(localStorageMemory))
+      delete localStorageMemory[key];
+  },
+  key: () => null,
+  length: 0,
+} as Storage;
+
+type SendModule = typeof import("../../src/handlers/handleSendMessage");
+let OutboundMessage: SendModule["OutboundMessage"];
+let sendChunks: SendModule["sendChunks"];
+let SEND_RECEIPT_WINDOW: number;
+let SEND_WINDOW_STALL_MS: number;
+let compileChannelMessageLabel: (typeof import("../../src/utils/channelLabel"))["compileChannelMessageLabel"];
+let module: LibCrypto;
+
+beforeAll(async () => {
+  module = await loadTestModule();
+  await import("../../src/store");
+  ({ OutboundMessage, SEND_RECEIPT_WINDOW, SEND_WINDOW_STALL_MS, sendChunks } =
+    await import("../../src/handlers/handleSendMessage"));
+  ({ compileChannelMessageLabel } =
+    await import("../../src/utils/channelLabel"));
+});
+
+const TRANSFER_ID = "c9".repeat(32);
+const HASH_HEX = "e9".repeat(64);
+const REAL_LENGTH = 100;
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  while (cleanups.length > 0) cleanups.pop()!();
+});
+
+/** Stage cells as splitToChunks does: the reals first, then the decoys. */
+const stage = async (
+  reals: number,
+  decoys: number,
+  swap?: [number, number],
+) => {
+  const totalChunks = reals + decoys;
+  const totalSize = reals * REAL_LENGTH;
+  const hash = crypto.getRandomValues(new Uint8Array(crypto_hash_sha512_BYTES));
+  const rows = new Map<number, NewChunk>();
+  const leaves = new Uint8Array(totalChunks * crypto_hash_sha512_BYTES);
+  // A real cell's range is REAL_LENGTH; a decoy's is longer than the message.
+  const isReal = (i: number) => {
+    const at = swap && swap.includes(i) ? swap[swap.indexOf(i) ^ 1] : i;
+    return at < reals;
+  };
+  for (let i = 0; i < totalChunks; i++) {
+    const data = crypto.getRandomValues(new Uint8Array(CHUNK_LEN));
+    const leaf = hashMerkleLeafWasm(data, module);
+    leaves.set(leaf, i * crypto_hash_sha512_BYTES);
+    rows.set(i, {
+      transferId: TRANSFER_ID,
+      hash: HASH_HEX,
+      merkleRoot: "",
+      chunkIndex: i,
+      leafHash: uint8ArrayToHex(leaf),
+      receiptToken: "",
+      data: data.buffer as ArrayBuffer,
+      metadata: serializeMetadata({
+        schemaVersion: 1,
+        messageType: MessageType.Text,
+        hash,
+        name: "c9",
+        totalSize,
+        date: new Date(0),
+        chunkStartIndex: 10,
+        chunkEndIndex: isReal(i) ? 10 + REAL_LENGTH : 10 + totalSize + 1,
+        chunkIndex: i,
+      }).buffer as ArrayBuffer,
+      merkleProof: new ArrayBuffer(0),
+    });
+  }
+  const merkleRoot = await getMerkleRoot(leaves, module);
+  const message = new OutboundMessage({
+    transferId: TRANSFER_ID,
+    hashHex: HASH_HEX,
+    merkleRoot,
+    totalChunks,
+    chunkHashes: leaves,
+    merkleModule: module,
+    store: {
+      get: async (_id, index) => {
+        await Promise.resolve();
+        const row = rows.get(index);
+        return row ? structuredClone(row) : undefined;
+      },
+      put: async (chunk) => {
+        rows.set(chunk.chunkIndex, structuredClone(chunk));
+      },
+    },
+  });
+  cleanups.push(() => message.close());
+  const sent: number[] = [];
+  const channel = {
+    label: await compileChannelMessageLabel(
+      "chat",
+      uint8ArrayToHex(merkleRoot),
+    ),
+    readyState: "open",
+    bufferedAmount: 0,
+    bufferedAmountLowThreshold: 0,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    send: (data: ArrayBuffer) => {
+      sent.push(
+        deserializeMetadata(new Uint8Array(data).subarray(0, METADATA_LEN))
+          .chunkIndex,
+      );
+    },
+  } as unknown as IRTCDataChannel;
+  return { message, channel, sent, totalChunks };
+};
+
+// Cells go out as plaintext, so the test reads each cell's metadata.
+const sealer: MessageChunkSealer = {
+  seal: (chunk) => chunk.slice(),
+  wipe: () => undefined,
+};
+
+describe("planImmediatePass", () => {
+  // Over TRIALS passes each order's count is binomial; BOUND is about seven
+  // standard deviations of it, so a fair placement fails one run in billions.
+  const TRIALS = 30_000;
+
+  test("one real and two decoys: each of the three orders about a third of the time", () => {
+    const counts = new Map<string, number>();
+    for (let trial = 0; trial < TRIALS; trial++) {
+      const key = planImmediatePass([0], [1, 2]).join(",");
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    // σ = sqrt(30,000 × 1/3 × 2/3) ≈ 81.6; the bound is 600 (about 7.3 σ).
+    expect([...counts.keys()].sort()).toEqual(["0,1,2", "1,0,2", "1,2,0"]);
+    for (const count of counts.values())
+      expect(Math.abs(count - TRIALS / 3)).toBeLessThan(600);
+  });
+
+  test("two reals and two decoys: each of the six placements about a sixth of the time", () => {
+    const counts = new Map<string, number>();
+    for (let trial = 0; trial < TRIALS; trial++) {
+      const order = planImmediatePass([0, 1], [2, 3]);
+      // Reals stay ascending and decoys keep their order.
+      expect(order.filter((index) => index < 2)).toEqual([0, 1]);
+      expect(order.filter((index) => index >= 2)).toEqual([2, 3]);
+      const key = order.map((index) => (index < 2 ? "R" : "D")).join("");
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    // σ = sqrt(30,000 × 1/6 × 5/6) ≈ 64.5; the bound is 450 (about 7 σ).
+    expect(counts.size).toBe(6);
+    for (const count of counts.values())
+      expect(Math.abs(count - TRIALS / 6)).toBeLessThan(450);
+  });
+
+  test("with no decoys the pass is the reals, ascending", () => {
+    expect(planImmediatePass([0, 1, 2, 5, 9], [])).toEqual([0, 1, 2, 5, 9]);
+  });
+});
+
+describe("sendChunks sends real cells in file order", () => {
+  test("the first pass sends every real ascending, with the decoys among them", async () => {
+    const decoyPatterns = new Set<string>();
+    for (let pass = 0; pass < 40; pass++) {
+      const { message, channel, sent, totalChunks } = await stage(6, 3);
+      await sendChunks(channel, sealer, message);
+      expect([...sent].sort((a, b) => a - b)).toEqual(
+        Array.from({ length: totalChunks }, (_, i) => i),
+      );
+      expect(sent.filter((index) => index < 6)).toEqual([0, 1, 2, 3, 4, 5]);
+      decoyPatterns.add(sent.map((index) => (index < 6 ? "R" : "D")).join(""));
+      message.close();
+    }
+    // 84 placements are possible; 40 passes all at the tail would be the
+    // shuffle-free bug.
+    expect(decoyPatterns.size).toBeGreaterThan(1);
+  });
+
+  test("a retransmit pass sends the unacknowledged reals ascending and no decoy", async () => {
+    const { message, channel, sent } = await stage(8, 2);
+    await sendChunks(channel, sealer, message);
+    sent.length = 0;
+    await sendChunks(
+      channel,
+      sealer,
+      message,
+      undefined,
+      new Set([0, 2, 3, 5, 7]),
+    );
+    expect(sent).toEqual([1, 4, 6]);
+  });
+
+  test("a staged decoy before a real is refused, not sent out of order", async () => {
+    const { message, channel } = await stage(4, 1, [2, 4]);
+    await expect(sendChunks(channel, sealer, message)).rejects.toThrow(
+      "not the real chunks followed by decoys",
+    );
+  });
+});
+
+describe("the receipt window counts from the first unacknowledged real", () => {
+  const receiptsAckingAllBut = (held: Set<number>, acked: Set<number>) => {
+    const wakers = new Set<() => void>();
+    return {
+      ack: (index: number) => {
+        acked.add(index);
+        for (const wake of [...wakers]) wake();
+      },
+      waiting: () => wakers.size,
+      receipts: {
+        count: () => acked.size,
+        isAcked: (index: number) => acked.has(index),
+        subscribe: (wake: () => void) => {
+          wakers.add(wake);
+          return () => {
+            wakers.delete(wake);
+          };
+        },
+      },
+      held,
+    };
+  };
+
+  test("a delayed first chunk holds the pass SEND_RECEIPT_WINDOW cells after it", async () => {
+    const clock = installFakeClock();
+    cleanups.push(clock.restore);
+    const cells = SEND_RECEIPT_WINDOW + 8;
+    const { message, channel, sent } = await stage(cells, 0);
+    const acked = new Set<number>();
+    const io = receiptsAckingAllBut(new Set([0]), acked);
+    // The receiver acknowledges every cell at once except cell 0.
+    const send = channel.send.bind(channel);
+    (channel as { send: (data: ArrayBuffer) => void }).send = (data) => {
+      send(data);
+      const index = sent.at(-1)!;
+      if (!io.held.has(index)) io.ack(index);
+    };
+    let done = false;
+    const pass = sendChunks(
+      channel,
+      sealer,
+      message,
+      undefined,
+      undefined,
+      io.receipts,
+    ).then(() => {
+      done = true;
+    });
+    // Waits until the pass is parked: it has sent `count` cells and its
+    // window wait has subscribed for a receipt.
+    const parkedAfter = (count: number) =>
+      untilTurns(() => sent.length === count && io.waiting() > 0);
+    await parkedAfter(SEND_RECEIPT_WINDOW);
+    // Cells 0..31 went out; cell 32 is SEND_RECEIPT_WINDOW past cell 0.
+    expect(sent).toEqual(
+      Array.from({ length: SEND_RECEIPT_WINDOW }, (_, i) => i),
+    );
+    // The stall bypass lets one more out per SEND_WINDOW_STALL_MS.
+    clock.advance(SEND_WINDOW_STALL_MS);
+    await parkedAfter(SEND_RECEIPT_WINDOW + 1);
+    expect(sent.length).toBe(SEND_RECEIPT_WINDOW + 1);
+    // Cell 0's receipt arrives: the window moves and the pass completes.
+    io.ack(0);
+    await pass;
+    expect(done).toBe(true);
+    expect(sent).toEqual(Array.from({ length: cells }, (_, i) => i));
+  });
+});

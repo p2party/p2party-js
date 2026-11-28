@@ -52,6 +52,15 @@ Redux DevTools integration is disabled in every build so those values are not
 copied into extension action/state history. Applications must also avoid
 logging SDK state, identity material, recovery phrases, and room capabilities.
 This does not protect against a compromised page, browser extension with page
-access, or device. File history and durable outbox data have no separate
+access, or device.
+
+What a script on the embedding page can reach: the npm ESM and CommonJS builds
+do not publish the API on `window`; only the CDN global build
+(`p2party.min.js`, loaded by a script tag) sets `window.p2party`, and with it
+the store. That removes only the effortless path. Any script on the same
+origin can still open the SDK's IndexedDB, which holds the room capabilities
+in plaintext and the identity key wrapped under a key that script on this
+origin can use, and can reach the store through any reference the application
+exposes. File history and durable outbox data have no separate
 encryption-at-rest guarantee; see the
 [storage boundary](docs/getting-started.md#send-cancel-and-read).

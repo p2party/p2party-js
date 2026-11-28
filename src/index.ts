@@ -2318,15 +2318,16 @@ export const p2party = {
   VERSION: pkg.version,
 };
 
-if (typeof window !== "undefined") {
-  window.p2party = p2party;
-}
-
-declare global {
-  interface Window {
-    p2party: typeof p2party;
-  }
-}
+// Only the CDN global build, index.min.js, publishes the API on `window`:
+// rollup.config.ts sets P2PARTY_GLOBAL_BUILD for that one output. The ESM and
+// CommonJS builds, and the TypeScript sources, leave the page's globals alone,
+// so a script on the embedding page cannot pick the store (and the identity
+// and room capabilities in it) off `window`.
+if (
+  process.env.P2PARTY_GLOBAL_BUILD === "true" &&
+  typeof window !== "undefined"
+)
+  (window as unknown as { p2party: typeof p2party }).p2party = p2party;
 
 // export { MessageType, MessageCategory };
 

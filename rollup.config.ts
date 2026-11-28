@@ -29,6 +29,9 @@ const createPlugins = (includeIndexedDbWorker) => {
         }
       : {}),
     "process.env.P2PARTY_VERSION": JSON.stringify(packageJson.version),
+    // Whether this output publishes the API as `window.p2party`. Only the
+    // CDN global build does; its config replaces this first, with "true".
+    "process.env.P2PARTY_GLOBAL_BUILD": JSON.stringify("false"),
     // The browser root has no filesystem, so its WASM always comes from the
     // network under SRI. Folding this to "false" lets terser drop the Node
     // local-read branch entirely, which keeps `import("node:fs/promises")` out
@@ -104,10 +107,14 @@ const sessionConfig = {
 
 const rootPlugins = isSessionOnly ? [] : createPlugins(true);
 const rootConfigs = [
-  // UMD
+  // UMD: the CDN global build, the only one that sets window.p2party.
   {
     input: rootInput,
     plugins: [
+      replace({
+        "process.env.P2PARTY_GLOBAL_BUILD": JSON.stringify("true"),
+        preventAssignment: true,
+      }),
       ...rootPlugins,
       replace({
         "process.env.NODE_ENV": JSON.stringify("production"),

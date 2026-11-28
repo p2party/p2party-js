@@ -1,5 +1,6 @@
 import { createSlice } from "@reduxjs/toolkit";
 import { isHexadecimal, isUUID } from "../utils/formatValidation";
+import { DISCARDED_IDENTITY_STORAGE_KEYS } from "../utils/constants";
 
 import type { PayloadAction } from "@reduxjs/toolkit";
 
@@ -31,15 +32,19 @@ export interface SetReconnectData extends SetPeerData {
   challengeId: string;
 }
 
+for (const key of DISCARDED_IDENTITY_STORAGE_KEYS) localStorage.removeItem(key);
+
 const initialState: KeyPair = {
   peerId: localStorage.getItem("peerId") ?? "",
-  challengeId: localStorage.getItem("challengeId") ?? "",
   publicKey: localStorage.getItem("publicKey") ?? "",
   // Secrets are restored from the WebCrypto-wrapped IndexedDB identity record
   // when a connection starts; never hydrate them from plaintext localStorage.
   secretKey: "",
-  challenge: localStorage.getItem("challenge") ?? "",
-  signature: localStorage.getItem("signature") ?? "",
+  // A socket's login proof is its own: each new socket authenticates afresh,
+  // so none is kept across a reload.
+  challengeId: "",
+  challenge: "",
+  signature: "",
 };
 
 const keyPairSlice = createSlice({

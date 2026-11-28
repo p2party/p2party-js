@@ -61,6 +61,23 @@ history keep their existing storage lifetimes. Applications using the
 store-free `p2party/session` API can still explicitly export and restore a
 session and control how they protect the exported bytes.
 
+Besides an optional `p2party:debug` flag a developer sets, the browser's
+`localStorage` holds two values about the identity, both public and both read
+back when the SDK starts. `peerId` is the identifier the signaling server gives
+this identity; with it, stored history tells this client's sent messages from
+received ones before the first connection. `publicKey` is the account's
+Ed25519 public key, which `keyPairSelector` and `getIdentityBackupStatus()`
+report before the first connection; the key pair itself is wrapped in IndexedDB
+and loaded from there when a connection starts. Someone who can read
+`localStorage` learns from them which identity uses this browser profile, as the
+signaling operator and room members already see it; neither carries a secret,
+a room capability or a login proof. The last signaling login's nonce, signature
+and server-side identifier (`challenge`, `signature`, `challengeId`) are kept in
+memory only. Earlier versions wrote them to `localStorage`, and the SDK removes
+them when it starts. Such a signature covers one login message, bound to the
+server host and a 32-byte nonce, so it could be replayed only to a server that
+issued the same nonce again.
+
 Each chunk frame is exactly 65,490 bytes:
 
 ```text

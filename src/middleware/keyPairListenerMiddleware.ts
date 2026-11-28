@@ -53,24 +53,21 @@ keyPairListenerMiddleware.startListening({
     } else if (setPeerData.match(action)) {
       const { peerId, challenge, signature } = action.payload;
 
+      // Only the peer id outlives the page: stored history names this client
+      // by it before the next connection. The login proof stays in memory.
       if (
         isUUID(peerId) &&
         isHexadecimal(challenge) &&
         isHexadecimal(signature) &&
         challenge.length === 64 &&
         signature.length === 128
-      ) {
+      )
         localStorage.setItem("peerId", peerId);
-        localStorage.setItem("challenge", challenge);
-        localStorage.setItem("signature", signature);
-      }
     } else if (setChallengeId.match(action)) {
       const { challengeId } = action.payload;
       if (isUUID(challengeId)) {
         listenerApi.dispatch(signalingServerActions.connectionVerified());
         markFreshSocketProof();
-
-        localStorage.setItem("challengeId", challengeId);
 
         await refreshActiveRooms();
       }
@@ -79,11 +76,8 @@ keyPairListenerMiddleware.startListening({
       resetRoomRequestLifecycle("identity reset");
       console.trace("[keyPairListenerMiddleware] resetIdentity dispatched");
       localStorage.setItem("peerId", "");
-      localStorage.setItem("challengeId", "");
       localStorage.setItem("publicKey", "");
       localStorage.removeItem("secretKey");
-      localStorage.setItem("challenge", "");
-      localStorage.setItem("signature", "");
     } else if (signalingServerActions.disconnect.match(action)) {
       resetRoomRequestLifecycle(
         action.payload === "version-mismatch"

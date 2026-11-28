@@ -4,6 +4,22 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+- A received file is no longer sized to the total its sender announces. It
+  grows only by the chunks written into it, and a chunk is stored only while
+  it ends at most 3,962,368 bytes (64 chunks) past the part of the file held
+  from its start; a chunk further on is not acknowledged and is sent again.
+  In Chromium one cell announcing 10 GiB used to charge 10 GiB to the origin's
+  quota. One sender key now holds at most 64 incomplete receives in a room, a
+  repeated chunk no longer renews an incomplete receive's 24-hour lifetime,
+  and the storage check asks for the bytes a transfer's first chunk adds
+  instead of the announced total.
+- Immediate transfers send their real chunks in file order, with the decoys
+  at random positions drawn afresh for every pass, instead of shuffling every
+  cell. A pass waits while the receiver has not acknowledged the chunk 32
+  places back. The receive queue stores frames in the order they arrive.
+
 ## [0.15.2] — 2026-11-27
 
 - Build the cryptography Wasm and browser glue with Emscripten 7.0.1.

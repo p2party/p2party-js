@@ -191,7 +191,25 @@ designed to provide:
   raises `SessionReplayError` while the message's chain is the current
   receiving chain or one of the 256 most recently superseded ones, and fails
   authentication after that; and
-- bounded out-of-order key retention and bounded per-edge transfer resources.
+- bounded out-of-order key retention, and bounded transfer resources. In
+  memory, per edge: at most `MAX_MESSAGE_CHANNELS_PER_EDGE` (64) message
+  channels, `MAX_QUEUED_FRAMES_PER_CHANNEL` (64) queued frames per channel and
+  `MAX_QUEUED_BYTES_PER_EDGE` (16 MiB) queued across the edge. In storage, per
+  sender key and room: a received file is never sized from the sender's
+  declared total, grows only by the chunks written into it, and stores a chunk
+  only while it ends at most `RECEIVE_WRITE_AHEAD_BYTES` (64 chunks, 3,962,368
+  bytes) past the end of its contiguous prefix, the part held from index 0
+  with every chunk proven against the Merkle root; a chunk beyond is not
+  acknowledged and is sent again. One sender key holds at most
+  `MAX_INCOMPLETE_RECEIVES_PER_SENDER` (64) incomplete receives in a room; a
+  further new transfer is refused (`insufficient-quota`) until one completes,
+  is cancelled or expires 24 hours after the last chunk that added to it (a
+  duplicate does not renew it). The storage-quota check asks for the bytes a
+  transfer's first chunk adds, not for the declared total, which is still the
+  most a transfer can hold (at most `MAX_MESSAGE_SIZE`, 10 GiB). Beyond what
+  it delivered, one sender key can therefore make a member hold at most
+  64 × 3,962,368 bytes (about 242 MiB) per room. The bound is per room: a key
+  that is a member of several rooms can do so in each.
 
 These are implementation claims, not a claim of equivalence to Signal's PQXDH
 proofs or to a standardized X-Wing combiner. p2party's handshake is interactive,

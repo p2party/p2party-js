@@ -302,9 +302,12 @@ Retention and admission have explicit limits:
   cells, metadata, proofs and the sender's local copy. Browser quota can impose
   a smaller limit than the 10 GiB per-message protocol maximum. Admission
   refuses excess work rather than evicting another pending send.
-- Incomplete received transfers expire after 24 hours without local receive
-  activity. Cleanup uses the device's activity clock, not the sender's message
-  timestamp. It protects active writes, completed messages and sender copies,
+- Incomplete received transfers expire 24 hours after the last chunk that
+  added to them; a repeated chunk does not renew one. One sender key holds at
+  most 64 in a room, and a received file holds no chunk ending more than
+  3,962,368 bytes past the part of it held from the start (see
+  `insufficient-quota` below). Cleanup uses the device's activity clock, not
+  the sender's message timestamp. It protects active writes, completed messages and sender copies,
   checks the room/receive owner, and fences writes queued before cancellation.
 
 Storage sweeps run when pending transfers are listed or an authentication event
@@ -388,17 +391,29 @@ const stop = p2party.onReceiveStorageError((error) => {
 Each transfer and code is reported once, until a later chunk of that transfer
 is stored again.
 
-- `insufficient-quota`: before the first byte of a new transfer is written,
-  its size is compared with the browser's free storage estimate
-  (`quota - usage`). A larger transfer is refused and nothing is written;
-  `requiredBytes` and `availableBytes` say by how much. If no estimate is
-  available, the transfer is accepted and the next code covers a full disk.
-  Two consequences for a room member, who may send any announced size:
-  - The refusal is visible to the sender, who can learn roughly how much free
-    storage this device has by announcing different sizes.
-  - Once one chunk of a transfer is accepted, its file is sized to the
-    announced total, so a member can reserve that much storage here until the
-    transfer completes or expires after 24 hours without receive activity.
+- `insufficient-quota`: a new transfer was refused before anything of it was
+  written, for one of two reasons.
+  - Its first chunk is larger than the browser's free storage estimate
+    (`quota - usage`); `requiredBytes` and `availableBytes` say by how much.
+    The check asks for the bytes that chunk adds, never for the announced
+    total, so the refusal tells the sender only whether this device has less
+    free storage than one chunk (at most 61,912 bytes). If no estimate is
+    available, the transfer is accepted and the next code covers a full disk.
+  - Its sender's key already holds 64 incomplete transfers on this device in
+    this room (`MAX_INCOMPLETE_RECEIVES_PER_SENDER` in
+    `src/utils/constants.ts`, the number of message channels one connection
+    may have open). Both byte counts are absent. A new transfer from that key
+    is accepted again once one of them completes, is cancelled or expires.
+
+  A received file is never sized to the announced total: it grows only by
+  the chunks written into it, and a chunk is stored only while it ends at most
+  3,962,368 bytes (64 chunks, `RECEIVE_WRITE_AHEAD_BYTES`) past the part of the
+  file held from its start. A chunk further on is not acknowledged, and its
+  sender sends it again later. So a room member can make this device hold at
+  most what it delivered plus 64 × 3,962,368 bytes (about 242 MiB) per room,
+  until its transfers complete, are cancelled or expire 24 hours after the
+  last chunk that added to them (a repeated chunk does not renew one).
+
 - `quota-exceeded`: the browser refused a write for lack of space.
 - `storage-failed`: any other storage fault, including the database worker
   failing or the database being unavailable (see below). Once the database

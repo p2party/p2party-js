@@ -602,6 +602,55 @@ _Source:_ maintainer decision 2026-07-24; `src/roomInvite.ts`,
 `src/roomInvite.test.ts`, current room normalization in `src/index.ts`, and the
 L2 construction in D5.
 
+### D9 — DECIDED: real chunks in file order, decoys at random positions (2026-11-28)
+
+**What changed.** An immediate pass used to send every cell of a message, real
+and decoy, in a fresh uniform shuffle. It now sends the real cells in ascending
+index order, which is file order, and places the decoys at positions drawn
+uniformly at random among the pass's sends, fresh for every pass: slot by slot,
+with r reals and d decoys left, the slot is a decoy with probability
+d / (r + d), so each of the C(r + d, d) placements is equally likely
+(`src/handlers/immediateSendOrder.ts`). A retransmit or resume pass sends the
+reals not yet acknowledged, ascending, and no decoy. A real cell goes out only
+while it is fewer than 32 cells past the first real cell the receiver has not
+acknowledged (one more per 10 s stall). The receiver stores a chunk only while
+it ends at most `RECEIVE_WRITE_AHEAD_BYTES` (64 chunks, 3,962,368 bytes) past
+its contiguous prefix, and no longer sizes the file to the declared total.
+
+**Why.** Security audit 2026-11-28, finding SEC-SDK-2: the receiver pre-sized
+each received file to the total its sender declared, so one 65,490-byte cell
+announcing 10 GiB reserved 10 GiB of the origin's quota (measured in Chromium,
+where the reservation costs no disk but is charged at full size). Bounding what
+a receiver holds ahead of what it has verified needs chunks to arrive near file
+order; under a uniform shuffle the first chunks of a transfer land anywhere in
+the file, so no write-ahead bound short of the whole file admits an honest
+transfer.
+
+**Kept.** A cell's position in the sequence does not reveal whether it is real
+or a decoy; every cell is one 65,490-byte frame; every seal uses a fresh random
+nonce under the message key. A retransmit pass revealed the number of
+unacknowledged reals before and still does.
+
+**Given up.** Among real cells, send order now equals file order. Only the
+receiving peer can see which cell is which, and it reads every chunk's index
+from the decrypted metadata anyway; to an observer of the encrypted channel
+the real cells are not distinguishable from each other or from the decoys. No
+observer other than the receiving peer was found who learns anything from the
+order. This replaces the shuffle that entry C-14's rationale and the
+design-decisions table describe; C-14's per-message ratchet is unaffected,
+since chunks still arrive out of order within the window and on retransmit.
+
+_Paper:_ The write-ahead bound turns "a member can make you reserve what it
+announces" into "what it delivers plus 64 chunks per transfer, 64 transfers
+per sender key and room"; the price is a fixed order among indistinguishable
+cells, which carries no information outside the endpoint that decrypts them.
+
+_Source:_ coordinator ruling of 2026-11-28 on SEC-SDK-2;
+`src/handlers/immediateSendOrder.ts`, `sendChunks` in
+`src/handlers/handleSendMessage.ts`, `isWithinWriteAhead` in
+`src/db/receiveManifest.ts`, `RECEIVE_WRITE_AHEAD_BYTES` and
+`MAX_INCOMPLETE_RECEIVES_PER_SENDER` in `src/utils/constants.ts`.
+
 ---
 
 ## 3. FUTURE DILEMMAS

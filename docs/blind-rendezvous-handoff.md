@@ -273,9 +273,9 @@ first section is what the work does **not** claim.
 
 ### What landed
 
-Fifteen modules under `src/blindRendezvous/prototype/` (10,508 lines) with nine
-test files behind them, plus a browser harness under
-`docs/e2e/blind-two-store/`. The directory boundary is the flag: nothing is
+Fifteen modules under `src/blindRendezvous/prototype/` (16,486 lines on
+2026-11-28) with sixteen test files under `tests/blindRendezvous/prototype/`
+behind them, plus a browser harness under `docs/e2e/blind-two-store/`. The directory boundary is the flag: nothing is
 exported from `src/index.ts`, nothing outside the directory imports it, and the
 store entrypoint refuses to start without two environment flags. Every route
 path and media type says `prototype-v1`; those are not the frozen §4.6 route

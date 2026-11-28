@@ -71,8 +71,13 @@ report before the first connection; the key pair itself is wrapped in IndexedDB
 and loaded from there when a connection starts. Someone who can read
 `localStorage` learns from them which identity uses this browser profile, as the
 signaling operator and room members already see it; neither carries a secret,
-a room capability or a login proof. The last signaling login's nonce, signature
-and server-side identifier (`challenge`, `signature`, `challengeId`) are kept in
+a room capability or a login proof. Nothing is read from `localStorage` to
+make or restore an identity: a device whose IndexedDB holds no identity creates
+a fresh one, whatever `localStorage` says, and a `publicKey` written there by
+anything else is reported only until the first connection replaces it. Earlier versions kept the account's
+secret key there in plaintext (`secretKey`); the SDK removes it when it starts
+and never reads it. The last signaling login's nonce, signature and
+server-side identifier (`challenge`, `signature`, `challengeId`) are kept in
 memory only. Earlier versions wrote them to `localStorage`, and the SDK removes
 them when it starts. Such a signature covers one login message, bound to the
 server host and a 32-byte nonce, so it could be replayed only to a server that

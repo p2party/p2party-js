@@ -2531,6 +2531,7 @@ describe("membership receipts from the public purge methods", () => {
      * Each room leave and each identity-key deletion, in the order the purge
      * makes them. The leaves wait for `settle`; the deletions delete nothing,
      * since this page holds no identity, and only say when they began.
+     * `events` also says when the purge's read of the saved rooms returned.
      */
     const recordPurgeOrder = async (settle: (url: string) => Promise<void>) => {
       const signaling = await import("../../src/api/signalingServerApi");
@@ -2544,7 +2545,15 @@ describe("membership receipts from the public purge methods", () => {
       );
       store.dispatch(signalingServerActions.connectionVerified());
       const events: string[] = [];
+      const readSavedRooms = db.getAllDBUniqueRooms;
       const spies = [
+        spyOn(db, "getAllDBUniqueRooms").mockImplementation(async () => {
+          try {
+            return await readSavedRooms();
+          } finally {
+            events.push("saved rooms read");
+          }
+        }),
         spyOn(signaling, "requestCurrentSocketRoomLeave").mockImplementation(
           async (_api, url) => {
             events.push("leave " + url);
@@ -2587,13 +2596,18 @@ describe("membership receipts from the public purge methods", () => {
         });
 
         const result = p2party[method]();
+        // The purge is parked: it has read the saved rooms, both leaves are
+        // out on the socket and neither has its answer, so only `release`
+        // (or a deadline seconds away) can move it. The key that signs them
+        // is not deleted meanwhile.
         await untilTurns(
           () =>
+            events.includes("saved rooms read") &&
             events.filter((event) => event.startsWith("leave ")).length === 2,
         );
-        // Both leaves are out on the socket; the key that signs them is not
-        // being deleted while they wait for their answers.
-        for (let pending = 0; pending < 20; pending++) await turn();
+        expect(events.filter((event) => event.startsWith("settled "))).toEqual(
+          [],
+        );
         expect(deletions()).toEqual([]);
 
         release();
@@ -2627,9 +2641,22 @@ describe("membership receipts from the public purge methods", () => {
         restores.push(() => clock.advance(PURGE_ROOM_LEAVE_DEADLINE_MS));
 
         const result = p2party[method]();
-        await untilTurns(() => events.includes("settled " + OTHER_ROOM_URL));
+        // The purge is parked: it has read the saved rooms, ROOM's leave is
+        // out and never answered, and OTHER_ROOM's has its answer, so only
+        // its deadline can move it.
+        await untilTurns(
+          () =>
+            events.includes("saved rooms read") &&
+            events.includes("settled " + OTHER_ROOM_URL),
+        );
+        expect(events).toContain("leave " + ROOM_URL);
+        expect(events).not.toContain("settled " + ROOM_URL);
+        // Moving the clock to a millisecond short of the deadline fires no
+        // timer: the purge's deadline is the next one due, so nothing can
+        // have moved it.
+        const armedTimers = clock.pending();
         clock.advance(PURGE_ROOM_LEAVE_DEADLINE_MS - 1);
-        for (let pending = 0; pending < 20; pending++) await turn();
+        expect(clock.pending()).toBe(armedTimers);
         expect(deletions()).toEqual([]);
 
         clock.advance(1);

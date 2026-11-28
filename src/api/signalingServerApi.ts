@@ -136,7 +136,8 @@ let signalingReconnectHost: SignalingReconnectHost | null = null;
  * same refused question again. `p2party-server` closes with 1003 for a
  * signaling-version mismatch and for a malformed v5 frame, both a build
  * mismatch the next socket repeats, and with 1008 when a login signature fails
- * to verify and when another socket of the same identity replaces this one.
+ * to verify, when another socket of the same identity replaces this one, and
+ * when a peers request names a peer identity that does not match its socket.
  * Everything else it ends is retried: 1013 for its rate, queue and admission
  * limits and an authentication timeout, 1011 for a handler failure, and a bare
  * `ws.close()` for a missed ping and the remaining refusals, which reaches the

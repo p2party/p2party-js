@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## [Unreleased]
 
+- A peer id is now checked against the key it is named with: it must be the
+  one derived from that key, as the signaling server derives it. A signaling
+  frame naming any other pair is dropped before it reaches a connection,
+  whether or not that peer's edge has authenticated, and the peer id the
+  server assigns this client must be derived from its own key. A room's
+  `peerKeyConflicts` records such a pair as
+  `{ peerId, offeredPublicKey, offeredKeyPeerId }` (the fields
+  `authenticatedPeerId` and `authenticatedPublicKey` are gone), at most 64,
+  once per pair.
+- Received file names keep ZERO WIDTH NON-JOINER and ZERO WIDTH JOINER where
+  they spell the name (Persian, the Indic scripts, emoji sequences) and lose
+  them everywhere else; every other format character is still removed.
+
 - A received file is no longer sized to the total its sender announces. It
   grows only by the chunks written into it, and a chunk is stored only while
   it ends at most 3,962,368 bytes (64 chunks) past the part of the file held

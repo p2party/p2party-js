@@ -1,3 +1,4 @@
+import { peerIdOfKey } from "../../../src/utils/peerIdentity";
 import { ownTestTransports } from "../../support/transportFixture";
 import {
   afterAll,
@@ -84,10 +85,11 @@ class FakeRTCPeerConnection {
 
 const ROOM_ID = "00000000-0000-4000-8000-0000000000c1";
 const ROOM_URL = "c1".repeat(32);
-const SELF_PEER_ID = "00000000-0000-4000-8000-000000000001";
-const PEER_ID = "00000000-0000-4000-8000-000000000002";
 const LOWER_PUBLIC_KEY = `${"00".repeat(31)}01`;
 const HIGHER_PUBLIC_KEY = "ff".repeat(32);
+// This client holds the higher key; every peer id is derived from its key.
+const SELF_PEER_ID = peerIdOfKey(HIGHER_PUBLIC_KEY)!;
+const PEER_ID = peerIdOfKey(LOWER_PUBLIC_KEY)!;
 
 const G1 = "11111111-1111-4111-8111-111111111111";
 const G2 = "22222222-2222-4222-8222-222222222222";

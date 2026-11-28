@@ -64,7 +64,7 @@ session and control how they protect the exported bytes.
 Besides an optional `p2party:debug` flag a developer sets, the browser's
 `localStorage` holds two values about the identity, both public and both read
 back when the SDK starts. `peerId` is the identifier the signaling server gives
-this identity; with it, stored history tells this client's sent messages from
+this identity, derived from its public key; with it, stored history tells this client's sent messages from
 received ones before the first connection. `publicKey` is the account's
 Ed25519 public key, which `keyPairSelector` and `getIdentityBackupStatus()`
 report before the first connection; the key pair itself is wrapped in IndexedDB
@@ -332,24 +332,38 @@ socketGeneration, protocolVersion: 5 }`. `"left"` means the member sent
 - Every peer id and key a frame names is also only the server's word: the
   sender of a `description` or `connection`, each member of a `peers` roster
   (delta or snapshot), the requester of a `peerConnection` introduction. A
-  `candidate` names no key. While the edge for a peer id has authenticated (a
-  live ratchet, or its gate open), a frame that names another key for that
-  peer id, or that edge's key under another peer id, is dropped
-  (`peerKeyBinding.ts`): nothing is recorded, dialled or torn down, the edge
-  and its ratchet are left as they are, and the room's `peerKeyConflicts`
-  records the pair once per peer id and key. The rule runs where every frame
-  enters, and again where a frame's effect lands after an await (the two
-  transport queries, under the room/peer lock, and before a roster snapshot
-  is recorded), because the edge can finish its handshake in between. The
-  signaling server derives a peer id from its key, so an honest one names
-  neither pair. The server can still end a connected edge: an offer that names
-  the authenticated key with a new DTLS fingerprint replaces the transport,
-  because a re-offer from a new certificate is how a restarted peer
-  reconnects, and a forged one is accepted the same way. The replacement is
-  built for the authenticated key, so the server cannot complete its
-  handshake without the room capability, and it can then decline to relay the
-  re-dial. That is the availability the server already controls, not a way
-  into the room.
+  `candidate` names no key. A peer id is derived from its key: SHA-256 over
+  the ASCII bytes `p2party/signaling/peer-id/v1`, one zero byte and the 32 key
+  bytes, the first 16 bytes with the UUID version 4 and variant bits set
+  (`PEER_ID_DERIVATION`, the function the server uses). A frame naming any
+  pair whose peer id is not the one derived from its key, or a roster longer
+  than 64 members, is dropped whole where every frame enters, before any
+  handler runs (`peerKeyBinding.ts`), whatever edges exist and whatever state
+  they are in. The connect and description queries and the one writer of an
+  edge's key (`handleConnectToPeer`) refuse such a pair too, before any await,
+  so nothing inside the SDK can build an edge for one. The peer id the server
+  assigns this client at login is checked the same way against the client's
+  own key, and a mismatch closes the socket. A well-formed refused pair (a
+  canonical UUID and a canonical key) is recorded once in the room's
+  `peerKeyConflicts`, with the peer id its key does derive to; a record is
+  proof that the server lied. A refused frame costs at most one record and one
+  fixed log line, and a room keeps the latest 64 records.
+  The rule rests on second-preimage resistance: another key with a given peer
+  id takes a search over 122 bits of SHA-256. The derivation is public and is
+  not an authenticator; the handshake proves who holds a key.
+  What the server can still do: end or replace an edge with frames that name
+  the right pair. A forged re-offer naming a member's own key with a new DTLS
+  fingerprint replaces the transport, because a re-offer from a new
+  certificate is how a restarted peer reconnects, and a `connection` frame
+  naming the member's own key with a changed socket generation retires the
+  transport the same way. Each replacement is built for the member's key, so
+  the server cannot complete its handshake without the room capability; both
+  are denial of service, which the server already has by declining to relay.
+  It can add a key of its own to a room as a new peer under that key's own
+  peer id; the invitation secret and the room PIN are what stand in its way.
+  It can drop, delay and reorder frames. What it cannot do is have a key
+  accepted under a member's peer id, whether or not that member's edge is
+  authenticated at the time.
 
 The relay sees source addresses, allocations, timing and byte counts. Its
 TURN REST username contains a Unix expiry and a 22-character opaque

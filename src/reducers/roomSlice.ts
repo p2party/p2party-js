@@ -219,11 +219,10 @@ export interface PeerHandshakeStatus {
   retryAfter?: number;
   /**
    * The stable identity this status describes, in the same hex spelling as
-   * `Peer.peerPublicKey`. A peerId is a per-session signaling handle: a peer
-   * that fails and reconnects arrives under a new one, and a joiner that fails
-   * is dropped from `peers` altogether — so a UI that keys a failure on the
-   * peerId either loses it or leaves a stale one on top of a working room.
-   * The identity is what stays the same across both.
+   * `Peer.peerPublicKey`. A peerId is derived from that key (peerIdOfKey) and
+   * so stays the same while the key does, but a joiner that fails is dropped
+   * from `peers` altogether, so a UI that keys a failure on the roster entry
+   * loses it; the key is what the status is bound to.
    *
    * Optional only because a status persisted by an older build has none.
    */
@@ -241,20 +240,21 @@ export interface SetPeerHandshakeStatusArgs extends PeerHandshakeStatus {
 }
 
 /**
- * A (peer id, key) pair a signaling server frame named that contradicts an
- * edge in this room which had already authenticated: another key for that
- * edge's peer id, or that edge's key under another peer id. The frame was
- * dropped and the edge kept. Recorded once per (peer id, offered key).
+ * A (peer id, key) pair a signaling server frame named in this room whose
+ * peer id is not the one derived from the key (peerIdOfKey). The signaling
+ * server derives every peer id from its key, so a record is proof that the
+ * server, or something between it and this client, lied: typically an attempt
+ * to have another key accepted under a member's peer id. The frame was dropped
+ * whole; no edge, roster entry or handshake was touched. Recorded once per
+ * (peer id, offered key), for well-formed pairs only.
  */
 export interface PeerKeyConflict {
-  /** The peer id the frame named. */
+  /** The peer id the frame named: 36 characters, lowercase. */
   peerId: string;
-  /** The key the frame named for it. */
+  /** The key the frame named for it: 64 lowercase hex characters. */
   offeredPublicKey: string;
-  /** The peer id of the authenticated edge the frame contradicts. */
-  authenticatedPeerId: string;
-  /** The key that edge authenticated, as `Peer.peerPublicKey`. */
-  authenticatedPublicKey: string;
+  /** The peer id that key derives to: 36 characters, lowercase. */
+  offeredKeyPeerId: string;
 }
 
 /**
@@ -359,9 +359,9 @@ export interface Room extends SetRoomArgs {
   handshakeStatusByPeer?: Record<string, PeerHandshakeStatus>;
   transportRedialsByPeer?: Record<string, number>;
   /**
-   * (peer id, key) pairs signaling frames named against an authenticated
-   * edge, oldest first, at most MAX_PEER_KEY_CONFLICTS_PER_ROOM. Each refused
-   * frame left the authenticated edge untouched.
+   * (peer id, key) pairs signaling frames named whose peer id is not derived
+   * from the key, oldest first, at most MAX_PEER_KEY_CONFLICTS_PER_ROOM (the
+   * latest ones when a server sends more). Each such frame was dropped.
    */
   peerKeyConflicts?: PeerKeyConflict[];
 }
@@ -1025,7 +1025,7 @@ const roomSlice = createSlice({
     },
 
     /**
-     * A server frame named a pair that contradicts an authenticated edge
+     * A server frame named a pair whose peer id is not derived from its key
      * (peerKeyBinding). Recorded once per (peer id, offered key); the oldest
      * record goes first once the room holds MAX_PEER_KEY_CONFLICTS_PER_ROOM.
      */
@@ -1033,13 +1033,8 @@ const roomSlice = createSlice({
       state,
       action: PayloadAction<PeerKeyConflict & { roomId: string }>,
     ) => {
-      const {
-        roomId,
-        peerId,
-        offeredPublicKey,
-        authenticatedPeerId,
-        authenticatedPublicKey,
-      } = action.payload;
+      const { roomId, peerId, offeredPublicKey, offeredKeyPeerId } =
+        action.payload;
       const room = state.find((candidate) => candidate.id === roomId);
       if (!room) return;
       room.peerKeyConflicts ??= [];
@@ -1054,8 +1049,7 @@ const roomSlice = createSlice({
       room.peerKeyConflicts.push({
         peerId,
         offeredPublicKey,
-        authenticatedPeerId,
-        authenticatedPublicKey,
+        offeredKeyPeerId,
       });
       if (room.peerKeyConflicts.length > MAX_PEER_KEY_CONFLICTS_PER_ROOM)
         room.peerKeyConflicts.splice(

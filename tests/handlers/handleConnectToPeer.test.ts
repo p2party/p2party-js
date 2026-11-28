@@ -1,3 +1,4 @@
+import { peerIdOfKey } from "../../src/utils/peerIdentity";
 import {
   afterEach,
   afterAll,
@@ -137,11 +138,14 @@ afterEach(() => {
 
 const ROOM_ID = "00000000-0000-4000-8000-0000000000bb";
 const ROOM_URL = "bb".repeat(32);
-const SELF_PEER_ID = "00000000-0000-4000-8000-000000000001";
-const PEER_ID = "00000000-0000-4000-8000-000000000002";
 // The lexicographically lower canonical identity is the initiator that offers.
+// The peer's key sits between the two keys this client may hold, so a test
+// picks this client's role by picking its key; every peer id is derived from
+// its key.
 const LOWER_PUBLIC_KEY = `${"00".repeat(31)}01`;
 const HIGHER_PUBLIC_KEY = "ff".repeat(32);
+const PEER_PUBLIC_KEY = "80".repeat(32);
+const PEER_ID = peerIdOfKey(PEER_PUBLIC_KEY)!;
 
 const fakeApi = (
   selfPublicKey: string = LOWER_PUBLIC_KEY,
@@ -151,7 +155,7 @@ const fakeApi = (
   const dispatched: unknown[] = [];
   const state = {
     keyPair: {
-      peerId: SELF_PEER_ID,
+      peerId: peerIdOfKey(selfPublicKey)!,
       publicKey: selfPublicKey,
       secretKey: "",
       challengeId: "",
@@ -196,7 +200,7 @@ const fakeApi = (
 
 const connect = async (
   api: BaseQueryApi,
-  peerPublicKey: string = HIGHER_PUBLIC_KEY,
+  peerPublicKey: string = PEER_PUBLIC_KEY,
   peerConnections: IRTCPeerConnection[] = [],
 ): Promise<{
   epc: IRTCPeerConnection;
@@ -221,7 +225,7 @@ const connect = async (
 const connectAsResponder = (
   api: BaseQueryApi,
   peerConnections: IRTCPeerConnection[] = [],
-) => connect(api, LOWER_PUBLIC_KEY, peerConnections);
+) => connect(api, PEER_PUBLIC_KEY, peerConnections);
 
 const driveConnectionState = async (
   epc: IRTCPeerConnection,
@@ -285,7 +289,7 @@ describe("handleConnectToPeer edge teardown follow-up", () => {
         [PEER_ID]: {
           status: "failed",
           reason,
-          peerPublicKey: HIGHER_PUBLIC_KEY,
+          peerPublicKey: PEER_PUBLIC_KEY,
         },
       });
       await expect(connect(api)).rejects.toThrow("requires deliberate retry");
@@ -297,7 +301,7 @@ describe("handleConnectToPeer edge teardown follow-up", () => {
       "old-peer-id": {
         status: "failed",
         reason: "pin-mismatch",
-        peerPublicKey: HIGHER_PUBLIC_KEY,
+        peerPublicKey: PEER_PUBLIC_KEY,
       },
     });
     await expect(connect(api)).rejects.toThrow("requires deliberate retry");
@@ -308,7 +312,7 @@ describe("handleConnectToPeer edge teardown follow-up", () => {
       [PEER_ID]: {
         status: "failed",
         reason: "transport",
-        peerPublicKey: HIGHER_PUBLIC_KEY,
+        peerPublicKey: PEER_PUBLIC_KEY,
       },
       "other-peer": {
         status: "failed",
@@ -317,7 +321,7 @@ describe("handleConnectToPeer edge teardown follow-up", () => {
       },
     });
     const { epc } = await connect(api);
-    expect(epc.withPeerPublicKey).toBe(HIGHER_PUBLIC_KEY);
+    expect(epc.withPeerPublicKey).toBe(PEER_PUBLIC_KEY);
     epc.close();
   });
 
@@ -331,7 +335,7 @@ describe("handleConnectToPeer edge teardown follow-up", () => {
       setPeer({
         roomId: ROOM_ID,
         peerId: PEER_ID,
-        peerPublicKey: HIGHER_PUBLIC_KEY,
+        peerPublicKey: PEER_PUBLIC_KEY,
       }),
     ]);
 

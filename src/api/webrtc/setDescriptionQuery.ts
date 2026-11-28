@@ -26,7 +26,7 @@ import { handleConnectToPeer } from "../../handlers/handleConnectToPeer";
 import { handleOpenChannel } from "../../handlers/handleOpenChannel";
 import { requestPeersAfterEdgeTeardown } from "../../handlers/edgeTeardownFollowUp";
 import { setPeer } from "../../reducers/roomSlice";
-import { refusesPeerKeyChange } from "./peerKeyBinding";
+import { isDerivedPeerPair } from "../../utils/peerIdentity";
 
 import type { BaseQueryFn } from "@reduxjs/toolkit/query";
 import type { State } from "../../store";
@@ -76,6 +76,10 @@ const webrtcSetDescriptionQuery: BaseQueryFn<
   },
   api,
 ) => {
+  // A pair whose peer id is not derived from its key (peerKeyBinding) is
+  // refused before anything else: no edge is replaced or re-described for it.
+  // Frames naming one never get this far.
+  if (!isDerivedPeerPair(peerId, peerPublicKey)) return { data: undefined };
   return runRoomPeerExclusive(roomId, peerId, async () => {
     const { keyPair } = api.getState() as State;
 
@@ -106,24 +110,6 @@ const webrtcSetDescriptionQuery: BaseQueryFn<
         peerId,
       );
     }
-
-    // The key in the frame is the server's word alone (peerKeyBinding). The
-    // ingress already refused a frame naming another key for an
-    // authenticated peer; the edge may have authenticated since, so the rule
-    // is applied again inside this critical section. Refused, the edge, its
-    // ratchet and its candidates are left exactly as they are. A re-offer
-    // naming the authenticated key still replaces the transport below,
-    // because that is how a restarted peer reconnects.
-    if (
-      refusesPeerKeyChange(
-        api.dispatch,
-        peerConnections,
-        roomId,
-        peerId,
-        peerPublicKey,
-      )
-    )
-      return { data: undefined };
 
     // An ANSWER produced on a remote transport this side has already retired
     // is refused before anything is built or applied.

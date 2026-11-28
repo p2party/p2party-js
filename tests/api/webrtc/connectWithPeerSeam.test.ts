@@ -1,3 +1,4 @@
+import { peerIdOfKey } from "../../../src/utils/peerIdentity";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 
 import { configureStore } from "@reduxjs/toolkit";
@@ -30,12 +31,13 @@ const localStorageMemory: Record<string, string> = {};
 } as Storage;
 
 const ROOM_ID = "00000000-0000-4000-8000-0000000000d1";
-const SELF_PEER_ID = "00000000-0000-4000-8000-0000000000d2";
-const PEER_ID = "00000000-0000-4000-8000-0000000000d3";
 const LOWER_PUBLIC_KEY = `${"00".repeat(31)}01`;
 // The higher identity is the protocol RESPONDER, so baseQuery opens no main
 // channel and no handshake runs: the seam is all that is under test here.
 const HIGHER_PUBLIC_KEY = "ff".repeat(32);
+// Every peer id is derived from its key; this client holds the higher key.
+const SELF_PEER_ID = peerIdOfKey(HIGHER_PUBLIC_KEY)!;
+const PEER_ID = peerIdOfKey(LOWER_PUBLIC_KEY)!;
 
 const G1 = "11111111-1111-4111-8111-111111111111";
 const G2 = "22222222-2222-4222-8222-222222222222";

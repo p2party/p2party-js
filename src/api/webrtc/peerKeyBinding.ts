@@ -1,133 +1,144 @@
 import { notePeerKeyConflict } from "../../reducers/roomSlice";
-import { hasProvenEdgeAuthentication } from "./remoteTransportChange";
+import { isCanonicalEd25519Identity } from "../../utils/identityRole";
+import { isUUID } from "../../utils/formatValidation";
+import { MAX_SIGNALING_ROOM_PEERS } from "../../utils/signalingBounds";
+import {
+  isCanonicalPeerId,
+  isDerivedPeerPair,
+  peerIdOfKey,
+} from "../../utils/peerIdentity";
 
-import type { IRTCPeerConnection } from "./interfaces";
+import type { ManagedRoom } from "../../reducers/roomSlice";
 
 /**
- * The one rule for a key the signaling server names for a peer.
+ * The one rule for a (peer id, key) pair a signaling server names: the peer
+ * id must be the one derived from the key (peerIdOfKey, the derivation the
+ * server itself uses). It holds whatever edges exist and whatever state they
+ * are in, so nothing has to remember what a server said before.
  *
- * Every (peer id, key) pair in a server frame is the server's word alone.
- * While an edge for (room, peer id) has proven authentication (a live
- * ratchet, or its gate open under its own lease), no server frame may change
- * the key recorded for that peer id, tear that edge down, or build a second
- * connection for that peer id under another key. A frame is refused when it
- * names another key for that peer id, or names that edge's key under another
- * peer id (which would retire the edge as an alias of the same identity:
- * handleConnectToPeer). The signaling server derives a peer id from its key,
- * so an honest one names neither. The application is told once per (room,
- * peer id, offered key) through the room's `peerKeyConflicts`. A frame naming
- * the authenticated pair, and any frame about a peer id and key with no
- * authenticated edge, is not affected.
+ * A server frame naming a pair that fails is dropped whole where every frame
+ * enters (handleWebSocketMessage), before any handler runs. The same rule is
+ * applied, before any await, where a pair enters the transport layer (the
+ * connect and description queries) and at the one writer of an edge's key
+ * (handleConnectToPeer), so no internal caller can build an edge for a pair
+ * that fails it either.
  *
- * It runs where every server frame passes, before the frame is handled
- * (handleWebSocketMessage), and again where a frame's effect lands after an
- * await, because the edge can finish its handshake while the frame waits:
- * inside the room/peer critical section of the two queries that build or tear
- * down a transport (setDescriptionQuery, webrtcBaseQuery) and right before a
- * membership snapshot is recorded.
- *
- * Returns true when the frame must be dropped.
+ * What it rests on: finding a second key with a given peer id is a
+ * second-preimage search on 122 bits of SHA-256. What it does not give: the
+ * derivation is public, so it says nothing about who holds the key; the
+ * handshake proves that.
  */
-export const refusesPeerKeyChange = (
-  dispatch: (action: ReturnType<typeof notePeerKeyConflict>) => unknown,
-  peerConnections: readonly IRTCPeerConnection[],
-  roomId: string,
-  peerId: string,
-  offeredPublicKey: string,
-): boolean => {
-  const edge = peerConnections.find(
-    (connection) =>
-      connection.roomId === roomId &&
-      (connection.withPeerId === peerId) !==
-        (connection.withPeerPublicKey === offeredPublicKey) &&
-      connection.connectionState !== "closed" &&
-      hasProvenEdgeAuthentication(connection, roomId, connection.withPeerId),
-  );
-  if (!edge) return false;
-  console.warn(
-    `Ignoring a signaling frame that names peer ${peerId} with a key other than the one authenticated in ${roomId}`,
-  );
-  dispatch(
-    notePeerKeyConflict({
-      roomId,
-      peerId,
-      offeredPublicKey,
-      authenticatedPeerId: edge.withPeerId,
-      authenticatedPublicKey: edge.withPeerPublicKey,
-    }),
-  );
-  return true;
-};
 
-/** One (room, peer id, key) a server frame names. */
-export interface ServerNamedPeerKey {
-  roomId: string;
-  peerId: string;
-  peerPublicKey: string;
+/** One (room, peer id, key) a server frame names, as the frame has them. */
+export interface ServerNamedPeerPair {
+  roomId: unknown;
+  peerId: unknown;
+  peerPublicKey: unknown;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-const named = (
-  roomId: unknown,
-  peerId: unknown,
-  peerPublicKey: unknown,
-): ServerNamedPeerKey[] =>
-  typeof roomId === "string" &&
-  typeof peerId === "string" &&
-  typeof peerPublicKey === "string"
-    ? [{ roomId, peerId, peerPublicKey }]
-    : [];
-
 /**
  * Every (room, peer id, key) a parsed server frame names: the sender of a
  * `description` or `connection`, each member of a `peers` roster (delta or
  * snapshot), and the requester of a `peerConnection` introduction. A
- * `candidate` names no key. Fields that are not strings name nothing here;
- * the frame's own validation refuses them.
+ * `candidate` or `peerLeft` names no key. Undefined for a `peers` roster
+ * longer than MAX_SIGNALING_ROOM_PEERS, which is refused before it is read.
  */
-export const serverNamedPeerKeys = (frame: unknown): ServerNamedPeerKey[] => {
+export const serverNamedPeerPairs = (
+  frame: unknown,
+): ServerNamedPeerPair[] | undefined => {
   if (!isRecord(frame)) return [];
   switch (frame.type) {
     case "description":
     case "connection":
-      return named(frame.roomId, frame.fromPeerId, frame.fromPeerPublicKey);
+      return [
+        {
+          roomId: frame.roomId,
+          peerId: frame.fromPeerId,
+          peerPublicKey: frame.fromPeerPublicKey,
+        },
+      ];
     case "peers":
-      return Array.isArray(frame.peers)
-        ? frame.peers.flatMap((peer: unknown) =>
-            isRecord(peer) ? named(frame.roomId, peer.id, peer.publicKey) : [],
-          )
-        : [];
+      if (!Array.isArray(frame.peers)) return [];
+      if (frame.peers.length > MAX_SIGNALING_ROOM_PEERS) return undefined;
+      return frame.peers.map((peer: unknown) => ({
+        roomId: frame.roomId,
+        peerId: isRecord(peer) ? peer.id : undefined,
+        peerPublicKey: isRecord(peer) ? peer.publicKey : undefined,
+      }));
     case "peerConnection":
-      return isRecord(frame.peer)
-        ? named(frame.roomId, frame.peer.id, frame.peer.publicKey)
-        : [];
+      return [
+        {
+          roomId: frame.roomId,
+          peerId: isRecord(frame.peer) ? frame.peer.id : undefined,
+          peerPublicKey: isRecord(frame.peer)
+            ? frame.peer.publicKey
+            : undefined,
+        },
+      ];
     default:
       return [];
   }
 };
 
+// Logged once per recorded pair, and never with server text in it.
+const REFUSED_PAIR_WARNING =
+  "p2party: refused a signaling frame naming a peer id that is not derived from its key";
+
 /**
- * True when a parsed server frame names another key for any peer whose edge
- * has authenticated; each such (room, peer id, key) is reported.
+ * True when a parsed server frame must be dropped: it names a pair whose peer
+ * id is not derived from its key, or a roster longer than a room can be.
+ *
+ * The application is told through the room's `peerKeyConflicts`: the first
+ * such pair of the frame whose room, peer id and key are all well formed (a
+ * UUID room this client is in, a canonical peer id, a canonical identity key)
+ * and not yet recorded there is recorded, with the peer id its key does
+ * derive to. A refused frame therefore costs at most one dispatch, every
+ * stored field has a fixed length (36, 64 and 36 characters), and a pair that
+ * is merely malformed, which its frame's own validation refuses anyway,
+ * records nothing.
  */
-export const frameNamesAnotherAuthenticatedKey = (
+export const refusesServerFrame = (
   dispatch: (action: ReturnType<typeof notePeerKeyConflict>) => unknown,
-  peerConnections: readonly IRTCPeerConnection[],
+  rooms: () => readonly ManagedRoom[],
   frame: unknown,
 ): boolean => {
+  const pairs = serverNamedPeerPairs(frame);
+  if (pairs === undefined) return true;
   let refused = false;
-  for (const { roomId, peerId, peerPublicKey } of serverNamedPeerKeys(frame))
+  let recorded = false;
+  for (const { roomId, peerId, peerPublicKey } of pairs) {
+    if (isDerivedPeerPair(peerId, peerPublicKey)) continue;
+    refused = true;
     if (
-      refusesPeerKeyChange(
-        dispatch,
-        peerConnections,
-        roomId,
-        peerId,
-        peerPublicKey,
+      recorded ||
+      !isUUID(roomId) ||
+      !isCanonicalPeerId(peerId) ||
+      !isCanonicalEd25519Identity(peerPublicKey)
+    )
+      continue;
+    const room = rooms().find((candidate) => candidate.id === roomId);
+    if (
+      !room ||
+      room.peerKeyConflicts?.some(
+        (conflict) =>
+          conflict.peerId === peerId &&
+          conflict.offeredPublicKey === peerPublicKey,
       )
     )
-      refused = true;
+      continue;
+    recorded = true;
+    console.warn(REFUSED_PAIR_WARNING);
+    dispatch(
+      notePeerKeyConflict({
+        roomId: room.id,
+        peerId,
+        offeredPublicKey: peerPublicKey,
+        offeredKeyPeerId: peerIdOfKey(peerPublicKey)!,
+      }),
+    );
+  }
   return refused;
 };

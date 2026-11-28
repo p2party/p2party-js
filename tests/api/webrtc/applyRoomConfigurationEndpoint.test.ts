@@ -1,3 +1,4 @@
+import { peerIdOfKey } from "../../../src/utils/peerIdentity";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 
 import { configureStore } from "@reduxjs/toolkit";
@@ -118,11 +119,12 @@ class FakeRTCPeerConnection {
 
 const ROOM_ID = "00000000-0000-4000-8000-0000000000c9";
 const ROOM_URL = "c9".repeat(32);
-const SELF_PEER_ID = "00000000-0000-4000-8000-0000000000ca";
-const PEER_ID = "00000000-0000-4000-8000-0000000000cb";
 // The lower identity is the protocol INITIATOR: connectWithPeer opens main.
 const LOWER_PUBLIC_KEY = `${"00".repeat(31)}01`;
 const HIGHER_PUBLIC_KEY = "ff".repeat(32);
+// Every peer id is derived from its key; this client holds the lower key.
+const SELF_PEER_ID = peerIdOfKey(LOWER_PUBLIC_KEY)!;
+const PEER_ID = peerIdOfKey(HIGHER_PUBLIC_KEY)!;
 
 type WebrtcModule = typeof import("../../../src/api/webrtc");
 type Orchestrator =
@@ -295,10 +297,13 @@ describe("the applyRoomConfiguration endpoint", () => {
    * authenticated edge holds (a ratchet, a PQ runtime, a running healing
    * interval), then have the real endpoint fail to hold a configuration on it.
    */
+  // Each test its own peer, so they share no edge state: a peer id is derived
+  // from its key, and both keys sort above this client's.
   const retireAuthenticatedEdge = async (
-    peerId: string,
+    peerPublicKey: string,
     failurePolicy: "rollback" | "close",
   ): Promise<void> => {
+    const peerId = peerIdOfKey(peerPublicKey)!;
     const consoleError = spyOn(console, "error").mockImplementation(
       () => undefined,
     );
@@ -309,7 +314,7 @@ describe("the applyRoomConfiguration endpoint", () => {
       await run(
         webrtcApi.endpoints.connectWithPeer.initiate({
           peerId,
-          peerPublicKey: HIGHER_PUBLIC_KEY,
+          peerPublicKey,
           roomId: ROOM_ID,
         }),
       );
@@ -391,16 +396,10 @@ describe("the applyRoomConfiguration endpoint", () => {
   };
 
   test("a failed ICE rollback close wipes ratchet and PQ state", async () => {
-    await retireAuthenticatedEdge(
-      "00000000-0000-4000-8000-0000000000cc",
-      "rollback",
-    );
+    await retireAuthenticatedEdge("cc".repeat(32), "rollback");
   }, 20000);
 
   test("an expired ICE generation close wipes ratchet and PQ state", async () => {
-    await retireAuthenticatedEdge(
-      "00000000-0000-4000-8000-0000000000cd",
-      "close",
-    );
+    await retireAuthenticatedEdge("cd".repeat(32), "close");
   }, 20000);
 });

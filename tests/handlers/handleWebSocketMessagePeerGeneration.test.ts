@@ -1,3 +1,4 @@
+import { peerIdOfKey } from "../../src/utils/peerIdentity";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 
 import type { RTCPeerConnectionParams } from "../../src/api/webrtc/interfaces";
@@ -24,10 +25,11 @@ const localStorageMemory: Record<string, string> = {};
 } as Storage;
 
 const ROOM_ID = "00000000-0000-4000-8000-0000000000e1";
-const SELF_PEER_ID = "00000000-0000-4000-8000-0000000000e2";
-const PEER_ID = "00000000-0000-4000-8000-0000000000e3";
 const SELF_PUBLIC_KEY = `${"00".repeat(31)}01`;
 const PEER_PUBLIC_KEY = "ff".repeat(32);
+// Every peer id is derived from its key.
+const SELF_PEER_ID = peerIdOfKey(SELF_PUBLIC_KEY)!;
+const PEER_ID = peerIdOfKey(PEER_PUBLIC_KEY)!;
 const GENERATION = "11111111-1111-4111-8111-111111111111";
 
 type Handler = typeof import("../../src/handlers/handleWebSocketMessage");

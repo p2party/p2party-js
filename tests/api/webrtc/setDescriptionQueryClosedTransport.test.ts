@@ -1,3 +1,4 @@
+import { peerIdOfKey } from "../../../src/utils/peerIdentity";
 import { beforeAll, describe, expect, test } from "bun:test";
 
 import type { BaseQueryApi } from "@reduxjs/toolkit/query";
@@ -33,10 +34,11 @@ const localStorageMemory: Record<string, string> = {};
 const ROOM_ID = "00000000-0000-4000-8000-0000000000ab";
 const ROOM_URL = "ab".repeat(32);
 const OTHER_ROOM_ID = "00000000-0000-4000-8000-0000000000ac";
-const SELF_PEER_ID = "00000000-0000-4000-8000-000000000001";
-const PEER_ID = "00000000-0000-4000-8000-000000000002";
 const LOWER_PUBLIC_KEY = `${"00".repeat(31)}01`;
 const HIGHER_PUBLIC_KEY = "ff".repeat(32);
+// Every peer id is derived from its key; this client holds the lower key.
+const SELF_PEER_ID = peerIdOfKey(LOWER_PUBLIC_KEY)!;
+const PEER_ID = peerIdOfKey(HIGHER_PUBLIC_KEY)!;
 
 const sdp = (): string =>
   "v=0\r\n" +

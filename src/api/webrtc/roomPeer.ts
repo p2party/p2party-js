@@ -26,10 +26,11 @@ export const findRoomPeerConnection = (
 };
 
 /**
- * A peerId is a transient signaling handle; the Ed25519 public key is the
- * stable cryptographic identity. Return transports in this room which claim
- * the same stable identity under a different peerId so callers can replace
- * them before a second live ratchet owner is created.
+ * A peerId is derived from the Ed25519 public key (peerIdOfKey), and every
+ * edge is built for a pair that passes that rule (handleConnectToPeer), so two
+ * transports with one key have one peerId. Return transports in this room
+ * which claim the same identity under a different peerId anyway, so callers
+ * can replace them before a second live ratchet owner is created.
  */
 export const findRoomIdentityAliases = (
   connections: IRTCPeerConnection[],

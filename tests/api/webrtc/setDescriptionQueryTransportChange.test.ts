@@ -1,3 +1,4 @@
+import { peerIdOfKey } from "../../../src/utils/peerIdentity";
 import { ownTestTransports } from "../../support/transportFixture";
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 
@@ -33,13 +34,16 @@ const localStorageMemory: Record<string, string> = {};
 
 const ROOM_ID = "00000000-0000-4000-8000-0000000000aa";
 const ROOM_URL = "aa".repeat(32);
-const SELF_PEER_ID = "00000000-0000-4000-8000-000000000001";
-const PEER_ID = "00000000-0000-4000-8000-000000000002";
-const OTHER_PEER_ID = "00000000-0000-4000-8000-000000000004";
 // The lexicographically lower canonical Ed25519 identity is the initiator that
-// creates `main`.
+// creates `main`. The peer's key sits between the two keys this client may
+// hold, so a test picks this client's role by picking its key; every peer id is
+// derived from its key.
 const LOWER_PUBLIC_KEY = `${"00".repeat(31)}01`;
 const HIGHER_PUBLIC_KEY = "ff".repeat(32);
+const PEER_PUBLIC_KEY = "80".repeat(32);
+const SELF_PEER_ID = peerIdOfKey(LOWER_PUBLIC_KEY)!;
+const PEER_ID = peerIdOfKey(PEER_PUBLIC_KEY)!;
+const OTHER_PEER_ID = peerIdOfKey("40".repeat(32))!;
 
 const fingerprintSdp = (hexByte: string): string =>
   "v=0\r\n" +
@@ -471,7 +475,7 @@ describe("setDescriptionQuery remote transport binding", () => {
     // so re-binding in place would open the next main on it and the
     // handshake would read the old certificate. Replace instead.
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "have-local-offer",
       connectionState: "connected",
       remoteFingerprint: "aa",
@@ -485,7 +489,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "bb"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     // The stale transport went down through the transport-failure path...
@@ -516,7 +520,7 @@ describe("setDescriptionQuery remote transport binding", () => {
 
   test("an authenticated transport is replaced by a fresh one that answers a new-fingerprint offer, and the initiator opens main on it", async () => {
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "stable",
       connectionState: "connected",
       remoteFingerprint: "aa",
@@ -529,7 +533,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("offer", "bb"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     // Old transport torn down through the failure path, nothing applied on it.
@@ -548,7 +552,7 @@ describe("setDescriptionQuery remote transport binding", () => {
     const nextEpc = peerConnections[0];
     expect(nextEpc.roomId).toBe(ROOM_ID);
     expect(nextEpc.withPeerId).toBe(PEER_ID);
-    expect(nextEpc.withPeerPublicKey).toBe(HIGHER_PUBLIC_KEY);
+    expect(nextEpc.withPeerPublicKey).toBe(PEER_PUBLIC_KEY);
     expect(typeof nextEpc.ondatachannel).toBe("function");
     expect(
       isCurrentRatchetGateLease(ROOM_ID, PEER_ID, nextEpc.ratchetGateLease),
@@ -575,7 +579,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       setPeer({
         roomId: ROOM_ID,
         peerId: PEER_ID,
-        peerPublicKey: HIGHER_PUBLIC_KEY,
+        peerPublicKey: PEER_PUBLIC_KEY,
       }),
     ]);
     // The initiator opened exactly one main on the FRESH transport.
@@ -589,7 +593,7 @@ describe("setDescriptionQuery remote transport binding", () => {
 
   test("the responder also replaces an authenticated transport on a new-fingerprint offer but creates no main", async () => {
     const pc = fakePeerConnection({
-      peerPublicKey: LOWER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "stable",
       connectionState: "connected",
       remoteFingerprint: "aa",
@@ -602,7 +606,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("offer", "bb"),
       api,
-      LOWER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(disconnects).toEqual([{ roomId: ROOM_ID, peerId: PEER_ID }]);
@@ -629,7 +633,7 @@ describe("setDescriptionQuery remote transport binding", () => {
     // rebuild it. The refusal itself still surfaces to the caller exactly as
     // it does on the no-transport path.
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "stable",
       connectionState: "connected",
       remoteFingerprint: "aa",
@@ -644,7 +648,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       webrtcSetDescriptionQuery(
         {
           peerId: PEER_ID,
-          peerPublicKey: HIGHER_PUBLIC_KEY,
+          peerPublicKey: PEER_PUBLIC_KEY,
           roomId: ROOM_ID,
           description: description("offer", "bb"),
           peerConnections,
@@ -691,7 +695,7 @@ describe("setDescriptionQuery remote transport binding", () => {
     // renegotiates DTLS on this same PC and there is no live SCTP association
     // for a new main to open on prematurely.
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "have-local-offer",
       connectionState: "connecting",
       remoteFingerprint: "aa",
@@ -704,7 +708,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "bb"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(disconnects).toEqual([]);
@@ -720,7 +724,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       setPeerHandshakeStatus({
         roomId: ROOM_ID,
         peerId: PEER_ID,
-        peerPublicKey: HIGHER_PUBLIC_KEY,
+        peerPublicKey: PEER_PUBLIC_KEY,
         status: "authenticating",
       }),
     ]);
@@ -733,7 +737,7 @@ describe("setDescriptionQuery remote transport binding", () => {
 
   test("an answer with the unchanged remote fingerprint leaves the authenticated edge alone", async () => {
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "have-local-offer",
       connectionState: "connected",
       remoteFingerprint: "aa",
@@ -746,7 +750,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "aa"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(disconnects).toEqual([]);
@@ -768,7 +772,7 @@ describe("setDescriptionQuery remote transport binding", () => {
     // on the old association, so the in-place re-bind is safe, and replacing
     // would leave the initiator's fresh transport bound to a closed one.
     const pc = fakePeerConnection({
-      peerPublicKey: LOWER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "have-local-offer",
       connectionState: "connected",
       remoteFingerprint: "aa",
@@ -781,7 +785,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "bb"),
       api,
-      LOWER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(disconnects).toEqual([]);
@@ -796,7 +800,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       setPeerHandshakeStatus({
         roomId: ROOM_ID,
         peerId: PEER_ID,
-        peerPublicKey: LOWER_PUBLIC_KEY,
+        peerPublicKey: PEER_PUBLIC_KEY,
         status: "authenticating",
       }),
     ]);
@@ -816,7 +820,7 @@ describe("setDescriptionQuery remote transport binding", () => {
     // every round and discards each answer we produce. Re-binding a second
     // time in place would repeat that forever.
     const pc = fakePeerConnection({
-      peerPublicKey: LOWER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "have-local-offer",
       connectionState: "connected",
       remoteFingerprint: "aa",
@@ -829,7 +833,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "bb"),
       api,
-      LOWER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
     expect(first.disconnects).toEqual([]);
     expect(pc.epc.remoteTransportRebinds).toBe(1);
@@ -845,7 +849,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "cc"),
       api,
-      LOWER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     // This time the transport goes through the transport-failure path...
@@ -866,7 +870,7 @@ describe("setDescriptionQuery remote transport binding", () => {
 
   test("a transport that authenticated after its re-bind may re-bind in place again", async () => {
     const pc = fakePeerConnection({
-      peerPublicKey: LOWER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "have-local-offer",
       connectionState: "connected",
       remoteFingerprint: "aa",
@@ -878,7 +882,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "bb"),
       api,
-      LOWER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
     expect(first.disconnects).toEqual([]);
     expect(pc.epc.remoteTransportRebinds).toBe(1);
@@ -895,7 +899,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "cc"),
       api,
-      LOWER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(second.disconnects).toEqual([]);
@@ -910,7 +914,7 @@ describe("setDescriptionQuery remote transport binding", () => {
 
   test("a stale answer with a new fingerprint is ignored without touching the edge", async () => {
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "stable",
       connectionState: "connected",
       remoteFingerprint: "aa",
@@ -923,7 +927,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "bb"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(disconnects).toEqual([]);
@@ -939,7 +943,7 @@ describe("setDescriptionQuery remote transport binding", () => {
 
   test("the initiator opens main on a still-connecting transport that has none", async () => {
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "have-local-offer",
       connectionState: "connecting",
     });
@@ -949,7 +953,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "aa"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(pc.appliedRemote.map((d) => d.type)).toEqual(["answer"]);
@@ -961,7 +965,7 @@ describe("setDescriptionQuery remote transport binding", () => {
 
   test("a responder-first offer on a new transport is answered and then main is opened by the initiator", async () => {
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "stable",
       connectionState: "new",
     });
@@ -971,7 +975,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("offer", "aa"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(pc.appliedRemote.map((d) => d.type)).toEqual(["offer"]);
@@ -989,14 +993,14 @@ describe("setDescriptionQuery remote transport binding", () => {
   // Impolite by peerId ordering: the polite peer has the lexicographically
   // smaller peerId, so a self peerId above PEER_ID would normally ignore any
   // colliding offer.
-  const IMPOLITE_SELF_PEER_ID = "00000000-0000-4000-8000-000000000003";
+  const IMPOLITE_SELF_PEER_ID = "ffffffff-ffff-4fff-bfff-ffffffffffff";
 
   test("an impolite initiator rolls back a never-answered first offer for the peer's colliding offer", async () => {
     // The awake initiator re-dialed the room, built a fresh PC, created main
     // and offered while the peer was unreachable; the offer was lost. The
     // peer's own offer (an ICE restart on its surviving PC) arrives now.
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "have-local-offer",
       connectionState: "new",
       pendingMain: true,
@@ -1010,7 +1014,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("offer", "aa"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(pc.epc.ignoreOffer).toBe(false);
@@ -1029,7 +1033,7 @@ describe("setDescriptionQuery remote transport binding", () => {
 
   test("an impolite peer still ignores a colliding offer on a transport that has a remote description", async () => {
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "have-local-offer",
       connectionState: "connected",
       remoteFingerprint: "aa",
@@ -1044,7 +1048,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("offer", "aa"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(pc.epc.ignoreOffer).toBe(true);
@@ -1064,7 +1068,7 @@ describe("setDescriptionQuery remote transport binding", () => {
     // this PC could detect it — there is no remote description to compare a
     // fingerprint against — so the retirement set is the only guard.
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "have-local-offer",
       connectionState: "new",
       pendingMain: true,
@@ -1077,7 +1081,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "aa"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     // Nothing was applied and nothing was torn down or rebuilt.
@@ -1102,7 +1106,7 @@ describe("setDescriptionQuery remote transport binding", () => {
 
   test("a fingerprint retired for another edge does not block this one", async () => {
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "have-local-offer",
       connectionState: "connecting",
     });
@@ -1113,7 +1117,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "aa"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(pc.appliedRemote.map((d) => d.type)).toEqual(["answer"]);
@@ -1124,7 +1128,7 @@ describe("setDescriptionQuery remote transport binding", () => {
 
   test("an offer from a live remote transport is applied while another of the peer's transports is retired", async () => {
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "stable",
       connectionState: "new",
     });
@@ -1135,7 +1139,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("offer", "aa"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(disconnects).toEqual([]);
@@ -1158,7 +1162,7 @@ describe("setDescriptionQuery remote transport binding", () => {
     // transport we are bound to is not retired any more, or the answer to our
     // own next ICE restart would be discarded.
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "stable",
       connectionState: "new",
     });
@@ -1169,7 +1173,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("offer", "aa"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(disconnects).toEqual([]);
@@ -1187,7 +1191,7 @@ describe("setDescriptionQuery remote transport binding", () => {
     // The normal path: an answer whose fingerprint was never retired is
     // applied and leaves every other retirement of the edge in place.
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "have-local-offer",
       connectionState: "connecting",
     });
@@ -1198,7 +1202,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("answer", "aa"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(pc.appliedRemote.map((d) => d.type)).toEqual(["answer"]);
@@ -1214,7 +1218,7 @@ describe("setDescriptionQuery remote transport binding", () => {
 
   test("replacing an authenticated transport retires the certificate it was bound to", async () => {
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "stable",
       connectionState: "connected",
       remoteFingerprint: "aa",
@@ -1227,7 +1231,7 @@ describe("setDescriptionQuery remote transport binding", () => {
       pc.epc,
       description("offer", "bb"),
       api,
-      HIGHER_PUBLIC_KEY,
+      PEER_PUBLIC_KEY,
     );
 
     expect(disconnects).toEqual([{ roomId: ROOM_ID, peerId: PEER_ID }]);
@@ -1248,7 +1252,7 @@ describe("setDescriptionQuery remote transport binding", () => {
     // The grace-timer / ICE-failure teardown that closed the transport whose
     // queued answer poisons the fresh one later.
     const pc = fakePeerConnection({
-      peerPublicKey: HIGHER_PUBLIC_KEY,
+      peerPublicKey: PEER_PUBLIC_KEY,
       signalingState: "stable",
       connectionState: "connected",
       remoteFingerprint: "aa",

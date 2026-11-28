@@ -20,10 +20,8 @@ import {
 import { requestRoomFromSignaling } from "./requestRoom";
 
 import webrtcApi, { snapshotPeerConnections } from "../api/webrtc";
-import {
-  frameNamesAnotherAuthenticatedKey,
-  refusesPeerKeyChange,
-} from "../api/webrtc/peerKeyBinding";
+import { refusesServerFrame } from "../api/webrtc/peerKeyBinding";
+import { isDerivedPeerPair } from "../utils/peerIdentity";
 import { clearRetiredPeerSocketGenerations } from "../api/webrtc/peerSocketGeneration";
 import {
   getRoomIceConfigurationMutex,
@@ -158,13 +156,14 @@ const handleWebSocketMessage = async (
       return;
     }
 
-    // The choke point for keys the server names (peerKeyBinding): a frame of
-    // any type that names another key for a peer whose edge has authenticated
-    // is dropped here, before anything below records, connects or tears down.
+    // The choke point for pairs the server names (peerKeyBinding): a frame of
+    // any type naming a peer id that is not derived from the key beside it,
+    // or a roster longer than a room can be, is dropped here whole, before
+    // anything below records, connects or tears down.
     if (
-      frameNamesAnotherAuthenticatedKey(
+      refusesServerFrame(
         api.dispatch,
-        snapshotPeerConnections(),
+        () => (api.getState() as State).rooms,
         message,
       )
     )
@@ -463,6 +462,12 @@ const handleWebSocketMessage = async (
           break;
         }
         pendingProofs.delete(ws);
+        // The peer id the server assigns this client must be the one derived
+        // from this client's own key, as every peer id is (peerKeyBinding).
+        if (!isDerivedPeerPair(message.peerId, proof.publicKey)) {
+          ws.close(4002, "Signaling peer id is not derived from this key");
+          break;
+        }
         api.dispatch(
           setPeerData({
             peerId: message.peerId,
@@ -635,22 +640,6 @@ const handleWebSocketMessage = async (
               if (!isCurrentSnapshot()) return;
               eligible.push(member);
             }
-            // A member's edge can finish its handshake during the reads above.
-            const livePeerConnections = snapshotPeerConnections();
-            if (
-              eligible
-                .map((member) =>
-                  refusesPeerKeyChange(
-                    api.dispatch,
-                    livePeerConnections,
-                    message.roomId,
-                    member.peerId,
-                    member.peerPublicKey,
-                  ),
-                )
-                .includes(true)
-            )
-              break;
             if (
               isCurrentSnapshot() &&
               signalingPeerRequestDebouncer.completeRosterRequest(

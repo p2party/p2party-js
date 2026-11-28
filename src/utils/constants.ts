@@ -722,13 +722,33 @@ export const MAX_TRANSPORT_REDIAL_ATTEMPTS = 6;
 export const PURGE_ROOM_LEAVE_DEADLINE_MS = 3_000;
 
 /**
- * How many refused key offers one room remembers (`Room.peerKeyConflicts`):
- * a `description` frame naming another key for a peer whose edge has
- * authenticated is dropped and recorded once per (peer id, offered key). Only a
- * peer id with an authenticated edge can produce one, and a room holds at most
- * 64 edges (MAX_SIGNALING_ROOM_PEERS), so this keeps one per edge; a hostile
- * server that names more keys
- * pushes the oldest record out, and a pair pushed out is recorded again.
+ * How a peer id is derived from an identity key, exactly as the signaling
+ * server derives it (p2party-server `provisionalPeerId`): SHA-256 over the
+ * ASCII bytes of `tag`, one zero byte, then the 32 key bytes; the first
+ * `bytes` (16) bytes of the digest; byte 6 becomes (b & 0x0f) | 0x40 and byte
+ * 8 becomes (b & 0x3f) | 0x80 (the UUID version 4 and variant bits); printed
+ * as lowercase hexadecimal in the 8-4-4-4-12 shape. A key that is not 64
+ * lowercase hexadecimal characters has no peer id. The 122 hash bits that are
+ * left make a second key with the same peer id a second-preimage search; the
+ * derivation says nothing about who holds the key (src/utils/peerIdentity.ts).
+ */
+export const PEER_ID_DERIVATION = {
+  tag: "p2party/signaling/peer-id/v1",
+  bytes: 16,
+  version: { index: 6, keep: 0x0f, set: 0x40 },
+  variant: { index: 8, keep: 0x3f, set: 0x80 },
+} as const;
+
+/**
+ * How many refused (peer id, key) pairs one room remembers
+ * (`Room.peerKeyConflicts`). A signaling frame naming a peer id that is not
+ * the one derived from the key beside it is dropped, and the first such pair
+ * of a frame is recorded once when both are well formed (a canonical UUID and
+ * a canonical identity key). Every record is proof that the server lied, and a
+ * server can make as many as it likes, so the cap bounds memory, not the
+ * server: with more than 64 distinct lying pairs the oldest records go first
+ * and the application sees the latest 64. A pair pushed out is recorded again
+ * when it comes back.
  */
 export const MAX_PEER_KEY_CONFLICTS_PER_ROOM = 64;
 

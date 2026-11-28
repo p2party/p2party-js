@@ -227,6 +227,13 @@ handshake. The library gates message cryptography on that separately, so render
 peer and message state from the exported store rather than treating the room as
 ready for everything at once.
 
+A peer id is derived from the peer's public key. A signaling frame naming a
+peer id with a key it does not derive from is dropped before it reaches any
+connection, and recorded once in the room's `peerKeyConflicts`
+(`{ peerId, offeredPublicKey, offeredKeyPeerId }`, at most 64). A record means
+the signaling server lied about a member's identity; nothing was connected or
+changed. See [the getting-started guide](docs/getting-started.md#browser-room-mesh).
+
 An open RTCDataChannel means its DTLS/SCTP transport is ready. It is not the
 protocol-v4 acknowledgement: p2party next runs its authenticated HELLO plus
 three chained confirmation flights over the main channel. Message receipts are

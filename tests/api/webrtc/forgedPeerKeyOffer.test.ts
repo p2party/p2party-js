@@ -1,5 +1,7 @@
 import { ownTestTransports } from "../../support/transportFixture";
-import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+
+import { peerIdOfKey } from "../../../src/utils/peerIdentity";
 
 import type { BaseQueryApi } from "@reduxjs/toolkit/query";
 import type {
@@ -9,9 +11,10 @@ import type {
 } from "../../../src/api/webrtc/interfaces";
 
 // A signaling server relays `description` frames and names their sender's key
-// in `fromPeerPublicKey`. Once an edge has authenticated a key, a frame naming
-// another one must not reach it: before this, one forged offer with a fresh
-// DTLS fingerprint ended the authenticated edge (ratchet wiped) and rebuilt the
+// in `fromPeerPublicKey`. A peer id is derived from its key, and the transport
+// queries refuse a pair that fails that rule before anything else, whatever
+// state the edge is in: before this, one forged offer with a fresh DTLS
+// fingerprint ended the authenticated edge (ratchet wiped) and rebuilt the
 // peer id's transport pinned to the frame's key.
 
 // setDescriptionQuery reaches the Redux store, whose identity slice reads
@@ -37,13 +40,13 @@ const localStorageMemory: Record<string, string> = {};
 // Distinct from every other suite: the ratchet gate is process-global.
 const ROOM_ID = "00000000-0000-4000-8000-0000000000c1";
 const ROOM_URL = "c1".repeat(32);
-const SELF_PEER_ID = "00000000-0000-4000-8000-0000000000c2";
-const PEER_ID = "00000000-0000-4000-8000-0000000000c3";
 // The lower canonical identity is the initiator that opens `main`.
 const SELF_KEY = `${"00".repeat(31)}01`;
 const BOB_KEY = "ff".repeat(32); // the key the edge authenticated
 const MALLORY_KEY = "ee".repeat(32); // a key a forged frame names
-const OTHER_KEY = "dd".repeat(32);
+// Every peer id is the one derived from its key.
+const SELF_PEER_ID = peerIdOfKey(SELF_KEY)!;
+const PEER_ID = peerIdOfKey(BOB_KEY)!;
 
 const sdp = (byte: string): string =>
   "v=0\r\n" +
@@ -121,6 +124,7 @@ let openRatchetGate: typeof import("../../../src/handlers/ratchetGate").openRatc
 let roomSlice: typeof import("../../../src/reducers/roomSlice");
 let DEFAULT_ROOM_POLICY_V1: typeof import("../../../src/roomPolicy").DEFAULT_ROOM_POLICY_V1;
 let MAX_PEER_KEY_CONFLICTS_PER_ROOM: typeof import("../../../src/utils/constants").MAX_PEER_KEY_CONFLICTS_PER_ROOM;
+let dbApi: typeof import("../../../src/db/api");
 let connectWithPeer: typeof import("../../../src/api/webrtc/baseQuery").default;
 let handleConnectToPeer: typeof import("../../../src/handlers/handleConnectToPeer").handleConnectToPeer;
 
@@ -140,6 +144,7 @@ beforeAll(async () => {
     await import("../../../src/api/webrtc/baseQuery"));
   ({ handleConnectToPeer } =
     await import("../../../src/handlers/handleConnectToPeer"));
+  dbApi = await import("../../../src/db/api");
 });
 
 afterEach(() => {
@@ -278,22 +283,12 @@ const harness = (epc: IRTCPeerConnection) => {
 const ofType = (dispatched: unknown[], type: string): unknown[] =>
   dispatched.filter((action) => (action as { type?: string }).type === type);
 
-const quietly = async (body: () => Promise<void>): Promise<void> => {
-  const warn = console.warn;
-  console.warn = () => undefined;
-  try {
-    await body();
-  } finally {
-    console.warn = warn;
-  }
-};
-
-describe("a description naming another key for an authenticated peer", () => {
+describe("a description naming a peer id not derived from its key", () => {
   test("the audit's forged offer leaves the edge open with its ratchet intact", async () => {
     const { epc, rootKey } = existingEdge(true);
     const { dispatched, peerConnections, disconnects, offer } = harness(epc);
 
-    await quietly(() => offer(MALLORY_KEY, "bb"));
+    await offer(MALLORY_KEY, "bb");
 
     expect(disconnects).toEqual([]);
     expect(peerConnections).toEqual([epc]);
@@ -303,78 +298,22 @@ describe("a description naming another key for an authenticated peer", () => {
     expect(rootKey.every((byte) => byte === 7)).toBe(true);
     expect(epc.remoteDescription?.sdp).toBe(sdp("aa"));
     expect(FakeRTCPeerConnection.created).toEqual([]);
-    expect(ofType(dispatched, roomSlice.setPeer.type)).toEqual([]);
-    expect(ofType(dispatched, roomSlice.deletePeer.type)).toEqual([]);
-    expect(ofType(dispatched, roomSlice.notePeerKeyConflict.type)).toEqual([
-      roomSlice.notePeerKeyConflict({
-        roomId: ROOM_ID,
-        peerId: PEER_ID,
-        offeredPublicKey: MALLORY_KEY,
-        authenticatedPeerId: PEER_ID,
-        authenticatedPublicKey: BOB_KEY,
-      }),
-    ]);
+    expect(dispatched).toEqual([]);
   });
 
-  test("the application is told once per peer id and offered key", async () => {
-    const { epc } = existingEdge(true);
-    const { dispatched, offer } = harness(epc);
+  test("an edge still authenticating is not replaced for it either", async () => {
+    // The old rule let this through (nothing proven yet) and replaced the
+    // transport; the pair rule does not depend on the edge's state.
+    const { epc } = existingEdge(false);
+    const { dispatched, peerConnections, disconnects, offer } = harness(epc);
 
-    await quietly(async () => {
-      await offer(MALLORY_KEY, "bb");
-      await offer(MALLORY_KEY, "cc");
-      await offer(OTHER_KEY, "bb");
-    });
+    await offer(MALLORY_KEY, "bb");
 
-    // Feed what the query dispatched through the real reducer.
-    let rooms = roomSlice.default(
-      undefined,
-      roomSlice.setRoom({ url: ROOM_URL, id: ROOM_ID }),
-    );
-    for (const action of ofType(dispatched, roomSlice.notePeerKeyConflict.type))
-      rooms = roomSlice.default(
-        rooms,
-        action as ReturnType<typeof roomSlice.notePeerKeyConflict>,
-      );
-    expect(rooms[0].peerKeyConflicts).toEqual([
-      {
-        peerId: PEER_ID,
-        offeredPublicKey: MALLORY_KEY,
-        authenticatedPeerId: PEER_ID,
-        authenticatedPublicKey: BOB_KEY,
-      },
-      {
-        peerId: PEER_ID,
-        offeredPublicKey: OTHER_KEY,
-        authenticatedPeerId: PEER_ID,
-        authenticatedPublicKey: BOB_KEY,
-      },
-    ]);
-  });
-
-  test("a room keeps at most MAX_PEER_KEY_CONFLICTS_PER_ROOM records, oldest out first", () => {
-    let rooms = roomSlice.default(
-      undefined,
-      roomSlice.setRoom({ url: ROOM_URL, id: ROOM_ID }),
-    );
-    const offered = (i: number) => i.toString(16).padStart(64, "0");
-    for (let i = 0; i <= MAX_PEER_KEY_CONFLICTS_PER_ROOM; i++)
-      rooms = roomSlice.default(
-        rooms,
-        roomSlice.notePeerKeyConflict({
-          roomId: ROOM_ID,
-          peerId: PEER_ID,
-          offeredPublicKey: offered(i),
-          authenticatedPeerId: PEER_ID,
-          authenticatedPublicKey: BOB_KEY,
-        }),
-      );
-    const kept = rooms[0].peerKeyConflicts!;
-    expect(kept).toHaveLength(MAX_PEER_KEY_CONFLICTS_PER_ROOM);
-    expect(kept[0].offeredPublicKey).toBe(offered(1));
-    expect(kept.at(-1)!.offeredPublicKey).toBe(
-      offered(MAX_PEER_KEY_CONFLICTS_PER_ROOM),
-    );
+    expect(disconnects).toEqual([]);
+    expect(peerConnections).toEqual([epc]);
+    expect(epc.connectionState).toBe("connected");
+    expect(FakeRTCPeerConnection.created).toEqual([]);
+    expect(dispatched).toEqual([]);
   });
 
   test("a same-key re-offer still replaces the transport, pinned to the authenticated key", async () => {
@@ -399,119 +338,170 @@ describe("a description naming another key for an authenticated peer", () => {
     expect(ofType(dispatched, roomSlice.notePeerKeyConflict.type)).toEqual([]);
   });
 
-  test("a replacement is built for the replaced edge's key, never for the frame's", async () => {
-    // Main is open but nothing is proven yet, so the offer is not refused;
-    // the transport is still replaced (an open main counts for that), and the
-    // replacement keeps the key the edge was dialled for.
-    const { epc } = existingEdge(false);
-    const { dispatched, peerConnections, offer } = harness(epc);
-
-    await offer(MALLORY_KEY, "bb");
-
-    expect(epc.connectionState).toBe("closed");
-    expect(peerConnections).toHaveLength(1);
-    expect(peerConnections[0].withPeerPublicKey).toBe(BOB_KEY);
-    expect(ofType(dispatched, roomSlice.setPeer.type)).toEqual([
-      roomSlice.setPeer({
-        roomId: ROOM_ID,
-        peerId: PEER_ID,
-        peerPublicKey: BOB_KEY,
-      }),
-    ]);
-    expect(ofType(dispatched, roomSlice.notePeerKeyConflict.type)).toEqual([]);
+  test("a room keeps at most MAX_PEER_KEY_CONFLICTS_PER_ROOM records, oldest out first", () => {
+    let rooms = roomSlice.default(
+      undefined,
+      roomSlice.setRoom({ url: ROOM_URL, id: ROOM_ID }),
+    );
+    const offered = (i: number) => (i + 1).toString(16).padStart(64, "0");
+    for (let i = 0; i <= MAX_PEER_KEY_CONFLICTS_PER_ROOM; i++)
+      rooms = roomSlice.default(
+        rooms,
+        roomSlice.notePeerKeyConflict({
+          roomId: ROOM_ID,
+          peerId: PEER_ID,
+          offeredPublicKey: offered(i),
+          offeredKeyPeerId: peerIdOfKey(offered(i))!,
+        }),
+      );
+    const kept = rooms[0].peerKeyConflicts!;
+    expect(kept).toHaveLength(MAX_PEER_KEY_CONFLICTS_PER_ROOM);
+    expect(kept[0].offeredPublicKey).toBe(offered(1));
+    expect(kept.at(-1)!.offeredPublicKey).toBe(
+      offered(MAX_PEER_KEY_CONFLICTS_PER_ROOM),
+    );
   });
 });
 
-describe("the transport queries apply the same rule under the room/peer lock", () => {
-  // The frame passed where frames enter (its edge had not authenticated
-  // yet); the handshake finished before the query took the room/peer lock.
-  test("a connection naming another key with a new socket generation retires nothing", async () => {
+describe("the connect query and the edge writer refuse such a pair first", () => {
+  const NEW_GENERATION = "55555555-5555-4555-8555-555555555555";
+  const connect = (
+    peerConnections: IRTCPeerConnection[],
+    api: BaseQueryApi,
+    peerPublicKey: string,
+  ) =>
+    connectWithPeer(
+      {
+        peerId: PEER_ID,
+        peerPublicKey,
+        roomId: ROOM_ID,
+        rtcConfig: { iceServers: [] },
+        peerSocketGeneration: NEW_GENERATION,
+        peerSocketGenerationSource: "connection",
+        peerConnections,
+        dataChannels: [],
+      },
+      api,
+      {},
+    );
+
+  // Review finding 1: the edge authenticates during the query's blacklist
+  // read, the only await before a generation teardown.
+  const authenticateDuringBlacklistRead = (edge: Edge) => {
+    let reads = 0;
+    const spy = spyOn(dbApi, "getDBPeerIsBlacklisted").mockImplementation(
+      async () => {
+        reads += 1;
+        (edge.epc as { ratchetState?: unknown }).ratchetState = {
+          rootSuite: "hybrid-3dh-mlkem768-cpace21-v4",
+          rootKey: edge.rootKey,
+          sendingChainKey: null,
+          receivingChainKey: null,
+          dhSelfPub: new Uint8Array(32),
+          dhSelfSec: new Uint8Array(32),
+          dhRemotePub: null,
+          Ns: 0,
+          Nr: 0,
+          PN: 0,
+          skipped: new Map<string, Uint8Array>(),
+        };
+        expect(
+          openRatchetGate(ROOM_ID, PEER_ID, edge.epc.ratchetGateLease!),
+        ).toBe(true);
+        return false;
+      },
+    );
+    return { reads: () => reads, restore: () => spy.mockRestore() };
+  };
+
+  test("a connection naming another key with a new socket generation never reaches the blacklist read", async () => {
+    const edge = existingEdge(false);
+    edge.epc.peerSocketGeneration = "44444444-4444-4444-8444-444444444444";
+    const { api, dispatched, peerConnections } = harness(edge.epc);
+    const read = authenticateDuringBlacklistRead(edge);
+    let result: unknown;
+    try {
+      result = await connect(peerConnections, api, MALLORY_KEY);
+    } finally {
+      read.restore();
+    }
+
+    expect(result).toEqual({ error: "Peer id is not derived from its key" });
+    expect(read.reads()).toBe(0);
+    expect(peerConnections).toEqual([edge.epc]);
+    expect(edge.epc.connectionState).toBe("connected");
+    expect(edge.epc.withPeerPublicKey).toBe(BOB_KEY);
+    expect(edge.rootKey.every((byte) => byte === 7)).toBe(true);
+    expect(FakeRTCPeerConnection.created).toEqual([]);
+    // No teardown ran: it would clear the edge's handshake status.
+    expect(ofType(dispatched, roomSlice.clearPeerHandshakeStatus.type)).toEqual(
+      [],
+    );
+  });
+
+  test("a same-key connection with a new socket generation still retires the edge (the denial the server keeps)", async () => {
+    const edge = existingEdge(false);
+    edge.epc.peerSocketGeneration = "44444444-4444-4444-8444-444444444444";
+    const { api, peerConnections } = harness(edge.epc);
+    const read = authenticateDuringBlacklistRead(edge);
+    try {
+      await connect(peerConnections, api, BOB_KEY);
+    } finally {
+      read.restore();
+    }
+
+    expect(read.reads()).toBe(1);
+    expect(edge.epc.connectionState).toBe("closed");
+    expect(edge.rootKey.every((byte) => byte === 0)).toBe(true);
+    expect(peerConnections).toHaveLength(1);
+    expect(peerConnections[0]).not.toBe(edge.epc);
+    expect(peerConnections[0].withPeerPublicKey).toBe(BOB_KEY);
+  });
+
+  test("handleConnectToPeer builds no connection for another key", async () => {
     const { epc, rootKey } = existingEdge(true);
-    epc.peerSocketGeneration = "44444444-4444-4444-8444-444444444444";
     const { api, dispatched, peerConnections } = harness(epc);
 
-    let result: unknown;
-    await quietly(async () => {
-      result = await connectWithPeer(
+    await expect(
+      handleConnectToPeer(
         {
           peerId: PEER_ID,
           peerPublicKey: MALLORY_KEY,
           roomId: ROOM_ID,
-          rtcConfig: { iceServers: [] },
-          peerSocketGeneration: "55555555-5555-4555-8555-555555555555",
-          peerSocketGenerationSource: "connection",
           peerConnections,
-          dataChannels: [],
+          rtcConfig: { iceServers: [] },
         },
         api,
-        {},
-      );
-    });
-
-    expect(result).toEqual({
-      error: "Peer is authenticated under another key",
-    });
-    expect(peerConnections).toEqual([epc]);
-    expect(epc.connectionState).toBe("connected");
-    expect(rootKey.every((byte) => byte === 7)).toBe(true);
-    expect(FakeRTCPeerConnection.created).toEqual([]);
-    expect(ofType(dispatched, roomSlice.notePeerKeyConflict.type)).toHaveLength(
-      1,
-    );
-  });
-
-  test("handleConnectToPeer builds no second connection for another key", async () => {
-    const { epc, rootKey } = existingEdge(true);
-    const { api, dispatched, peerConnections } = harness(epc);
-
-    await quietly(async () => {
-      await expect(
-        handleConnectToPeer(
-          {
-            peerId: PEER_ID,
-            peerPublicKey: MALLORY_KEY,
-            roomId: ROOM_ID,
-            peerConnections,
-            rtcConfig: { iceServers: [] },
-          },
-          api,
-        ),
-      ).rejects.toThrow("Peer is authenticated under another key");
-    });
+      ),
+    ).rejects.toThrow("Peer id is not derived from its key");
 
     expect(peerConnections).toEqual([epc]);
     expect(epc.connectionState).toBe("connected");
     expect(rootKey.every((byte) => byte === 7)).toBe(true);
     expect(FakeRTCPeerConnection.created).toEqual([]);
-    expect(dispatched.filter((action) => typeof action === "function")).toEqual(
-      [],
-    );
+    expect(dispatched).toEqual([]);
   });
 
-  test("handleConnectToPeer retires no authenticated edge as an alias of its key", async () => {
+  test("handleConnectToPeer retires no edge as an alias of its key", async () => {
     const { epc, rootKey } = existingEdge(true);
     const { api, dispatched, peerConnections } = harness(epc);
 
-    await quietly(async () => {
-      await expect(
-        handleConnectToPeer(
-          {
-            peerId: "00000000-0000-4000-8000-0000000000c4",
-            peerPublicKey: BOB_KEY,
-            roomId: ROOM_ID,
-            peerConnections,
-            rtcConfig: { iceServers: [] },
-          },
-          api,
-        ),
-      ).rejects.toThrow("Peer is authenticated under another key");
-    });
+    await expect(
+      handleConnectToPeer(
+        {
+          peerId: peerIdOfKey(MALLORY_KEY)!,
+          peerPublicKey: BOB_KEY,
+          roomId: ROOM_ID,
+          peerConnections,
+          rtcConfig: { iceServers: [] },
+        },
+        api,
+      ),
+    ).rejects.toThrow("Peer id is not derived from its key");
 
     expect(peerConnections).toEqual([epc]);
     expect(epc.connectionState).toBe("connected");
     expect(rootKey.every((byte) => byte === 7)).toBe(true);
-    expect(dispatched.filter((action) => typeof action === "function")).toEqual(
-      [],
-    );
+    expect(dispatched).toEqual([]);
   });
 });

@@ -1,3 +1,4 @@
+import { peerIdOfKey } from "../../src/utils/peerIdentity";
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 
 import type { BaseQueryApi } from "@reduxjs/toolkit/query";
@@ -76,10 +77,11 @@ class FakeRTCPeerConnection {
 
 const ROOM_ID = "00000000-0000-4000-8000-0000000000b7";
 const ROOM_URL = "b7".repeat(32);
-const SELF_PEER_ID = "00000000-0000-4000-8000-000000000001";
-const PEER_ID = "00000000-0000-4000-8000-000000000002";
 const LOWER_PUBLIC_KEY = `${"00".repeat(31)}01`;
 const HIGHER_PUBLIC_KEY = "ff".repeat(32);
+// Every peer id is derived from its key; this client holds the higher key.
+const SELF_PEER_ID = peerIdOfKey(HIGHER_PUBLIC_KEY)!;
+const PEER_ID = peerIdOfKey(LOWER_PUBLIC_KEY)!;
 
 type HandleConnectToPeer =
   typeof import("../../src/handlers/handleConnectToPeer");

@@ -57,6 +57,18 @@ the authenticated handshake. A UI should render peer and message state from
 the exported store rather than treating `connect()` as a global room-ready
 event.
 
+A peer id is derived from the peer's public key, so it stays the same while the
+key does. A signaling frame that names a peer id with a key it is not derived
+from is dropped before it reaches any connection, and the room records it in
+`peerKeyConflicts`: an array of `{ peerId, offeredPublicKey,
+offeredKeyPeerId }`, oldest first, at most 64 (the latest when there are more),
+each recorded once. `peerId` is the id the frame named, `offeredPublicKey` the
+key it named for it and `offeredKeyPeerId` the id that key really has. Every
+record means the signaling server, or something between it and this client,
+lied about a member's identity: usually an attempt to have another key
+accepted under that member's id. Nothing was connected or changed; an
+application can warn the user or stop trusting that server.
+
 ## Compact, fragment, and word invites
 
 Generate one capability and derive every presentation from the same bytes:

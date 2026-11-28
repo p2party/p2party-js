@@ -1,3 +1,4 @@
+import { peerIdOfKey } from "../../src/utils/peerIdentity";
 import {
   afterAll,
   afterEach,
@@ -48,20 +49,11 @@ const SELF_PEER_ID = "00000000-0000-4000-8000-0000000000a7";
 // The higher identity is the protocol responder, so registering a transport
 // opens no main channel and runs no handshake.
 const SELF_PUBLIC_KEY = "ff".repeat(32);
-const PEERS = [
-  {
-    peerId: "00000000-0000-4000-8000-0000000000b1",
-    publicKey: "b1".repeat(32),
-  },
-  {
-    peerId: "00000000-0000-4000-8000-0000000000b2",
-    publicKey: "b2".repeat(32),
-  },
-  {
-    peerId: "00000000-0000-4000-8000-0000000000b3",
-    publicKey: "b3".repeat(32),
-  },
-];
+// Every peer id is derived from its key.
+const PEERS = ["b1", "b2", "b3"].map((byte) => {
+  const publicKey = byte.repeat(32);
+  return { peerId: peerIdOfKey(publicKey)!, publicKey };
+});
 const TURN_URL = "turn:turn.example.org:3478";
 
 type WebrtcApi = (typeof import("../../src/api/webrtc"))["default"];

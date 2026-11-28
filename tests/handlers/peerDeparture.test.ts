@@ -1,3 +1,4 @@
+import { peerIdOfKey } from "../../src/utils/peerIdentity";
 import {
   afterAll,
   afterEach,
@@ -36,11 +37,12 @@ const localStorageMemory: Record<string, string> = {};
 
 const ROOM_ID = "00000000-0000-4000-8000-0000000000f1";
 const OTHER_ROOM_ID = "00000000-0000-4000-8000-0000000000f2";
-const SELF_PEER_ID = "00000000-0000-4000-8000-0000000000f3";
-const PEER_ID = "00000000-0000-4000-8000-0000000000f4";
 const UNKNOWN_PEER_ID = "00000000-0000-4000-8000-0000000000f5";
 const SELF_PUBLIC_KEY = `${"00".repeat(31)}01`;
 const PEER_PUBLIC_KEY = "f4".repeat(32);
+// Every peer id is derived from its key.
+const SELF_PEER_ID = peerIdOfKey(SELF_PUBLIC_KEY)!;
+const PEER_ID = peerIdOfKey(PEER_PUBLIC_KEY)!;
 /** The peer's socket before it went away, and the one it came back on. */
 const GENERATION = "11111111-1111-4111-8111-111111111111";
 const RETURN_GENERATION = "22222222-2222-4222-8222-222222222222";

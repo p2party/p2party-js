@@ -36,6 +36,20 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
   10 s it ends and the retransmit loop takes over, so a lost receipt costs one
   interval rather than one per later chunk. The receive queue stores frames in
   the order they arrive.
+- Between this version and 0.15.2 the wire is unchanged (`PROTOCOL_VERSION` is
+  not raised), but files larger than 3,962,368 bytes (64 full chunks, 71 at the
+  default 90% fill) behave differently:
+  - A 0.15.2 sender sending to this version shuffles every cell of every pass
+    and lets one cell past its receipt window every 10 s. This receiver stores
+    only chunks ending within 3,962,368 bytes of what it holds from the start,
+    so such a file has most of each pass refused and usually fails after the
+    sender's six passes with "Message transfer ended without receiver
+    confirmation". Smaller files, and every chat text, arrive as before.
+  - This version sending to a 0.15.2 receiver works as before. That receiver
+    pre-sizes its file and stores chunks in any order, so the ordered
+    passes and the resend on a stall are only faster for it. It sends its
+    capability echo before its have-set replay, so a resume can still race
+    the replay as it did between two 0.15.2 peers.
 
 ## [0.15.2] — 2026-11-27
 

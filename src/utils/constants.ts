@@ -363,10 +363,17 @@ export const PRE_AUTH_FRAME_PARK_MS = 10_000;
 // is lost work: the sender never learns that chunk is held and resends it, so a
 // 100 MiB resume would re-send essentially the whole file. The DoS case is the
 // opposite shape: full 65,490-byte cells, where 64 is already 4 MiB of pinned
-// memory. Bounding the resource itself keeps the flooder to exactly the 64 cells
-// the frame count allowed — the memory ceiling is unchanged by construction —
-// while giving the receipt replay orders of magnitude more room (see the
-// per-frame overhead charge below for the number it actually gets).
+// memory. Bounding the resource itself keeps the flooder to the 64 cells the
+// frame count allowed, while giving the receipt replay orders of magnitude more
+// room (see the per-frame overhead charge below for the number it actually
+// gets).
+//
+// The tally is kept per EDGE, across all of that edge's channels, not per
+// channel: per channel, one unauthenticated peer could pin this ceiling on each
+// of its 64 message channels, about 268 MB per edge. The real ceiling is
+// therefore MAX_PARKED_PRE_AUTH_BYTES per edge (plus the one frame being
+// refused when it is reached), and a room of MAX_SIGNALING_ROOM_PEERS (64)
+// edges can pin 64 times that, each edge needing its own introduced identity.
 export const MAX_PARKED_PRE_AUTH_FRAMES = 64;
 export const MAX_PARKED_PRE_AUTH_BYTES =
   MAX_PARKED_PRE_AUTH_FRAMES * WIRE_CHUNK_FRAME_LEN; // 4,191,360 (~4 MiB)
@@ -381,6 +388,20 @@ export const MAX_PARKED_PRE_AUTH_BYTES =
 // against the ~4 MiB a 64-frame ceiling allowed. Conservatively rounded up
 // from the engine's real per-suspension cost.
 export const PARKED_PRE_AUTH_FRAME_OVERHEAD_BYTES = 1024;
+// How many non-main channels of one edge may park frames while this side's
+// gate is still pending: a channel the edge opens beyond this many before the
+// gate opens has its early frames dropped, exactly as a full park drops one,
+// and is served normally once the gate opens. What an honest peer opens before
+// this side authenticates: in an immediate room, one per-message channel per
+// send its application starts while the edge authenticates (the send opens its
+// channel once the transport is connected and then waits for its own gate; an
+// outbox resume waits for authentication and runs one message at a time); in a
+// scheduled room, the cover lanes its runtime opens once its own handshake
+// finished, at most MAX_COVER_LANES (16) per cycle plus the next cycle's set
+// while the previous one closes. Twice MAX_COVER_LANES covers every scheduled
+// room; an immediate room with more concurrent first sends has the extra
+// channels' early frames resent.
+export const MAX_PRE_AUTH_CHANNELS_PER_EDGE = 32;
 
 // Head-room over the arithmetic floor of a scheduled confirmation: the sealer
 // runs on the main thread, a boundary can be degraded, and the receipt job

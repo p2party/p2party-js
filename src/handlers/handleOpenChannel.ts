@@ -84,6 +84,8 @@ import {
   FRAME_TYPE_HANDSHAKE,
   FRAME_TYPE_PQ_CONTROL,
   FRAME_TYPE_RECEIPT,
+  MAX_PARKED_PRE_AUTH_BYTES,
+  MAX_PRE_AUTH_CHANNELS_PER_EDGE,
   PARKED_PRE_AUTH_FRAME_OVERHEAD_BYTES,
   PRE_AUTH_FRAME_PARK_MS,
   WIRE_CHUNK_FRAME_LEN,
@@ -113,6 +115,26 @@ import type { RatchetGateLease } from "./ratchetGate";
 import type { PreAuthFrameDecision } from "./ratchetGateWait";
 
 export const MAX_MESSAGE_CHANNELS_PER_EDGE = 64;
+
+/**
+ * What frames that arrived before this side's gate opened pin on one edge,
+ * across all of its channels: their charged bytes, and the channels opened
+ * while the gate was pending that may park at all (at most
+ * MAX_PRE_AUTH_CHANNELS_PER_EDGE).
+ */
+interface PreAuthPark {
+  bytes: number;
+  readonly channels: Set<IRTCDataChannel>;
+}
+const preAuthParks = new WeakMap<IRTCPeerConnection, PreAuthPark>();
+const preAuthPark = (epc: IRTCPeerConnection): PreAuthPark => {
+  let park = preAuthParks.get(epc);
+  if (!park) {
+    park = { bytes: 0, channels: new Set() };
+    preAuthParks.set(epc, park);
+  }
+  return park;
+};
 const ROOM_CHANNEL_CONTEXT_DOMAIN = new TextEncoder().encode(
   "p2party/room-channel/v1\u0000",
 );
@@ -285,6 +307,21 @@ export const handleOpenChannel = async (
     epc.messageChannels.add(extChannel);
   }
   const transportGateLease = epc.ratchetGateLease;
+  // A non-main channel opened while this transport's gate is pending may park
+  // its early frames only while the edge has fewer than
+  // MAX_PRE_AUTH_CHANNELS_PER_EDGE such channels; the early frames of any
+  // further one are dropped, as a full park drops them.
+  let mayParkPreAuthFrames = false;
+  if (
+    extChannel.label !== "main" &&
+    !isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease)
+  ) {
+    const park = preAuthPark(epc);
+    if (park.channels.size < MAX_PRE_AUTH_CHANNELS_PER_EDGE) {
+      park.channels.add(extChannel);
+      mayParkPreAuthFrames = true;
+    }
+  }
   const awaitAuthenticatedTransport = async (): Promise<boolean> => {
     if (!isCurrentRatchetGateLease(roomId, epc.withPeerId, transportGateLease))
       return false;
@@ -341,6 +378,7 @@ export const handleOpenChannel = async (
   const releaseAuxiliaryResources = (): void => {
     if (auxiliaryResourcesReleased) return;
     auxiliaryResourcesReleased = true;
+    preAuthParks.get(epc)?.channels.delete(extChannel);
     releaseQueuedReceipts(receiptQueue);
     epc.messageChannels?.delete(extChannel);
     if (isCoverLane) unregisterConcreteCoverChannel();
@@ -582,12 +620,13 @@ export const handleOpenChannel = async (
   };
 
   // Bytes currently pinned by frames parked waiting for this transport's gate
-  // to settle. The guard below used to close on the FIRST early frame, so an
-  // unauthenticated peer could pin one frame's memory; parking must not turn
-  // that into an unbounded amount. Counted in bytes because the frames that
-  // legitimately arrive early are 65-byte receipts by the thousand while the
-  // frames a flooder would send are 65,490-byte cells.
-  let parkedPreAuthBytes = 0;
+  // to settle, counted for the whole edge (preAuthPark), never per channel: a
+  // per-channel count let one unauthenticated peer pin the ceiling on each of
+  // its 64 channels. The guard below used to close on the FIRST early frame,
+  // so an unauthenticated peer could pin one frame's memory; parking must not
+  // turn that into an unbounded amount. Counted in bytes because the frames
+  // that legitimately arrive early are 65-byte receipts by the thousand while
+  // the frames a flooder would send are 65,490-byte cells.
   extChannel.onmessage = async (e) => {
     const data = new Uint8Array(e.data as ArrayBuffer);
     if (
@@ -605,12 +644,15 @@ export const handleOpenChannel = async (
       // there would be the same deletion by another route (C-1).
       //
       // What parking THIS frame costs: its own bytes, or the fixed cost of a
-      // suspended handler and its timer, whichever is larger.
-      const parkCost = Math.max(
-        data.length,
-        PARKED_PRE_AUTH_FRAME_OVERHEAD_BYTES,
-      );
-      parkedPreAuthBytes += parkCost;
+      // suspended handler and its timer, whichever is larger. A channel past
+      // the edge's pre-authentication channel cap parks nothing: its frame is
+      // refused as a full park refuses one (dropped, or on a dead edge closed
+      // on), and the edge's tally is not touched.
+      const park = preAuthPark(epc);
+      const parkCost = mayParkPreAuthFrames
+        ? Math.max(data.length, PARKED_PRE_AUTH_FRAME_OVERHEAD_BYTES)
+        : 0;
+      park.bytes += parkCost;
       let decision: PreAuthFrameDecision;
       try {
         decision = await admitPreAuthenticatedFrame(
@@ -618,10 +660,10 @@ export const handleOpenChannel = async (
           epc.withPeerId,
           transportGateLease,
           PRE_AUTH_FRAME_PARK_MS,
-          parkedPreAuthBytes,
+          mayParkPreAuthFrames ? park.bytes : MAX_PARKED_PRE_AUTH_BYTES + 1,
         );
       } finally {
-        parkedPreAuthBytes -= parkCost;
+        park.bytes -= parkCost;
       }
       // Dropping bounds the pinned memory exactly as closing did, without
       // emitting anything the peer can mistake for a cancellation. The peer

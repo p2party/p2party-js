@@ -359,10 +359,14 @@ with `p2party.InvalidMessageHashError` (`code` is `"invalid-message-hash"`,
 
 The filename and type of a received file are the sender's assertions. Nothing
 checks them against the bytes. The SDK removes every control, format (the
-bidirectional overrides and isolates, zero-width characters), line separator
-and paragraph separator character from a received name, so it cannot display
-as something else; a name with nothing left is empty, and the file is named by
-its Merkle root. The `File` or `Blob` that `readMessage` and `onMessage` return
+bidirectional overrides and isolates, zero-width spaces, the byte-order mark),
+line separator and paragraph separator character from a received name, so it
+cannot display as something else; a name with nothing left is empty, and the
+file is named by its Merkle root. ZERO WIDTH NON-JOINER and ZERO WIDTH JOINER
+stay only where they spell the name: between letters of an Arabic-script or
+Indic word (a Persian half-space, a Devanagari conjunct) and inside an emoji
+sequence. They are removed beside Latin, Greek or Cyrillic letters, at either
+end of the name and anywhere after its last full stop. The `File` or `Blob` that `readMessage` and `onMessage` return
 carries `application/octet-stream` when the declared type is one a browser
 would run script in or render as an active document (the list is exported as
 `p2party.ACTIVE_CONTENT_MIME_TYPES`: HTML, XHTML, SVG, XML and JavaScript);

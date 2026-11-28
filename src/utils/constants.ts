@@ -41,6 +41,47 @@ export const PROTOTYPE_STOP_DRAIN_TIMEOUT_MS = 5_000;
 
 export const NAME_LEN = 256;
 /**
+ * Scripts in which a received name keeps U+200C ZERO WIDTH NON-JOINER and
+ * U+200D ZERO WIDTH JOINER, because there they change how a word is written
+ * (Persian and Urdu half-spaces, Indic conjunct and half forms). Every other
+ * format character, the bidirectional controls above all, is removed from a
+ * received name (deserializeMetadata).
+ *
+ * UAX #31 section 2.3 allows ZWNJ after a left- or dual-joining letter and
+ * before a right- or dual-joining one (A1), ZWNJ after a virama (A2), and
+ * ZWJ after a virama (B). JavaScript regular expressions expose neither
+ * Joining_Type nor Canonical_Combining_Class, so those contexts are
+ * approximated by script: ZWNJ survives between two letters or marks of one
+ * script listed here; ZWJ only between a mark (the virama position) and a
+ * letter of one script in NAME_VIRAMA_SCRIPTS. The approximation keeps a
+ * joiner after a right-joining Arabic letter or a non-virama mark, where it
+ * changes nothing visible; it never keeps one beside Latin, Greek or Cyrillic.
+ */
+export const NAME_JOINING_SCRIPTS: readonly string[] = [
+  "Arabic",
+  "Syriac",
+  "Nko",
+  "Mongolian",
+  "Mandaic",
+  "Manichaean",
+  "Psalter_Pahlavi",
+  "Hanifi_Rohingya",
+  "Adlam",
+];
+/** Brahmic scripts with a virama, where ZWNJ and ZWJ select conjunct forms. */
+export const NAME_VIRAMA_SCRIPTS: readonly string[] = [
+  "Devanagari",
+  "Bengali",
+  "Gurmukhi",
+  "Gujarati",
+  "Oriya",
+  "Tamil",
+  "Telugu",
+  "Kannada",
+  "Malayalam",
+  "Sinhala",
+];
+/**
  * MIME types a browser runs script in, or renders as an active document, when
  * a file of that type is opened from a same-origin `blob:` URL: HTML, XHTML,
  * SVG, XML (which can carry XHTML, SVG and an XSLT that does) and JavaScript.

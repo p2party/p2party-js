@@ -80,7 +80,7 @@ const stagingInMemory = () => {
     ),
     spyOn(dbApi, "deleteDBNewChunk").mockImplementation(
       async ({ transferId }) => {
-        deleted.push(transferId);
+        if (transferId) deleted.push(transferId);
       },
     ),
     spyOn(dbApi, "setDBChunk").mockImplementation(async () => undefined),
@@ -88,7 +88,8 @@ const stagingInMemory = () => {
       async () => undefined,
     ),
     spyOn(dbApi, "deleteReceiveTransfer").mockImplementation(
-      async () => undefined,
+      // Called without a guard here, so it resolves to nothing.
+      (async () => undefined) as never,
     ),
   ];
   restores.push(() => {

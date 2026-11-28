@@ -299,8 +299,8 @@ export type ReceiveStorageFailure =
 export interface ReceiveChunkStoreFailure {
   failure: ReceiveStorageFailure;
   /**
-   * `insufficient-quota` only: the transfer's total size in bytes. Absent,
-   * with `availableBytes`, when the refusal is the sender's limit of
+   * `insufficient-quota` only: the bytes the refused chunk would have added.
+   * Absent, with `availableBytes`, when the refusal is the sender's limit of
    * incomplete receives (MAX_INCOMPLETE_RECEIVES_PER_SENDER).
    */
   requiredBytes?: number;

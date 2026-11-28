@@ -2307,12 +2307,15 @@ const storageEstimator = (): StorageEstimator | undefined => {
     : undefined;
 };
 
-// Refuse a new transfer that cannot fit in the estimated free quota. An
-// estimate that is unavailable or incomplete does not block the transfer; a
-// write that then runs out of space is still reported as quota-exceeded.
+// Refuse a new transfer whose first chunk cannot fit in the estimated free
+// quota. `requiredBytes` is what that chunk adds, never the declared total: a
+// file grows only by what is written into it, at most RECEIVE_WRITE_AHEAD_BYTES
+// past the part held from its start. An estimate that is unavailable or
+// incomplete does not block the transfer; a write that then runs out of space
+// is still reported as quota-exceeded.
 async function refuseOverQuota(
   estimate: StorageEstimator,
-  totalSize: number,
+  requiredBytes: number,
 ): Promise<ReceiveChunkStoreFailure | undefined> {
   let quota: number | undefined;
   let usage: number | undefined;
@@ -2324,10 +2327,10 @@ async function refuseOverQuota(
   }
   if (!Number.isFinite(quota) || !Number.isFinite(usage)) return undefined;
   const availableBytes = Math.max(0, quota! - usage!);
-  return totalSize > availableBytes
+  return requiredBytes > availableBytes
     ? {
         failure: "insufficient-quota",
-        requiredBytes: totalSize,
+        requiredBytes,
         availableBytes,
       }
     : undefined;
@@ -2411,13 +2414,15 @@ async function fnStoreReceiveChunk(
         );
       }
       if (!prior && !quotaChecked) {
-        // No byte of this transfer is held yet. Check it fits before the
-        // first write (this lease row included); an IndexedDB transaction
-        // cannot stay open across the estimate, so drop it and start over.
+        // No byte of this transfer is held yet. Check its first chunk fits
+        // before the first write (this lease row included): that chunk is
+        // all it adds, written at offset 0 of an empty file (chunk 0) or kept
+        // in IndexedDB (any other). An IndexedDB transaction cannot stay open
+        // across the estimate, so drop it and start over.
         tx.abort();
         await tx.done.catch(() => undefined);
         quotaChecked = true;
-        const refusal = await refuseOverQuota(estimate!, chunk.totalSize);
+        const refusal = await refuseOverQuota(estimate!, chunk.realLen);
         if (refusal) return refusal;
         continue;
       }
@@ -2446,7 +2451,11 @@ async function fnStoreReceiveChunk(
         roomId: chunk.roomId,
         fromPeerId: chunk.fromPeerId,
         fromPeerPublicKey: chunk.fromPeerPublicKey,
-        lastActivityAt: Date.now(),
+        // The lease alone renews nothing: only a stored chunk does, below.
+        lastActivityAt:
+          current && current.deletedAt === undefined
+            ? current.lastActivityAt
+            : Date.now(),
         writeToken: token,
         leaseUntil: Date.now() + RECEIVE_WRITE_LEASE_MS,
         ...keptRoomKey(current, prior),
@@ -2457,8 +2466,14 @@ async function fnStoreReceiveChunk(
       db.close();
     }
   }
+  // Whether this chunk added to the have-set: only that renews the transfer's
+  // lifetime (INCOMPLETE_RECEIVE_RETENTION_MS). A duplicate, a chunk past the
+  // write-ahead window or a refused one leaves it as it was.
+  let advanced = false;
   try {
-    return await storeReceiveChunkLocked(chunk, token);
+    const result = await storeReceiveChunkLocked(chunk, token);
+    advanced = result.stored === true;
+    return result;
   } finally {
     const db = await getDB();
     try {
@@ -2486,7 +2501,7 @@ async function fnStoreReceiveChunk(
             ...row,
             writeToken: undefined,
             leaseUntil: 0,
-            lastActivityAt: Date.now(),
+            lastActivityAt: advanced ? Date.now() : row.lastActivityAt,
           });
       }
       await tx.done;

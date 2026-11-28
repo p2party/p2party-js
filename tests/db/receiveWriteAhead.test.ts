@@ -418,3 +418,124 @@ describe("one sender key holds a bounded number of incomplete receives in a room
     }
   });
 });
+
+describe("an incomplete receive's lifetime and its quota check", () => {
+  test("a duplicate chunk does not renew an incomplete receive; a chunk that adds to it does", async () => {
+    const clock = installFakeClock();
+    try {
+      const { INCOMPLETE_RECEIVE_RETENTION_MS } =
+        await import("../../src/db/db.worker");
+      const root = "ca".repeat(64);
+      const totalSize = 3 * CHUNK_LEN;
+      const hash = contentHash(totalSize);
+      const chunk = (index: number) =>
+        chunkOf(root, index, totalSize, hash, { storage: "indexeddb" });
+      const lastActivityAt = async () =>
+        (await rows()).receiveActivity.find((row) => row.merkleRoot === root)
+          ?.lastActivityAt;
+      const startedAt = clock.now();
+      expect(await store(chunk(0))).toMatchObject({ stored: true });
+      expect(await lastActivityAt()).toBe(startedAt);
+
+      // A duplicate and a chunk past the window, just before expiry.
+      clock.advance(INCOMPLETE_RECEIVE_RETENTION_MS - 1_000);
+      expect(await store(chunk(0))).toMatchObject({ stored: false });
+      expect(await lastActivityAt()).toBe(startedAt);
+      // Index 70 under a 3-chunk total is refused outright; a 3-chunk file
+      // has nothing past the window, so the far case is the earlier test's.
+      await expect(store(chunk(70))).rejects.toThrow();
+      expect(await lastActivityAt()).toBe(startedAt);
+
+      // The transfer expires on its first chunk's time: its records go, and
+      // a tombstone fences writes queued before the expiry.
+      clock.advance(2_000);
+      expect(await callWorker("sweepStaleReceives", [])).toEqual([root]);
+      const after = await rows();
+      expect(after.messageData).toEqual([]);
+      expect(after.chunks).toEqual([]);
+      expect(after.receiveActivity.map((row) => row.deletedAt)).toEqual([
+        clock.now(),
+      ]);
+
+      // A chunk that adds to the have-set does renew a transfer.
+      const other = "cd".repeat(64);
+      const next = (index: number) =>
+        chunkOf(other, index, totalSize, hash, { storage: "indexeddb" });
+      expect(await store(next(0))).toMatchObject({ stored: true });
+      clock.advance(1_000);
+      expect(await store(next(1))).toMatchObject({ stored: true });
+      expect(
+        (await rows()).receiveActivity.find((row) => row.merkleRoot === other)
+          ?.lastActivityAt,
+      ).toBe(clock.now());
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test("the quota check asks for the bytes the first chunk adds, under the largest declared total", async () => {
+    // Usage as Chromium charges it: an OPFS file at its logical size.
+    const files = new Map<string, Uint8Array>();
+    let quota = 2 * CHUNK_LEN;
+    const usage = () =>
+      [...files.values()].reduce((sum, file) => sum + file.length, 0);
+    const { storage } = fakeOpfs(files, {
+      estimate: async () => ({ quota, usage: usage() }),
+    });
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { storage },
+    });
+    const root = "cb".repeat(64);
+    const cell = (index: number) =>
+      chunkOf(root, index, MAX_MESSAGE_SIZE, "cb".repeat(64), {
+        realLen: CHUNK_LEN,
+        data: new Uint8Array(CHUNK_LEN).fill(index & 0xff).buffer,
+      });
+
+    // A far chunk: within the free quota, past the window, so it adds
+    // nothing at all to usage.
+    expect(await store(cell(100_000))).toEqual({ deferred: true });
+    expect(usage()).toBe(0);
+
+    // Less free than one chunk: refused, naming the chunk's bytes.
+    quota = CHUNK_LEN - 1;
+    expect(await store(cell(0))).toEqual({
+      failure: "insufficient-quota",
+      requiredBytes: CHUNK_LEN,
+      availableBytes: CHUNK_LEN - 1,
+    });
+    expect(usage()).toBe(0);
+
+    // Room for one chunk: a 10 GiB transfer starts, and holds one chunk.
+    quota = CHUNK_LEN;
+    expect(await store(cell(0))).toMatchObject({
+      stored: true,
+      savedSize: CHUNK_LEN,
+    });
+    expect(usage()).toBe(CHUNK_LEN);
+    await callWorker("closeReceiveFile", [root]);
+  });
+
+  test("the declared total is still the most a transfer can hold", async () => {
+    const root = "cc".repeat(64);
+    const totalSize = CHUNK_LEN + 100;
+    const hash = contentHash(totalSize);
+    const chunk = (index: number, overrides: Partial<ReceiveChunk> = {}) =>
+      chunkOf(root, index, totalSize, hash, {
+        storage: "indexeddb",
+        ...overrides,
+      });
+    await expect(
+      store(chunk(0, { totalSize: MAX_MESSAGE_SIZE + 1 })),
+    ).rejects.toThrow("invalid receive chunk bounds");
+    expect(await store(chunk(0))).toMatchObject({ stored: true });
+    // A chunk past the declared total's last one is refused.
+    await expect(store(chunk(2))).rejects.toThrow();
+    expect(await store(chunk(1))).toMatchObject({
+      stored: true,
+      savedSize: totalSize,
+      complete: true,
+    });
+  });
+});

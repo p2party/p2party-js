@@ -100,7 +100,7 @@ export interface ReceiveMessageDependencies {
 export interface ReceiveStorageError {
   /**
    * - `insufficient-quota`: a new transfer was refused before anything was
-   *   written: it is larger than the estimated free storage
+   *   written: its first chunk is larger than the estimated free storage
    *   (`requiredBytes`, `availableBytes`), or its sender key already holds
    *   MAX_INCOMPLETE_RECEIVES_PER_SENDER incomplete receives in this room
    *   (both absent).
@@ -129,9 +129,9 @@ export interface ReceiveStorageError {
   readonly totalSize: number;
   readonly chunkIndex: number;
   /**
-   * `insufficient-quota` only: the bytes the transfer needs. Absent, with
-   * `availableBytes`, when the sender's limit of incomplete receives refused
-   * it.
+   * `insufficient-quota` only: the bytes the refused chunk would have added.
+   * Absent, with `availableBytes`, when the sender's limit of incomplete
+   * receives refused it.
    */
   readonly requiredBytes?: number;
   /** `insufficient-quota` only: the estimated free bytes. */

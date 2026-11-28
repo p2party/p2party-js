@@ -1707,10 +1707,12 @@ describe("the reconnect have-set answers only its sender", () => {
 });
 
 describe("receive storage failure", () => {
-  test("transfer larger than free quota is refused before any write", async () => {
+  test("a first chunk larger than free quota is refused before any write", async () => {
+    // The check asks for what the chunk adds (5 bytes), not the declared
+    // total (10): a file grows only by the chunks written into it.
     const root = "6a".repeat(64);
     const files = new Map<string, Uint8Array>();
-    let free = 9;
+    let free = 4;
     const opfs = installOpfs(files, {
       estimate: async () => ({ quota: 1_000, usage: 1_000 - free }),
     });
@@ -1722,8 +1724,8 @@ describe("receive storage failure", () => {
 
     expect(await store(first)).toEqual({
       failure: "insufficient-quota",
-      requiredBytes: 10,
-      availableBytes: 9,
+      requiredBytes: 5,
+      availableBytes: 4,
     });
     // Nothing: no have-set, no message row, no activity row, no OPFS file.
     expect(await rows()).toEqual({
@@ -1735,8 +1737,8 @@ describe("receive storage failure", () => {
     expect(files.size).toBe(0);
 
     // With room for it the same transfer is accepted, and once accepted its
-    // later chunks are not re-checked (its file is already sized).
-    free = 10;
+    // later chunks are not re-checked.
+    free = 5;
     expect(await store(first)).toEqual({
       stored: true,
       savedSize: 5,

@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 
 import { loadTestModule } from "../../src/cryptography/testModule";
 import {
+  buildMerkleProofLevels,
   getMerkleRoot,
   verifyMerkleProof,
 } from "../../src/cryptography/merkle";
@@ -438,6 +439,104 @@ describe("the proof-level build of an outgoing message runs in slices", () => {
         .message,
     ).toContain("do not reach its Merkle root");
     expect(build.state.hashes).toBe(leafCount - 1);
+  });
+});
+
+describe("proofs taken from a running build", () => {
+  test("a transfer abort ends a cell's wait for the build at once and releases its pending proof", async () => {
+    const leafCount = 41;
+    const staged = await stageMessage(leafCount, leafCount, true);
+    const build = countingBuild(SLICE_MS / 2);
+    const handBacks = manualHandBacks();
+    const message = messageOver(staged, build, handBacks);
+    const transfer = new AbortController();
+
+    let settled = false;
+    const cancelled = message
+      .cellPlaintext((await message.read(0))!, undefined, transfer.signal)
+      .then(
+        () => "produced",
+        (error: unknown) => error,
+      )
+      .finally(() => {
+        settled = true;
+      });
+    await handBacks.first;
+    expect(build.state.hashes).toBe(2);
+
+    const reason = new Error("the peer cancelled the transfer");
+    transfer.abort(reason);
+    // The rejection is a few microtasks away; the turns only bound the wait.
+    for (let turn = 0; turn < 5 && !settled; turn++)
+      await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(true);
+    expect(await cancelled).toBe(reason);
+    // The cell stopped waiting; the build, which the delivery's other cells
+    // and peers still need, is where it was.
+    expect(build.state.hashes).toBe(2);
+    expect(handBacks.pending).toBe(1);
+
+    // The cancelled cell no longer counts as taking a proof, so once every
+    // cell has its proof the levels are released.
+    const pass: Promise<Uint8Array>[] = [];
+    for (let index = 0; index < leafCount; index++)
+      pass.push(message.cellPlaintext((await message.read(index))!));
+    await driveUntilSettled(handBacks, pass);
+    for (const cell of pass)
+      expect((await outcome(cell)).error).toBeUndefined();
+    expect(build.state.hashes).toBe(leafCount - 1);
+    expect(message.proofLevelBytes).toBe(0);
+  });
+
+  test("a cell still taking its proof when every cell has been proven is served by the same build", async () => {
+    const leafCount = 41;
+    const staged = await stageMessage(leafCount, leafCount, true);
+    const build = countingBuild(SLICE_MS / 2);
+    const handBacks = manualHandBacks();
+    const message = messageOver(staged, build, handBacks);
+
+    // One pass read cell 0 before its row had a proof.
+    const early = (await message.read(0))!;
+    // Every row then comes to carry its proof (written here directly; what
+    // matters is that the store holds them when the other pass reads).
+    const reference = await buildMerkleProofLevels(staged.leaves, module);
+    for (let index = 0; index < leafCount; index++) {
+      const row = (await staged.store.get(TRANSFER_ID, index))!;
+      row.merkleProof = reference.proof(
+        index,
+        staged.leaves.subarray(
+          index * crypto_hash_sha512_BYTES,
+          (index + 1) * crypto_hash_sha512_BYTES,
+        ),
+        PROOF_LEN,
+      ).buffer as ArrayBuffer;
+      await staged.store.put(row);
+    }
+    reference.release();
+
+    // The early read needs the levels, and waits for their build.
+    const pending = message.cellPlaintext(early);
+    await handBacks.first;
+    // Another pass reads every cell with its stored proof: each is proven
+    // without the levels, the last of them while the build still runs.
+    for (let index = 0; index < leafCount; index++)
+      await message.cellPlaintext((await message.read(index))!);
+    await driveUntilSettled(handBacks, [pending]);
+
+    // The waiting cell got its proof from this build: the levels were not
+    // released under it, and no second build was started for it.
+    const { value: cell, error } = await outcome(pending);
+    expect(error).toBeUndefined();
+    expect(
+      await proofVerifies(
+        cell!,
+        cell!.subarray(METADATA_LEN + PROOF_LEN),
+        staged.merkleRoot,
+      ),
+    ).toBe(true);
+    expect(build.state.hashes).toBe(leafCount - 1);
+    expect(handBacks.taken).toBe(19);
+    expect(message.proofLevelBytes).toBe(0);
   });
 });
 

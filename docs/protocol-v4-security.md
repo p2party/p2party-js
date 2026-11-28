@@ -297,6 +297,20 @@ socketGeneration, protocolVersion: 5 }`. `"left"` means the member sent
   to relay a negotiation that has not connected. What a false report can do is
   make this client stop retrying a member whose edge later drops; the other
   member's own retries still reach it through the server.
+- A `description` frame names its sender's key in `fromPeerPublicKey`, which
+  is also only the server's word (`setDescriptionQuery.ts`). Once an edge has
+  authenticated (a live ratchet, or its gate open), a description that names
+  another key for that peer id is dropped: the edge, its ratchet and its
+  candidates are left as they are, and the room's `peerKeyConflicts` records
+  the offered key once per peer id and key. A `candidate` frame names no key.
+  The server can still end a connected edge: an offer that names the
+  authenticated key with a new DTLS fingerprint replaces the transport,
+  because a re-offer from a new certificate is how a restarted peer
+  reconnects, and a forged one is accepted the same way. The replacement is
+  built for the authenticated key, so the server cannot complete its
+  handshake without the room capability, and it can then decline to relay the
+  re-dial. That is the availability the server already controls, not a way
+  into the room.
 
 The relay sees source addresses, allocations, timing and byte counts. Its
 TURN REST username contains a Unix expiry and a 22-character opaque

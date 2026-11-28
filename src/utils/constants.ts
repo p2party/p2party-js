@@ -594,6 +594,17 @@ export const MAX_TRANSPORT_REDIAL_ATTEMPTS = 6;
  */
 export const PURGE_ROOM_LEAVE_DEADLINE_MS = 3_000;
 
+/**
+ * How many refused key offers one room remembers (`Room.peerKeyConflicts`):
+ * a `description` frame naming another key for a peer whose edge has
+ * authenticated is dropped and recorded once per (peer id, offered key). Only a
+ * peer id with an authenticated edge can produce one, and a room holds at most
+ * 64 edges (MAX_SIGNALING_ROOM_PEERS), so this keeps one per edge; a hostile
+ * server that names more keys
+ * pushes the oldest record out, and a pair pushed out is recorded again.
+ */
+export const MAX_PEER_KEY_CONFLICTS_PER_ROOM = 64;
+
 /** How many retired socket generations one (room, peer) edge remembers. */
 export const MAX_RETIRED_GENERATIONS_PER_EDGE = 8;
 

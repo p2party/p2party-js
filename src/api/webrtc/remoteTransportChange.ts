@@ -76,9 +76,11 @@ export const isEdgeAuthenticatedOnTransport = (
  * Deliberately narrower than `isEdgeAuthenticatedOnTransport`, which also
  * counts an open `main` — a handshake merely in flight. The re-bind budget
  * below has to distinguish "this transport proved something" from "this
- * transport is trying again", and an open `main` is the latter.
+ * transport is trying again", and an open `main` is the latter. It is also
+ * what makes `epc.withPeerPublicKey` the key the edge authenticated, which a
+ * description naming another key may not replace (setDescriptionQuery).
  */
-const hasProvenEdgeAuthentication = (
+export const hasProvenEdgeAuthentication = (
   epc: Pick<IRTCPeerConnection, "ratchetState" | "ratchetGateLease">,
   roomId: string,
   peerId: string,

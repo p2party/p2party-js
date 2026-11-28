@@ -9,6 +9,7 @@ import {
 } from "../roomPolicy";
 import {
   MAX_ACTIVE_SIGNALING_ROOMS,
+  MAX_PEER_KEY_CONFLICTS_PER_ROOM,
   MAX_TRANSPORT_REDIAL_ATTEMPTS,
 } from "../utils/constants";
 import {
@@ -240,6 +241,19 @@ export interface SetPeerHandshakeStatusArgs extends PeerHandshakeStatus {
 }
 
 /**
+ * A key the signaling server named for a peer whose edge in this room had
+ * already authenticated another key. The frame that named it was dropped and
+ * the edge kept. Recorded once per (peer id, offered key).
+ */
+export interface PeerKeyConflict {
+  peerId: string;
+  /** The key the connected edge authenticated, as `Peer.peerPublicKey`. */
+  authenticatedPublicKey: string;
+  /** The key the server's frame named instead. */
+  offeredPublicKey: string;
+}
+
+/**
  * What the signaling server last said about one room member's session. An
  * unauthenticated hint: it decides which members this client asks the server
  * to reintroduce, and never closes an edge.
@@ -340,6 +354,12 @@ export interface Room extends SetRoomArgs {
    */
   handshakeStatusByPeer?: Record<string, PeerHandshakeStatus>;
   transportRedialsByPeer?: Record<string, number>;
+  /**
+   * Keys the signaling server offered for peers whose edge had authenticated
+   * a different one, oldest first, at most MAX_PEER_KEY_CONFLICTS_PER_ROOM.
+   * Each refused offer left the authenticated edge untouched.
+   */
+  peerKeyConflicts?: PeerKeyConflict[];
 }
 
 /** Fully normalized reducer state; public Room keeps new fields optional. */
@@ -1000,6 +1020,40 @@ const roomSlice = createSlice({
       }
     },
 
+    /**
+     * The server named another key for a peer whose edge has authenticated.
+     * Recorded once per (peer id, offered key); the oldest record goes first
+     * once the room holds MAX_PEER_KEY_CONFLICTS_PER_ROOM.
+     */
+    notePeerKeyConflict: (
+      state,
+      action: PayloadAction<PeerKeyConflict & { roomId: string }>,
+    ) => {
+      const { roomId, peerId, authenticatedPublicKey, offeredPublicKey } =
+        action.payload;
+      const room = state.find((candidate) => candidate.id === roomId);
+      if (!room) return;
+      room.peerKeyConflicts ??= [];
+      if (
+        room.peerKeyConflicts.some(
+          (conflict) =>
+            conflict.peerId === peerId &&
+            conflict.offeredPublicKey === offeredPublicKey,
+        )
+      )
+        return;
+      room.peerKeyConflicts.push({
+        peerId,
+        authenticatedPublicKey,
+        offeredPublicKey,
+      });
+      if (room.peerKeyConflicts.length > MAX_PEER_KEY_CONFLICTS_PER_ROOM)
+        room.peerKeyConflicts.splice(
+          0,
+          room.peerKeyConflicts.length - MAX_PEER_KEY_CONFLICTS_PER_ROOM,
+        );
+    },
+
     recordTransportRedial: (
       state,
       action: PayloadAction<{ roomId: string; peerId: string }>,
@@ -1555,6 +1609,7 @@ export const {
   setPeer,
   setPeerCoverStatus,
   setPeerHandshakeStatus,
+  notePeerKeyConflict,
   recordTransportRedial,
   clearPeerHandshakeFailures,
   clearPeerHandshakeStatus,

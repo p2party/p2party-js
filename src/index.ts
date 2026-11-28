@@ -176,6 +176,7 @@ import type { State as InternalState } from "./store";
 import type {
   Room,
   Peer,
+  PeerKeyConflict,
   PeerSignalingPresence,
   Channel,
   Message,
@@ -2324,6 +2325,7 @@ export type {
   State,
   Room,
   Peer,
+  PeerKeyConflict,
   PeerSignalingPresence,
   Channel,
   Message,

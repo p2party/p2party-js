@@ -11,6 +11,7 @@ import {
 import {
   decideRemoteTransportChangeResponse,
   detectRemoteTransportChange,
+  hasProvenEdgeAuthentication,
   resetEdgeAuthenticationForNewRemoteTransport,
 } from "./remoteTransportChange";
 import {
@@ -25,7 +26,7 @@ import { SIGNALING_PROTOCOL_VERSION } from "../../utils/constants";
 import { handleConnectToPeer } from "../../handlers/handleConnectToPeer";
 import { handleOpenChannel } from "../../handlers/handleOpenChannel";
 import { requestPeersAfterEdgeTeardown } from "../../handlers/edgeTeardownFollowUp";
-import { setPeer } from "../../reducers/roomSlice";
+import { notePeerKeyConflict, setPeer } from "../../reducers/roomSlice";
 
 import type { BaseQueryFn } from "@reduxjs/toolkit/query";
 import type { State } from "../../store";
@@ -104,6 +105,36 @@ const webrtcSetDescriptionQuery: BaseQueryFn<
         roomId,
         peerId,
       );
+    }
+
+    // The key in the frame is the server's word alone. Once this edge has
+    // authenticated a key, a description naming another one is refused: the
+    // edge, its ratchet and its candidates are left exactly as they are, and
+    // the application is told (once per peer id and offered key) through the
+    // room's `peerKeyConflicts`. Before this, a forged offer with a fresh
+    // fingerprint ended the authenticated edge and re-pinned the peer id to
+    // the frame's key. A re-offer that names the authenticated key still
+    // replaces the transport below, because that is how a restarted peer
+    // reconnects.
+    if (connectionIndex > -1) {
+      const existing = peerConnections[connectionIndex];
+      if (
+        existing.withPeerPublicKey !== peerPublicKey &&
+        hasProvenEdgeAuthentication(existing, roomId, peerId)
+      ) {
+        console.warn(
+          `Ignoring a ${description.type} naming another key for authenticated peer ${peerId} in ${roomId}`,
+        );
+        api.dispatch(
+          notePeerKeyConflict({
+            roomId,
+            peerId,
+            authenticatedPublicKey: existing.withPeerPublicKey,
+            offeredPublicKey: peerPublicKey,
+          }),
+        );
+        return { data: undefined };
+      }
     }
 
     // An ANSWER produced on a remote transport this side has already retired
@@ -313,6 +344,11 @@ const webrtcSetDescriptionQuery: BaseQueryFn<
         debugLog(
           `Remote DTLS certificate changed for ${peerId} in ${roomId} on an authenticated transport; replacing it`,
         );
+        // The replacement is built for the key the replaced edge was built
+        // for, never for the frame's: an authenticated edge's key cannot
+        // differ from the frame's here (refused above), and one still
+        // authenticating was dialled for that key.
+        const replacedPublicKey = epc.withPeerPublicKey;
         // We stop believing in the certificate this transport was bound to
         // right here, before the teardown that owns the same retirement can
         // read it off a closed connection: any later description the peer
@@ -330,7 +366,13 @@ const webrtcSetDescriptionQuery: BaseQueryFn<
         }
         try {
           epc = await handleConnectToPeer(
-            { peerId, peerPublicKey, roomId, peerConnections, rtcConfig },
+            {
+              peerId,
+              peerPublicKey: replacedPublicKey,
+              roomId,
+              peerConnections,
+              rtcConfig,
+            },
             api,
           );
         } catch (error) {
@@ -347,7 +389,9 @@ const webrtcSetDescriptionQuery: BaseQueryFn<
         // The peer proved it is live by offering: put it back on the roster
         // now, ahead of the fresh main's "authenticating" report, so no
         // handshake status ever describes a peer outside the roster.
-        api.dispatch(setPeer({ roomId, peerId, peerPublicKey }));
+        api.dispatch(
+          setPeer({ roomId, peerId, peerPublicKey: replacedPublicKey }),
+        );
       } else {
         resetEdgeAuthenticationForNewRemoteTransport({
           epc,

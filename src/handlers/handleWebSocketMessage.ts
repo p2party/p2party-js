@@ -245,8 +245,13 @@ const handleWebSocketMessage = async (
           break;
         }
 
-        const { rooms } = api.getState() as State;
-        const initialPlan = planRoomResponse(message, rooms, claim);
+        const { rooms, signalingServer } = api.getState() as State;
+        const initialPlan = planRoomResponse(
+          message,
+          rooms,
+          claim,
+          signalingServer.serverUrl,
+        );
         if (!initialPlan.accepted) {
           rejectRoomResponse(
             claim.roomUrl,
@@ -304,6 +309,7 @@ const handleWebSocketMessage = async (
                   message,
                   freshState.rooms,
                   claim,
+                  freshState.signalingServer.serverUrl,
                 );
                 if (!replanned.accepted)
                   throw new Error(`roomRequest: ${replanned.reason}`);

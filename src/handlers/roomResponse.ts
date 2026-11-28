@@ -7,6 +7,7 @@ import {
 } from "../reducers/roomSlice";
 import { isProtocolVersionCompatible } from "../utils/protocolVersion";
 import { parseTurnCredentials } from "../utils/signalingAuth";
+import { relayUrlsForSignalingHost } from "../utils/relayHostPolicy";
 
 import type { ManagedRoom } from "../reducers/roomSlice";
 import type {
@@ -100,6 +101,8 @@ export const planRoomResponse = (
   value: unknown,
   rooms: readonly ManagedRoom[],
   claim: PendingRoomResponseClaim,
+  /** The signaling server that sent it; decides which relay hosts it may name. */
+  signalingServerUrl: string,
   nowMs = Date.now(),
 ): RoomResponsePlan => {
   if (!isRecord(value) || !hasExactRoomResponseShape(value))
@@ -132,12 +135,20 @@ export const planRoomResponse = (
   if (claim.requestGeneration <= (room.roomResponseGeneration ?? 0))
     return { accepted: false, reason: "stale-room-response" };
 
-  const turn =
+  const parsed =
     message.turnCredentials === undefined
       ? null
       : parseTurnCredentials(message.turnCredentials, nowMs);
-  if (message.turnCredentials !== undefined && turn === null)
+  if (message.turnCredentials !== undefined && parsed === null)
     return { accepted: false, reason: "malformed-turn-credentials" };
+  // A public signaling server may not aim relay traffic at this client's
+  // loopback or local network (relayHostPolicy); a bundle left with no URL is
+  // no managed relay at all.
+  const relayUrls = parsed
+    ? relayUrlsForSignalingHost(parsed.urls, signalingServerUrl)
+    : [];
+  const turn =
+    parsed && relayUrls.length > 0 ? { ...parsed, urls: relayUrls } : null;
 
   return {
     accepted: true,

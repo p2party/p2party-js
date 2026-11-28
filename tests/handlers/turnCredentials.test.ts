@@ -52,6 +52,7 @@ const OTHER_ROOM_ID = "00000000-0000-4000-8000-000000000081";
 const ROOM_URL = "8".repeat(64);
 const OTHER_ROOM_URL = "7".repeat(64);
 const REQUEST_ID = "00000000-0000-4000-8000-000000000090";
+const SIGNALING_URL = "wss://signal.example/ws";
 
 afterEach(() => {
   resetRoomRequestLifecycle("turn credential test cleanup");
@@ -171,6 +172,7 @@ describe("atomic correlated room response", () => {
       response(),
       store.getState().rooms,
       claim(),
+      SIGNALING_URL,
       NOW_MS,
     );
     expect(plan.accepted).toBe(true);
@@ -224,6 +226,7 @@ describe("atomic correlated room response", () => {
       response(),
       store.getState().rooms,
       claim(1),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!first.accepted) throw new Error(first.reason);
@@ -238,6 +241,7 @@ describe("atomic correlated room response", () => {
       response({ turnCredentials: rotated }),
       store.getState().rooms,
       claim(2),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!second.accepted) throw new Error(second.reason);
@@ -257,6 +261,7 @@ describe("atomic correlated room response", () => {
       clearedResponse,
       store.getState().rooms,
       claim(3),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!cleared.accepted) throw new Error(cleared.reason);
@@ -280,6 +285,7 @@ describe("atomic correlated room response", () => {
       response(),
       store.getState().rooms,
       claim(),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!accepted.accepted) throw new Error(accepted.reason);
@@ -313,6 +319,7 @@ describe("atomic correlated room response", () => {
       response(),
       store.getState().rooms,
       claim(1),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!first.accepted) throw new Error(first.reason);
@@ -323,6 +330,7 @@ describe("atomic correlated room response", () => {
       }),
       store.getState().rooms,
       claim(2),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!second.accepted) throw new Error(second.reason);
@@ -348,6 +356,7 @@ describe("atomic correlated room response", () => {
       response(),
       store.getState().rooms,
       claim(1),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!first.accepted) throw new Error(first.reason);
@@ -358,6 +367,7 @@ describe("atomic correlated room response", () => {
       withoutTurn,
       store.getState().rooms,
       claim(2),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!second.accepted) throw new Error(second.reason);
@@ -383,6 +393,7 @@ describe("atomic correlated room response", () => {
       response(),
       store.getState().rooms,
       claim(),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!plan.accepted) throw new Error(plan.reason);
@@ -420,6 +431,7 @@ describe("atomic correlated room response", () => {
       response(),
       store.getState().rooms,
       claim(),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!plan.accepted) throw new Error(plan.reason);
@@ -469,6 +481,7 @@ describe("atomic correlated room response", () => {
       response(),
       store.getState().rooms,
       claim(),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!plan.accepted) throw new Error(plan.reason);
@@ -536,6 +549,7 @@ describe("atomic correlated room response", () => {
       response({ roomRequestId }),
       store.getState().rooms,
       realClaim,
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!plan.accepted) throw new Error(plan.reason);
@@ -586,6 +600,7 @@ describe("atomic correlated room response", () => {
       response(),
       store.getState().rooms,
       claim(),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!plan.accepted) throw new Error(plan.reason);
@@ -673,6 +688,7 @@ describe("atomic correlated room response", () => {
       response(),
       store.getState().rooms,
       claim(),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!plan.accepted) throw new Error(plan.reason);
@@ -733,6 +749,7 @@ describe("atomic correlated room response", () => {
         }),
         store.getState().rooms,
         claim(),
+        SIGNALING_URL,
         NOW_MS,
       ),
     ).toEqual({
@@ -744,6 +761,7 @@ describe("atomic correlated room response", () => {
         response({ roomId: OTHER_ROOM_ID }),
         store.getState().rooms,
         claim(),
+        SIGNALING_URL,
         NOW_MS,
       ),
     ).toEqual({ accepted: false, reason: "room-id-collision" });
@@ -752,6 +770,7 @@ describe("atomic correlated room response", () => {
       response(),
       store.getState().rooms,
       claim(2),
+      SIGNALING_URL,
       NOW_MS,
     );
     if (!accepted.accepted) throw new Error(accepted.reason);
@@ -762,11 +781,18 @@ describe("atomic correlated room response", () => {
         response({ roomId: OTHER_ROOM_ID }),
         store.getState().rooms,
         claim(3),
+        SIGNALING_URL,
         NOW_MS,
       ),
     ).toEqual({ accepted: false, reason: "room-id-reassignment" });
     expect(
-      planRoomResponse(response(), store.getState().rooms, claim(1), NOW_MS),
+      planRoomResponse(
+        response(),
+        store.getState().rooms,
+        claim(1),
+        SIGNALING_URL,
+        NOW_MS,
+      ),
     ).toEqual({ accepted: false, reason: "stale-room-response" });
   });
 
@@ -783,14 +809,20 @@ describe("atomic correlated room response", () => {
     const firstClaim = claim(1);
     const secondClaim = claim(1, OTHER_ROOM_URL, otherRequestId);
     expect(
-      planRoomResponse(firstMessage, store.getState().rooms, firstClaim, NOW_MS)
-        .accepted,
+      planRoomResponse(
+        firstMessage,
+        store.getState().rooms,
+        firstClaim,
+        SIGNALING_URL,
+        NOW_MS,
+      ).accepted,
     ).toBe(true);
     expect(
       planRoomResponse(
         secondMessage,
         store.getState().rooms,
         secondClaim,
+        SIGNALING_URL,
         NOW_MS,
       ).accepted,
     ).toBe(true);
@@ -806,6 +838,7 @@ describe("atomic correlated room response", () => {
             message,
             store.getState().rooms,
             pendingClaim,
+            SIGNALING_URL,
             NOW_MS,
           );
           if (!fresh.accepted) return fresh.reason;
@@ -835,8 +868,86 @@ describe("atomic correlated room response", () => {
         response({ socialGraphHint: "leak" }),
         store.getState().rooms,
         claim(),
+        SIGNALING_URL,
         NOW_MS,
       ),
     ).toEqual({ accepted: false, reason: "malformed-room-response" });
+  });
+});
+
+describe("SEC-SDK-11: a public signaling server cannot aim relays at local addresses", () => {
+  const relayUrls = (urls: string[], signalingUrl = SIGNALING_URL) => {
+    const store = configureStore({ reducer: { rooms: roomReducer } });
+    store.dispatch(setRoom({ url: ROOM_URL, id: "" }));
+    const plan = planRoomResponse(
+      response({ turnCredentials: { ...valid, urls } }),
+      store.getState().rooms,
+      claim(),
+      signalingUrl,
+      NOW_MS,
+    );
+    expect(plan.accepted).toBe(true);
+    if (!plan.accepted) throw new Error(plan.reason);
+    store.dispatch(plan.action);
+    return store.getState().rooms[0].signalingTurnCredentials?.urls ?? null;
+  };
+
+  test("IPv4 literals in loopback, private, link-local and unspecified ranges are dropped", () => {
+    expect(
+      relayUrls([
+        "turn:127.0.0.1:3478",
+        "turn:10.1.2.3:3478",
+        "turn:172.16.0.1:3478",
+        "turn:172.31.255.255:3478?transport=tcp",
+        "turns:192.168.1.1:443",
+        "turn:169.254.10.20:3478",
+        "turn:0.0.0.0:3478",
+        // Other spellings the URL parser reads as 127.0.0.1.
+        "turn:0x7f000001:3478",
+        "turn:127.1:3478",
+        "turn:172.32.0.1:3478",
+        "turn:203.0.113.7:3478",
+      ]),
+    ).toEqual(["turn:172.32.0.1:3478", "turn:203.0.113.7:3478"]);
+  });
+
+  test("IPv6 literals in loopback, link-local, unique-local, unspecified and mapped-private ranges are dropped", () => {
+    expect(
+      relayUrls([
+        "turn:[::1]:3478",
+        "turn:[::]:3478",
+        "turn:[fe80::1]:3478",
+        "turn:[fd12:3456::1]:3478",
+        "turn:[fc00::1]:3478?transport=udp",
+        "turn:[::ffff:192.168.1.1]:3478",
+        "turn:[::ffff:8.8.8.8]:3478",
+        "turns:[2001:db8::1]:443",
+      ]),
+    ).toEqual(["turn:[::ffff:8.8.8.8]:3478", "turns:[2001:db8::1]:443"]);
+  });
+
+  test("a host name is kept", () => {
+    expect(
+      relayUrls(["turn:turn.example.com:3478", "turns:relay.example:443"]),
+    ).toEqual(["turn:turn.example.com:3478", "turns:relay.example:443"]);
+  });
+
+  test("a bundle left with no relay URL is no managed relay", () => {
+    expect(relayUrls(["turn:192.168.0.10:3478"])).toBeNull();
+  });
+
+  test("a signaling server on loopback or a private address keeps local relays", () => {
+    const local = [
+      "turn:127.0.0.1:3478",
+      "turn:[::1]:3478",
+      "turn:10.0.0.2:3478",
+    ];
+    for (const signalingUrl of [
+      "ws://localhost:5811/ws",
+      "ws://127.0.0.1:5811/ws",
+      "ws://[::1]:5811/ws",
+      "wss://192.168.1.5/ws",
+    ])
+      expect(relayUrls(local, signalingUrl)).toEqual(local);
   });
 });

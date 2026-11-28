@@ -263,7 +263,12 @@ Signaling v5 uses peer protocol v4 for end-to-end connections.
 - Caller ICE configuration and signaling-managed TURN credentials are separate
   inputs. Managed credentials carry an absolute expiry, are applied to every
   live room edge before an ICE restart, refresh proactively, and are removed or
-  failed closed when they expire.
+  failed closed when they expire. The server chooses the managed relays, but
+  when the signaling host is not itself loopback or a private address, a
+  managed TURN URL whose host is an IP literal in a loopback, link-local,
+  private, unique-local or unspecified range is dropped (`relayHostPolicy.ts`);
+  remote candidates the server relays are not filtered, because two peers on
+  one LAN connect through exactly such private host candidates.
 - `purgeRoom()` tears down local transports and durable state before waiting
   for a correlated server acknowledgement. The stable room locator identifies
   the membership even if the server has yet to send the room UUID. The server

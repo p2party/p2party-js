@@ -666,15 +666,17 @@ export const MAX_RETIRED_GENERATIONS_PER_EDGE = 8;
 export const MAX_RETIRED_GENERATION_EDGES = 1_024;
 
 /**
- * localStorage keys earlier versions wrote for the last signaling login (its
- * nonce, its signature and the server's id for it) and nothing reads back:
- * every socket proves possession of the identity key afresh. They are removed
- * when the SDK starts.
+ * localStorage keys earlier versions wrote and nothing reads back: the last
+ * signaling login (its nonce, its signature and the server's id for it),
+ * which every socket now proves afresh, and the plaintext Ed25519 secret key,
+ * which lives wrapped in IndexedDB instead. They are removed when the SDK
+ * starts.
  */
 export const DISCARDED_IDENTITY_STORAGE_KEYS = [
   "challenge",
   "signature",
   "challengeId",
+  "secretKey",
 ] as const;
 
 /** Time for interrupted ICE connectivity or an in-place restart to recover. */

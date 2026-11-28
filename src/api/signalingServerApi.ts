@@ -367,49 +367,26 @@ const websocketBaseQuery: BaseQueryFn<WebSocketParams, undefined> = async (
           publicKey = storedEdPublicKey;
           secretKey = storedEdSecretKey;
         } else {
-          // One-way clean-v3 migration from the old plaintext localStorage row.
-          const legacyPublic = localStorage.getItem("publicKey") ?? "";
-          const legacySecret = localStorage.getItem("secretKey") ?? "";
-          if (
-            isCanonicalEd25519Identity(legacyPublic) &&
-            canonicalSecretKey.test(legacySecret)
-          ) {
-            publicKey = legacyPublic;
-            secretKey = legacySecret;
-            const secretBytes = hexToUint8Array(secretKey);
-            try {
-              await setIdentityEd25519({
-                pub: toBuf(hexToUint8Array(publicKey)),
-                secret: toBuf(secretBytes),
-              });
-            } finally {
-              secretBytes.fill(0);
-            }
+          // No identity is stored: this device gets a fresh one. Nothing is
+          // taken from localStorage, which anything able to write this origin
+          // could have seeded.
+          const generated = await newKeyPair();
+          try {
             requireCurrentAttempt();
-            // The adopted legacy key was generated from a random seed, so no
-            // recovery phrase can ever reproduce it. Record that before the
-            // user is ever offered a backup.
+            publicKey = uint8ArrayToHex(generated.publicKey);
+            secretKey = uint8ArrayToHex(generated.secretKey);
+            await setIdentityEd25519({
+              pub: toBuf(generated.publicKey),
+              secret: toBuf(generated.secretKey),
+            });
+            requireCurrentAttempt();
+            // Randomly seeded: unrecoverable by design. Persisting this is
+            // what lets the app tell the user their identity cannot be
+            // backed up, instead of silently offering an unusable phrase.
             await setIdentityDerivation("random");
             requireCurrentAttempt();
-          } else {
-            const generated = await newKeyPair();
-            try {
-              requireCurrentAttempt();
-              publicKey = uint8ArrayToHex(generated.publicKey);
-              secretKey = uint8ArrayToHex(generated.secretKey);
-              await setIdentityEd25519({
-                pub: toBuf(generated.publicKey),
-                secret: toBuf(generated.secretKey),
-              });
-              requireCurrentAttempt();
-              // Randomly seeded: unrecoverable by design. Persisting this is
-              // what lets the app tell the user their identity cannot be
-              // backed up, instead of silently offering an unusable phrase.
-              await setIdentityDerivation("random");
-              requireCurrentAttempt();
-            } finally {
-              generated.secretKey.fill(0);
-            }
+          } finally {
+            generated.secretKey.fill(0);
           }
         }
         api.dispatch(setKeyPair({ publicKey, secretKey }));
@@ -430,7 +407,6 @@ const websocketBaseQuery: BaseQueryFn<WebSocketParams, undefined> = async (
         requireCurrentAttempt();
       }
       assertCanonicalEd25519Identity(publicKey, "Self Ed25519 identity");
-      localStorage.removeItem("secretKey");
 
       // D2=B: ensure the dedicated X25519 identity exists — generated once, wrapped in
       // IndexedDB, cross-signed by the Ed25519 identity under a domain separator so

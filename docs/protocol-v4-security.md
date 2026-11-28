@@ -202,6 +202,18 @@ The signaling operator can observe the following metadata.
 - room joins, leaves, and connection attempts; and
 - any fallback/relay metadata explicitly sent through server-controlled paths.
 
+A `peers` request that retries particular members (a re-dial after an edge was
+torn down, or a reconcile retry) carries `targetPeerIds`: the members it
+retries, which are room members this client has not authenticated an edge
+with, whose handshake has not failed terminally and who have not been reported
+gone. A join or full roster request carries none. The field exists for targeted
+mesh repair: the server then introduces this client again only to those
+members, so members it already holds an authenticated edge with are not asked
+to dial it again. Over a session the operator therefore learns, each time this
+client retries, which members it is still trying to reach and has not
+authenticated with, and so which pairs of room members fail to establish an
+authenticated edge, and for how long.
+
 A network observer can still estimate connection timing, endpoints where
 WebRTC exposes them, packet volume, transfer duration, and traffic bursts. An
 endpoint peer necessarily learns plaintexts it decrypts, peer identity, message

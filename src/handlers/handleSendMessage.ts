@@ -156,9 +156,12 @@ import type { State } from "../store";
 // the sender, so the window counts reals only (decoy-heavy messages are small
 // minChunks sends that cannot overflow the budget).
 export const SEND_RECEIPT_WINDOW = MAX_QUEUED_FRAMES_PER_CHANNEL / 2;
-// After this long without any receipt progress the window unblocks and the
-// legacy behavior (receiver budget + reconcile retransmit) is the backstop,
-// so this flow control can never introduce a new deadlock.
+// How long a pass waits at a full window for the first unacknowledged real
+// cell's receipt before it acts (sendChunks): it sends that cell again once;
+// if the window still has not moved one more interval later, the pass ends
+// and the retransmit loop resends what is missing. A lost receipt or a chunk
+// the receiver could not store therefore costs one interval, not one per
+// later cell, and no cell goes past the window.
 export const SEND_WINDOW_STALL_MS = 10_000;
 
 export interface ReceiptWindowParams {
@@ -177,10 +180,14 @@ export interface ReceiptWindowParams {
   readonly clock?: TransferWaitClock;
 }
 
+/** Why a receipt-window wait ended. */
+export type ReceiptWindowOutcome = "open" | "closed" | "stalled";
+
 /**
- * Resolve once in-flight drops below the window, the channel leaves "open",
- * or receipt progress stalls for stallTimeoutMs. Any receipt progress while
- * still over the window resets the stall clock. Throws only on transfer abort.
+ * Resolve "open" once in-flight drops below the window, "closed" once the
+ * channel leaves "open", or "stalled" once receipt progress stops for
+ * stallTimeoutMs. Any receipt progress while still over the window resets
+ * the stall clock. Throws only on transfer abort.
  *
  * Woken by `subscribe` (a receipt, a close) and by the abort signal; its one
  * timer fires only at the stall deadline or after fallbackMs without a
@@ -188,12 +195,13 @@ export interface ReceiptWindowParams {
  */
 export const waitForReceiptWindow = async (
   params: ReceiptWindowParams,
-): Promise<void> => {
+): Promise<ReceiptWindowOutcome> => {
   throwIfTransferAborted(params.signal);
-  if (!params.isOpen() || params.inFlight() < params.windowSize) return;
+  if (!params.isOpen()) return "closed";
+  if (params.inFlight() < params.windowSize) return "open";
   const clock = params.clock ?? transferWaitClock;
 
-  await new Promise<void>((resolve, reject) => {
+  return await new Promise<ReceiptWindowOutcome>((resolve, reject) => {
     let lastInFlight = params.inFlight();
     let lastProgressAt = clock.now();
     let done = false;
@@ -206,6 +214,8 @@ export const waitForReceiptWindow = async (
       params.signal?.removeEventListener("abort", check);
       settle();
     };
+    const end = (outcome: ReceiptWindowOutcome) =>
+      finish(() => resolve(outcome));
     const check = (): void => {
       if (done) return;
       if (params.signal?.aborted) {
@@ -218,17 +228,20 @@ export const waitForReceiptWindow = async (
         });
         return;
       }
+      if (!params.isOpen()) {
+        end("closed");
+        return;
+      }
       const inFlight = params.inFlight();
-      if (!params.isOpen() || inFlight < params.windowSize) {
-        finish(resolve);
+      if (inFlight < params.windowSize) {
+        end("open");
         return;
       }
       if (inFlight < lastInFlight) {
         lastInFlight = inFlight;
         lastProgressAt = clock.now();
       }
-      if (clock.now() - lastProgressAt >= params.stallTimeoutMs)
-        finish(resolve);
+      if (clock.now() - lastProgressAt >= params.stallTimeoutMs) end("stalled");
     };
     const arm = (): void => {
       const untilStall = lastProgressAt + params.stallTimeoutMs - clock.now();
@@ -963,10 +976,13 @@ export const waitForTransferConfirmation = async (
  * an honest transfer inside that distance.
  *
  * A real cell goes out only while it is fewer than SEND_RECEIPT_WINDOW cells
- * past the first real cell the receiver has not acknowledged, so a delayed or
- * refused chunk holds the pass instead of letting it run ahead. After
- * SEND_WINDOW_STALL_MS without an acknowledgement moving that point the pass
- * goes on anyway (waitForReceiptWindow), one cell per stall.
+ * past the first real cell the receiver has not acknowledged, so no cell is
+ * ever sent where the receiver would refuse it. When the window has not moved
+ * for SEND_WINDOW_STALL_MS, the first unacknowledged real cell is sent again,
+ * once; its receipt was lost, or the receiver could not store it, and either
+ * costs that one interval. If the window still has not moved one more
+ * interval later, the pass ends and the caller's retransmit loop sends what is
+ * missing.
  *
  * Exported only for a focused unit test of that read and proof pattern. It is
  * not part of the package's public root exports.
@@ -1023,92 +1039,113 @@ export const sendChunks = async (
     return index - firstUnacknowledged;
   };
 
+  // Read, seal and send one cell. False when the channel can no longer take
+  // it: the pass ends and the caller's loop decides what comes next.
+  const sendCell = async (index: number): Promise<boolean> => {
+    throwIfTransferAborted(signal);
+    let staged: StagedOutboundChunk | undefined;
+    if (first && index === 0) {
+      staged = first;
+      first = undefined;
+    } else staged = await message.read(index, signal);
+    if (!staged)
+      throw new Error(`Missing staged outbound chunk ${String(index)}`);
+    let chunk: Uint8Array | undefined;
+    let frame: Uint8Array;
+    try {
+      chunk = await message.cellPlaintext(staged, outboxLease, signal);
+
+      // protocol-v3: seal the DECRYPTED_LEN plaintext (metadata ‖ proof ‖ chunk)
+      // under the per-message ratchet key with a fresh random nonce, framed as
+      // FRAME_TYPE_CHUNK ‖ dhPub ‖ N ‖ PN ‖ PQ_EPOCH ‖ nonce ‖ ciphertext‖tag.
+      // A retransmit re-seals the same plaintext (fresh nonce) — the receiver
+      // reuses its cached per-(dhPub,N) key, so no frame cache is required.
+      // Backpressure stays inside this logical send. Persisting ciphertext here is
+      // unsafe: a replacement RTCPeerConnection performs a fresh handshake, so
+      // ciphertext sealed under the dead transport's ratchet can never be replayed
+      // on the replacement. The durable resend source is the plaintext newChunks
+      // store; after reconnect those chunks are resealed under a fresh message key.
+      if (!(await waitForSendBuffer(channel, signal))) {
+        debugLog(
+          "Cannot send message because channel is " +
+            channel.readyState +
+            " and bufferedAmount is " +
+            String(channel.bufferedAmount),
+        );
+        return false;
+      }
+
+      try {
+        frame = sealer.seal(chunk, message.merkleRoot);
+      } catch (error) {
+        throw new Error("Could not seal outbound message chunk", {
+          cause: error,
+        });
+      }
+    } finally {
+      // The cell's plaintext and the staged copy it was built from are this
+      // pass's own; nothing reads them once the cell is sealed or skipped.
+      chunk?.fill(0);
+      wipeStagedPlaintext(staged);
+    }
+
+    throwIfTransferAborted(signal);
+    try {
+      channel.send(frame.buffer as ArrayBuffer);
+    } catch (error) {
+      // The channel can close between the readyState check and send(). Return to
+      // the reconcile loop so it can reopen/rekey instead of rejecting the whole
+      // logical send at this unavoidable async transport race.
+      if ((channel.readyState as string) !== "open") return false;
+      throw error;
+    }
+    return true;
+  };
+
+  // Hold a real cell inside the receipt window, so the transfer stays within
+  // the receiver's write-ahead distance and a fast link cannot outrun the
+  // receiver's decrypt+store drain into its queue-budget channel close. False
+  // when the pass must end: the channel closed, or the window did not move in
+  // the interval after the first unacknowledged cell was sent again.
+  const waitForWindow = async (index: number): Promise<boolean> => {
+    if (!receipts) return true;
+    let resent: number | undefined;
+    for (;;) {
+      const outcome = await waitForReceiptWindow({
+        windowSize: SEND_RECEIPT_WINDOW,
+        stallTimeoutMs: SEND_WINDOW_STALL_MS,
+        fallbackMs: RECEIPT_WINDOW_FALLBACK_MS,
+        isOpen: () => (channel.readyState as string) === "open",
+        inFlight: () => distancePastFirstUnacknowledged(index),
+        subscribe: (wake) => {
+          const unsubscribe = receipts.subscribe(wake);
+          for (const type of CHANNEL_END_EVENTS)
+            channel.addEventListener(type, wake);
+          return () => {
+            unsubscribe();
+            for (const type of CHANNEL_END_EVENTS)
+              channel.removeEventListener(type, wake);
+          };
+        },
+        signal,
+      });
+      if (outcome === "open") return true;
+      if (outcome === "closed") return false;
+      const front = firstUnacknowledged;
+      if (front === resent) return false;
+      resent = front;
+      if (!(await sendCell(front))) return false;
+    }
+  };
+
   try {
     for (const index of order) {
       throwIfTransferAborted(signal);
-      let staged: StagedOutboundChunk | undefined;
-      if (first && index === 0) {
-        staged = first;
-        first = undefined;
-      } else staged = await message.read(index, signal);
-      if (!staged)
-        throw new Error(`Missing staged outbound chunk ${String(index)}`);
-      let chunk: Uint8Array | undefined;
-      let frame: Uint8Array;
-      try {
-        // Hold real frames inside the receipt window so the transfer stays
-        // within the receiver's write-ahead distance, and a fast link cannot
-        // outrun the receiver's decrypt+store drain into its queue-budget
-        // channel close. A cell already acknowledged (a resume's first pass
-        // sends those again) adds nothing ahead of the receiver.
-        if (staged.real && receipts && !receipts.isAcked(index)) {
-          await waitForReceiptWindow({
-            windowSize: SEND_RECEIPT_WINDOW,
-            stallTimeoutMs: SEND_WINDOW_STALL_MS,
-            fallbackMs: RECEIPT_WINDOW_FALLBACK_MS,
-            isOpen: () => (channel.readyState as string) === "open",
-            inFlight: () => distancePastFirstUnacknowledged(index),
-            subscribe: (wake) => {
-              const unsubscribe = receipts.subscribe(wake);
-              for (const type of CHANNEL_END_EVENTS)
-                channel.addEventListener(type, wake);
-              return () => {
-                unsubscribe();
-                for (const type of CHANNEL_END_EVENTS)
-                  channel.removeEventListener(type, wake);
-              };
-            },
-            signal,
-          });
-        }
-
-        chunk = await message.cellPlaintext(staged, outboxLease, signal);
-
-        // protocol-v3: seal the DECRYPTED_LEN plaintext (metadata ‖ proof ‖ chunk)
-        // under the per-message ratchet key with a fresh random nonce, framed as
-        // FRAME_TYPE_CHUNK ‖ dhPub ‖ N ‖ PN ‖ PQ_EPOCH ‖ nonce ‖ ciphertext‖tag.
-        // A retransmit re-seals the same plaintext (fresh nonce) — the receiver
-        // reuses its cached per-(dhPub,N) key, so no frame cache is required.
-        // Backpressure stays inside this logical send. Persisting ciphertext here is
-        // unsafe: a replacement RTCPeerConnection performs a fresh handshake, so
-        // ciphertext sealed under the dead transport's ratchet can never be replayed
-        // on the replacement. The durable resend source is the plaintext newChunks
-        // store; after reconnect those chunks are resealed under a fresh message key.
-        if (!(await waitForSendBuffer(channel, signal))) {
-          debugLog(
-            "Cannot send message because channel is " +
-              channel.readyState +
-              " and bufferedAmount is " +
-              String(channel.bufferedAmount),
-          );
-
-          break;
-        }
-
-        try {
-          frame = sealer.seal(chunk, message.merkleRoot);
-        } catch (error) {
-          throw new Error("Could not seal outbound message chunk", {
-            cause: error,
-          });
-        }
-      } finally {
-        // The cell's plaintext and the staged copy it was built from are this
-        // pass's own; nothing reads them once the cell is sealed or skipped.
-        chunk?.fill(0);
-        wipeStagedPlaintext(staged);
-      }
-
-      throwIfTransferAborted(signal);
-      try {
-        channel.send(frame.buffer as ArrayBuffer);
-      } catch (error) {
-        // The channel can close between the readyState check and send(). Return to
-        // the reconcile loop so it can reopen/rekey instead of rejecting the whole
-        // logical send at this unavoidable async transport race.
-        if ((channel.readyState as string) !== "open") break;
-        throw error;
-      }
+      // A cell already acknowledged (a resume's first pass sends those again)
+      // adds nothing ahead of the receiver.
+      if (index < realCount && !receipts?.isAcked(index))
+        if (!(await waitForWindow(index))) break;
+      if (!(await sendCell(index))) break;
     }
   } finally {
     // Cell 0 read for the layout and not sent: a reconcile pass that found it

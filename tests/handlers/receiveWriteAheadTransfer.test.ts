@@ -16,6 +16,7 @@ import {
   beforeEach,
   describe,
   expect,
+  spyOn,
   test,
 } from "bun:test";
 
@@ -40,6 +41,7 @@ import {
   METADATA_LEN,
   PROOF_LEN,
   RECEIPT_WINDOW_FALLBACK_MS,
+  RETRANSMIT_TIMEOUT_MS,
   RECEIVE_WRITE_AHEAD_BYTES,
 } from "../../src/utils/constants";
 
@@ -99,6 +101,7 @@ const { sealChunkClassicalOnlyForTests } =
   await import("../../src/handlers/messageChunkCrypto");
 const {
   OutboundMessage,
+  SEND_RECEIPT_WINDOW,
   SEND_WINDOW_STALL_MS,
   edgeReceiptProgress,
   sendChunks,
@@ -168,9 +171,10 @@ const callWorker = async (
 
 // The receive path's storage, every store's chunk and answer recorded. A
 // test may hold the first store at `firstStore` until it opens it.
-const storage = (firstStore?: Promise<void>) => {
+const storage = (firstStore?: Promise<void>, failOnce?: number) => {
   const results: ReceiveChunkStoreResult[] = [];
   const stored: number[] = [];
+  let failed = false;
   return {
     results,
     stored,
@@ -180,6 +184,13 @@ const storage = (firstStore?: Promise<void>) => {
       storeReceiveChunk: async (chunk: ReceiveChunk) => {
         stored.push(chunk.chunkIndex);
         if (stored.length === 1) await firstStore;
+        if (chunk.chunkIndex === failOnce && !failed) {
+          // The device fails this one write; the chunk is not stored.
+          failed = true;
+          const failure = { failure: "storage-failed" as const };
+          results.push(failure);
+          return failure;
+        }
         const result = (await callWorker("storeReceiveChunk", [
           chunk,
         ])) as ReceiveChunkStoreResult;
@@ -323,7 +334,11 @@ const connect = async (
   file: File,
   transferId: string,
   dependencies: ReturnType<typeof storage>["dependencies"],
-  options: { hold?: (index: number) => boolean } = {},
+  options: {
+    hold?: (index: number) => boolean;
+    /** True to lose this receipt of a chunk on its way to the sender. */
+    loseReceipt?: (index: number) => boolean;
+  } = {},
 ) => {
   resetRatchetGate(ROOM, PEER);
   const seed = rand(32);
@@ -361,7 +376,7 @@ const connect = async (
     send: (data: ArrayBuffer) => {
       const frame = uint8ArrayToHex(new Uint8Array(data).subarray(1));
       const index = receiptIndex.get(frame);
-      if (index !== undefined)
+      if (index !== undefined && !options.loseReceipt?.(index))
         markChunkAcked(ROOM, RECEIVER, transferId, index);
       if (frame === file.hashHex)
         markTransferComplete(ROOM, RECEIVER, transferId);
@@ -523,11 +538,6 @@ const drive = async <T>(
   return result;
 };
 
-const realsSent = (sends: number[], file: File) =>
-  sends.filter((index) => index < file.chunks);
-const ascending = (indices: number[]) =>
-  indices.every((index, i) => i === 0 || indices[i - 1] < index);
-
 const restores: Array<() => void> = [];
 beforeEach(() => {
   globals.indexedDB = new IDBFactory();
@@ -606,32 +616,22 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
     expect(await heldWhole(file)).toBe(true);
   }, 120_000);
 
-  test("an early chunk delayed past every stall: chunks beyond the window are refused, and the next pass completes", async () => {
+  // Review of item 1, point 1: one missing acknowledgement costs one stall
+  // interval in the whole transfer, not one per later cell. Each case runs a
+  // file of three windows on the fake clock and states the simulated time it
+  // took and the frames it sent.
+  const LOST = 5; // the chunk whose acknowledgement goes missing
+  const THREE_WINDOWS = 3 * WINDOW_CHUNKS + 5;
+  const timed = async (
+    name: string,
+    io: ReturnType<typeof storage>,
+    options: Parameters<typeof connect>[3] = {},
+  ) => {
     const clock = installFakeClock();
     restores.push(clock.restore);
-    const file = await buildFile(WINDOW_CHUNKS + 40);
-    const transferId = transferIdFor("delayed");
-    const io = storage();
-    // Chunk 1 is held back until the sender has sent the first chunk past
-    // the receiver's window (chunk 65, while the prefix is chunk 0 alone):
-    // chunks 1 to 32 go out in the window, 33 to 64 by stall bypass, one per
-    // SEND_WINDOW_STALL_MS, and the 33rd stall's chunk is refused.
-    let releasedAt: number | undefined;
-    const wire: Awaited<ReturnType<typeof connect>> = await connect(
-      file,
-      transferId,
-      io.dependencies,
-      {
-        hold: (index) => {
-          if (index === 1 && releasedAt === undefined) return true;
-          if (index === WINDOW_CHUNKS + 1 && releasedAt === undefined) {
-            releasedAt = clock.now();
-            queueMicrotask(() => wire.release());
-          }
-          return false;
-        },
-      },
-    );
+    const file = await buildFile(THREE_WINDOWS);
+    const transferId = transferIdFor(name);
+    const wire = await connect(file, transferId, io.dependencies, options);
     const startedAt = clock.now();
     const outcome = await drive(
       clock,
@@ -639,20 +639,73 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
       runPasses(wire, outbound(file, transferId), transferId, "all"),
     );
     expect(outcome.done).toBe(true);
-    expect(outcome.passes).toBe(2);
-    expect(outcome.passes).toBeLessThanOrEqual(1 + MAX_RETRANSMITS);
-    // The chunk past the window was refused, and only it.
-    expect(io.deferred()).toBe(1);
-    expect(releasedAt! - startedAt).toBeGreaterThanOrEqual(
-      (WINDOW_CHUNKS / 2 + 1) * SEND_WINDOW_STALL_MS,
-    );
-    // Both passes sent their reals ascending; the second only the refused one.
-    const reals = realsSent(wire.sends, file);
-    const second = reals.slice(file.chunks);
-    expect(ascending(reals.slice(0, file.chunks))).toBe(true);
-    expect(second).toEqual([WINDOW_CHUNKS + 1]);
+    expect(io.deferred()).toBe(0);
     expect(wire.overflow()).toBe(0);
     expect(await heldWhole(file)).toBe(true);
+    return { file, wire, outcome, elapsed: clock.now() - startedAt };
+  };
+  // The fake clock moves in RECEIPT_WINDOW_FALLBACK_MS steps while idle.
+  const STEP_SLACK = 2 * RECEIPT_WINDOW_FALLBACK_MS;
+
+  test("a chunk lost in transit costs one stall and one resend", async () => {
+    let lost = false;
+    const run = await timed("lost-frame", storage(), {
+      hold: (index) => {
+        if (index !== LOST || lost) return false;
+        lost = true;
+        return true;
+      },
+    });
+    expect(run.outcome.passes).toBe(1);
+    expect(run.elapsed).toBeLessThanOrEqual(SEND_WINDOW_STALL_MS + STEP_SLACK);
+    // n + 1 frames: the lost one went out again once, after cell 36, the
+    // last cell inside the window from it.
+    expect(run.wire.sends).toHaveLength(run.file.chunks + 1);
+    expect(run.wire.sends[LOST + SEND_RECEIPT_WINDOW]).toBe(LOST);
+  }, 120_000);
+
+  test("the receiver fails to store one chunk once: one stall, one resend", async () => {
+    const quiet = spyOn(console, "error").mockImplementation(() => undefined);
+    restores.push(() => quiet.mockRestore());
+    const run = await timed("store-fails", storage(undefined, LOST));
+    expect(run.outcome.passes).toBe(1);
+    expect(run.elapsed).toBeLessThanOrEqual(SEND_WINDOW_STALL_MS + STEP_SLACK);
+    expect(run.wire.sends).toHaveLength(run.file.chunks + 1);
+  }, 120_000);
+
+  test("the sender loses one receipt once: one stall, one resend", async () => {
+    let lost = false;
+    const run = await timed("receipt-lost", storage(), {
+      loseReceipt: (index) => {
+        if (index !== LOST || lost) return false;
+        lost = true;
+        return true;
+      },
+    });
+    expect(run.outcome.passes).toBe(1);
+    expect(run.elapsed).toBeLessThanOrEqual(SEND_WINDOW_STALL_MS + STEP_SLACK);
+    expect(run.wire.sends).toHaveLength(run.file.chunks + 1);
+  }, 120_000);
+
+  test("a cell never acknowledged in pass 1: two stalls, then the next pass completes", async () => {
+    // Every receipt of the chunk is lost until it is sent a third time: its
+    // first send and its resend are pass 1's, the third is pass 2's.
+    let sendsOfLost = 0;
+    const run = await timed("never-acked", storage(), {
+      hold: (index) => {
+        if (index === LOST) sendsOfLost += 1;
+        return false;
+      },
+      loseReceipt: (index) => index === LOST && sendsOfLost < 3,
+    });
+    expect(run.outcome.passes).toBe(2);
+    // Two stall intervals, then the first confirmation wait.
+    expect(run.elapsed).toBeLessThanOrEqual(
+      2 * SEND_WINDOW_STALL_MS + RETRANSMIT_TIMEOUT_MS + STEP_SLACK,
+    );
+    // n + 2 frames: one resend in pass 1, and in pass 2 the chunk again and
+    // the cells pass 1 never reached.
+    expect(run.wire.sends).toHaveLength(run.file.chunks + 2);
   }, 120_000);
 
   test("a reloaded sender resumes from the first chunk, in order, and completes", async () => {

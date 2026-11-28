@@ -597,7 +597,9 @@ describe("sender receipt-window flow control", () => {
 
   test("does not wait while in-flight is below the window", async () => {
     const start = Date.now();
-    await waitForReceiptWindow(params({ inFlight: () => 3 }));
+    expect(await waitForReceiptWindow(params({ inFlight: () => 3 }))).toBe(
+      "open",
+    );
     expect(Date.now() - start).toBeLessThan(50);
   });
 
@@ -607,7 +609,9 @@ describe("sender receipt-window flow control", () => {
       acked = 3;
     }, 40);
     const start = Date.now();
-    await waitForReceiptWindow(params({ inFlight: () => 6 - acked }));
+    expect(
+      await waitForReceiptWindow(params({ inFlight: () => 6 - acked })),
+    ).toBe("open");
     const elapsed = Date.now() - start;
     expect(elapsed).toBeGreaterThanOrEqual(30);
     expect(elapsed).toBeLessThan(200);
@@ -615,9 +619,11 @@ describe("sender receipt-window flow control", () => {
 
   test("unblocks after the stall timeout when no receipt progress occurs", async () => {
     const start = Date.now();
-    await waitForReceiptWindow(
-      params({ inFlight: () => 10, stallTimeoutMs: 60 }),
-    );
+    expect(
+      await waitForReceiptWindow(
+        params({ inFlight: () => 10, stallTimeoutMs: 60 }),
+      ),
+    ).toBe("stalled");
     const elapsed = Date.now() - start;
     expect(elapsed).toBeGreaterThanOrEqual(55);
     expect(elapsed).toBeLessThan(500);
@@ -648,9 +654,11 @@ describe("sender receipt-window flow control", () => {
       open = false;
     }, 30);
     const start = Date.now();
-    await waitForReceiptWindow(
-      params({ inFlight: () => 10, isOpen: () => open }),
-    );
+    expect(
+      await waitForReceiptWindow(
+        params({ inFlight: () => 10, isOpen: () => open }),
+      ),
+    ).toBe("closed");
     const elapsed = Date.now() - start;
     expect(elapsed).toBeGreaterThanOrEqual(25);
     expect(elapsed).toBeLessThan(200);

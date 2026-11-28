@@ -149,14 +149,17 @@ export const DECRYPTED_LEN = CHUNK_PLAINTEXT_LEN;
 // (i + 1 - p) × uniformSize <= 32 × CHUNK_LEN of the prefix's end. Frames in
 // the send buffer (MAX_BUFFERED_AMOUNT, 16 frames, drained to 8) and frames
 // SCTP delivers out of order on the unordered per-message channel are all
-// frames already sent, so inside those 32. Only the stall bypass goes further:
-// after SEND_WINDOW_STALL_MS (10 s) without the receipt point moving, one more
-// chunk. Twice the window, 64 chunks, leaves 32 stalls (5 min 20 s) before an
-// honest chunk is refused. Scheduled delivery sends a transfer's cells in index
-// order on an ordered lane, one per slot, and the receive queue stores frames
-// in the order they came (handleMessageQueueing's drain), so there a chunk is
-// ahead of the prefix only when one before it was not stored; the next cycle
-// offers the chunks not acknowledged again, lowest first.
+// frames already sent, so inside those 32. Nothing goes further: when the
+// receipt point stalls for SEND_WINDOW_STALL_MS the sender sends the chunk at
+// that point again, never one past the window. 64 chunks is twice what an
+// honest sender reaches, and the receive queue's own budget
+// (MAX_QUEUED_FRAMES_PER_CHANNEL, 64 frames), so a chunk is refused only when
+// its sender ran past any window this SDK uses. Scheduled delivery sends a
+// transfer's cells in index order on an ordered lane, one per slot, and the
+// receive queue stores frames in the order they came (handleMessageQueueing's
+// drain), so there a chunk is ahead of the prefix only when one before it was
+// not stored; the next cycle offers the chunks not acknowledged again, lowest
+// first.
 // 64 × 61,912 = 3,962,368 bytes.
 export const RECEIVE_WRITE_AHEAD_BYTES = 64 * CHUNK_LEN;
 // How many incomplete receives one sender key may hold on this device in one

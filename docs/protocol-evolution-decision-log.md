@@ -613,7 +613,9 @@ d / (r + d), so each of the C(r + d, d) placements is equally likely
 (`src/handlers/immediateSendOrder.ts`). A retransmit or resume pass sends the
 reals not yet acknowledged, ascending, and no decoy. A real cell goes out only
 while it is fewer than 32 cells past the first real cell the receiver has not
-acknowledged (one more per 10 s stall). The receiver stores a chunk only while
+acknowledged; after 10 s without that point moving, the cell at it is sent
+again once, and a second such interval ends the pass for the retransmit loop.
+The receiver stores a chunk only while
 it ends at most `RECEIVE_WRITE_AHEAD_BYTES` (64 chunks, 3,962,368 bytes) past
 its contiguous prefix, and no longer sizes the file to the declared total.
 

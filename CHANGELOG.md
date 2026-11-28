@@ -31,7 +31,10 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 - Immediate transfers send their real chunks in file order, with the decoys
   at random positions drawn afresh for every pass, instead of shuffling every
   cell. A pass waits while the receiver has not acknowledged the chunk 32
-  places back. The receive queue stores frames in the order they arrive.
+  places back; after 10 s it sends that chunk again once, and after another
+  10 s it ends and the retransmit loop takes over, so a lost receipt costs one
+  interval rather than one per later chunk. The receive queue stores frames in
+  the order they arrive.
 
 ## [0.15.2] — 2026-11-27
 

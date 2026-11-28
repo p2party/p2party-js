@@ -261,14 +261,14 @@ describe("the receipt window counts from the first unacknowledged real", () => {
     };
   };
 
-  test("a delayed first chunk holds the pass SEND_RECEIPT_WINDOW cells after it", async () => {
+  const start = async (held: Set<number>) => {
     const clock = installFakeClock();
     cleanups.push(clock.restore);
     const cells = SEND_RECEIPT_WINDOW + 8;
     const { message, channel, sent } = await stage(cells, 0);
     const acked = new Set<number>();
-    const io = receiptsAckingAllBut(new Set([0]), acked);
-    // The receiver acknowledges every cell at once except cell 0.
+    const io = receiptsAckingAllBut(held, acked);
+    // The receiver acknowledges every cell at once, except those held back.
     const send = channel.send.bind(channel);
     (channel as { send: (data: ArrayBuffer) => void }).send = (data) => {
       send(data);
@@ -290,19 +290,46 @@ describe("the receipt window counts from the first unacknowledged real", () => {
     // window wait has subscribed for a receipt.
     const parkedAfter = (count: number) =>
       untilTurns(() => sent.length === count && io.waiting() > 0);
-    await parkedAfter(SEND_RECEIPT_WINDOW);
+    return { clock, cells, sent, io, pass, done: () => done, parkedAfter };
+  };
+
+  test("a lost receipt costs one stall: the first unacknowledged cell is sent again", async () => {
+    const run = await start(new Set([0]));
+    await run.parkedAfter(SEND_RECEIPT_WINDOW);
     // Cells 0..31 went out; cell 32 is SEND_RECEIPT_WINDOW past cell 0.
-    expect(sent).toEqual(
+    expect(run.sent).toEqual(
       Array.from({ length: SEND_RECEIPT_WINDOW }, (_, i) => i),
     );
-    // The stall bypass lets one more out per SEND_WINDOW_STALL_MS.
-    clock.advance(SEND_WINDOW_STALL_MS);
-    await parkedAfter(SEND_RECEIPT_WINDOW + 1);
-    expect(sent.length).toBe(SEND_RECEIPT_WINDOW + 1);
-    // Cell 0's receipt arrives: the window moves and the pass completes.
-    io.ack(0);
-    await pass;
-    expect(done).toBe(true);
-    expect(sent).toEqual(Array.from({ length: cells }, (_, i) => i));
+    // One stall interval, and cell 0 goes out again, not cell 32.
+    run.clock.advance(SEND_WINDOW_STALL_MS);
+    await run.parkedAfter(SEND_RECEIPT_WINDOW + 1);
+    expect(run.sent.at(-1)).toBe(0);
+    // Its receipt arrives: the window moves and the pass completes.
+    run.io.ack(0);
+    await run.pass;
+    expect(run.done()).toBe(true);
+    expect(run.sent).toEqual([
+      ...Array.from({ length: SEND_RECEIPT_WINDOW }, (_, i) => i),
+      0,
+      ...Array.from(
+        { length: run.cells - SEND_RECEIPT_WINDOW },
+        (_, i) => SEND_RECEIPT_WINDOW + i,
+      ),
+    ]);
+  });
+
+  test("a cell still unacknowledged after its resend ends the pass, with nothing sent past the window", async () => {
+    const run = await start(new Set([0]));
+    await run.parkedAfter(SEND_RECEIPT_WINDOW);
+    run.clock.advance(SEND_WINDOW_STALL_MS);
+    await run.parkedAfter(SEND_RECEIPT_WINDOW + 1);
+    run.clock.advance(SEND_WINDOW_STALL_MS);
+    await run.pass;
+    expect(run.done()).toBe(true);
+    // Two intervals, one resend; the caller's retransmit pass does the rest.
+    expect(run.sent).toEqual([
+      ...Array.from({ length: SEND_RECEIPT_WINDOW }, (_, i) => i),
+      0,
+    ]);
   });
 });

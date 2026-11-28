@@ -587,5 +587,12 @@ export const COVER_TIMER_WORKER_HEALTHY_WAKE_UPS = 100;
 /** Consecutive automatic redials per room member before a deliberate retry. */
 export const MAX_TRANSPORT_REDIAL_ATTEMPTS = 6;
 
+/**
+ * How long an identity purge waits for its room leaves to be acknowledged
+ * before it deletes the identity key regardless, reporting the rooms whose
+ * leave was not acknowledged.
+ */
+export const PURGE_ROOM_LEAVE_DEADLINE_MS = 3_000;
+
 /** Time for interrupted ICE connectivity or an in-place restart to recover. */
 export const ICE_REPAIR_GRACE_MS = 8000;

@@ -135,7 +135,8 @@ const { hexToUint8Array, uint8ArrayToHex } =
 const { normalizeRoomCapability } = await import("../../src/roomInvite");
 const { InvalidMessageHashError, StorageFailedError } =
   await import("../../src/db/dbErrors");
-const { RECEIVE_RECONCILE_GATE_MS } = await import("../../src/utils/constants");
+const { PURGE_ROOM_LEAVE_DEADLINE_MS, RECEIVE_RECONCILE_GATE_MS } =
+  await import("../../src/utils/constants");
 const p2party = (await import("../../src/index")).default;
 
 const ROOM = "00000000-0000-4000-8000-0000000000c1";
@@ -2523,6 +2524,128 @@ describe("membership receipts from the public purge methods", () => {
           send.mockRestore();
           store.dispatch(signalingServerActions.disconnect());
         }
+      },
+    );
+
+    /**
+     * Each room leave and each identity-key deletion, in the order the purge
+     * makes them. The leaves wait for `settle`; the deletions delete nothing,
+     * since this page holds no identity, and only say when they began.
+     */
+    const recordPurgeOrder = async (settle: (url: string) => Promise<void>) => {
+      const signaling = await import("../../src/api/signalingServerApi");
+      const { signalingServerActions } =
+        await import("../../src/reducers/signalingServerSlice");
+      addOtherRoom();
+      await roomRecorded(ROOM);
+      await roomRecorded(OTHER_ROOM);
+      store.dispatch(
+        setKeyPair({ publicKey: "23".repeat(32), secretKey: "44".repeat(64) }),
+      );
+      store.dispatch(signalingServerActions.connectionVerified());
+      const events: string[] = [];
+      const spies = [
+        spyOn(signaling, "requestCurrentSocketRoomLeave").mockImplementation(
+          async (_api, url) => {
+            events.push("leave " + url);
+            try {
+              await settle(url);
+            } finally {
+              events.push("settled " + url);
+            }
+          },
+        ),
+        spyOn(db, "deleteIdentityX25519").mockImplementation(async () => {
+          events.push("delete X25519 identity");
+        }),
+        spyOn(db, "deleteIdentityEd25519").mockImplementation(async () => {
+          events.push("delete Ed25519 identity");
+        }),
+      ];
+      restores.push(() => {
+        for (const spy of spies) spy.mockRestore();
+        store.dispatch(signalingServerActions.disconnect());
+      });
+      const deletions = () =>
+        events.filter((event) => event.startsWith("delete "));
+      return { events, deletions };
+    };
+
+    test(
+      method + " deletes no identity key before every room leave has settled",
+      async () => {
+        let release: () => void = () => {};
+        const ack = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        // A failed assertion must not leave this purge holding the lease the
+        // next test's purge waits for.
+        restores.push(() => release());
+        const { events, deletions } = await recordPurgeOrder(async (url) => {
+          await ack;
+          if (url === OTHER_ROOM_URL) throw new Error("fixture socket closed");
+        });
+
+        const result = p2party[method]();
+        await untilTurns(
+          () =>
+            events.filter((event) => event.startsWith("leave ")).length === 2,
+        );
+        // Both leaves are out on the socket; the key that signs them is not
+        // being deleted while they wait for their answers.
+        for (let pending = 0; pending < 20; pending++) await turn();
+        expect(deletions()).toEqual([]);
+
+        release();
+        expect(await result).toEqual({
+          unacknowledgedRoomIds: [OTHER_ROOM],
+          roomInventoryComplete: true,
+        });
+        const firstDeletion = events.indexOf("delete X25519 identity");
+        expect(firstDeletion).toBeGreaterThan(-1);
+        expect(events.indexOf("delete Ed25519 identity")).toBeGreaterThan(
+          firstDeletion,
+        );
+        // Each leave had its answer (an acknowledgement or a failure) first.
+        for (const url of [ROOM_URL, OTHER_ROOM_URL])
+          expect(events.indexOf("settled " + url)).toBeLessThan(firstDeletion);
+      },
+    );
+
+    test(
+      method +
+        " deletes the identity key once the leave deadline passes and reports the unanswered room",
+      async () => {
+        // ROOM's leave is never answered; OTHER_ROOM's is.
+        const { events, deletions } = await recordPurgeOrder((url) =>
+          url === ROOM_URL ? new Promise<void>(() => {}) : Promise.resolve(),
+        );
+        const clock = installFakeClock(clockBase + clockOffset);
+        restores.push(clock.restore);
+        // Even after a failed assertion the purge reaches its deadline, so it
+        // does not hold the lease the next test's purge waits for.
+        restores.push(() => clock.advance(PURGE_ROOM_LEAVE_DEADLINE_MS));
+
+        const result = p2party[method]();
+        await untilTurns(() => events.includes("settled " + OTHER_ROOM_URL));
+        clock.advance(PURGE_ROOM_LEAVE_DEADLINE_MS - 1);
+        for (let pending = 0; pending < 20; pending++) await turn();
+        expect(deletions()).toEqual([]);
+
+        clock.advance(1);
+        expect(await result).toEqual({
+          unacknowledgedRoomIds: [ROOM],
+          roomInventoryComplete: true,
+        });
+        expect(deletions()).toEqual([
+          "delete X25519 identity",
+          "delete Ed25519 identity",
+        ]);
+        expect(events).not.toContain("settled " + ROOM_URL);
+        // The store's batched subscriber notification was armed on this
+        // clock: let it fire before the clock is taken away.
+        clock.advance(PURGE_ROOM_LEAVE_DEADLINE_MS);
+        expect(clock.pending()).toBe(0);
       },
     );
   }

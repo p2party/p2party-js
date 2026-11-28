@@ -1,4 +1,5 @@
 import { deriveRoomLocator } from "./roomLocator";
+import { PURGE_ROOM_LEAVE_DEADLINE_MS } from "./constants";
 
 export interface PurgeMembershipResult {
   /** Local room IDs, or the public locator while an ID is still pending. */
@@ -28,7 +29,7 @@ export const leaveMembershipsForPurge = async (
   publicKey: string,
   readSavedRooms: () => Promise<readonly SavedMembership[]>,
   leave: (url: string, remainingMs: number) => Promise<void>,
-  timeoutMs = 3_000,
+  timeoutMs = PURGE_ROOM_LEAVE_DEADLINE_MS,
 ): Promise<PurgeMembershipResult> => {
   const deadline = performance.now() + timeoutMs;
   const seen = new Set<string>();

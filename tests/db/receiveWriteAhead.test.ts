@@ -18,8 +18,10 @@ import { createHash } from "node:crypto";
 
 import { getDB } from "../../src/db/src/getDB";
 import { fakeOpfs } from "./fakeOpfs";
+import { installFakeClock } from "./fakeClock";
 import {
   CHUNK_LEN,
+  MAX_INCOMPLETE_RECEIVES_PER_SENDER,
   MAX_MESSAGE_SIZE,
   RECEIVE_WRITE_AHEAD_BYTES,
 } from "../../src/utils/constants";
@@ -305,5 +307,114 @@ describe("a received file stays within the write-ahead window of its prefix", ()
     expect(files.get(root)?.length).toBe(CHUNK_LEN);
     expect((await rows()).chunks).toHaveLength(1);
     await callWorker("closeReceiveFile", [root]);
+  });
+});
+
+describe("one sender key holds a bounded number of incomplete receives in a room", () => {
+  const ROOM = "00000000-0000-4000-8000-0000000000c2";
+  const OTHER_ROOM = "00000000-0000-4000-8000-0000000000c7";
+  const KEY = "c3".repeat(32);
+  const rootOf = (n: number) => n.toString(16).padStart(4, "0").repeat(32);
+  // The first of two 5-byte chunks: the transfer stays incomplete.
+  const firstChunk = (
+    root: string,
+    overrides: Partial<ReceiveChunk> = {},
+  ): ReceiveChunk =>
+    chunkOf(root, 0, 10, "c8".repeat(64), {
+      realLen: 5,
+      data: new Uint8Array(5).fill(1).buffer,
+      storage: "indexeddb",
+      ...overrides,
+    });
+  const fill = async () => {
+    for (let n = 0; n < MAX_INCOMPLETE_RECEIVES_PER_SENDER; n++)
+      expect(await store(firstChunk(rootOf(n)))).toMatchObject({
+        stored: true,
+      });
+  };
+
+  test("a further new transfer is refused with insufficient-quota and leaves nothing", async () => {
+    await fill();
+    const next = rootOf(MAX_INCOMPLETE_RECEIVES_PER_SENDER);
+    expect(await store(firstChunk(next))).toEqual({
+      failure: "insufficient-quota",
+    });
+    const after = await rows();
+    expect(after.messageData.some((row) => row.merkleRoot === next)).toBe(
+      false,
+    );
+    expect(after.receiveActivity).toHaveLength(
+      MAX_INCOMPLETE_RECEIVES_PER_SENDER,
+    );
+    // A transfer it holds still takes its next chunk.
+    expect(
+      await store(
+        chunkOf(rootOf(0), 1, 10, "c8".repeat(64), {
+          realLen: 5,
+          data: new Uint8Array(5).fill(2).buffer,
+          storage: "indexeddb",
+        }),
+      ),
+    ).toMatchObject({ stored: true, complete: true });
+    // Its completion frees a place.
+    expect(await store(firstChunk(next))).toMatchObject({ stored: true });
+  });
+
+  test("the limit is per sender key and per room", async () => {
+    await fill();
+    const next = rootOf(MAX_INCOMPLETE_RECEIVES_PER_SENDER);
+    expect(
+      await store(
+        firstChunk(next, {
+          fromPeerId: "00000000-0000-4000-8000-0000000000c9",
+          fromPeerPublicKey: "c9".repeat(32),
+        }),
+      ),
+    ).toMatchObject({ stored: true });
+    expect(
+      await store(
+        firstChunk(rootOf(MAX_INCOMPLETE_RECEIVES_PER_SENDER + 1), {
+          roomId: OTHER_ROOM,
+        }),
+      ),
+    ).toMatchObject({ stored: true });
+    expect(
+      await store(firstChunk(rootOf(MAX_INCOMPLETE_RECEIVES_PER_SENDER + 2))),
+    ).toEqual({ failure: "insufficient-quota" });
+    expect(KEY).toBe(firstChunk(next).fromPeerPublicKey!);
+    expect(ROOM).toBe(firstChunk(next).roomId);
+  });
+
+  test("a cancelled or expired transfer frees its place", async () => {
+    const clock = installFakeClock();
+    try {
+      await fill();
+      const next = rootOf(MAX_INCOMPLETE_RECEIVES_PER_SENDER);
+      expect(await store(firstChunk(next))).toEqual({
+        failure: "insufficient-quota",
+      });
+      await callWorker("deleteReceiveTransfer", [rootOf(0)]);
+      expect(await store(firstChunk(next))).toMatchObject({ stored: true });
+
+      const last = rootOf(MAX_INCOMPLETE_RECEIVES_PER_SENDER + 1);
+      expect(await store(firstChunk(last))).toEqual({
+        failure: "insufficient-quota",
+      });
+      // Every transfer goes quiet past the retention window and is swept
+      // (in batches, the cancelled one's tombstone among them).
+      const { INCOMPLETE_RECEIVE_RETENTION_MS } =
+        await import("../../src/db/db.worker");
+      clock.advance(INCOMPLETE_RECEIVE_RETENTION_MS + 1);
+      let swept = 0;
+      for (;;) {
+        const batch = (await callWorker("sweepStaleReceives", [])) as string[];
+        if (batch.length === 0) break;
+        swept += batch.length;
+      }
+      expect(swept).toBe(MAX_INCOMPLETE_RECEIVES_PER_SENDER);
+      expect(await store(firstChunk(last))).toMatchObject({ stored: true });
+    } finally {
+      clock.restore();
+    }
   });
 });

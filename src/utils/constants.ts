@@ -118,6 +118,17 @@ export const DECRYPTED_LEN = CHUNK_PLAINTEXT_LEN;
 // offers the chunks not acknowledged again, lowest first.
 // 64 × 61,912 = 3,962,368 bytes.
 export const RECEIVE_WRITE_AHEAD_BYTES = 64 * CHUNK_LEN;
+// How many incomplete receives one sender key may hold on this device in one
+// room. The first chunk of a further new transfer from that key is refused
+// with `insufficient-quota` until one of them completes, is cancelled or
+// expires (INCOMPLETE_RECEIVE_RETENTION_MS without a chunk that adds to it).
+// With RECEIVE_WRITE_AHEAD_BYTES this bounds what one sender key can make a
+// room's member hold beyond what it delivered: 64 × 3,962,368 bytes, about
+// 242 MiB. The value is the number of per-message channels one edge may have
+// open (MAX_MESSAGE_CHANNELS_PER_EDGE, 64), so a sender's concurrent transfers
+// on one connection are never refused by it: the web client starts every file
+// of a drop at once, each on its own channel.
+export const MAX_INCOMPLETE_RECEIVES_PER_SENDER = 64;
 
 // ── protocol-v4 wire framing (SSOT; byte-matched in cryptography/utils.h) ─────
 // Clean v4 break: every data-channel frame begins with a 1-byte type tag so

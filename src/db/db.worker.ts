@@ -11,6 +11,7 @@ import type { IDBPObjectStore, StoreNames } from "idb";
 import { crypto_hash_sha512_BYTES } from "../cryptography/interfaces";
 import {
   CHUNK_LEN,
+  MAX_INCOMPLETE_RECEIVES_PER_SENDER,
   MAX_MESSAGE_SIZE,
   OPFS_REASSEMBLE_DIR,
   RECEIVE_VERIFY_BATCH_CHUNKS,
@@ -2368,8 +2369,8 @@ async function fnStoreReceiveChunk(
   const token = crypto.randomUUID();
   const estimate = storageEstimator();
   let quotaChecked = estimate === undefined;
-  // The row as it was before this write's lease, put back when a chunk too far
-  // past the prefix leaves the transfer holding nothing.
+  // The row as it was before this write's lease, put back when the write
+  // leaves the transfer holding nothing.
   let before: ReceiveActivity | undefined;
   for (;;) {
     const db = await getDB();
@@ -2420,11 +2421,31 @@ async function fnStoreReceiveChunk(
         if (refusal) return refusal;
         continue;
       }
+      // A new transfer from a sender key that already holds its limit of
+      // incomplete receives in this room is refused. Counted in this
+      // transaction, which takes the new transfer's place among them.
+      if (!prior) {
+        let held = 0;
+        for (const row of await store.getAll())
+          if (
+            row.merkleRoot !== chunk.merkleRoot &&
+            row.deletedAt === undefined &&
+            row.roomId === chunk.roomId &&
+            row.fromPeerPublicKey === chunk.fromPeerPublicKey
+          )
+            held += 1;
+        if (held >= MAX_INCOMPLETE_RECEIVES_PER_SENDER) {
+          tx.abort();
+          await tx.done.catch(() => undefined);
+          return { failure: "insufficient-quota" };
+        }
+      }
       before = current;
       await store.put({
         merkleRoot: chunk.merkleRoot,
         roomId: chunk.roomId,
         fromPeerId: chunk.fromPeerId,
+        fromPeerPublicKey: chunk.fromPeerPublicKey,
         lastActivityAt: Date.now(),
         writeToken: token,
         leaseUntil: Date.now() + RECEIVE_WRITE_LEASE_MS,
@@ -2436,11 +2457,8 @@ async function fnStoreReceiveChunk(
       db.close();
     }
   }
-  let deferred = false;
   try {
-    const result = await storeReceiveChunkLocked(chunk, token);
-    deferred = result.deferred === true;
-    return result;
+    return await storeReceiveChunkLocked(chunk, token);
   } finally {
     const db = await getDB();
     try {
@@ -2456,8 +2474,10 @@ async function fnStoreReceiveChunk(
           .get(chunk.merkleRoot);
         if (message && message.savedSize >= message.totalSize)
           await tx.objectStore("receiveActivity").delete(chunk.merkleRoot);
-        else if (!message && deferred)
-          // A refused first chunk reserves nothing, not even this row.
+        else if (!message)
+          // A first chunk that was not stored (too far past the prefix, or
+          // refused) reserves nothing, not even this row, and does not count
+          // toward its sender's incomplete receives.
           await (before
             ? tx.objectStore("receiveActivity").put(before)
             : tx.objectStore("receiveActivity").delete(chunk.merkleRoot));

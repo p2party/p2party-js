@@ -35,6 +35,7 @@ import { compileChannelMessageLabel } from "../../src/utils/channelLabel";
 import { installFakeClock, untilTurns } from "../db/fakeClock";
 import {
   CHUNK_LEN,
+  MAX_INCOMPLETE_RECEIVES_PER_SENDER,
   MAX_RETRANSMITS,
   METADATA_LEN,
   PROOF_LEN,
@@ -88,6 +89,8 @@ const { deleteRoom, setRoom } = await import("../../src/reducers/roomSlice");
 const { DEFAULT_ROOM_POLICY_V1 } = await import("../../src/roomPolicy");
 const { normalizeRoomCapability } = await import("../../src/roomInvite");
 const { enqueue } = await import("../../src/handlers/handleMessageQueueing");
+const { MAX_MESSAGE_CHANNELS_PER_EDGE } =
+  await import("../../src/handlers/handleOpenChannel");
 const { claimRatchetGate, openRatchetGate, resetRatchetGate } =
   await import("../../src/handlers/ratchetGate");
 const { allowClassicalOnlyReceiveForTests } =
@@ -739,4 +742,15 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
     expect(io.deferred()).toBe(0);
     expect(await heldWhole(file)).toBe(true);
   }, 120_000);
+});
+
+describe("one sender's incomplete receives", () => {
+  test("the limit is the number of transfers one connection can carry at once", () => {
+    // Every transfer of an immediate room has its own channel, so a sender
+    // on one connection can have at most this many open; none of them is
+    // refused by the per-sender limit.
+    expect(MAX_INCOMPLETE_RECEIVES_PER_SENDER).toBe(
+      MAX_MESSAGE_CHANNELS_PER_EDGE,
+    );
+  });
 });

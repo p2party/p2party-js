@@ -99,8 +99,11 @@ export interface ReceiveMessageDependencies {
  */
 export interface ReceiveStorageError {
   /**
-   * - `insufficient-quota`: the transfer is larger than the estimated free
-   *   storage and was refused before anything was written.
+   * - `insufficient-quota`: a new transfer was refused before anything was
+   *   written: it is larger than the estimated free storage
+   *   (`requiredBytes`, `availableBytes`), or its sender key already holds
+   *   MAX_INCOMPLETE_RECEIVES_PER_SENDER incomplete receives in this room
+   *   (both absent).
    * - `quota-exceeded`: the browser refused a write for lack of space.
    * - `storage-failed`: any other storage fault.
    * - `integrity`: the file's last chunk arrived, but the stored bytes do not
@@ -125,7 +128,11 @@ export interface ReceiveStorageError {
   readonly filename: string;
   readonly totalSize: number;
   readonly chunkIndex: number;
-  /** `insufficient-quota` only: the bytes the transfer needs. */
+  /**
+   * `insufficient-quota` only: the bytes the transfer needs. Absent, with
+   * `availableBytes`, when the sender's limit of incomplete receives refused
+   * it.
+   */
   readonly requiredBytes?: number;
   /** `insufficient-quota` only: the estimated free bytes. */
   readonly availableBytes?: number;

@@ -116,6 +116,11 @@ export interface ReceiveActivity {
   merkleRoot: string;
   roomId: string;
   fromPeerId: string;
+  /**
+   * The sender's identity key, so the incomplete receives one sender key
+   * holds in a room can be counted (MAX_INCOMPLETE_RECEIVES_PER_SENDER).
+   */
+  fromPeerPublicKey?: string;
   lastActivityAt: number;
   /** Deletion fences work queued before the terminal operation. */
   deletedAt?: number;

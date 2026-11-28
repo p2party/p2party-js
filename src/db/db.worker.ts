@@ -26,6 +26,7 @@ import {
 } from "../utils/constants";
 
 import { getDB, dbName } from "./src/getDB";
+import { receiveActivityRow, updatedActivityRow } from "./receiveActivityRow";
 import {
   DatabaseUpgradeBlockedError,
   StorageFailedError,
@@ -1331,12 +1332,13 @@ const releaseVerificationLease = async (
     const tx = db.transaction("receiveActivity", "readwrite");
     const activity = await tx.store.get(merkleRoot);
     if (activity?.writeToken === token)
-      await tx.store.put({
-        ...activity,
-        writeToken: undefined,
-        leaseUntil: 0,
-        lastActivityAt: Date.now(),
-      });
+      await tx.store.put(
+        updatedActivityRow(activity, {
+          writeToken: undefined,
+          leaseUntil: 0,
+          lastActivityAt: Date.now(),
+        }),
+      );
     await tx.done;
   } finally {
     db.close();
@@ -1398,15 +1400,23 @@ async function startVerification(
       row,
       row.totalSize,
     );
-    await tx.objectStore("receiveActivity").put({
-      merkleRoot,
-      roomId: row.roomId,
-      fromPeerId: row.fromPeerId,
-      lastActivityAt: Date.now(),
-      writeToken: token,
-      leaseUntil: Date.now() + RECEIVE_WRITE_LEASE_MS,
-      ...keptRoomKey(activity, row),
-    });
+    await tx.objectStore("receiveActivity").put(
+      receiveActivityRow(
+        {
+          merkleRoot,
+          roomId: row.roomId,
+          fromPeerId: row.fromPeerId,
+          fromPeerPublicKey:
+            row.fromPeerPublicKey ?? activity?.fromPeerPublicKey,
+        },
+        {
+          lastActivityAt: Date.now(),
+          writeToken: token,
+          leaseUntil: Date.now() + RECEIVE_WRITE_LEASE_MS,
+          ...keptRoomKey(activity, row),
+        },
+      ),
+    );
     await tx.done;
     return {
       row,
@@ -1523,11 +1533,12 @@ async function hashHeldFile(
           await tx.done;
           throw new VerificationAborted();
         }
-        await tx.store.put({
-          ...activity,
-          leaseUntil: Date.now() + RECEIVE_WRITE_LEASE_MS,
-          lastActivityAt: Date.now(),
-        });
+        await tx.store.put(
+          updatedActivityRow(activity, {
+            leaseUntil: Date.now() + RECEIVE_WRITE_LEASE_MS,
+            lastActivityAt: Date.now(),
+          }),
+        );
         await tx.done;
         renewedAt = Date.now();
       }
@@ -1753,24 +1764,26 @@ async function fnSettleReceivedFileVerification(
               receiveManifest: { ...EMPTY_RECEIVE_MANIFEST },
               integrityFailed: true,
             });
-            await activityStore.put({
-              ...activity,
-              writeToken: undefined,
-              leaseUntil: 0,
-              lastActivityAt: Date.now(),
-            });
+            await activityStore.put(
+              updatedActivityRow(activity!, {
+                writeToken: undefined,
+                leaseUntil: 0,
+                lastActivityAt: Date.now(),
+              }),
+            );
             outcome = "integrity";
             dropped = row;
           }
         } else if (leased)
           // Not committed: the marker stays, and the next copy of the held
           // chunk (or the next start) verifies the file again.
-          await activityStore.put({
-            ...activity,
-            writeToken: undefined,
-            leaseUntil: 0,
-            lastActivityAt: Date.now(),
-          });
+          await activityStore.put(
+            updatedActivityRow(activity!, {
+              writeToken: undefined,
+              leaseUntil: 0,
+              lastActivityAt: Date.now(),
+            }),
+          );
         await tx.done;
       } catch (error) {
         // Nothing commits; the marker stays for the next copy of the chunk.
@@ -2446,20 +2459,18 @@ async function fnStoreReceiveChunk(
         }
       }
       before = current;
-      await store.put({
-        merkleRoot: chunk.merkleRoot,
-        roomId: chunk.roomId,
-        fromPeerId: chunk.fromPeerId,
-        fromPeerPublicKey: chunk.fromPeerPublicKey,
-        // The lease alone renews nothing: only a stored chunk does, below.
-        lastActivityAt:
-          current && current.deletedAt === undefined
-            ? current.lastActivityAt
-            : Date.now(),
-        writeToken: token,
-        leaseUntil: Date.now() + RECEIVE_WRITE_LEASE_MS,
-        ...keptRoomKey(current, prior),
-      });
+      await store.put(
+        receiveActivityRow(chunk, {
+          // The lease alone renews nothing: only a stored chunk does, below.
+          lastActivityAt:
+            current && current.deletedAt === undefined
+              ? current.lastActivityAt
+              : Date.now(),
+          writeToken: token,
+          leaseUntil: Date.now() + RECEIVE_WRITE_LEASE_MS,
+          ...keptRoomKey(current, prior),
+        }),
+      );
       await tx.done;
       break;
     } finally {
@@ -2497,12 +2508,13 @@ async function fnStoreReceiveChunk(
             ? tx.objectStore("receiveActivity").put(before)
             : tx.objectStore("receiveActivity").delete(chunk.merkleRoot));
         else
-          await tx.objectStore("receiveActivity").put({
-            ...row,
-            writeToken: undefined,
-            leaseUntil: 0,
-            lastActivityAt: advanced ? Date.now() : row.lastActivityAt,
-          });
+          await tx.objectStore("receiveActivity").put(
+            updatedActivityRow(row, {
+              writeToken: undefined,
+              leaseUntil: 0,
+              lastActivityAt: advanced ? Date.now() : row.lastActivityAt,
+            }),
+          );
       }
       await tx.done;
     } finally {
@@ -2585,11 +2597,12 @@ async function expireTombstone(
     const latest = await current(tx.store);
     if (latest) {
       if (typeof removal === "object")
-        await tx.store.put({
-          ...latest,
-          lastActivityAt: Date.now(),
-          fileNotRemoved: true,
-        });
+        await tx.store.put(
+          updatedActivityRow(latest, {
+            lastActivityAt: Date.now(),
+            fileNotRemoved: true,
+          }),
+        );
       else await tx.store.delete(merkleRoot);
     }
     await tx.done;
@@ -3644,7 +3657,7 @@ async function fnDeleteDBUniqueRoom(roomId: string): Promise<string[]> {
           if (activity.roomId === roomId) {
             if (activity.deletedAt === undefined)
               roots.add(activity.merkleRoot);
-            await activities.put({ ...activity, roomKey });
+            await activities.put(updatedActivityRow(activity, { roomKey }));
           }
       }
       await store.delete(item);
@@ -3968,17 +3981,21 @@ async function markFileNotRemoved(
         hash: names.hash ?? hash,
         roomKey: names.roomKey ?? roomKey,
       };
-      const next: ReceiveActivity = notRemoved
-        ? {
-            ...rest,
-            fileNotRemoved: true,
-            ...(known.transferId === undefined
-              ? {}
-              : { transferId: known.transferId }),
-            ...(known.hash === undefined ? {} : { hash: known.hash }),
-            ...(known.roomKey === undefined ? {} : { roomKey: known.roomKey }),
-          }
-        : rest;
+      const next: ReceiveActivity = updatedActivityRow(
+        rest,
+        notRemoved
+          ? {
+              fileNotRemoved: true,
+              ...(known.transferId === undefined
+                ? {}
+                : { transferId: known.transferId }),
+              ...(known.hash === undefined ? {} : { hash: known.hash }),
+              ...(known.roomKey === undefined
+                ? {}
+                : { roomKey: known.roomKey }),
+            }
+          : {},
+      );
       if (
         (row.fileNotRemoved === true) !== notRemoved ||
         next.transferId !== row.transferId ||
@@ -4422,17 +4439,25 @@ async function fnDeleteReceiveTransferLocked(
       roomKey: previous?.roomKey ?? activity?.roomKey,
     };
     if (activity || previous)
-      await activityStore.put({
-        merkleRoot: merkleRootHex,
-        roomId: activity?.roomId ?? previous!.roomId,
-        fromPeerId: activity?.fromPeerId ?? previous!.fromPeerId,
-        lastActivityAt: Date.now(),
-        deletedAt: Date.now(),
-        // OPFS is outside this transaction. Keep removal retryable if the
-        // worker stops after commit, before the file operation completes.
-        fileNotRemoved: true,
-        ...names,
-      });
+      await activityStore.put(
+        receiveActivityRow(
+          {
+            merkleRoot: merkleRootHex,
+            roomId: activity?.roomId ?? previous!.roomId,
+            fromPeerId: activity?.fromPeerId ?? previous!.fromPeerId,
+            fromPeerPublicKey:
+              activity?.fromPeerPublicKey ?? previous?.fromPeerPublicKey,
+          },
+          {
+            lastActivityAt: Date.now(),
+            deletedAt: Date.now(),
+            // OPFS is outside this transaction. Keep removal retryable if the
+            // worker stops after commit, before the file operation completes.
+            fileNotRemoved: true,
+            ...names,
+          },
+        ),
+      );
     const chunkStore = tx.objectStore("chunks");
     const messageStore = tx.objectStore("messageData");
     const roomStore = tx.objectStore("uniqueRoom");

@@ -539,3 +539,123 @@ describe("an incomplete receive's lifetime and its quota check", () => {
     });
   });
 });
+
+describe("an activity row keeps its room and sender key until it is deleted", () => {
+  // Review of item 1, point 2: verification rebuilt the row without the key,
+  // so a transfer that had started verifying stopped counting toward its
+  // sender's MAX_INCOMPLETE_RECEIVES_PER_SENDER.
+  const KEY = "c3".repeat(32);
+  const ROOM = "00000000-0000-4000-8000-0000000000c2";
+  const twoCells = (root: string, hash: string) => (index: number) =>
+    chunkOf(root, index, CHUNK_LEN + 100, hash);
+  const activity = async (root: string) =>
+    (await rows()).receiveActivity.find((row) => row.merkleRoot === root);
+  const expectIdentity = async (root: string) => {
+    const row = await activity(root);
+    expect(row).toBeDefined();
+    expect(row!.fromPeerPublicKey).toBe(KEY);
+    expect(row!.roomId).toBe(ROOM);
+    return row!;
+  };
+  const completeAndVerify = async (
+    root: string,
+    hash: string,
+    afterVerify?: () => Promise<void>,
+  ) => {
+    const chunk = twoCells(root, hash);
+    expect(await store(chunk(0))).toMatchObject({ stored: true });
+    const held = (await store(chunk(1))) as { verification?: string };
+    expect(held.verification).toBeDefined();
+    await expectIdentity(root);
+    const verdict = await callWorker("verifyReceivedFile", [
+      root,
+      held.verification,
+      "holder",
+    ]);
+    await afterVerify?.();
+    return {
+      verdict,
+      outcome: await callWorker("settleReceivedFileVerification", [
+        root,
+        held.verification,
+        true,
+        "holder",
+      ]),
+    };
+  };
+
+  test("first chunk, verifying, integrity failed, complete, cancelled, expired", async () => {
+    installOpfs(new Map());
+    const clock = installFakeClock();
+    try {
+      // Verifying, then integrity failed: the whole-file hash is wrong.
+      const failed = "d1".repeat(64);
+      const first = await completeAndVerify(failed, "00".repeat(64), () =>
+        expectIdentity(failed).then(() => undefined),
+      );
+      expect(first).toEqual({ verdict: "mismatch", outcome: "integrity" });
+      const integrityFailed = await expectIdentity(failed);
+      expect(integrityFailed.writeToken).toBeUndefined();
+      expect(
+        (await rows()).messageData.find((row) => row.merkleRoot === failed)
+          ?.integrityFailed,
+      ).toBe(true);
+
+      // Complete: the row is deleted.
+      const whole = "d2".repeat(64);
+      expect(
+        await completeAndVerify(whole, contentHash(CHUNK_LEN + 100)),
+      ).toEqual({ verdict: "match", outcome: "complete" });
+      expect(await activity(whole)).toBeUndefined();
+
+      // Cancelled: the tombstone keeps them.
+      const cancelled = "d3".repeat(64);
+      expect(
+        await store(twoCells(cancelled, contentHash(CHUNK_LEN + 100))(0)),
+      ).toMatchObject({ stored: true });
+      await expectIdentity(cancelled);
+      await callWorker("deleteReceiveTransfer", [cancelled]);
+      expect((await expectIdentity(cancelled)).deletedAt).toBeDefined();
+
+      // Expired: so does its tombstone, until that expires in turn.
+      const expired = "d4".repeat(64);
+      expect(
+        await store(twoCells(expired, contentHash(CHUNK_LEN + 100))(0)),
+      ).toMatchObject({ stored: true });
+      const { INCOMPLETE_RECEIVE_RETENTION_MS } =
+        await import("../../src/db/db.worker");
+      clock.advance(INCOMPLETE_RECEIVE_RETENTION_MS + 1);
+      for (;;)
+        if (
+          ((await callWorker("sweepStaleReceives", [])) as unknown[]).length ===
+          0
+        )
+          break;
+      expect((await expectIdentity(expired)).deletedAt).toBeDefined();
+      clock.advance(INCOMPLETE_RECEIVE_RETENTION_MS + 1);
+      await callWorker("sweepStaleReceives", []);
+      expect(await activity(expired)).toBeUndefined();
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test("transfers whose verification failed still count toward their sender's limit", async () => {
+    // The reviewer's probe: before, 64 such transfers left 64 uncounted rows
+    // and 64 more new transfers were admitted.
+    installOpfs(new Map());
+    const rootOf = (n: number) => n.toString(16).padStart(4, "0").repeat(32);
+    for (let n = 0; n < MAX_INCOMPLETE_RECEIVES_PER_SENDER; n++)
+      expect(
+        (await completeAndVerify(rootOf(n), "00".repeat(64))).outcome,
+      ).toBe("integrity");
+    expect(
+      await store(
+        twoCells(
+          rootOf(MAX_INCOMPLETE_RECEIVES_PER_SENDER),
+          "00".repeat(64),
+        )(0),
+      ),
+    ).toEqual({ failure: "insufficient-quota" });
+  }, 60_000);
+});

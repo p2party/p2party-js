@@ -1,3 +1,4 @@
+import { receiveActivityRow } from "../receiveActivityRow";
 import type {
   OutboxManifest,
   OutboxAckRecord,
@@ -350,12 +351,11 @@ export async function getDB(): Promise<IDBPDatabase<RepoSchema>> {
               message.transferId === undefined &&
               message.savedSize < message.totalSize
             )
-              await tx.objectStore("receiveActivity").put({
-                merkleRoot: message.merkleRoot,
-                roomId: message.roomId,
-                fromPeerId: message.fromPeerId,
-                lastActivityAt: migrationTime,
-              });
+              await tx.objectStore("receiveActivity").put(
+                receiveActivityRow(message, {
+                  lastActivityAt: migrationTime,
+                }),
+              );
             cursor = await cursor.continue();
           }
         };

@@ -12,8 +12,8 @@ import type { MessageData, ReceiveDeleteGuard } from "../db/types";
 // (src/index.ts, the public send boundary) ever writes: it is the OUTBOUND
 // registry. An authenticated remote CANCEL therefore aborted our own send of
 // that root and swept nothing on the side that was RECEIVING it, so a
-// cancelled inbound transfer kept its partial file, its pre-sized OPFS
-// storage and its state row forever — and no re-send could ever fill them,
+// cancelled inbound transfer kept its partial file, its OPFS storage and its
+// state row forever — and no re-send could ever fill them,
 // because a fresh send has fresh decoys and a different Merkle root.
 
 const MERKLE_ROOT_HEX_SHAPE = /^[0-9a-f]{128}$/;
@@ -65,7 +65,7 @@ export interface InboundTransferSweepDeps {
   ) => Promise<boolean>;
   /**
    * Drop the message from the LIVE room state. `deleteReceive` is the durable
-   * half only — chunks, the messageData row and the pre-sized OPFS file — and
+   * half only — chunks, the messageData row and the partial OPFS file — and
    * both immediate-mode cancels do this second half too
    * (disconnectFromPeerChannelLabelQuery, disconnectFromChannelLabelQuery both
    * dispatch deleteMessage). Without it the user is left looking at a partial
@@ -105,7 +105,7 @@ export const productionInboundTransferSweepDeps: InboundTransferSweepDeps = {
  *
  * The immediate-mode cancel is TWO deletions, and this is both of them:
  * `cancelReceiveTransfer` in the Worker (chunks, the messageData row, the
- * pre-sized OPFS file), and then `deleteMessage` on the room state — which is
+ * partial OPFS file), and then `deleteMessage` on the room state — which is
  * what `disconnectFromPeerChannelLabelQuery` and `disconnectFromChannelLabelQuery`
  * each dispatch alongside it. Doing only the durable half leaves the user
  * looking at an N/M partial whose bytes are already gone.

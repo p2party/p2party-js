@@ -799,8 +799,10 @@ const settleAssemblies = async (merkleRootHex?: string): Promise<void> => {
   for (const run of runs) await run?.catch(() => null);
 };
 
-// The worker-only synchronous OPFS file access handle (Safari-safe). getSize is
-// used by the receive path to detect whether the file is already pre-sized.
+// The worker-only synchronous OPFS file access handle (Safari-safe). A
+// received file is never resized here: it grows only by the chunks written
+// into it (openReceiveHandleImpl); truncate(0) is used only when a sent copy
+// is streamed again.
 type OPFSSyncAccessHandle = {
   getSize: () => number;
   truncate: (size: number) => void;
@@ -1051,8 +1053,10 @@ async function removeStoredFile(
 // files), each received real chunk is written straight into a per-message OPFS
 // file at its byte offset (chunkIndex * uniformSize) as it arrives, out of
 // order. IndexedDB keeps only the leaf-hash have-set (bytesless records). The
-// file is pre-sized to totalSize (truncate zero-fills), so not-yet-received
-// chunks read as zeros and resume just overwrites the gaps.
+// file is never sized to totalSize: it grows only by the chunks written into
+// it, and a chunk is stored only while it ends at most RECEIVE_WRITE_AHEAD_BYTES
+// past the contiguous prefix, so a gap below the file's end reads as zeros
+// until its chunk lands, and a resume fills the gaps.
 //
 // uniformSize (real bytes per full chunk) is NOT in the wire metadata and is a
 // per-send tunable, so it is learned from the transfer's own chunks and kept
@@ -2759,7 +2763,7 @@ async function getReceiveFileImpl(
     const access = await createSyncAccessHandle.call(fileHandle);
     try {
       // Never sized to totalSize: a complete file already is, and a short one
-      // is reported incomplete below instead of being zero-filled to look whole.
+      // is reported incomplete below instead of being made to look whole.
       for (let i = 0; i < dataBearing.length; i++) {
         const r = dataBearing[i];
         const offset = r.chunkIndex === 0 ? 0 : r.chunkIndex * uniformSize;

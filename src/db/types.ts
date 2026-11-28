@@ -103,8 +103,8 @@ export interface Chunk {
   hash: string;
   chunkIndex: number;
   // The real chunk bytes. OPTIONAL on the receiver: a received FILE chunk is
-  // written straight into its pre-sized OPFS file at chunkIndex*uniformSize as it
-  // arrives, and only its leaf-hash is kept here (the have-set), so `data` is
+  // written straight into its OPFS file at chunkIndex*uniformSize as it
+  // arrives (the file grows by what is written; it is never pre-sized), and only its leaf-hash is kept here (the have-set), so `data` is
   // absent. It IS present for (a) the sender's self-copy, (b) received TEXT
   // chunks, and (c) the <=1 receiver "straggler" chunk that arrived before
   // uniformSize was known (kept in IndexedDB until getReceiveFile migrates it
@@ -128,7 +128,7 @@ export interface Chunk {
 
 // Input to the receive-time OPFS write path. Carries the real chunk bytes plus
 // everything the worker needs to (a) place them at chunkIndex*uniformSize in the
-// pre-sized OPFS file and (b) persist the bytesless have-set record.
+// transfer's OPFS file and (b) persist the bytesless have-set record.
 export interface ReceiveChunk {
   /** Authenticated wire-metadata schema; protocol v3 accepts exactly v1. */
   schemaVersion: number;

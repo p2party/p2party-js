@@ -5,8 +5,9 @@ import { uniformInt } from "../cryptography/utils";
  *
  * Real cells go out in ascending index order, which is file order: the
  * receiver stores a received file only a bounded distance ahead of its
- * contiguous prefix (RECEIVE_WRITE_AHEAD_BYTES), and a uniform shuffle of every
- * index put the first chunks it received anywhere in the file.
+ * contiguous prefix (RECEIVE_WRITE_AHEAD_BYTES). Until 2026-11-28 a pass was a
+ * uniform shuffle of every index, which put the first chunks a receiver got
+ * anywhere in the file.
  *
  * Decoy cells take positions drawn uniformly at random among the pass's
  * sends, fresh for every pass: of the C(reals + decoys, decoys) ways to choose

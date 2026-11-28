@@ -9,7 +9,9 @@ export const MAX_ACTIVE_SIGNALING_ROOMS = 256;
 export const MESSAGE_LEN = 64 * 1024;
 // Protocol-wide application payload ceiling. This is enforced before outbound
 // chunk planning and again after authenticated metadata is decrypted / inside
-// the DB worker, before OPFS can pre-size a receive file.
+// the DB worker, before a chunk of the transfer is stored. It bounds what a
+// transfer may reach, not what a receiver holds of one (that is
+// RECEIVE_WRITE_AHEAD_BYTES past what it has verified).
 export const MAX_MESSAGE_SIZE = 10 * 1024 * 1024 * 1024; // 10 GiB
 // High watermark for the data-channel send buffer (16 frames = 1 MiB). The old
 // value of 2 frames meant ordinary congestion immediately spilled full 64KiB
@@ -570,8 +572,9 @@ export const HASH_WASM_CHUNK_BYTES = 64 * 1024; // 64 KiB WASM update buffer
 // Big-file storage in the Origin Private File System (OPFS), inside the DB
 // worker (createSyncAccessHandle is worker-only / Safari-safe), so the whole
 // file is never built in RAM. Two producers write here, keyed by merkleRoot:
-//   - RECEIVE: each real chunk is written at its offset into a pre-sized file as
-//     it arrives (receive-time write); IndexedDB keeps only the leaf-hash.
+//   - RECEIVE: each real chunk is written at its offset as it arrives
+//     (receive-time write), the file growing by what is written; IndexedDB
+//     keeps only the leaf-hash.
 //   - SEND: a sent copy's IndexedDB chunks are streamed here on read.
 // Falls back to an in-memory Blob where OPFS is unavailable.
 export const OPFS_REASSEMBLE_DIR = "p2party-reassembled";

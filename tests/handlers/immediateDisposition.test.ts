@@ -31,7 +31,7 @@ function endpoint(incoming: boolean, protocol = IMMEDIATE_RESUME_PROTOCOL) {
 }
 
 describe("immediate transfer pause and explicit cancellation", () => {
-  test("the opener waits for the receiver capability; legacy close remains cancel", () => {
+  test("the opener waits for the receiver capability before it may pause", () => {
     const sender = endpoint(false);
     const receiver = endpoint(true);
     expect(peerSupportsImmediateResume(sender.channel)).toBe(false);
@@ -44,7 +44,7 @@ describe("immediate transfer pause and explicit cancellation", () => {
     expect(hasImmediateRemoteCancel(sender.channel)).toBe(false);
   });
 
-  test("raw legacy channels neither advertise nor consume the new protocol", async () => {
+  test("raw channels neither advertise nor consume the disposition protocol", async () => {
     const old = endpoint(true, "raw");
     const current = endpoint(true);
     sendImmediateResumeCapability(old.channel);

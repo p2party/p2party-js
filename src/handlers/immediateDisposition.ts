@@ -1,6 +1,11 @@
 import type { IRTCDataChannel } from "../api/webrtc/interfaces";
 
-/** The opener promises that a close may pause a transfer. Legacy `raw` keeps its close-as-cancel contract. */
+/**
+ * The opener promises that a close may pause a transfer; the receiver's
+ * capability echo confirms it. A `raw` channel carries neither the echo nor a
+ * CANCEL. On no channel is a bare close a cancel: only an authenticated CANCEL
+ * is (`isAuthenticatedPeerCancel`).
+ */
 export const IMMEDIATE_RESUME_PROTOCOL = "p2party-resume-v1";
 export const FRAME_TYPE_IMMEDIATE_DISPOSITION = 6;
 const ROOT_BYTES = 64;

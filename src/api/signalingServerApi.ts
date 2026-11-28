@@ -133,16 +133,19 @@ let signalingReconnectHost: SignalingReconnectHost | null = null;
 
 /**
  * Close codes after which reconnecting to the same URL with this build asks the
- * same refused question again. p2party-server 0.1.1 ends EVERY rejection it has
- * — failed verification, socket replacement, ping timeout, handler error — with
- * a bare `ws.close()`, which reaches the browser as `CloseEvent.code` 1000
- * (measured, 20/20 runs, against a real Bun WebSocket server on Bun 1.3.14 —
- * Bun's behaviour, not a protocol guarantee, so another runtime may still send
- * 1005 "no status received" for the same bare close()), so nothing the current
- * server sends is in this set; it exists so a policy gate in front of the
- * server (or a later server that says what it means) is not retried every 30 s
- * forever. 1002 is deliberately absent: a protocol error can be one mangled
- * frame from a proxy, which the next socket does not repeat.
+ * same refused question again. `p2party-server` closes with 1003 for a
+ * signaling-version mismatch and for a malformed v5 frame, both a build
+ * mismatch the next socket repeats, and with 1008 when a login signature fails
+ * to verify and when another socket of the same identity replaces this one.
+ * Everything else it ends is retried: 1013 for its rate, queue and admission
+ * limits and an authentication timeout, 1011 for a handler failure, and a bare
+ * `ws.close()` for a missed ping and the remaining refusals, which reaches the
+ * browser as 1000 from a Bun server (measured, 20/20 runs, Bun 1.3.14; Bun's
+ * behaviour, not a protocol guarantee) or as 1005 "no status received" from
+ * another runtime. The server sends no 1010; it is in the set for a policy
+ * gate in front of the server.
+ * 1002 is deliberately absent: a protocol error can be one mangled frame from
+ * a proxy, which the next socket does not repeat.
  */
 const PERMANENT_SIGNALING_CLOSE_CODES: ReadonlySet<number> = new Set([
   1003, // unsupported data — a build mismatch, identical on the next socket

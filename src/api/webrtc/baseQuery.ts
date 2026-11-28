@@ -6,6 +6,7 @@ import { getDBPeerIsBlacklisted } from "../../db/api";
 import { attachDataChannelHandler } from "./dataChannelHandler";
 import { teardownEdgeGeneration } from "./disconnectFromPeerQuery";
 import { findRoomPeerConnectionIndex } from "./roomPeer";
+import { refusesPeerKeyChange } from "./peerKeyBinding";
 import { runRoomPeerExclusive } from "./negotiationLock";
 import {
   isCanonicalSocketGeneration,
@@ -67,6 +68,21 @@ const webrtcBaseQuery: BaseQueryFn<
     const { keyPair } = api.getState() as State;
     if (peerId === keyPair.peerId)
       throw new Error("Cannot create a connection with oneself.");
+    // A roster or `connection` frame naming another key for a peer whose
+    // edge has authenticated (peerKeyBinding): refused at ingress, and again
+    // here because the edge may have authenticated while the frame waited for
+    // this critical section. Nothing below may retire that edge or build one
+    // for the frame's key.
+    if (
+      refusesPeerKeyChange(
+        api.dispatch,
+        peerConnections,
+        roomId,
+        peerId,
+        peerPublicKey,
+      )
+    )
+      return { error: "Peer is authenticated under another key" };
     const opensMain = isIdentityInitiator(keyPair.publicKey, peerPublicKey);
 
     const blacklisted = await getDBPeerIsBlacklisted(peerPublicKey);

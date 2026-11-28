@@ -11,7 +11,6 @@ import {
 import {
   decideRemoteTransportChangeResponse,
   detectRemoteTransportChange,
-  hasProvenEdgeAuthentication,
   resetEdgeAuthenticationForNewRemoteTransport,
 } from "./remoteTransportChange";
 import {
@@ -26,7 +25,8 @@ import { SIGNALING_PROTOCOL_VERSION } from "../../utils/constants";
 import { handleConnectToPeer } from "../../handlers/handleConnectToPeer";
 import { handleOpenChannel } from "../../handlers/handleOpenChannel";
 import { requestPeersAfterEdgeTeardown } from "../../handlers/edgeTeardownFollowUp";
-import { notePeerKeyConflict, setPeer } from "../../reducers/roomSlice";
+import { setPeer } from "../../reducers/roomSlice";
+import { refusesPeerKeyChange } from "./peerKeyBinding";
 
 import type { BaseQueryFn } from "@reduxjs/toolkit/query";
 import type { State } from "../../store";
@@ -107,35 +107,23 @@ const webrtcSetDescriptionQuery: BaseQueryFn<
       );
     }
 
-    // The key in the frame is the server's word alone. Once this edge has
-    // authenticated a key, a description naming another one is refused: the
-    // edge, its ratchet and its candidates are left exactly as they are, and
-    // the application is told (once per peer id and offered key) through the
-    // room's `peerKeyConflicts`. Before this, a forged offer with a fresh
-    // fingerprint ended the authenticated edge and re-pinned the peer id to
-    // the frame's key. A re-offer that names the authenticated key still
-    // replaces the transport below, because that is how a restarted peer
-    // reconnects.
-    if (connectionIndex > -1) {
-      const existing = peerConnections[connectionIndex];
-      if (
-        existing.withPeerPublicKey !== peerPublicKey &&
-        hasProvenEdgeAuthentication(existing, roomId, peerId)
-      ) {
-        console.warn(
-          `Ignoring a ${description.type} naming another key for authenticated peer ${peerId} in ${roomId}`,
-        );
-        api.dispatch(
-          notePeerKeyConflict({
-            roomId,
-            peerId,
-            authenticatedPublicKey: existing.withPeerPublicKey,
-            offeredPublicKey: peerPublicKey,
-          }),
-        );
-        return { data: undefined };
-      }
-    }
+    // The key in the frame is the server's word alone (peerKeyBinding). The
+    // ingress already refused a frame naming another key for an
+    // authenticated peer; the edge may have authenticated since, so the rule
+    // is applied again inside this critical section. Refused, the edge, its
+    // ratchet and its candidates are left exactly as they are. A re-offer
+    // naming the authenticated key still replaces the transport below,
+    // because that is how a restarted peer reconnects.
+    if (
+      refusesPeerKeyChange(
+        api.dispatch,
+        peerConnections,
+        roomId,
+        peerId,
+        peerPublicKey,
+      )
+    )
+      return { data: undefined };
 
     // An ANSWER produced on a remote transport this side has already retired
     // is refused before anything is built or applied.

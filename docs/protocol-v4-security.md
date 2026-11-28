@@ -301,14 +301,21 @@ socketGeneration, protocolVersion: 5 }`. `"left"` means the member sent
   to relay a negotiation that has not connected. What a false report can do is
   make this client stop retrying a member whose edge later drops; the other
   member's own retries still reach it through the server.
-- A `description` frame names its sender's key in `fromPeerPublicKey`, which
-  is also only the server's word (`setDescriptionQuery.ts`). Once an edge has
-  authenticated (a live ratchet, or its gate open), a description that names
-  another key for that peer id is dropped: the edge, its ratchet and its
-  candidates are left as they are, and the room's `peerKeyConflicts` records
-  the offered key once per peer id and key. A `candidate` frame names no key.
-  The server can still end a connected edge: an offer that names the
-  authenticated key with a new DTLS fingerprint replaces the transport,
+- Every peer id and key a frame names is also only the server's word: the
+  sender of a `description` or `connection`, each member of a `peers` roster
+  (delta or snapshot), the requester of a `peerConnection` introduction. A
+  `candidate` names no key. While the edge for a peer id has authenticated (a
+  live ratchet, or its gate open), a frame that names another key for that
+  peer id, or that edge's key under another peer id, is dropped
+  (`peerKeyBinding.ts`): nothing is recorded, dialled or torn down, the edge
+  and its ratchet are left as they are, and the room's `peerKeyConflicts`
+  records the pair once per peer id and key. The rule runs where every frame
+  enters, and again where a frame's effect lands after an await (the two
+  transport queries, under the room/peer lock, and before a roster snapshot
+  is recorded), because the edge can finish its handshake in between. The
+  signaling server derives a peer id from its key, so an honest one names
+  neither pair. The server can still end a connected edge: an offer that names
+  the authenticated key with a new DTLS fingerprint replaces the transport,
   because a re-offer from a new certificate is how a restarted peer
   reconnects, and a forged one is accepted the same way. The replacement is
   built for the authenticated key, so the server cannot complete its

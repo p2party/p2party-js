@@ -20,6 +20,7 @@ import {
   findRoomPeerConnection,
 } from "../api/webrtc/roomPeer";
 import { assertRoomEdgeBudget } from "../api/webrtc/roomEdgeBudget";
+import { refusesPeerKeyChange } from "../api/webrtc/peerKeyBinding";
 import {
   hasNoNegotiatedDescription,
   hasUnansweredFirstOffer,
@@ -109,6 +110,22 @@ export const handleConnectToPeer = async (
       return room;
     };
     requireActiveRoom();
+
+    // Both callers apply the rule for server-named keys under the room/peer
+    // lock before they get here (peerKeyBinding). It is applied once more on
+    // this last path to a second connection, before the alias and key
+    // teardowns below, so an edge that authenticated is never torn down for a
+    // pair that contradicts it.
+    if (
+      refusesPeerKeyChange(
+        api.dispatch,
+        peerConnections,
+        roomId,
+        peerId,
+        peerPublicKey,
+      )
+    )
+      throw new Error("Peer is authenticated under another key");
 
     // The signaling peerId may rotate, but a room may have only one live
     // transport for a stable Ed25519 identity. Tear down aliases before claiming

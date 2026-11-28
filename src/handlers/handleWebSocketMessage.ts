@@ -20,6 +20,10 @@ import {
 import { requestRoomFromSignaling } from "./requestRoom";
 
 import webrtcApi, { snapshotPeerConnections } from "../api/webrtc";
+import {
+  frameNamesAnotherAuthenticatedKey,
+  refusesPeerKeyChange,
+} from "../api/webrtc/peerKeyBinding";
 import { clearRetiredPeerSocketGenerations } from "../api/webrtc/peerSocketGeneration";
 import {
   getRoomIceConfigurationMutex,
@@ -153,6 +157,18 @@ const handleWebSocketMessage = async (
       onVersionMismatch();
       return;
     }
+
+    // The choke point for keys the server names (peerKeyBinding): a frame of
+    // any type that names another key for a peer whose edge has authenticated
+    // is dropped here, before anything below records, connects or tears down.
+    if (
+      frameNamesAnotherAuthenticatedKey(
+        api.dispatch,
+        snapshotPeerConnections(),
+        message,
+      )
+    )
+      return;
 
     switch (message.type) {
       case "ping": {
@@ -613,6 +629,22 @@ const handleWebSocketMessage = async (
               if (!isCurrentSnapshot()) return;
               eligible.push(member);
             }
+            // A member's edge can finish its handshake during the reads above.
+            const livePeerConnections = snapshotPeerConnections();
+            if (
+              eligible
+                .map((member) =>
+                  refusesPeerKeyChange(
+                    api.dispatch,
+                    livePeerConnections,
+                    message.roomId,
+                    member.peerId,
+                    member.peerPublicKey,
+                  ),
+                )
+                .includes(true)
+            )
+              break;
             if (
               isCurrentSnapshot() &&
               signalingPeerRequestDebouncer.completeRosterRequest(

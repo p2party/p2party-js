@@ -1,0 +1,10 @@
+invite path: /r#v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACo&auth=pin
+clean link                         -> valid | roomUrl===capability hex: true
+?utm_source=newsletter             -> invalid | Unsupported room invitation parameter: utm_source
+?fbclid=IwAR0                      -> invalid | Unsupported room invitation parameter: fbclid
+?gclid=x                           -> invalid | Unsupported room invitation parameter: gclid
+?ref=share (messenger wrapper)     -> invalid | Unsupported room invitation parameter: ref
+fragment + &utm_source in hash     -> invalid | Unsupported room invitation parameter: utm_source
+universal link w/ utm: /r?utm_source=x#v1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACo&auth=pin
+localStorage key names for this room: alertIsOpenInRoom000000000000000000000000000000000000000000000000000000000000002a | pressedCancelButtonInRoom000000000000000000000000000000000000000000000000000000000000002a
+exit=0

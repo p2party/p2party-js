@@ -1,0 +1,60 @@
+{
+  "recordedAt": "2026-11-26T14:56:34.787Z",
+  "method": "in-process actual HTTP handler/codecs, real WASM cryptography, memory persistence, injected clock, no network",
+  "source": "p2party-js/src/blindRendezvous/prototype/store/storeCore.ts",
+  "sourceSha256": "e82e04191b8d68e914dceae69f19eb86fa02458cfdd3ba3dc66073bac88cab76",
+  "profile": {
+    "cohortAllocationsPerWindow": 8,
+    "maxFutureIngressWindows": 2,
+    "windowMs": "4000"
+  },
+  "results": [
+    {
+      "scenario": "exact-retry-control",
+      "uniqueAttackerLeases": 1,
+      "honest": "allocated",
+      "requests": 9,
+      "requestBytes": 981,
+      "tokenIssuanceRequests": 0,
+      "appends": 0
+    },
+    {
+      "scenario": "one-key-token-variation",
+      "distinctAttackerKeys": 1,
+      "windows": [
+        {
+          "window": "425000000",
+          "captured": 8,
+          "honest": "capacity-exhausted",
+          "exactReplayStillWorks": true
+        },
+        {
+          "window": "425000001",
+          "captured": 8,
+          "honest": "capacity-exhausted",
+          "exactReplayStillWorks": true
+        },
+        {
+          "window": "425000002",
+          "captured": 8,
+          "honest": "capacity-exhausted",
+          "exactReplayStillWorks": true
+        }
+      ],
+      "requests": 31,
+      "requestBytes": 3379,
+      "tokenIssuanceRequests": 0,
+      "appends": 0
+    },
+    {
+      "scenario": "fresh-key-sybil",
+      "captured": 8,
+      "tokenReused": true,
+      "honest": "capacity-exhausted",
+      "requests": 9,
+      "requestBytes": 981,
+      "tokenIssuanceRequests": 0,
+      "appends": 0
+    }
+  ]
+}

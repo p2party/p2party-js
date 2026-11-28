@@ -1,0 +1,28 @@
+bun test v1.4.4 (38afee6c8)
+
+orphan-signal.probe.test.ts:
+{
+ "pgConnects": [
+  "fake-connect"
+ ],
+ "weekOldRowSurvivedStartupSweep": true,
+ "sendToPeerReturned": [
+  true,
+  true,
+  true,
+  true,
+  true
+ ],
+ "rowsNowStored": 6,
+ "rowsAddressedToDeadServer": 6,
+ "rowsThisProcessWillEverDrain": 0,
+ "storedPayloadSample": "{\"type\":\"candidate\",\"candidate\":\"candidate:1 1 udp 2122260223 203.0.113.9 54321 "
+}
+after a CLEAN shutdown of the new process, rows still stored: 6
+(pass) rows addressed to a dead server id survive the startup sweep and keep accumulating [10.43ms]
+
+ 1 pass
+ 0 fail
+ 2 expect() calls
+Ran 1 test across 1 file. [14.00ms]
+exit=0

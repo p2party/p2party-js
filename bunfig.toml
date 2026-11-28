@@ -1,2 +1,6 @@
 [test]
+# A bare `bun test` scans ./tests only, never the snapshot copies a run leaves
+# under docs/e2e/runs/. A file or directory named with a leading ./ still runs
+# wherever it is.
+root = "./tests"
 preload = ["./tests/support/timerAudit.preload.ts"]

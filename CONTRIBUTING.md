@@ -70,8 +70,14 @@ from disk, so build it once before the first test run:
 
 ```sh
 npm run build          # compiles libcrypto.wasm via Emscripten, then bundles
-bun test               # the suite runs under bun, not npm
+bun run test           # bun test ./tests; the suite runs under bun
 ```
+
+Name a test file or directory by path, with a leading `./`:
+`bun test ./tests/session.test.ts`. A word without it is a filter on file
+paths, not a path. A bare `bun test` runs `./tests` only (`bunfig.toml` sets
+`[test] root`), so the snapshot copies an end-to-end run leaves under
+`docs/e2e/runs/` are never picked up.
 
 Use only synthetic identities, room capabilities, PINs, snapshots, and files.
 Do not use production signaling/CDN credentials, TURN secrets, user data, or

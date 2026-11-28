@@ -143,6 +143,16 @@ failures per room in two layers. IndexedDB stores both under the locator derived
 
 What remains:
 
+- These limits are per device, and every member's device keeps its own. An
+  online guesser who holds the invitation but not the PIN gets the per-room
+  allowance from every member online at once, with different guesses at each:
+  with 10 members online, 300 guesses per five minutes, 3,600 an hour. At that
+  rate a 4-digit PIN (10,000 values) falls in at most about 2.8 hours (1.4 on
+  average), a 6-digit PIN in at most about 11.6 days (5.8 on average), and an
+  8-digit PIN in at most about 3.2 years (1.6 on average). `connect()` refuses
+  a PIN shorter than `MIN_ROOM_PIN_LENGTH` (6 characters, counted as Unicode
+  code points of the PIN bytes read as UTF-8). Use a passphrase of several
+  random words rather than digits.
 - An attacker who rotates fresh identities can fill the window over and over.
   While it is full, first-time joiners are refused for up to five minutes at a
   time; established members are not.

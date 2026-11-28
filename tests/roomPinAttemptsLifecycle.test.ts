@@ -98,7 +98,7 @@ describe("room-level PIN attempt clears", () => {
     dispatch(signalingServerActions.startConnecting(SERVER_URL));
     await p2party.connect(ROOM_URL, SERVER_URL, undefined, {
       policy: PIN_POLICY,
-      pin: new Uint8Array([1, 2, 3, 4]),
+      pin: new TextEncoder().encode("482913"),
     });
 
     // The re-entry reset the throttles...

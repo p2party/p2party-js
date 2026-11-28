@@ -348,9 +348,22 @@ are migrated out of localStorage.
 A capability alone authenticates whoever _received the link_. If the link leaks
 — a forwarded chat, a screenshot, a shared clipboard — the holder joins. A PIN
 adds a second factor over a separate channel: peers must also prove they know
-the same short secret, using [CPace](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-cpace-21),
-a balanced PAKE, so the PIN itself never crosses the wire and a wrong PIN fails
-the handshake instead of leaking a guess oracle.
+the same secret, using [CPace](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-cpace-21),
+a balanced PAKE, so the PIN itself never crosses the wire and a recorded
+handshake gives nothing to test guesses against offline.
+
+Each handshake is still one online guess. Someone who holds the invitation but
+not the PIN can try a PIN against every member that is online, and each
+member's device limits failures on its own: 30 per five minutes in the long
+run (`MAX_ROOM_PIN_FAILURES_PER_WINDOW` in `src/roomPinAttempts.ts`), against
+fresh identities. A guesser running different guesses against 10 online
+members at once gets 300 guesses per five minutes, 3,600 an hour. At that
+rate a 4-digit PIN (10,000 values) falls in at most about 2.8 hours (1.4 on
+average), a 6-digit PIN (1,000,000) in at most about 11.6 days (5.8 on
+average), and an 8-digit PIN (100,000,000) in at most about 3.2 years (1.6 on
+average). `connect()` refuses a PIN shorter than `MIN_ROOM_PIN_LENGTH` (6
+characters, counted as Unicode code points). Use a passphrase of several
+random words rather than digits.
 
 PIN mode is **in addition to** identity authentication, never instead of it:
 

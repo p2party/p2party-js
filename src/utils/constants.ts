@@ -623,6 +623,17 @@ export const COVER_TIMER_WORKER_RESTART_BACKOFF_MS = 1_000;
 // exhaust it.
 export const COVER_TIMER_WORKER_HEALTHY_WAKE_UPS = 100;
 
+/**
+ * The shortest room PIN connect() accepts, in Unicode code points of the PIN
+ * bytes read as UTF-8 (a byte that is not UTF-8 counts as one). The PIN guard
+ * is per device: an online guesser who holds the invitation gets
+ * MAX_ROOM_PIN_FAILURES_PER_WINDOW (30) failures per five minutes from every
+ * member online at once, so with 10 members a 4-digit PIN falls in at most
+ * about 2.8 hours. Six digits is the shortest that takes days (at most about
+ * 11.6 at that rate); a passphrase is stronger still.
+ */
+export const MIN_ROOM_PIN_LENGTH = 6;
+
 /** Consecutive automatic redials per room member before a deliberate retry. */
 export const MAX_TRANSPORT_REDIAL_ATTEMPTS = 6;
 

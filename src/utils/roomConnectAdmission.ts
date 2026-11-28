@@ -4,7 +4,13 @@ import {
   roomPoliciesEqualV1,
 } from "../roomPolicy";
 
+import { MIN_ROOM_PIN_LENGTH } from "./constants";
+
 import type { RoomPolicyV1 } from "../roomPolicy";
+
+/** Code points of a PIN read as UTF-8; a byte that is not UTF-8 counts as one. */
+const pinLength = (pin: Uint8Array): number =>
+  [...new TextDecoder().decode(pin)].length;
 
 export interface RoomConnectAdmissionInput {
   readonly existingPolicy?: RoomPolicyV1;
@@ -47,6 +53,10 @@ export const resolveRoomConnectAdmission = ({
     if (providedPin !== undefined) {
       if (!(providedPin instanceof Uint8Array) || providedPin.length === 0)
         throw new Error("roomPinVault: PIN must be a non-empty Uint8Array");
+      if (pinLength(providedPin) < MIN_ROOM_PIN_LENGTH)
+        throw new Error(
+          `A room PIN must be at least ${String(MIN_ROOM_PIN_LENGTH)} characters long`,
+        );
     } else if (!hasTransientPin) {
       throw new Error("PIN room connection requires a PIN");
     }

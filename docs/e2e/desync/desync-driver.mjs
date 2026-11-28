@@ -209,8 +209,9 @@ const pinHex = (name, dflt) => {
 };
 onlyFor("pin", scenario === "pin-typo", "only pin-typo connects with a PIN");
 onlyFor("pinb", scenario === "pin-typo", "only pin-typo connects with a PIN");
-const PIN_A = pinHex("pin", "01020304");
-const PIN_B = pinHex("pinb", "01020305");
+// Six bytes: connect() refuses a PIN shorter than MIN_ROOM_PIN_LENGTH.
+const PIN_A = pinHex("pin", "010203040506");
+const PIN_B = pinHex("pinb", "010203040507");
 // CDP CPU throttling on one page: the only way to skew two identical loopback
 // machines so one side's persist reliably lands last.
 const CPU_SLOW = (() => {

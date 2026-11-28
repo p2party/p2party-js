@@ -101,9 +101,10 @@ export interface ReceiveStorageError {
   /**
    * - `insufficient-quota`: a new transfer was refused before anything was
    *   written: its first chunk is larger than the estimated free storage
-   *   (`requiredBytes`, `availableBytes`), or its sender key already holds
-   *   MAX_INCOMPLETE_RECEIVES_PER_SENDER incomplete receives in this room
-   *   (both absent).
+   *   (`requiredBytes`, `availableBytes`), or it has more than one cell and
+   *   its sender key already holds MAX_INCOMPLETE_RECEIVES_PER_SENDER
+   *   incomplete receives in this room, none idle past
+   *   RECEIVE_DISPLACEMENT_IDLE_MS (both absent).
    * - `quota-exceeded`: the browser refused a write for lack of space.
    * - `storage-failed`: any other storage fault.
    * - `integrity`: the file's last chunk arrived, but the stored bytes do not

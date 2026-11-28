@@ -181,3 +181,22 @@ describe("a resuming sender waits for the receiver's echo", () => {
     expect(await waiting).toBe(false);
   });
 });
+
+describe("a cancel the sender makes while disconnected", () => {
+  // Review of item 1, point 6, asked as a question: does it reach the
+  // receiver at the next connection? It does not. The CANCEL goes only on the
+  // transfer's open channel; cancelMessage also drops the pending send from
+  // the outbox, so no resume reopens the channel to carry it, and nothing
+  // records it for later. The receiver's partial stays until it expires or
+  // is displaced (RECEIVE_DISPLACEMENT_IDLE_MS).
+  test("nothing is sent on the closed channel, and a new channel carries nothing", async () => {
+    const sender = endpoint(false);
+    (sender.channel as { readyState: string }).readyState = "closed";
+    await sendImmediateCancel(sender.channel);
+    expect(sender.sent).toEqual([]);
+    // The next connection's channel for the same root starts clean.
+    const next = endpoint(false);
+    expect(next.sent).toEqual([]);
+    expect(hasImmediateRemoteCancel(next.channel)).toBe(false);
+  });
+});

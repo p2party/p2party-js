@@ -659,3 +659,162 @@ describe("an activity row keeps its room and sender key until it is deleted", ()
     ).toEqual({ failure: "insufficient-quota" });
   }, 60_000);
 });
+
+describe("a sender's own abandoned receives do not silence it", () => {
+  // Review of item 1, point 6: the per-sender limit refused everything from a
+  // key whose 64 partials were orphaned here, chat text included, for a day.
+  const ROOM = "00000000-0000-4000-8000-0000000000c2";
+  const KEY = "c3".repeat(32);
+  const rootOf = (n: number) =>
+    (n + 0x100).toString(16).padStart(4, "0").repeat(32);
+  const firstOfTwo = (root: string): ReceiveChunk =>
+    chunkOf(root, 0, 10, "c8".repeat(64), {
+      realLen: 5,
+      data: new Uint8Array(5).fill(1).buffer,
+      storage: "indexeddb",
+    });
+  const incomplete = async () =>
+    (await rows()).receiveActivity.filter(
+      (row) =>
+        row.deletedAt === undefined &&
+        row.roomId === ROOM &&
+        row.fromPeerPublicKey === KEY,
+    );
+  // 64 incomplete receives, one stored chunk each, `stepMs` apart.
+  const fill = async (clock?: ReturnType<typeof installFakeClock>) => {
+    for (let n = 0; n < MAX_INCOMPLETE_RECEIVES_PER_SENDER; n++) {
+      expect(await store(firstOfTwo(rootOf(n)))).toMatchObject({
+        stored: true,
+      });
+      clock?.advance(1_000);
+    }
+  };
+
+  test("a transfer whole in its first cell is delivered while the key holds its limit", async () => {
+    const files = new Map<string, Uint8Array>();
+    installOpfs(files);
+    await fill();
+    // A chat text: stored and complete in one call.
+    const text = "e1".repeat(64);
+    expect(
+      await store(
+        chunkOf(text, 0, 7, contentHash(7), {
+          realLen: 7,
+          data: new Uint8Array(7).fill(3).buffer,
+          storage: "indexeddb",
+        }),
+      ),
+    ).toMatchObject({ stored: true, complete: true });
+    // A one-cell file whose hash is wrong: verified, failed, and left holding
+    // nothing at all.
+    const file = "e2".repeat(64);
+    const held = (await store(
+      chunkOf(file, 0, 9, "00".repeat(64), { realLen: 9 }),
+    )) as { verification?: string };
+    expect(held.verification).toBeDefined();
+    expect(
+      await callWorker("verifyReceivedFile", [file, held.verification, "h"]),
+    ).toBe("mismatch");
+    expect(
+      await callWorker("settleReceivedFileVerification", [
+        file,
+        held.verification,
+        true,
+        "h",
+      ]),
+    ).toBe("integrity");
+    expect(files.has(file)).toBe(false);
+    expect((await rows()).chunks.some((row) => row.merkleRoot === file)).toBe(
+      false,
+    );
+    expect(
+      (await rows()).messageData.find((row) => row.merkleRoot === file)
+        ?.savedSize,
+    ).toBe(0);
+  });
+
+  test("a new file takes the longest-idle receive's place only past RECEIVE_DISPLACEMENT_IDLE_MS", async () => {
+    const clock = installFakeClock();
+    try {
+      const { RECEIVE_DISPLACEMENT_IDLE_MS } =
+        await import("../../src/utils/constants");
+      const startedAt = clock.now();
+      await fill(clock);
+      const next = rootOf(MAX_INCOMPLETE_RECEIVES_PER_SENDER);
+      // While every receive is younger than the constant, all 64 are in
+      // progress: the new one is refused and none is displaced.
+      clock.advance(startedAt + RECEIVE_DISPLACEMENT_IDLE_MS - clock.now());
+      expect(await store(firstOfTwo(next))).toEqual({
+        failure: "insufficient-quota",
+      });
+      expect(await incomplete()).toHaveLength(
+        MAX_INCOMPLETE_RECEIVES_PER_SENDER,
+      );
+      // One millisecond later the oldest has gone longer than that.
+      clock.advance(1);
+      expect(await store(firstOfTwo(next))).toMatchObject({ stored: true });
+      const left = await incomplete();
+      expect(left).toHaveLength(MAX_INCOMPLETE_RECEIVES_PER_SENDER);
+      expect(left.some((row) => row.merkleRoot === rootOf(0))).toBe(false);
+      // It ended as an expiry ends a receive: records gone, a tombstone left,
+      // and the next sweep reports it to the application with the others.
+      const after = await rows();
+      expect(
+        after.messageData.some((row) => row.merkleRoot === rootOf(0)),
+      ).toBe(false);
+      expect(
+        after.receiveActivity.find((row) => row.merkleRoot === rootOf(0))
+          ?.deletedAt,
+      ).toBeDefined();
+      expect(await callWorker("sweepStaleReceives", [])).toEqual([rootOf(0)]);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test("a receive that a write holds is never displaced", async () => {
+    const clock = installFakeClock();
+    try {
+      const { RECEIVE_DISPLACEMENT_IDLE_MS } =
+        await import("../../src/utils/constants");
+      await fill(clock);
+      clock.advance(RECEIVE_DISPLACEMENT_IDLE_MS + 1);
+      // Every receive is idle past the constant; the given ones are held by a
+      // write in progress (a live lease).
+      const holdWrites = async (held: (root: string) => boolean) => {
+        const db = await getDB();
+        try {
+          for (const row of await incomplete())
+            await db.put("receiveActivity", {
+              ...row,
+              ...(held(row.merkleRoot)
+                ? { writeToken: "w", leaseUntil: clock.now() + 60_000 }
+                : { writeToken: undefined, leaseUntil: 0 }),
+            });
+        } finally {
+          db.close();
+        }
+      };
+      // All held: the new transfer is refused and none is displaced.
+      await holdWrites(() => true);
+      const next = rootOf(MAX_INCOMPLETE_RECEIVES_PER_SENDER);
+      expect(await store(firstOfTwo(next))).toEqual({
+        failure: "insufficient-quota",
+      });
+      expect(await incomplete()).toHaveLength(
+        MAX_INCOMPLETE_RECEIVES_PER_SENDER,
+      );
+      // Only the idlest held: the next idlest gives way instead.
+      await holdWrites((root) => root === rootOf(0));
+      expect(await store(firstOfTwo(next))).toMatchObject({ stored: true });
+      const left = (await incomplete()).map((row) => row.merkleRoot);
+      expect(left).toContain(rootOf(0));
+      expect(left).not.toContain(rootOf(1));
+      // The displaced one is reported by the next sweep (and only once).
+      expect(await callWorker("sweepStaleReceives", [])).toEqual([rootOf(1)]);
+      expect(await callWorker("sweepStaleReceives", [])).toEqual([]);
+    } finally {
+      clock.restore();
+    }
+  });
+});

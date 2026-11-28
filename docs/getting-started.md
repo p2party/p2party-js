@@ -418,8 +418,13 @@ is stored again.
   - Its sender's key already holds 64 incomplete transfers on this device in
     this room (`MAX_INCOMPLETE_RECEIVES_PER_SENDER` in
     `src/utils/constants.ts`, the number of message channels one connection
-    may have open). Both byte counts are absent. A new transfer from that key
-    is accepted again once one of them completes, is cancelled or expires.
+    may have open), and none of them has gone 6 hours without a stored chunk
+    (`RECEIVE_DISPLACEMENT_IDLE_MS`). Both byte counts are absent. When one
+    of them has, the new transfer is accepted and takes the place of the one
+    idle longest, which ends as an expired transfer does and is reported with
+    the next expiries. A transfer that fits in one chunk, a chat text for
+    one, is never refused this way, and a transfer being written or verified
+    is never displaced.
 
   A received file is never sized to the announced total: it grows only by
   the chunks written into it, and a chunk is stored only while it ends at most

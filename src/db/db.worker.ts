@@ -13,6 +13,7 @@ import {
   CHUNK_LEN,
   MAX_INCOMPLETE_RECEIVES_PER_SENDER,
   MAX_MESSAGE_SIZE,
+  RECEIVE_DISPLACEMENT_IDLE_MS,
   OPFS_REASSEMBLE_DIR,
   RECEIVE_VERIFY_BATCH_CHUNKS,
   RECEIVE_VERIFY_LEASE_RENEW_MS,
@@ -2392,6 +2393,8 @@ async function fnStoreReceiveChunk(
   // The row as it was before this write's lease, put back when the write
   // leaves the transfer holding nothing.
   let before: ReceiveActivity | undefined;
+  // At most one receive is displaced to admit this chunk's transfer.
+  let displaced = false;
   for (;;) {
     const db = await getDB();
     try {
@@ -2443,22 +2446,48 @@ async function fnStoreReceiveChunk(
         if (refusal) return refusal;
         continue;
       }
-      // A new transfer from a sender key that already holds its limit of
-      // incomplete receives in this room is refused. Counted in this
-      // transaction, which takes the new transfer's place among them.
-      if (!prior) {
+      // A new transfer of more than one cell from a sender key that already
+      // holds its limit of incomplete receives in this room takes the place
+      // of that key's receive which has gone longest without a stored chunk,
+      // once that is longer than RECEIVE_DISPLACEMENT_IDLE_MS and nothing
+      // writes or verifies it; otherwise it is refused. Counted in this
+      // transaction, which takes the new transfer's place among them. A
+      // transfer whole in its first cell is never refused: it is stored or
+      // rejected in this call and holds nothing ahead of what it delivered.
+      if (!prior && !wholeInFirstCell(chunk)) {
+        const now = Date.now();
         let held = 0;
+        let idlest: ReceiveActivity | undefined;
         for (const row of await store.getAll())
           if (
             row.merkleRoot !== chunk.merkleRoot &&
             row.deletedAt === undefined &&
             row.roomId === chunk.roomId &&
             row.fromPeerPublicKey === chunk.fromPeerPublicKey
-          )
+          ) {
             held += 1;
+            if (
+              (row.leaseUntil ?? 0) <= now &&
+              !liveVerifications.has(row.merkleRoot) &&
+              (!idlest || row.lastActivityAt < idlest.lastActivityAt)
+            )
+              idlest = row;
+          }
         if (held >= MAX_INCOMPLETE_RECEIVES_PER_SENDER) {
           tx.abort();
           await tx.done.catch(() => undefined);
+          if (
+            !displaced &&
+            idlest &&
+            now - idlest.lastActivityAt > RECEIVE_DISPLACEMENT_IDLE_MS
+          ) {
+            displaced = true;
+            await displaceReceive(
+              idlest.merkleRoot,
+              now - RECEIVE_DISPLACEMENT_IDLE_MS,
+            );
+            continue;
+          }
           return { failure: "insufficient-quota" };
         }
       }
@@ -2527,6 +2556,35 @@ async function fnStoreReceiveChunk(
   }
 }
 
+// Receives that a new transfer from the same sender key displaced
+// (fnStoreReceiveChunk), deleted as an expiry deletes them and reported by the
+// next sweep with the expired ones, so the application sees them end the same
+// way.
+const displacedReceives: ExpiredReceiveTransfer[] = [];
+
+// A transfer whose first chunk is chunk 0 and carries all of it.
+const wholeInFirstCell = (chunk: ReceiveChunk): boolean =>
+  chunk.chunkIndex === 0 && chunk.realLen === chunk.totalSize;
+
+// End one receive as an expiry ends it, while it has still gone without a
+// stored chunk since `staleBefore` and nothing holds its lease.
+async function displaceReceive(
+  merkleRoot: string,
+  staleBefore: number,
+): Promise<void> {
+  const deletion = await withReceiveLock(merkleRoot, () =>
+    fnDeleteReceiveTransferLocked(merkleRoot, staleBefore),
+  );
+  if (!deletion.scope) return;
+  displacedReceives.push({
+    merkleRoot: deletion.scope.merkleRoot,
+    roomId: deletion.scope.roomId,
+    fromPeerId: deletion.scope.fromPeerId,
+  });
+  if (deletion.notRemoved)
+    reportFileNotRemoved(deletion.scope, deletion.notRemoved);
+}
+
 // Expire receives without activity for the retention window, and tombstones
 // older than it. A file the browser will not remove never fails the sweep:
 // the transfer's records are gone either way, so it is returned as removed,
@@ -2546,7 +2604,7 @@ async function fnSweepStaleReceives(): Promise<ExpiredReceiveTransfer[]> {
   } finally {
     db.close();
   }
-  const removed: ExpiredReceiveTransfer[] = [];
+  const removed: ExpiredReceiveTransfer[] = displacedReceives.splice(0);
   for (const row of candidates) {
     if (row.deletedAt !== undefined) {
       await withReceiveLock(row.merkleRoot, () =>

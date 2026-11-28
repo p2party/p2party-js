@@ -177,9 +177,11 @@ export const RECEIVE_WRITE_AHEAD_BYTES = 64 * CHUNK_LEN;
 // costs nothing: there is no binding to wait on.
 export const RESUME_ECHO_BASE_WAIT_MS = 5_000;
 // How many incomplete receives one sender key may hold on this device in one
-// room. The first chunk of a further new transfer from that key is refused
-// with `insufficient-quota` until one of them completes, is cancelled or
-// expires (INCOMPLETE_RECEIVE_RETENTION_MS without a chunk that adds to it).
+// room. The first chunk of a further new transfer of more than one cell from
+// that key takes the place of one idle past RECEIVE_DISPLACEMENT_IDLE_MS, or is
+// refused with `insufficient-quota` until one completes, is cancelled or
+// expires (INCOMPLETE_RECEIVE_RETENTION_MS without a chunk that adds to it). A
+// transfer whole in its first cell is never refused by it.
 // With RECEIVE_WRITE_AHEAD_BYTES this bounds what one sender key can make a
 // room's member hold beyond what it delivered: 64 × 3,962,368 bytes, about
 // 242 MiB. The value is the number of per-message channels one edge may have
@@ -187,6 +189,24 @@ export const RESUME_ECHO_BASE_WAIT_MS = 5_000;
 // on one connection are never refused by it: the web client starts every file
 // of a drop at once, each on its own channel.
 export const MAX_INCOMPLETE_RECEIVES_PER_SENDER = 64;
+// How long one of a sender key's incomplete receives must have gone without a
+// stored chunk before a new transfer of more than one cell from that key may
+// take its place when the key holds MAX_INCOMPLETE_RECEIVES_PER_SENDER of them
+// (fnStoreReceiveChunk). The displaced receive ends as an expired one does. A
+// receive that a write or a verification holds is never displaced, and a
+// transfer whole in its first cell is never refused, so a sender's own
+// abandoned transfers cannot silence it for the 24-hour retention.
+// Above the longest gap an honest transfer in progress has between stored
+// chunks: immediate delivery waits at most two SEND_WINDOW_STALL_MS (20 s)
+// before a pass ends, then a confirmation wait of at most
+// RETRANSMIT_TIMEOUT_MS × MAX_RETRANSMITS (10 s); a resume onto a replacement
+// connection waits up to RECONNECT_RESUME_TIMEOUT_MS (30 s); scheduled delivery
+// re-offers a missing chunk in the next cycle, at most two MAX_COVER_CADENCE_MS
+// (2 hours). Above the time a reconnecting sender needs to resume everything
+// it has pending: its outbox holds at most MAX_OUTBOX_STAGED_BYTES (12 GiB) and
+// resumes one message at a time, about 3.4 hours at 1 MiB/s. 6 hours, a
+// quarter of INCOMPLETE_RECEIVE_RETENTION_MS.
+export const RECEIVE_DISPLACEMENT_IDLE_MS = 6 * 60 * 60 * 1000;
 
 // ── protocol-v4 wire framing (SSOT; byte-matched in cryptography/utils.h) ─────
 // Clean v4 break: every data-channel frame begins with a 1-byte type tag so

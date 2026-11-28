@@ -201,10 +201,15 @@ designed to provide:
   bytes) past the end of its contiguous prefix, the part held from index 0
   with every chunk proven against the Merkle root; a chunk beyond is not
   acknowledged and is sent again. One sender key holds at most
-  `MAX_INCOMPLETE_RECEIVES_PER_SENDER` (64) incomplete receives in a room; a
-  further new transfer is refused (`insufficient-quota`) until one completes,
-  is cancelled or expires 24 hours after the last chunk that added to it (a
-  duplicate does not renew it). The storage-quota check asks for the bytes a
+  `MAX_INCOMPLETE_RECEIVES_PER_SENDER` (64) incomplete receives in a room. A
+  further new transfer of more than one cell takes the place of that key's
+  receive idle longest, when it has gone `RECEIVE_DISPLACEMENT_IDLE_MS` (6
+  hours) without a stored chunk and nothing writes or verifies it, and is
+  otherwise refused (`insufficient-quota`) until one completes, is cancelled
+  or expires 24 hours after the last chunk that added to it (a duplicate does
+  not renew it). A transfer whole in its first cell is never refused by the
+  count: it is stored or rejected at once and holds nothing ahead of what it
+  delivered. The storage-quota check asks for the bytes a
   transfer's first chunk adds, not for the declared total, which is still the
   most a transfer can hold (at most `MAX_MESSAGE_SIZE`, 10 GiB). Beyond what
   it delivered, one sender key can therefore make a member hold at most

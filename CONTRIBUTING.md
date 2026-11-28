@@ -106,6 +106,17 @@ unless the maintainer enables the repository variable `P2PARTY_AUTO_PUBLISH_NPM`
 with the value `true`. Prerelease versions use `release:pack`
 for local testing.
 
+The release job runs in the GitHub environment `release`. That protects
+nothing until the repository owner applies two settings:
+
+- **Required reviewers on the `release` environment**, with the CDN
+  credentials (`AWS_S3_*`) and `NPM_AUTOMATION_TOKEN` moved from repository
+  secrets into that environment's secrets. The job then waits for a reviewer
+  before it can read them.
+- **A tag protection rule (a tag ruleset) for `v*`**, so that only the
+  maintainers can create, move or delete a release tag. Without it, anyone who
+  can push a tag starts the release job.
+
 Start public changes from `master`. Keep older private research histories on
 their existing branches, and bring reviewed changes across with selected
 cherry-picks rather than merging private history into the public branch.

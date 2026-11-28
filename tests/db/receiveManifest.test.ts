@@ -4,6 +4,7 @@ import {
   advanceReceiveManifest,
   buildReceiveManifest,
   EMPTY_RECEIVE_MANIFEST,
+  extendContiguousPrefix,
   isCurrentReceiveManifest,
   ReceiveChunkRejectedError,
   receiveProgress,
@@ -35,7 +36,7 @@ const attempt = (fn: () => ReceiveManifest, totalSize: number) => {
 };
 
 describe("incremental receive manifest", () => {
-  test("agrees with full validation of every held chunk on every insert", () => {
+  test("agrees with full validation of every held chunk on every insert", async () => {
     const random = prng(0xa5);
     let accepted = 0;
     let rejected = 0;
@@ -75,6 +76,13 @@ describe("incremental receive manifest", () => {
           rejected += 1;
           continue;
         }
+        // The prefix moves past the held chunks it now reaches, as the worker
+        // moves it by reading their records.
+        incremental.manifest = await extendContiguousPrefix(
+          incremental.manifest,
+          totalSize,
+          (index) => held.some((record) => record.chunkIndex === index),
+        );
         // The running summary equals the one rebuilt from the records, and
         // reads back as current from a row carrying its savedSize.
         expect(incremental.manifest).toEqual(full.manifest!);
@@ -124,17 +132,20 @@ describe("incremental receive manifest", () => {
     // The row moved on without it.
     expect(isCurrentReceiveManifest(manifest, 15, 15)).toBe(false);
     for (const broken of [
-      { ...manifest, version: 2 },
+      { ...manifest, version: 1 },
+      { ...manifest, contiguous: 3 },
+      { ...manifest, contiguous: -1 },
       { ...manifest, count: -1 },
       { ...manifest, count: 4 },
       { ...manifest, count: 3 },
       { ...manifest, uniformSize: 16 },
       { ...manifest, uniformSize: 1.5 },
       { ...manifest, pendingIndex: 2, pendingRealLen: 5 },
-      { version: 1, count: 1, savedSize: 10, uniformSize: 0 },
+      { version: 2, count: 1, contiguous: 0, savedSize: 10, uniformSize: 0 },
       {
-        version: 1,
+        version: 2,
         count: 1,
+        contiguous: 0,
         savedSize: 10,
         uniformSize: 0,
         pendingIndex: 0,

@@ -1744,7 +1744,8 @@ describe("a call that names a room touches only what that room left", () => {
     // The file was not asked to go, and the message is as it was.
     expect(removals).toEqual([]);
     expect(opfs.list()).toEqual([root]);
-    expect(await bytesOf(root)).toEqual([0, 1, 2, 3, 4, 0, 0, 0, 0, 0]);
+    // A partial file holds only the chunks written into it.
+    expect(await bytesOf(root)).toEqual([0, 1, 2, 3, 4]);
     expect(await db.getDBMessageData(root)).toMatchObject({
       roomId: OTHER_ROOM,
       savedSize: 5,
@@ -1765,7 +1766,8 @@ describe("a call that names a room touches only what that room left", () => {
     expect(await outcome(p2party.deleteMessage(ROOM, root))).toBe("resolved");
     expect(await outcome(p2party.deleteMessage(ROOM, root))).toBe("resolved");
     expect(opfs.list()).toEqual([root]);
-    expect(await bytesOf(root)).toEqual([0, 1, 2, 3, 4, 0, 0, 0, 0, 0]);
+    // A partial file holds only the chunks written into it.
+    expect(await bytesOf(root)).toEqual([0, 1, 2, 3, 4]);
     expect(await db.getDBMessageData(root)).toMatchObject({ savedSize: 5 });
   });
 
@@ -1904,7 +1906,8 @@ describe("the start-up pass decides under the file's lock", () => {
     expect(granted).toBeGreaterThan(0);
     expect(removals).toEqual([]);
     expect(opfs.list()).toEqual([root]);
-    expect(await bytesOf(root)).toEqual([0, 1, 2, 3, 4, 0, 0, 0, 0, 0]);
+    // A partial file holds only the chunks written into it.
+    expect(await bytesOf(root)).toEqual([0, 1, 2, 3, 4]);
     expect(await db.getDBMessageData(root)).toMatchObject({ savedSize: 5 });
     expect(errors).toEqual([]);
   });
@@ -2202,7 +2205,8 @@ describe("a room removal that was interrupted is finished", () => {
       message: { roomId: ROOM, savedSize: 5 },
       chunks: 1,
     });
-    expect(await bytesOf(root)).toEqual([0, 1, 2, 3, 4, 0, 0, 0, 0, 0]);
+    // A partial file holds only the chunks written into it.
+    expect(await bytesOf(root)).toEqual([0, 1, 2, 3, 4]);
     expect(errors).toEqual([]);
   });
 

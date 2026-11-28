@@ -216,6 +216,7 @@ export interface ReceiveChunkStored {
    */
   verification?: string;
   failure?: undefined;
+  deferred?: undefined;
 }
 
 /** The chunk that would complete a received file, held until it verifies. */
@@ -301,10 +302,23 @@ export interface ReceiveChunkStoreFailure {
   requiredBytes?: number;
   /** `insufficient-quota` only: estimated free bytes (quota minus usage). */
   availableBytes?: number;
+  deferred?: undefined;
+}
+
+/**
+ * A chunk not stored because it ends more than RECEIVE_WRITE_AHEAD_BYTES past
+ * the end of the transfer's contiguous prefix. It is not acknowledged, and its
+ * sender sends it again on a later pass. Not a storage failure: nothing is
+ * reported to the application.
+ */
+export interface ReceiveChunkDeferred {
+  deferred: true;
+  stored?: undefined;
+  failure?: undefined;
 }
 
 export type ReceiveChunkStoreResult =
-  ReceiveChunkStored | ReceiveChunkStoreFailure;
+  ReceiveChunkStored | ReceiveChunkStoreFailure | ReceiveChunkDeferred;
 
 // Lightweight projection of a stored chunk used by the reconnect re-emit — just
 // the receipt token and its index, never the (potentially huge) chunk body.

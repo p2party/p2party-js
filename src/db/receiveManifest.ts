@@ -1,4 +1,4 @@
-import { CHUNK_LEN } from "../utils/constants";
+import { CHUNK_LEN, RECEIVE_WRITE_AHEAD_BYTES } from "../utils/constants";
 
 /**
  * A received chunk refused for what it claims (bounds, layout, metadata,
@@ -14,13 +14,20 @@ export class ReceiveChunkRejectedError extends Error {}
  * as every chunk insert, so a new chunk is validated against it in constant
  * time instead of by re-reading every chunk record already held.
  *
- * Rows written by 0.14.10 have no manifest; it is rebuilt once from the chunk
- * records (`buildReceiveManifest`) and persisted with the next insert.
+ * A row without a current one (none, or an older version) has it rebuilt
+ * once from the chunk records (`buildReceiveManifest`) and persisted with the
+ * next insert.
  */
 export interface ReceiveManifest {
-  version: 1;
+  version: 2;
   /** Number of distinct chunk indices held. */
   count: number;
+  /**
+   * Chunk indices held from 0 without a gap: the contiguous prefix of the
+   * file, every chunk of it proven against the Merkle root before it was
+   * stored. Chunks are accepted only RECEIVE_WRITE_AHEAD_BYTES past its end.
+   */
+  contiguous: number;
   /**
    * Sum of their real lengths. It must equal the row's savedSize: a row
    * rewritten by code that does not maintain the manifest (0.14.10 drops the
@@ -40,8 +47,9 @@ export interface ReceiveProgress {
 }
 
 export const EMPTY_RECEIVE_MANIFEST: ReceiveManifest = {
-  version: 1,
+  version: 2,
   count: 0,
+  contiguous: 0,
   savedSize: 0,
   uniformSize: 0,
 };
@@ -119,9 +127,16 @@ export const buildReceiveManifest = (
         uniformSize,
         totalSize,
       );
+    let contiguous = 0;
+    while (
+      contiguous < ordered.length &&
+      ordered[contiguous].chunkIndex === contiguous
+    )
+      contiguous++;
     const manifest: ReceiveManifest = {
-      version: 1,
+      version: 2,
       count: ordered.length,
+      contiguous,
       savedSize,
       uniformSize,
     };
@@ -136,8 +151,9 @@ export const buildReceiveManifest = (
   return ordered.length === 0
     ? { ...EMPTY_RECEIVE_MANIFEST }
     : {
-        version: 1,
+        version: 2,
         count: 1,
+        contiguous: 0,
         savedSize,
         uniformSize: 0,
         pendingIndex: ordered[0].chunkIndex,
@@ -150,10 +166,67 @@ export const buildReceiveManifest = (
  * ReceiveChunkRejectedError exactly when `buildReceiveManifest` over the held
  * records plus this one would; constant time and no record reads.
  *
+ * `contiguous` moves past this chunk when it is the prefix's next one, and
+ * covers every chunk once the transfer is complete; chunks held further on
+ * that the prefix now reaches are counted by `extendContiguousPrefix`, which
+ * reads them.
+ *
  * The chunk's own bounds (safe integers, realLen <= CHUNK_LEN and <= totalSize,
  * chunkIndex < totalSize) are the caller's entry check.
  */
 export const advanceReceiveManifest = (
+  manifest: ReceiveManifest,
+  totalSize: number,
+  chunkIndex: number,
+  realLen: number,
+): ReceiveManifest => {
+  const next = advanceHeld(manifest, totalSize, chunkIndex, realLen);
+  return {
+    ...next,
+    contiguous: receiveProgress(next, totalSize).complete
+      ? next.count
+      : chunkIndex === manifest.contiguous && next.uniformSize > 0
+        ? manifest.contiguous + 1
+        : manifest.contiguous,
+  };
+};
+
+/**
+ * Move the prefix past held chunks it now reaches. `isHeld` reads the chunk
+ * records; at most the chunks accepted ahead of the prefix are read.
+ */
+export const extendContiguousPrefix = async (
+  manifest: ReceiveManifest,
+  totalSize: number,
+  isHeld: (chunkIndex: number) => boolean | Promise<boolean>,
+): Promise<ReceiveManifest> => {
+  if (manifest.uniformSize === 0) return manifest;
+  const expected = Math.ceil(totalSize / manifest.uniformSize);
+  let contiguous = manifest.contiguous;
+  while (contiguous < expected && (await isHeld(contiguous))) contiguous++;
+  return contiguous === manifest.contiguous
+    ? manifest
+    : { ...manifest, contiguous };
+};
+
+/**
+ * True when a chunk at `chunkIndex` ends at most RECEIVE_WRITE_AHEAD_BYTES past
+ * the end of the contiguous prefix. Before chunk 0 fixes the uniform size,
+ * every chunk is taken to be CHUNK_LEN long, the most it can be, so the bound
+ * still holds in bytes.
+ */
+export const isWithinWriteAhead = (
+  manifest: ReceiveManifest,
+  totalSize: number,
+  chunkIndex: number,
+): boolean => {
+  const unit = manifest.uniformSize > 0 ? manifest.uniformSize : CHUNK_LEN;
+  const prefixEnd = Math.min(manifest.contiguous * unit, totalSize);
+  const chunkEnd = Math.min((chunkIndex + 1) * unit, totalSize);
+  return chunkEnd - prefixEnd <= RECEIVE_WRITE_AHEAD_BYTES;
+};
+
+const advanceHeld = (
   manifest: ReceiveManifest,
   totalSize: number,
   chunkIndex: number,
@@ -168,8 +241,9 @@ export const advanceReceiveManifest = (
     // conforms too cannot change it, and one that does not is refused.
     assertCanonicalChunk(chunkIndex, realLen, manifest.uniformSize, totalSize);
     const next: ReceiveManifest = {
-      version: 1,
+      version: 2,
       count: manifest.count + 1,
+      contiguous: manifest.contiguous,
       savedSize,
       uniformSize: manifest.uniformSize,
     };
@@ -181,8 +255,9 @@ export const advanceReceiveManifest = (
     if (chunkIndex === 0) {
       // Chunk zero fixes the uniform size (and conforms to it by definition).
       const next: ReceiveManifest = {
-        version: 1,
+        version: 2,
         count: 1,
+        contiguous: 0,
         savedSize,
         uniformSize: realLen,
       };
@@ -192,8 +267,9 @@ export const advanceReceiveManifest = (
     if (savedSize === totalSize)
       reject("receive completion is missing chunk zero");
     return {
-      version: 1,
+      version: 2,
       count: 1,
+      contiguous: 0,
       savedSize,
       uniformSize: 0,
       pendingIndex: chunkIndex,
@@ -211,8 +287,9 @@ export const advanceReceiveManifest = (
   assertCanonicalChunk(pendingIndex, pendingRealLen, uniformSize, totalSize);
   assertCanonicalChunk(chunkIndex, realLen, uniformSize, totalSize);
   const next: ReceiveManifest = {
-    version: 1,
+    version: 2,
     count: 2,
+    contiguous: 0,
     savedSize,
     uniformSize,
   };
@@ -253,8 +330,10 @@ export const isCurrentReceiveManifest = (
   if (typeof value !== "object" || value === null) return false;
   const manifest = value as Partial<ReceiveManifest>;
   if (
-    manifest.version !== 1 ||
+    manifest.version !== 2 ||
     !isCount(manifest.count) ||
+    !isCount(manifest.contiguous) ||
+    manifest.contiguous > manifest.count ||
     !isCount(manifest.savedSize) ||
     !isCount(manifest.uniformSize) ||
     manifest.savedSize !== savedSize ||
@@ -273,11 +352,14 @@ export const isCurrentReceiveManifest = (
       manifest.pendingRealLen === undefined &&
       manifest.count >= 1 &&
       manifest.count <= expectedCount &&
+      (manifest.count < expectedCount ||
+        manifest.contiguous === manifest.count) &&
       (manifest.savedSize === manifest.count * manifest.uniformSize ||
         manifest.savedSize ===
           (manifest.count - 1) * manifest.uniformSize + finalLength)
     );
   }
+  if (manifest.contiguous !== 0) return false;
   if (manifest.count === 0)
     return (
       manifest.savedSize === 0 &&

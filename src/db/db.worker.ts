@@ -41,22 +41,21 @@ import {
   advanceReceiveManifest,
   buildReceiveManifest,
   EMPTY_RECEIVE_MANIFEST,
+  extendContiguousPrefix,
+  isWithinWriteAhead,
   isCurrentReceiveManifest,
   ReceiveChunkRejectedError,
   receiveProgress,
   type ReceiveManifest,
 } from "./receiveManifest";
-import {
-  getWrapKey,
-  wrapSecret,
-  unwrapSecret,
-} from "./ratchetWrap";
+import { getWrapKey, wrapSecret, unwrapSecret } from "./ratchetWrap";
 
 import type {
   MessageData,
   Chunk,
   ChunkLeafHash,
   ReceiveChunk,
+  ReceiveChunkDeferred,
   ReceiveChunkStored,
   ReceiveChunkStoreFailure,
   ReceiveChunkStoreResult,
@@ -1149,15 +1148,16 @@ async function withReceiveLockIfFree<T>(
 // Bound the number of simultaneously-open receive handles. A transfer that stalls
 // and is never completed/read/deleted would otherwise keep its exclusive handle
 // open for the worker's lifetime; evicting the oldest (closing its handle) caps
-// that — an evicted transfer's next chunk simply reopens the file (truncate is a
-// no-op on the already-sized file), so eviction is safe.
+// that — an evicted transfer's next chunk simply reopens the file, so eviction
+// is safe.
 const MAX_OPEN_RECEIVE_HANDLES = 8;
 
-// `create: false` opens an existing file only, and never resizes it: a reader
-// (verification) must not bring back a file a delete has just removed.
+// `create: false` opens an existing file only: a reader (verification) must
+// not bring back a file a delete has just removed. A file is never sized here:
+// it grows only as chunks are written at their offsets, which the write-ahead
+// bound keeps within RECEIVE_WRITE_AHEAD_BYTES of the contiguous prefix.
 async function openReceiveHandleImpl(
   merkleRootHex: string,
-  totalSize: number,
   create: boolean,
 ): Promise<ReceiveFileEntry | null> {
   const storage = opfsStorage();
@@ -1168,31 +1168,14 @@ async function openReceiveHandleImpl(
   const createSyncAccessHandle = getCreateSyncAccessHandle(fileHandle);
   if (typeof createSyncAccessHandle !== "function") return null;
   const access = await createSyncAccessHandle.call(fileHandle);
-  try {
-    // Pre-size to totalSize; truncate to a larger size zero-fills, so gaps are
-    // zeros until their chunks land. On resume the file is already totalSize
-    // (OPFS persists across reloads) so this is a no-op that preserves the data.
-    if (create && totalSize > 0 && access.getSize() !== totalSize)
-      access.truncate(totalSize);
-    return {
-      access,
-      pins: 0,
-    };
-  } catch (error) {
-    // createSyncAccessHandle is exclusive. Never strand that lock when setup or
-    // pre-sizing fails (quota exhaustion, invalid state, storage fault).
-    try {
-      access.close();
-    } catch {
-      /* ignore close failure; preserve the setup error */
-    }
-    throw error;
-  }
+  return {
+    access,
+    pins: 0,
+  };
 }
 
 async function ensureReceiveHandle(
   merkleRootHex: string,
-  totalSize: number,
   { create = true }: { create?: boolean } = {},
 ): Promise<ReceiveFileEntry | null> {
   const open = opfsReceiving.get(merkleRootHex);
@@ -1209,12 +1192,10 @@ async function ensureReceiveHandle(
       }
     }
   }
-  const p = openReceiveHandleImpl(merkleRootHex, totalSize, create).catch(
-    (error) => {
-      console.error(error);
-      return null;
-    },
-  );
+  const p = openReceiveHandleImpl(merkleRootHex, create).catch((error) => {
+    console.error(error);
+    return null;
+  });
   opfsReceivingOpening.set(merkleRootHex, p);
   try {
     const entry = await p;
@@ -1251,11 +1232,10 @@ async function placeReceiveChunk(
   merkleRootHex: string,
   chunkIndex: number,
   uniformSize: number,
-  totalSize: number,
   data: ArrayBuffer,
 ): Promise<boolean> {
   if (uniformSize <= 0) return false;
-  const entry = await ensureReceiveHandle(merkleRootHex, totalSize);
+  const entry = await ensureReceiveHandle(merkleRootHex);
   if (!entry) return false; // OPFS unavailable
 
   writeReceiveAt(entry.access, chunkIndex * uniformSize, data);
@@ -1459,7 +1439,7 @@ async function hashHeldFile(
   let handle: ReceiveFileEntry | undefined;
   const fromOpfs = async (index: number, length: number) => {
     if (!handle) {
-      const opened = await ensureReceiveHandle(merkleRoot, row.totalSize, {
+      const opened = await ensureReceiveHandle(merkleRoot, {
         create: false,
       });
       if (!opened)
@@ -2061,7 +2041,7 @@ async function loadReceiveManifest<
 async function storeReceiveChunkLocked(
   chunk: ReceiveChunk,
   writeToken: string,
-): Promise<ReceiveChunkStored> {
+): Promise<ReceiveChunkStored | ReceiveChunkDeferred> {
   const {
     schemaVersion,
     roomId,
@@ -2157,6 +2137,11 @@ async function storeReceiveChunkLocked(
       chunkIndex,
       realLen,
     );
+    // Too far past the contiguous prefix: not stored and not acknowledged.
+    // The file stays within RECEIVE_WRITE_AHEAD_BYTES of the prefix's end,
+    // and the sender sends this chunk again on a later pass.
+    if (!isWithinWriteAhead(manifest, totalSize, chunkIndex))
+      return { deferred: true };
   } finally {
     readDb.close();
   }
@@ -2173,7 +2158,6 @@ async function storeReceiveChunkLocked(
         merkleRoot,
         chunkIndex,
         completed.uniformSize,
-        totalSize,
         data,
       );
     } catch (error) {
@@ -2217,11 +2201,12 @@ async function storeReceiveChunkLocked(
         ...receiveProgress(manifest, totalSize),
       };
     }
-    const next = advanceReceiveManifest(
-      manifest,
+    // The prefix moves past the chunks held further on that it now reaches:
+    // at most those accepted ahead of it are read.
+    const next = await extendContiguousPrefix(
+      advanceReceiveManifest(manifest, totalSize, chunkIndex, realLen),
       totalSize,
-      chunkIndex,
-      realLen,
+      async (index) => (await store.getKey([merkleRoot, index])) !== undefined,
     );
     if (
       (storage === "opfs" && receiveProgress(next, totalSize).complete) !==
@@ -2383,6 +2368,9 @@ async function fnStoreReceiveChunk(
   const token = crypto.randomUUID();
   const estimate = storageEstimator();
   let quotaChecked = estimate === undefined;
+  // The row as it was before this write's lease, put back when a chunk too far
+  // past the prefix leaves the transfer holding nothing.
+  let before: ReceiveActivity | undefined;
   for (;;) {
     const db = await getDB();
     try {
@@ -2432,6 +2420,7 @@ async function fnStoreReceiveChunk(
         if (refusal) return refusal;
         continue;
       }
+      before = current;
       await store.put({
         merkleRoot: chunk.merkleRoot,
         roomId: chunk.roomId,
@@ -2447,8 +2436,11 @@ async function fnStoreReceiveChunk(
       db.close();
     }
   }
+  let deferred = false;
   try {
-    return await storeReceiveChunkLocked(chunk, token);
+    const result = await storeReceiveChunkLocked(chunk, token);
+    deferred = result.deferred === true;
+    return result;
   } finally {
     const db = await getDB();
     try {
@@ -2464,6 +2456,11 @@ async function fnStoreReceiveChunk(
           .get(chunk.merkleRoot);
         if (message && message.savedSize >= message.totalSize)
           await tx.objectStore("receiveActivity").delete(chunk.merkleRoot);
+        else if (!message && deferred)
+          // A refused first chunk reserves nothing, not even this row.
+          await (before
+            ? tx.objectStore("receiveActivity").put(before)
+            : tx.objectStore("receiveActivity").delete(chunk.merkleRoot));
         else
           await tx.objectStore("receiveActivity").put({
             ...row,
@@ -2713,8 +2710,8 @@ async function getReceiveFileImpl(
     }
     const access = await createSyncAccessHandle.call(fileHandle);
     try {
-      if (totalSize > 0 && access.getSize() !== totalSize)
-        access.truncate(totalSize);
+      // Never sized to totalSize: a complete file already is, and a short one
+      // is reported incomplete below instead of being zero-filled to look whole.
       for (let i = 0; i < dataBearing.length; i++) {
         const r = dataBearing[i];
         const offset = r.chunkIndex === 0 ? 0 : r.chunkIndex * uniformSize;

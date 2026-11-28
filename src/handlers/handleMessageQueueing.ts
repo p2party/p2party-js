@@ -757,7 +757,12 @@ const drain = async (
   try {
     for (;;) {
       if (drainingRef.released || signal?.aborted) break;
-      const chunk = queue.pop();
+      // Oldest first. Frames are stored in the order they came, so chunks a
+      // sender sent in file order reach storage in file order and the
+      // contiguous prefix moves with them (RECEIVE_WRITE_AHEAD_BYTES). Taking
+      // the newest first let a backlog's oldest frame wait under newer ones
+      // while the prefix stood still.
+      const chunk = queue.shift();
       if (!chunk) break;
       adjustQueuedBytes(queue, roomId, peerId, -chunk.byteLength);
 

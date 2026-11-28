@@ -638,22 +638,29 @@ describe("db.worker atomic receive progress", () => {
     }
   });
 
-  test("closes an acquired OPFS handle when pre-sizing throws", async () => {
+  test("a received file is never sized from its declared total", async () => {
+    // SEC-SDK-2: the file used to be truncated to the declared total on its
+    // first chunk, so one cell reserved up to 10 GiB of the origin's quota.
+    // It now grows only by the chunks written into it.
     const navigatorDescriptor = Object.getOwnPropertyDescriptor(
       globalThis,
       "navigator",
     );
-    let closeCalls = 0;
+    const truncates: number[] = [];
+    let size = 0;
     const access = {
-      getSize: () => 0,
-      truncate: () => {
-        throw new Error("injected truncate failure");
+      getSize: () => size,
+      truncate: (to: number) => {
+        truncates.push(to);
+        size = to;
       },
-      write: () => 0,
+      write: (view: ArrayBufferView, { at }: { at: number }) => {
+        size = Math.max(size, at + view.byteLength);
+        return view.byteLength;
+      },
+      read: () => 0,
       flush: () => {},
-      close: () => {
-        closeCalls += 1;
-      },
+      close: () => {},
     };
     Object.defineProperty(globalThis, "navigator", {
       configurable: true,
@@ -669,49 +676,22 @@ describe("db.worker atomic receive progress", () => {
         },
       },
     });
-    const errorLog = spyOn(console, "error").mockImplementation(() => {});
 
     try {
       const response = await callWorker("storeReceiveChunk", [
-        receiveChunk(0, [7], {
+        receiveChunk(0, [7, 7, 7, 7, 7], {
           merkleRoot: "77".repeat(64),
-          // The file's real whole-file hash, so completion verifies.
-          hash: createHash("sha512").update(Uint8Array.of(7)).digest("hex"),
           messageType: 2,
-          totalSize: 1,
+          totalSize: MAX_MESSAGE_SIZE,
           storage: "opfs",
         }),
       ]);
-      // The storage layer safely falls back to IndexedDB, but the exclusive
-      // handle acquired before truncate failed must already be released.
       expect(response.error).toBeUndefined();
-      // Its only chunk is held until the file verifies, from the bytes kept
-      // in IndexedDB since OPFS failed.
-      const held = response.result as { verification: string };
-      expect(held).toMatchObject({ stored: true, complete: false });
-      const root = "77".repeat(64);
-      expect(
-        (
-          await callWorker("verifyReceivedFile", [
-            root,
-            held.verification,
-            "test-holder",
-          ])
-        ).result,
-      ).toBe("match");
-      expect(
-        (
-          await callWorker("settleReceivedFileVerification", [
-            root,
-            held.verification,
-            true,
-            "test-holder",
-          ])
-        ).result,
-      ).toBe("complete");
-      expect(closeCalls).toBe(1);
+      expect(response.result).toMatchObject({ stored: true, savedSize: 5 });
+      expect(truncates).toEqual([]);
+      expect(size).toBe(5);
     } finally {
-      errorLog.mockRestore();
+      await callWorker("closeReceiveFile", ["77".repeat(64)]);
       if (navigatorDescriptor)
         Object.defineProperty(globalThis, "navigator", navigatorDescriptor);
       else delete (globalThis as { navigator?: unknown }).navigator;

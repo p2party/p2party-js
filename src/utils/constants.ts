@@ -93,6 +93,31 @@ export const CHUNK_LEN = CHUNK_PLAINTEXT_LEN - CHUNK_START;
 // it is not an on-wire box header.
 export const CHUNK_SIZE_FLOOR = MESSAGE_LEN - CHUNK_LEN;
 export const DECRYPTED_LEN = CHUNK_PLAINTEXT_LEN;
+// How far past the end of a received transfer's contiguous prefix (the chunks
+// held from index 0 without a gap, each proven against the Merkle root) a
+// chunk may end and still be stored. A chunk beyond is not stored and not
+// acknowledged, and its sender sends it again on a later pass. With this, a
+// received file is never sized from the sender's declared total: its logical
+// size is at most the prefix's end plus this many bytes.
+//
+// What an honest sender can put ahead of the prefix, immediate delivery: it
+// sends real chunks in ascending order (planImmediatePass), and a real chunk i
+// only while i is fewer than SEND_RECEIPT_WINDOW (32) chunks past the first
+// chunk f it holds no receipt for. The receiver acknowledges a chunk only once
+// it is stored, so f is at most the prefix's length p, and chunk i ends within
+// (i + 1 - p) × uniformSize <= 32 × CHUNK_LEN of the prefix's end. Frames in
+// the send buffer (MAX_BUFFERED_AMOUNT, 16 frames, drained to 8) and frames
+// SCTP delivers out of order on the unordered per-message channel are all
+// frames already sent, so inside those 32. Only the stall bypass goes further:
+// after SEND_WINDOW_STALL_MS (10 s) without the receipt point moving, one more
+// chunk. Twice the window, 64 chunks, leaves 32 stalls (5 min 20 s) before an
+// honest chunk is refused. Scheduled delivery sends a transfer's cells in index
+// order on an ordered lane, one per slot, and the receive queue stores frames
+// in the order they came (handleMessageQueueing's drain), so there a chunk is
+// ahead of the prefix only when one before it was not stored; the next cycle
+// offers the chunks not acknowledged again, lowest first.
+// 64 × 61,912 = 3,962,368 bytes.
+export const RECEIVE_WRITE_AHEAD_BYTES = 64 * CHUNK_LEN;
 
 // ── protocol-v4 wire framing (SSOT; byte-matched in cryptography/utils.h) ─────
 // Clean v4 break: every data-channel frame begins with a 1-byte type tag so

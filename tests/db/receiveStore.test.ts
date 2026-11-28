@@ -165,7 +165,11 @@ const storeAndSettle = async (
   chunk: ReceiveChunk,
 ): Promise<ReceiveChunkStoreResult | string> => {
   const result = await store(chunk);
-  if (result.failure !== undefined || result.verification === undefined)
+  if (
+    result.failure !== undefined ||
+    result.deferred ||
+    result.verification === undefined
+  )
     return result;
   await verify(chunk.merkleRoot, result.verification);
   return (await settle(chunk.merkleRoot, result.verification)) as string;
@@ -483,8 +487,9 @@ describe("receive cost does not grow with chunks already held", () => {
     for (const index of [0, 1]) await store(chunkOf(root, index, 15, 5));
     const row = (await messageRow(root))!;
     expect(row.receiveManifest).toEqual({
-      version: 1,
+      version: 2,
       count: 2,
+      contiguous: 2,
       savedSize: 10,
       uniformSize: 5,
     });
@@ -1674,9 +1679,7 @@ describe("the reconnect have-set answers only its sender", () => {
   const storeThree = async (root: string): Promise<void> => {
     for (const index of [0, 1, 2])
       expect(
-        await store(
-          chunkOf(root, index, 20, 5, { fromPeerPublicKey: SENDER }),
-        ),
+        await store(chunkOf(root, index, 20, 5, { fromPeerPublicKey: SENDER })),
       ).toMatchObject({ stored: true });
   };
 

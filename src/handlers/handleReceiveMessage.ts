@@ -536,6 +536,14 @@ export const handleReceiveMessage = async (
       reportReceiveStorageError(storedChunk, progress);
       return dropped();
     }
+    if (progress.deferred) {
+      // Too far past the part of the file held from its start
+      // (RECEIVE_WRITE_AHEAD_BYTES): not stored, so not acknowledged. The
+      // sender gets the decoy it gets for any dropped frame, which
+      // acknowledges nothing, and sends the chunk again on a later pass.
+      receiptToken.fill(0);
+      return dropped();
+    }
     clearReceiveStorageErrors(merkleRootHex);
     if (signal?.aborted) {
       // The worker write may already have crossed its durability boundary.

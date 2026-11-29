@@ -9,10 +9,12 @@
 Protocol-v4 end-to-end encryption and reliable file transfer over a WebRTC
 room mesh.
 
+The SDK uses native typed-array codecs for room hashes and transfer identifiers. File metadata is encoded directly into its fixed-size frame. You can repeat the measurements on your own machine. [Codec benchmark](scripts/bench-wire-codecs.ts) · [Field note](https://p2party.com/blog/recovering-transfers-and-verifying-ledger-moves/#reading-a-signed-payment-without-wasting-a-copy)
+
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-This release pairs **SDK 0.15.2** with signaling protocol **5**. The
+This release pairs **SDK 0.15.3** with signaling protocol **5**. The
 protocol between peers remains **4**. Upgrade a self-hosted signaling server
 to 0.2.0 or later before updating its clients. This SDK opens a keyless
 WebSocket URL, signs a challenge bound to the host, and joins with a hash of the
@@ -91,11 +93,11 @@ by themselves provide continuous traffic-analysis resistance.
 
 ## Install
 
-The tagged GitHub release provides the checked 0.15.2 archive.
-[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.15.2)
+The tagged GitHub release provides the checked 0.15.3 archive.
+[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.15.3)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.15.2/p2party-0.15.2.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.15.3/p2party-0.15.3.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -103,8 +105,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 256 -c p2party-0.15.2.tgz.sha256
-npm install ./p2party-0.15.2.tgz
+shasum -a 256 -c p2party-0.15.3.tgz.sha256
+npm install ./p2party-0.15.3.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -113,8 +115,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.15.2 dist.integrity
-openssl dgst -sha512 -binary p2party-0.15.2.tgz | openssl base64 -A
+npm view p2party@0.15.3 dist.integrity
+openssl dgst -sha512 -binary p2party-0.15.3.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.
@@ -850,8 +852,8 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <title>p2party in one file</title>
 
 <script
-  src="https://cdn.p2party.com/@0.15.2/p2party.min.js"
-  integrity="sha384-Y5BNUVMRBF86TdjjsmrzNO93Pytfhv3k/d6bbM6XcFWTNB8oRgM7OWKq051fQAG1"
+  src="https://cdn.p2party.com/@0.15.3/p2party.min.js"
+  integrity="sha384-2KfXaaR5StJl8VRCPJL/gyItFEY5HjeKO3V4T+eTJyrzSnHMp6lLYUmGWglGV9D1"
   crossorigin="anonymous"
 ></script>
 
@@ -890,7 +892,7 @@ https://cdn.p2party.com/@<version>/libcrypto.wasm  the cryptographic module
 The `integrity` value above is this release's bundle, and the release build
 fails if the README and the built artifact ever disagree — so it is safe to
 copy verbatim. The worker, if you host it yourself, is
-`integrity=sha384-8ww42gtbK/Sl3kYa8bwOS+p/Cj0IdLPrCR98UbMRSptFSqWAiby7i1rQlAXvNijT`.
+`integrity=sha384-9m0qNmM5XZpTSGt/sbxUA/5SXQ0rm51vhFlqx+QBKIe/eUuccR9gTSkdvgBIgRsb`.
 
 The WASM is integrity-checked whether or not you pin the script: that hash is
 compiled into the bundle and cannot be turned off.

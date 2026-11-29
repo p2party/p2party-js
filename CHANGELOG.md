@@ -4,7 +4,7 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.15.3] — 2026-11-30
 
 - Room message metadata now uses one native DataView per operation, and the SDK uses the runtime’s typed-array hex codec where available. It preserves the v4 peer wire bytes, including a UTF-8 name cut at byte 256. On an Apple M2 Max with Bun 1.4.5, median 16 KiB hex decoding fell from 551.14 to 2.55 microseconds. File metadata encoding fell from 0.52 to 0.25 microseconds. [Reproduce both measurements](scripts/bench-wire-codecs.ts)
 

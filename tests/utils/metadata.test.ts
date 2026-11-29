@@ -175,3 +175,24 @@ describe("SEC-SDK-6: a joiner survives only where it spells the name", () => {
     expect(received(`inv\u200d${RLO}oice.pdf`)).toBe("invoice.pdf");
   });
 });
+
+test("the fixed name field retains its original UTF-8 bytes even when a character crosses its boundary", () => {
+  const encoder = new TextEncoder();
+  const hash = Uint8Array.from({ length: 64 }, (_, i) => i);
+  for (const suffix of ["€", "😀", "\ud800", "\0Z"]) {
+    for (const count of [252, 253, 254, 255, 256]) {
+      const name = "x".repeat(count) + suffix;
+      const wire = serializeMetadata(validMetadata({ name, hash }));
+      const expected = new Uint8Array(256);
+      expected.set(encoder.encode(name).subarray(0, 256));
+      expect(wire.subarray(89, 345)).toEqual(expected);
+      const carrier = new Uint8Array(wire.length + 13);
+      carrier.set(wire, 11);
+      const parsed = deserializeMetadata(
+        carrier.subarray(11, 11 + wire.length),
+      );
+      carrier.fill(255);
+      expect(parsed.hash).toEqual(hash);
+    }
+  }
+});

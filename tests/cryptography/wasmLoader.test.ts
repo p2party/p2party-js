@@ -116,8 +116,12 @@ describe("wasmLoader checks the SHA-384 of the bytes it fetches", () => {
       setWasmSourceUrl(
         `http://127.0.0.1:${String(server.port)}/libcrypto.wasm`,
       );
-      const module = await wasmLoader(memory());
-      expect(typeof module._malloc).toBe("function");
+      const modules = await Promise.all([
+        wasmLoader(memory()),
+        wasmLoader(memory()),
+      ]);
+      expect(modules[0]).not.toBe(modules[1]);
+      expect(typeof modules[0]._malloc).toBe("function");
       expect(requests()).toBe(1);
     } finally {
       await server.stop(true);

@@ -159,8 +159,9 @@ const fetchWasm = async (): Promise<ArrayBuffer> => {
   return bytes;
 };
 
-export const wasmLoader = async (wasmMemory: WebAssembly.Memory) => {
-  wasmLoadStarted = true;
+let compiled: Promise<WebAssembly.Module> | undefined;
+
+async function compilePinnedModule() {
   // An explicit setWasmSourceUrl() is an instruction, not a hint: honour it
   // even on Node rather than silently preferring the packaged copy.
   const bytes =
@@ -168,9 +169,23 @@ export const wasmLoader = async (wasmMemory: WebAssembly.Memory) => {
       ? await readLocalWasm()
       : null) ?? (await fetchWasm());
 
-  return await libcrypto({
-    wasmBinary: bytes,
+  return WebAssembly.compile(bytes);
+}
+
+export const wasmLoader = async (wasmMemory: WebAssembly.Memory) => {
+  wasmLoadStarted = true;
+  compiled ??= compilePinnedModule().catch((error: unknown) => {
+    compiled = undefined;
+    throw error;
+  });
+  const code = await compiled;
+  return libcrypto({
     wasmMemory,
     getRandomValue: secureRandomUint32,
+    instantiateWasm(imports, ready) {
+      const instance = new WebAssembly.Instance(code, imports);
+      ready(instance);
+      return instance.exports;
+    },
   });
 };

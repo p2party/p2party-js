@@ -106,6 +106,8 @@ import type { HandshakeLease } from "./handleHandshake";
 import type { RatchetGateLease } from "./ratchetGate";
 import type { PreAuthFrameDecision } from "./ratchetGateWait";
 
+const channelStopped = new Error("Message channel processing stopped");
+
 export const MAX_MESSAGE_CHANNELS_PER_EDGE = 64;
 
 /**
@@ -385,7 +387,8 @@ export const handleOpenChannel = async (
     if (resourcesReleased) return;
     resourcesReleased = true;
     if (!receiveAbort.signal.aborted)
-      receiveAbort.abort(new Error("Message channel processing stopped"));
+      receiveAbort.abort(channelStopped);
+    extChannel.releaseProtocolResources = undefined;
     releaseQueuedMessageFrames(queue, roomId, epc.withPeerId, drainingRef);
     releaseAuxiliaryResources();
   };

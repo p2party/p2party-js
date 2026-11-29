@@ -590,7 +590,7 @@ const sameRatchetHeader = (
 
 class Session implements P2PartySession {
   readonly protocolVersion = PROTOCOL_VERSION;
-  readonly #module: LibCrypto;
+  #resources: { module: LibCrypto; pq: SparsePqHealingState } | null;
   readonly #mutex = new AsyncMutex();
   readonly #amInitiator: boolean;
   /**
@@ -601,8 +601,6 @@ class Session implements P2PartySession {
    */
   readonly #previousReceiveChains: Map<string, number>;
   #state: RatchetState;
-  #pq: SparsePqHealingState;
-  #destroyed = false;
 
   constructor(
     state: RatchetState,
@@ -612,8 +610,7 @@ class Session implements P2PartySession {
     previousReceiveChains: Map<string, number>,
   ) {
     this.#state = state;
-    this.#module = module;
-    this.#pq = pq;
+    this.#resources = { module, pq };
     this.#amInitiator = amInitiator;
     this.#previousReceiveChains = previousReceiveChains;
   }
@@ -624,23 +621,23 @@ class Session implements P2PartySession {
 
   get canEncrypt(): boolean {
     return (
-      !this.#destroyed &&
+      this.#resources !== null &&
       this.#state.sendingChainKey !== null &&
-      !this.#pq.trafficBlocked
+      !this.#resources.pq.trafficBlocked
     );
   }
 
   get pqEpoch(): bigint {
-    this.#assertLive();
-    return this.#pq.epoch;
+    return this.#live().pq.epoch;
   }
 
   get healingInProgress(): boolean {
-    return !this.#destroyed && this.#pq.trafficBlocked;
+    return this.#resources?.pq.trafficBlocked ?? false;
   }
 
-  #assertLive(): void {
-    if (this.#destroyed) throw new Error("session: session is destroyed");
+  #live() {
+    if (!this.#resources) throw new Error("session: session is destroyed");
+    return this.#resources;
   }
 
   async encrypt(plaintext: Uint8Array): Promise<EncryptedSessionMessage> {
@@ -653,24 +650,24 @@ class Session implements P2PartySession {
       let sealer: MessageChunkSealer | null = null;
       let committed = false;
       try {
-        this.#assertLive();
-        if (this.#pq.trafficBlocked)
+        const { module, pq } = this.#live();
+        if (pq.trafficBlocked)
           throw new Error("session: sparse-PQ healing is in progress");
         if (!this.#state.sendingChainKey)
           throw new Error("ratchet: no sending chain");
-        prepared = await prepareMessage(ownedPlaintext, this.#module);
+        prepared = await prepareMessage(ownedPlaintext, module);
         next = cloneRatchet(this.#state);
-        const encrypted = ratchetEncrypt(next, this.#module);
+        const encrypted = ratchetEncrypt(next, module);
         messageKey = encrypted.messageKey;
         // Always combine against the current PQ epoch (zero before healing,
         // then each successive epoch after ACK).
-        const pqContext = this.#pq.currentMessageContext();
+        const pqContext = pq.currentMessageContext();
         // The combined key is derived once and seals every chunk.
         const chunkSealer = createMessageChunkSealer(
           messageKey,
           encrypted.header,
           pqContext,
-          this.#module,
+          module,
         );
         sealer = chunkSealer;
         const root = prepared.root;
@@ -678,7 +675,7 @@ class Session implements P2PartySession {
           chunkSealer.seal(chunk, root),
         );
         adoptRatchet(this.#state, next);
-        this.#pq.noteApplicationMessage();
+        pq.noteApplicationMessage();
         committed = true;
         return {
           protocolVersion: PROTOCOL_VERSION,
@@ -712,7 +709,7 @@ class Session implements P2PartySession {
     const root = copyBytes(message.root);
     const frames = message.frames.map(copyBytes);
     return this.#mutex.runExclusive(async () => {
-      this.#assertLive();
+      const { module, pq } = this.#live();
       const parsed = frames.map((frame) => parseChunkFrameHeader(frame));
       for (let index = 1; index < parsed.length; index++) {
         if (!sameRatchetHeader(parsed[0].header, parsed[index].header))
@@ -757,8 +754,8 @@ class Session implements P2PartySession {
             frame,
             stagedCache,
             root,
-            this.#module,
-            (epoch: bigint) => this.#pq.resolveMessageContext(epoch),
+            module,
+            (epoch: bigint) => pq.resolveMessageContext(epoch),
           );
           if (!result.ok || !result.decrypted)
             throw new Error("session: encrypted frame authentication failed");
@@ -791,7 +788,7 @@ class Session implements P2PartySession {
         }
         adoptRatchet(this.#state, next);
         // A single logical session message is one DR step.
-        this.#pq.noteApplicationMessage();
+        pq.noteApplicationMessage();
         committed = true;
         return plaintext;
       } finally {
@@ -821,10 +818,10 @@ class Session implements P2PartySession {
 
   async prepareHealing(): Promise<SessionControlOutput> {
     return this.#mutex.runExclusive(async () => {
-      this.#assertLive();
-      if (!this.#pq.healingDue()) return NO_CONTROL;
-      const frame = await this.#pq.prepareHealingOffer();
-      this.#pq.markPendingDispatched();
+      const { pq } = this.#live();
+      if (!pq.healingDue()) return NO_CONTROL;
+      const frame = await pq.prepareHealingOffer();
+      pq.markPendingDispatched();
       return { frame, requiresPersistBeforeSend: true };
     });
   }
@@ -833,10 +830,10 @@ class Session implements P2PartySession {
     requireBytes(frame, "control frame", WIRE_CHUNK_FRAME_LEN);
     const owned = copyBytes(frame);
     return this.#mutex.runExclusive(async () => {
-      this.#assertLive();
-      const result = await this.#pq.acceptControlFrame(owned);
-      if (result.changed && result.dispatch && this.#pq.pendingRetryAt !== null)
-        this.#pq.markPendingDispatched();
+      const { pq } = this.#live();
+      const result = await pq.acceptControlFrame(owned);
+      if (result.changed && result.dispatch && pq.pendingRetryAt !== null)
+        pq.markPendingDispatched();
       return {
         frame: result.dispatch,
         requiresPersistBeforeSend: result.changed,
@@ -846,17 +843,17 @@ class Session implements P2PartySession {
 
   async pendingControl(): Promise<Uint8Array | null> {
     return this.#mutex.runExclusive(async () => {
-      this.#assertLive();
-      return this.#pq.copyPendingFrame();
+      const { pq } = this.#live();
+      return pq.copyPendingFrame();
     });
   }
 
   async serialize(): Promise<Uint8Array> {
     return this.#mutex.runExclusive(async () => {
-      this.#assertLive();
+      const { pq } = this.#live();
       return encodeSessionSnapshot(
         this.#state,
-        this.#pq,
+        pq,
         this.#amInitiator,
         this.#previousReceiveChains,
       );
@@ -865,11 +862,13 @@ class Session implements P2PartySession {
 
   async destroy(): Promise<void> {
     await this.#mutex.runExclusive(async () => {
-      if (this.#destroyed) return;
+      if (!this.#resources) return;
+      const { module, pq } = this.#resources;
       wipeRatchet(this.#state);
-      this.#pq.destroy();
+      pq.destroy();
       this.#previousReceiveChains.clear();
-      this.#destroyed = true;
+      new Uint8Array(module.wasmMemory.buffer).fill(0);
+      this.#resources = null;
     });
   }
 }

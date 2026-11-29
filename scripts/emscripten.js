@@ -203,7 +203,7 @@ const emccArgs = [
   "-s",
   "MODULARIZE=1",
   "-s",
-  'INCOMING_MODULE_JS_API=["wasmBinary","wasmMemory"]',
+  'INCOMING_MODULE_JS_API=["wasmBinary","wasmMemory","instantiateWasm"]',
   "-s",
   "POLYFILL=0",
   "-s",

@@ -18,6 +18,29 @@ All runs use the **development** WASM (`src/cryptography/libcrypto.wasm`,
 `npm run predist` before these — it overwrites that artifact with the
 web-only production build that cannot instantiate under Bun.
 
+## Send memory regression
+
+With a disposable signaling worker on loopback and the SDK built, run
+`bun docs/e2e/send-memory/run.mjs ws://127.0.0.1:5987/ws` from the SDK
+checkout. The harness loads the built SDK in two fresh Chromium processes,
+retains all transfer handles, and checks delivery receipts for 80 sequential
+sends and bursts of 64, 70 and 80. It retries a message only when the SDK
+explicitly refused to admit it to the durable outbox. It checks a ceiling of
+four new send heaps and one verified binary fetch per browser page. After the
+receiver disconnects it also retains eight actual delivery errors and checks
+that none of their native instances survive garbage collection. An optional
+third command-line argument (after the endpoint) is a checkout of the earlier
+SDK for a local interleaved setup benchmark. These times measure creating or
+borrowing the two crypto instances, before hashing or transmitting a message.
+
+On November 29 two Chromium processes delivered all 294 messages in the test.
+The simultaneous groups retried 32, 38 and 48 explicit admission refusals.
+Eight retained errors held zero of the 16 instances those attempts created.
+A separate file-transfer run verified SHA-256 at the receiving end. With five
+consecutive frames dropped, 64 MiB arrived in 18.4 seconds, including one
+10-second stall. Dropping a single receipt took 20.2 seconds. A 200 MiB send
+survived two receiver reloads, resuming after 5.6 and 7.6 seconds in this run.
+
 ## `webrtc-e2e/` — session-API + CoverRuntime over real WebRTC
 
 Bundles `src/session.ts` (and, for cover, the `CoverRuntime`) with

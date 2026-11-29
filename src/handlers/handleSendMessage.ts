@@ -1,4 +1,8 @@
 import {
+  sendCryptoPool,
+  type SendCryptoLease,
+} from "../cryptography/sendCryptoPool";
+import {
   hasImmediateRemoteCancel,
   forgiveUndrainedImmediateFrames,
   noteImmediateFrameSent,
@@ -635,7 +639,7 @@ export class OutboundMessage {
    * it does no more work after its current slice, and drops what it built
    * then. Idempotent.
    */
-  close(): void {
+  close() {
     this.#closed = true;
     this.#stopBuild.abort(
       new Error("Outbound message delivery has already ended"),
@@ -643,6 +647,7 @@ export class OutboundMessage {
     this.#levels?.release();
     this.#levels = null;
     this.#kinds = new Uint8Array(0);
+    return this.#levelsBuilding;
   }
 
   // Once every cell's row carries its proof, every later read finds it there:
@@ -737,12 +742,14 @@ export class OutboundMessage {
 export const withOutboundMessage = async <T>(
   params: OutboundMessageParams,
   deliver: (message: OutboundMessage) => Promise<T>,
+  draining?: (build: Promise<unknown>) => void,
 ): Promise<T> => {
   const message = new OutboundMessage(params);
   try {
     return await deliver(message);
   } finally {
-    message.close();
+    const build = message.close();
+    if (build) draining?.(build);
   }
 };
 
@@ -2793,16 +2800,17 @@ export const handleSendMessage = async (
   roomId: string,
   peerConnections: IRTCPeerConnection[],
   dataChannels: IRTCDataChannel[],
-  encryptionModule: LibCrypto,
-  merkleModule: LibCrypto,
   transferId: string,
   minChunks = 1,
   chunkSize = CHUNK_LEN,
   percentageFilledChunk = 0.9,
   metadataSchemaVersion = 1,
+  pool: Pick<typeof sendCryptoPool, "acquire"> = sendCryptoPool,
 ): Promise<SendMessageResult | undefined> => {
   const transfer = claimTransfer(roomId, transferId);
   let session: OutboxSession | undefined;
+  let crypto: SendCryptoLease | undefined;
+  let pendingCrypto: Promise<unknown> | undefined;
   let prepared = false;
   let failure: unknown;
   try {
@@ -2910,12 +2918,13 @@ export const handleSendMessage = async (
         transfer.signal,
         stillAuthorized,
       );
+      crypto = await pool.acquire(roomId, session.signal);
       const split = await splitToChunks(
         data,
         api,
         label,
         room,
-        merkleModule,
+        crypto.merkle,
         { ...transfer, signal: session.signal, outboxLease: session.lease },
         minChunks,
         chunkSize,
@@ -2950,6 +2959,8 @@ export const handleSendMessage = async (
     if (manifest.channelLabel !== label)
       throw new Error("Pending message channel binding changed");
     const signal = session.signal;
+    crypto ??= await pool.acquire(roomId, signal);
+    const { encryption: encryptionModule, merkle: merkleModule } = crypto;
     throwIfTransferAborted(signal);
     const { merkleRootHex, hashHex, totalChunks } = manifest;
     const merkleRoot = hexToUint8Array(merkleRootHex);
@@ -3036,6 +3047,9 @@ export const handleSendMessage = async (
               },
               signal,
             ),
+      (build) => {
+        pendingCrypto = build;
+      },
     );
     for (const outcome of fanout.outcomes) {
       if (outcome.status !== "delivered") continue;
@@ -3066,6 +3080,11 @@ export const handleSendMessage = async (
     failure = error;
     throw error;
   } finally {
+    // A cancelled Merkle build can still own native allocations until its
+    // current slice unwinds. Other transfers can borrow the slot after that.
+    if (crypto && pendingCrypto)
+      void pendingCrypto.then(crypto.release, crypto.release);
+    else crypto?.release();
     session?.finish();
     if (session) {
       try {

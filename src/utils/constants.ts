@@ -821,3 +821,6 @@ export const DISCARDED_IDENTITY_STORAGE_KEYS = [
 
 /** Time for interrupted ICE connectivity or an in-place restart to recover. */
 export const ICE_REPAIR_GRACE_MS = 8000;
+// Each active WebRTC send leases two fixed 2 MiB linear memories.
+export const MAX_CONCURRENT_SEND_CRYPTO = 2;
+export const MAX_QUEUED_SEND_CRYPTO = 256;

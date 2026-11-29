@@ -276,12 +276,23 @@ bucket and chosen decoy allocation. With immediate delivery, observers still
 see when a message starts, how many cells/channels are active, when receipts
 flow, and when a transfer ends.
 An immediate pass sends its real cells in file order with decoys at random
-positions, and only real cells wait for receipts. A waiting pass resumes on
-the receipt of the first real cell not acknowledged, and the receiver answers
-frames one for one in arrival order. An observer of both directions (a TURN
-relay, a packet capture on the path) can therefore tell which cells of a pass
-were real, where before it could count them. It learns nothing from a cell's
-position, size or content, and the message's length no sooner.
+positions. A real cell waits until it is fewer than 32 places past the first
+real cell not acknowledged, and any cell waits while 32 cells it sent are
+unanswered. A pass waiting on the first resumes on the receipt of that first
+real cell, and the receiver answers frames one for one in arrival order. An
+observer of both directions (a TURN relay, a packet capture on the path) can
+therefore tell which cells of a pass were real, where before it could count
+them. It learns nothing from a cell's position, size or content, and the
+message's length no sooner.
+The cells a pass sends again after a 10 s stall are real cells only, so the
+observer sees how many of that window's cells were missing. A pass whose
+resends did not move the window still sends the decoys it had not reached, so
+a first pass carries every real and every decoy cell. A pass cut by a closed
+channel, or ended because the receiver answered none of 32 cells for 10 s,
+sends none of its remaining decoys. The observer then sees the pass stop short
+of the message's cell count; the passes that follow carry only the real cells
+not acknowledged, as every retransmit pass always has. It learns no more of
+the real cells than it could from a whole pass, and fewer of the decoys.
 A transfer stopped before it completes leaves the recipient the beginning of
 the file instead of scattered chunks.
 Fixed cells without a room-wide schedule are not continuous cover traffic.

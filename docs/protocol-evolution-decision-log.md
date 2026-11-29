@@ -636,9 +636,10 @@ unacknowledged reals before and still does.
 **Given up.** Among real cells, send order now equals file order. The
 receiving peer reads every chunk's index from the decrypted metadata anyway.
 An observer of both directions of a relayed or captured connection learns
-more than before. Only real cells wait for receipts, and a waiting pass
-resumes on the receipt of one particular real cell, the first one not
-acknowledged. The receiver answers every frame with one receipt, in the order
+more than before. A real cell waits for the receipt of one particular real
+cell, the first one not acknowledged (any cell also waits while 32 cells are
+unanswered, which ends on any receipt), and a pass waiting on that real cell
+resumes on its receipt. The receiver answers every frame with one receipt, in the order
 frames arrive. So the receipt that ends a pause, and the forward frame it
 answers, mark a real cell, and a stalled pass shows the ordinal of the cell
 it waits for. In a pass with decoys and at least 32 real cells the observer
@@ -652,6 +653,14 @@ times that do not depend on receipts, which is what scheduled delivery does.
 A transfer stopped before it completes, by a cancel or a lost connection,
 leaves the recipient the beginning of the file (its contiguous prefix)
 instead of chunks scattered through it.
+After a stall a pass sends again, together, every real cell of the window
+that is not acknowledged, so the observer sees how many were missing. A pass
+whose resends did not move the window still sends the decoys it had not
+reached; a pass cut by a closed channel, or ended because the receiver
+answered none of 32 cells for 10 s, does not. The observer then sees the pass
+stop short and the retransmit passes carry the unacknowledged reals, which
+tells it no more of the real cells than a whole pass would, and fewer of the
+decoys.
 This replaces the shuffle that entry C-14's rationale and the design-decisions
 table describe. C-14's per-message ratchet is unaffected, since chunks still
 arrive out of order within the window and on retransmit.

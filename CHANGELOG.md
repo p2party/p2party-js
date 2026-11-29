@@ -31,16 +31,40 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
   for the bytes a transfer's first chunk adds instead of the announced total.
 - Immediate transfers send their real chunks in file order, with the decoys
   at random positions drawn afresh for every pass, instead of shuffling every
-  cell. A stall retries all missing chunks in that receipt window once. A
-  cluster of lost chunks can recover after one ten-second interval when their
-  retransmissions and receipts arrive. The receiver reports how many stored
-  chunk receipts it replayed. A resumed sender waits for those receipts to be
-  processed, up to the replay deadline, even if SCTP delivered the echo first.
-- The immediate data channel advertises `p2party-resume-v2`. Its capability
-  echo adds a four-byte count. Encrypted peer traffic uses protocol v4 and
-  room signaling uses v5. Upgrade both room peers for the counted replay.
-  A 0.15.2 sender shuffles chunks and its larger transfers can exceed this
-  receiver’s 3,962,368-byte write-ahead limit repeatedly.
+  cell. A real chunk waits while the receiver has not acknowledged the chunk
+  32 places back, and any cell waits while 32 cells are unanswered. After 10 s
+  with nothing moving, every unacknowledged chunk of that window goes out
+  again at once, so any number of chunks lost or not stored within one window
+  cost one interval; if the window still has not moved 10 s later, the pass
+  sends the decoys it had not reached and the retransmit loop takes over. A
+  receiver that answers none of 32 cells for 10 s ends the pass at once. The
+  receive queue stores frames in the order they arrive.
+- A resume waits for the receipts the receiver replays. The receiver's
+  capability echo now says how many receipts it replayed, and a resuming
+  sender waits, at most its replay deadline, until it has taken and handled
+  that many, whichever order the unordered channel brings the echo and the
+  receipts in. During a resume, as at any time, the receiver holds at most 63
+  cells it has not drained, unless it answered none of 32 cells for 10 s.
+- Wire change: the immediate message channel's DCEP protocol is
+  `p2party-resume-v2`, and its capability echo is 70 bytes (the 66-byte echo
+  and a 4-byte big-endian replay count). `PROTOCOL_VERSION` is not raised
+  here. Between this version and 0.15.2:
+  - A 0.15.2 sender opens `p2party-resume-v1` channels, which this receiver
+    does not bind, so neither side sends the other an echo or a CANCEL. That
+    sender shuffles every cell of every pass and lets one cell past its
+    receipt window every 10 s, and this receiver stores only chunks ending
+    within 3,962,368 bytes (64 full chunks, 71 at the default 90% fill) of
+    what it holds from the start, so a larger file has most of each pass
+    refused and usually fails after the sender's six passes with "Message
+    transfer ended without receiver confirmation". Smaller files, and every
+    chat text, arrive as before.
+  - A 0.15.2 receiver does not bind this sender's `p2party-resume-v2`
+    channels, so it sends no echo and no CANCEL. Without an echo this sender
+    counts every cell it sent as unanswered: each pass sends 32 cells, waits
+    10 s, writes them off and ends. A file of more than 32 cells therefore
+    moves 32 cells per pass, and an attempt at one of more than 192 cells
+    (six passes; about 10.7 MB at the default fill) ends with that same
+    error.
 
 ## [0.15.2] — 2026-11-27
 

@@ -33,6 +33,10 @@ SLH-DSA-SHA2-192s by viem at height 3. One validator recorded both
 receipts. Rooms work independently of the ledger.
 [Verify both public receipts](docs/testnet-1.md#verify-the-first-public-transfers)
 
+## Measured on the development branch, November 29
+
+The sender now recovers a group of missing pieces together and reuses up to four fixed WebAssembly memories per page. In two local Chromium browsers a 64 MiB file survived five dropped frames after one ten-second wait. A 200 MiB transfer survived two receiver reloads and arrived with its SHA-256 digest intact. All 294 messages in the separate memory test were delivered, including retries after the 32-entry durable outbox filled. These measurements apply to this development branch. [Procedure and results](docs/e2e/README.md#send-memory-regression) · [Jesup, Loreto and Tüxen, _WebRTC Data Channels_, RFC 8831 (2021), §6](https://www.rfc-editor.org/rfc/rfc8831#section-6) · [Field note](https://p2party.com/blog/recovering-transfers-and-verifying-ledger-moves/)
+
 ## What is shipped
 
 - Every peer in a room connects to every other present peer through WebRTC;

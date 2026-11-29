@@ -3,12 +3,19 @@ import {
   IMMEDIATE_RESUME_PROTOCOL,
   acceptImmediateDisposition,
   bindImmediateDisposition,
+  forgiveUndrainedImmediateFrames,
   hasImmediateRemoteCancel,
+  noteImmediateFrameSent,
   peerSupportsImmediateResume,
   sendImmediateCancel,
   sendImmediateResumeCapability,
+  undrainedImmediateFrames,
   waitForImmediateResumeEcho,
 } from "../../src/handlers/immediateDisposition";
+import {
+  createReceiptProcessingQueue,
+  enqueueReceipt,
+} from "../../src/handlers/handleMessageQueueing";
 import type { IRTCDataChannel } from "../../src/api/webrtc/interfaces";
 
 const root = new Uint8Array(64).fill(37);
@@ -179,6 +186,133 @@ describe("a resuming sender waits for the receiver's echo", () => {
     );
     controller.abort();
     expect(await waiting).toBe(false);
+  });
+});
+
+describe("the echo counts the replayed receipts (item 1, fix round 2, F4)", () => {
+  // The sending end of a channel bound with its receipt queue, as
+  // handleOpenChannel binds it, and a receipt handler the test lets finish.
+  const counted = () => {
+    let authenticated = true;
+    const channel = {
+      protocol: IMMEDIATE_RESUME_PROTOCOL,
+      readyState: "open",
+      bufferedAmount: 0,
+      send: () => undefined,
+    } as unknown as IRTCDataChannel;
+    const queue = createReceiptProcessingQueue("room-echo", "peer-echo");
+    bindImmediateDisposition(channel, root, false, () => authenticated, queue);
+    let release!: () => void;
+    const handled = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const receive = (fill: number) =>
+      enqueueReceipt(new Uint8Array(64).fill(fill), queue, () => handled);
+    return {
+      channel,
+      queue,
+      receive,
+      release,
+      authenticate: (value: boolean) => {
+        authenticated = value;
+      },
+    };
+  };
+  const echo = (replayed: number): Uint8Array => {
+    const receiver = endpoint(true);
+    sendImmediateResumeCapability(receiver.channel, replayed);
+    return receiver.sent[0];
+  };
+  const settledLater = async (
+    waiting: Promise<boolean>,
+  ): Promise<boolean | undefined> => {
+    let ended: boolean | undefined;
+    void waiting.then((value) => {
+      ended = value;
+    });
+    for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    return ended;
+  };
+
+  test("the echo is 70 bytes and ends with the count, big endian", () => {
+    const frame = echo(0x01020304);
+    expect(frame).toHaveLength(70);
+    expect([...frame.subarray(66)]).toEqual([1, 2, 3, 4]);
+  });
+
+  test("the echo before its receipts: the wait ends once all of them are handled", async () => {
+    const sender = counted();
+    const waiting = waitForImmediateResumeEcho(sender.channel, 60_000);
+    expect(acceptImmediateDisposition(sender.channel, echo(3))).toBe(
+      "capability",
+    );
+    expect(await settledLater(waiting)).toBeUndefined();
+    sender.receive(1);
+    sender.receive(2);
+    expect(await settledLater(waiting)).toBeUndefined();
+    sender.receive(3);
+    // All three are in, none handled yet.
+    expect(await settledLater(waiting)).toBeUndefined();
+    sender.release();
+    expect(await waiting).toBe(true);
+  });
+
+  test("the receipts before the echo, still unhandled: the wait ends once they are", async () => {
+    const sender = counted();
+    sender.receive(1);
+    sender.receive(2);
+    const waiting = waitForImmediateResumeEcho(sender.channel, 60_000);
+    acceptImmediateDisposition(sender.channel, echo(2));
+    expect(await settledLater(waiting)).toBeUndefined();
+    sender.release();
+    expect(await waiting).toBe(true);
+  });
+
+  test("a duplicate of a receipt in flight counts once its twin is handled", async () => {
+    const sender = counted();
+    acceptImmediateDisposition(sender.channel, echo(2));
+    const waiting = waitForImmediateResumeEcho(sender.channel, 60_000);
+    sender.receive(7);
+    sender.receive(7);
+    expect(await settledLater(waiting)).toBeUndefined();
+    sender.release();
+    expect(await waiting).toBe(true);
+  });
+
+  test("an echo without the count, or a second echo, changes nothing", async () => {
+    const sender = counted();
+    const short = echo(0).subarray(0, 66);
+    expect(acceptImmediateDisposition(sender.channel, short)).toBeUndefined();
+    expect(peerSupportsImmediateResume(sender.channel)).toBe(false);
+    expect(acceptImmediateDisposition(sender.channel, echo(1))).toBe(
+      "capability",
+    );
+    // A second echo cannot lower the count to what has arrived.
+    expect(acceptImmediateDisposition(sender.channel, echo(0))).toBeUndefined();
+    expect(await waitForImmediateResumeEcho(sender.channel, 30)).toBe(false);
+  });
+
+  test("undrained cells: every cell until the echo, then those receipts beyond the replayed ones do not answer", async () => {
+    const sender = counted();
+    for (let cell = 0; cell < 5; cell++) noteImmediateFrameSent(sender.channel);
+    sender.receive(1);
+    sender.receive(2);
+    // Before the echo any receipt may be a replayed one.
+    expect(undrainedImmediateFrames(sender.channel)).toBe(5);
+    acceptImmediateDisposition(sender.channel, echo(1));
+    // One of the two receipts was replayed; the other answers a cell.
+    expect(undrainedImmediateFrames(sender.channel)).toBe(4);
+    // A whole window unanswered for an interval is written off.
+    forgiveUndrainedImmediateFrames(sender.channel);
+    expect(undrainedImmediateFrames(sender.channel)).toBe(0);
+    noteImmediateFrameSent(sender.channel);
+    expect(undrainedImmediateFrames(sender.channel)).toBe(1);
+    // The receiving end, and a raw channel, cannot tell.
+    expect(undrainedImmediateFrames(endpoint(true).channel)).toBeUndefined();
+    expect(
+      undrainedImmediateFrames(endpoint(false, "raw").channel),
+    ).toBeUndefined();
+    sender.release();
   });
 });
 

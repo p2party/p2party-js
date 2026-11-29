@@ -10,8 +10,16 @@ import {
 } from "../../src/utils/metadata";
 import { MessageType } from "../../src/utils/messageTypes";
 import { uint8ArrayToHex } from "../../src/utils/uint8array";
-import { CHUNK_LEN, METADATA_LEN } from "../../src/utils/constants";
+import {
+  CHUNK_LEN,
+  MAX_BUFFERED_AMOUNT,
+  METADATA_LEN,
+} from "../../src/utils/constants";
 import { planImmediatePass } from "../../src/handlers/immediateSendOrder";
+import {
+  IMMEDIATE_RESUME_PROTOCOL,
+  bindImmediateDisposition,
+} from "../../src/handlers/immediateDisposition";
 import { installFakeClock, untilTurns } from "../db/fakeClock";
 
 import type { LibCrypto } from "../../src/cryptography/libcrypto";
@@ -114,6 +122,8 @@ const stage = async (
     });
   }
   const merkleRoot = await getMerkleRoot(leaves, module);
+  // Every staged cell the pass reads, in order.
+  const reads: number[] = [];
   const message = new OutboundMessage({
     transferId: TRANSFER_ID,
     hashHex: HASH_HEX,
@@ -123,6 +133,7 @@ const stage = async (
     merkleModule: module,
     store: {
       get: async (_id, index) => {
+        reads.push(index);
         await Promise.resolve();
         const row = rows.get(index);
         return row ? structuredClone(row) : undefined;
@@ -151,7 +162,7 @@ const stage = async (
       );
     },
   } as unknown as IRTCDataChannel;
-  return { message, channel, sent, totalChunks };
+  return { message, channel, sent, totalChunks, merkleRoot, reads };
 };
 
 // Cells go out as plaintext, so the test reads each cell's metadata.
@@ -261,11 +272,14 @@ describe("the receipt window counts from the first unacknowledged real", () => {
     };
   };
 
-  const start = async (held: Set<number>) => {
+  const start = async (
+    held: Set<number>,
+    cells = SEND_RECEIPT_WINDOW + 8,
+    decoys = 0,
+  ) => {
     const clock = installFakeClock();
     cleanups.push(clock.restore);
-    const cells = SEND_RECEIPT_WINDOW + 8;
-    const { message, channel, sent } = await stage(cells, 0);
+    const { message, channel, sent, reads } = await stage(cells, decoys);
     const acked = new Set<number>();
     const io = receiptsAckingAllBut(held, acked);
     // The receiver acknowledges every cell at once, except those held back.
@@ -290,7 +304,17 @@ describe("the receipt window counts from the first unacknowledged real", () => {
     // window wait has subscribed for a receipt.
     const parkedAfter = (count: number) =>
       untilTurns(() => sent.length === count && io.waiting() > 0);
-    return { clock, cells, sent, io, pass, done: () => done, parkedAfter };
+    return {
+      clock,
+      cells,
+      channel,
+      reads,
+      sent,
+      io,
+      pass,
+      done: () => done,
+      parkedAfter,
+    };
   };
 
   test("a lost receipt costs one stall: the first unacknowledged cell is sent again", async () => {
@@ -331,6 +355,151 @@ describe("the receipt window counts from the first unacknowledged real", () => {
       ...Array.from({ length: SEND_RECEIPT_WINDOW }, (_, i) => i),
       0,
     ]);
+  });
+
+  // Review of item 1, fix round 2, F2.
+  test("every unacknowledged cell below the window's end goes out again together, once", async () => {
+    const lost = [0, 3, 7, 20];
+    const run = await start(new Set(lost));
+    await run.parkedAfter(SEND_RECEIPT_WINDOW);
+    // One stall interval: all four go out again, in order, before cell 32,
+    // and the pass waits again.
+    run.clock.advance(SEND_WINDOW_STALL_MS);
+    await untilTurns(
+      () => run.sent.length > SEND_RECEIPT_WINDOW && run.io.waiting() > 0,
+    );
+    expect(run.sent.slice(SEND_RECEIPT_WINDOW)).toEqual(lost);
+    for (const index of lost) run.io.ack(index);
+    await run.pass;
+    expect(run.sent).toHaveLength(run.cells + lost.length);
+  });
+
+  test("a pass that ends early still sends the decoys it had not reached", async () => {
+    // Decoys sit at random positions; over four passes some are always
+    // after the 33rd real, where this pass stops (about 1 in 80 per pass
+    // has none there).
+    for (let pass = 0; pass < 4; pass++) {
+      const reals = 40;
+      const decoys = 30;
+      const run = await start(new Set([0]), reals, decoys);
+      await untilTurns(
+        () =>
+          run.sent.filter((index) => index < reals).length ===
+            SEND_RECEIPT_WINDOW && run.io.waiting() > 0,
+      );
+      run.clock.advance(SEND_WINDOW_STALL_MS);
+      await untilTurns(
+        () =>
+          run.sent.filter((index) => index === 0).length === 2 &&
+          run.io.waiting() > 0,
+      );
+      run.clock.advance(SEND_WINDOW_STALL_MS);
+      await run.pass;
+      // Every decoy went out once; no real past the window did.
+      expect(
+        run.sent.filter((index) => index >= reals).sort((a, b) => a - b),
+      ).toEqual(Array.from({ length: decoys }, (_, i) => reals + i));
+      expect(run.sent.filter((index) => index < reals)).toEqual([
+        ...Array.from({ length: SEND_RECEIPT_WINDOW }, (_, i) => i),
+        0,
+      ]);
+      run.clock.restore();
+    }
+  });
+
+  test("a real cell acknowledged while it waits for the window is not sent", async () => {
+    const run = await start(new Set([0, SEND_RECEIPT_WINDOW]));
+    await run.parkedAfter(SEND_RECEIPT_WINDOW);
+    // Cell 32 waits. Its receipt comes in first (a replayed one), then cell
+    // 0's, which opens the window: cell 32 is not needed any more.
+    run.io.ack(SEND_RECEIPT_WINDOW);
+    run.io.ack(0);
+    await run.pass;
+    // Nothing even reads it.
+    expect(run.reads).not.toContain(SEND_RECEIPT_WINDOW);
+    expect(run.sent).not.toContain(SEND_RECEIPT_WINDOW);
+    expect(run.sent).toHaveLength(run.cells - 1);
+  });
+
+  test("a real cell acknowledged while it waits for the send buffer is not sent", async () => {
+    const run = await start(new Set());
+    // The channel's buffer is full when cell 6 is about to go out.
+    let full = true;
+    let waited = 0;
+    Object.defineProperty(run.channel, "bufferedAmount", {
+      configurable: true,
+      get: () => {
+        if (run.sent.length !== 6 || !full) return 0;
+        waited += 1;
+        return MAX_BUFFERED_AMOUNT;
+      },
+    });
+    await untilTurns(() => waited > 0);
+    // Cell 6's receipt comes in (a replayed one), then the buffer drains.
+    run.io.ack(6);
+    full = false;
+    run.clock.advance(1_000);
+    await run.pass;
+    expect(run.sent).not.toContain(6);
+    expect(run.sent).toHaveLength(run.cells - 1);
+  });
+
+  test("a receiver that answers none of a window of cells ends the pass in one interval", async () => {
+    const clock = installFakeClock();
+    cleanups.push(clock.restore);
+    const { message, channel, sent, merkleRoot } = await stage(
+      SEND_RECEIPT_WINDOW + 8,
+      0,
+    );
+    // A channel with the resume protocol, whose receiver never answers.
+    (channel as { protocol: string }).protocol = IMMEDIATE_RESUME_PROTOCOL;
+    bindImmediateDisposition(channel, merkleRoot, false, () => true, {
+      received: 0,
+      settled: 0,
+    });
+    const io = receiptsAckingAllBut(new Set(), new Set());
+    let done = false;
+    void sendChunks(
+      channel,
+      sealer,
+      message,
+      undefined,
+      undefined,
+      io.receipts,
+    ).then(() => {
+      done = true;
+    });
+    await untilTurns(
+      () => sent.length === SEND_RECEIPT_WINDOW && io.waiting() > 0,
+    );
+    clock.advance(SEND_WINDOW_STALL_MS);
+    // The pass ends, or sends again and waits again.
+    await untilTurns(
+      () => done || (sent.length > SEND_RECEIPT_WINDOW && io.waiting() > 0),
+    );
+    expect(done).toBe(true);
+    // A window of cells and nothing more: no resend into a queue nobody
+    // drains, no cell past the window.
+    expect(sent).toEqual(
+      Array.from({ length: SEND_RECEIPT_WINDOW }, (_, i) => i),
+    );
+    // Those cells were written off, so the retransmit loop's next pass may
+    // send a window again rather than wait on cells nobody will answer.
+    sent.length = 0;
+    const next = sendChunks(
+      channel,
+      sealer,
+      message,
+      undefined,
+      new Set(),
+      io.receipts,
+    );
+    await untilTurns(
+      () => sent.length === SEND_RECEIPT_WINDOW && io.waiting() > 0,
+    );
+    clock.advance(SEND_WINDOW_STALL_MS);
+    await next;
+    expect(sent).toHaveLength(SEND_RECEIPT_WINDOW);
   });
 
   test("a resume pass does not send reals the receiver already acknowledged", async () => {

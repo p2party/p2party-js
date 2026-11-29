@@ -1029,12 +1029,20 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
     return { clock, file, transferId, io, held, lacking };
   };
   type Interrupted = Awaited<ReturnType<typeof interrupted>>;
+  interface Resumed {
+    wire: Awaited<ReturnType<typeof connect>>;
+    outcome: Awaited<ReturnType<typeof runPasses>>;
+    elapsed: number;
+  }
+  // Runs the resume, checks `behaviour` first (what each test is about), then
+  // what every resume must end with.
   const resume = async (
     run: Interrupted,
     message: InstanceType<typeof OutboundMessage>,
     firstPass: "outbox" | "resume",
+    behaviour: (resumed: Resumed) => void,
     options: Parameters<typeof connect>[3] = {},
-  ) => {
+  ): Promise<Resumed> => {
     const wire = await connect(
       run.file,
       run.transferId,
@@ -1050,22 +1058,22 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
         runPasses(wire, message, run.transferId, firstPass),
       ]),
     );
-    expect(replayed).toBe(run.held.length);
-    expect(outcome.done).toBe(true);
-    expect(await heldWhole(run.file)).toBe(true);
-    expect(run.io.deferred()).toBe(0);
+    const resumed = { wire, outcome, elapsed: run.clock.now() - startedAt };
+    behaviour(resumed);
     // Neither queue closed on its budget.
     expect(wire.overflow()).toBe(0);
     expect(wire.receiptOverflow()).toBe(0);
-    return { wire, outcome, elapsed: run.clock.now() - startedAt };
+    expect(outcome.done).toBe(true);
+    expect(await heldWhole(run.file)).toBe(true);
+    expect(run.io.deferred()).toBe(0);
+    // The echo counted every receipt the replay sent.
+    expect(replayed).toBe(run.held.length);
+    return resumed;
   };
   // A resume that started once every replayed receipt was handled: the
   // receiver never held more than a window of frames undrained, no stall
   // interval passed, and it sent exactly the chunks the receiver lacked.
-  const exactly = (
-    run: Interrupted,
-    resumed: Awaited<ReturnType<typeof resume>>,
-  ) => {
+  const exactly = (run: Interrupted) => (resumed: Resumed) => {
     expect(resumed.wire.deepest()).toBeLessThanOrEqual(SEND_RECEIPT_WINDOW);
     expect(resumed.elapsed).toBeLessThan(SEND_WINDOW_STALL_MS);
     expect(resumed.wire.sends).toEqual(run.lacking);
@@ -1089,17 +1097,19 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
       run,
       outbound(run.file, run.transferId),
       "outbox",
+      exactly(run),
     );
     expect(resumed.outcome.passes).toBe(1);
-    exactly(run, resumed);
   }, 120_000);
 
   test("a reloaded receiver replays its have-set, and the sender resumes onto the new connection", async () => {
     const run = await interrupted("receiver-reload");
     await forget(run, true);
-    exactly(
+    await resume(
       run,
-      await resume(run, outbound(run.file, run.transferId), "resume"),
+      outbound(run.file, run.transferId),
+      "resume",
+      exactly(run),
     );
   }, 120_000);
 
@@ -1110,9 +1120,9 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
       run,
       outbound(run.file, run.transferId),
       "outbox",
+      exactly(run),
     );
     expect(resumed.outcome.passes).toBe(1);
-    exactly(run, resumed);
   }, 120_000);
 
   test("the echo overtakes the last eight replayed receipts on the wire", async () => {
@@ -1121,10 +1131,11 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
     // The channel is unordered: the replay's last eight receipts arrive a
     // second after the echo that follows them.
     const late = run.held.length - 8;
-    const resumed = await resume(
+    await resume(
       run,
       outbound(run.file, run.transferId),
       "outbox",
+      exactly(run),
       {
         toSender: (frame, nth) =>
           frame[0] === FRAME_TYPE_RECEIPT &&
@@ -1134,19 +1145,21 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
             : undefined,
       },
     );
-    exactly(run, resumed);
   }, 120_000);
 
   test("the sender handles the replayed receipts only after the echo is in", async () => {
     const run = await interrupted("slow-match");
     await forget(run, true);
-    // The sender's receipt handler is held up for a second (a busy worker):
-    // every replayed receipt is still queued when the echo is accepted.
+    // Both pages reloaded. The sender's receipt handler is held up for a
+    // second (a busy worker): every replayed receipt is still queued when the
+    // echo is accepted. (A resume onto a replacement connection waits for a
+    // confirmation interval before its pass, which hides this.)
     const until = run.clock.now() + 1_000;
-    const resumed = await resume(
+    await resume(
       run,
       outbound(run.file, run.transferId),
-      "resume",
+      "outbox",
+      exactly(run),
       {
         beforeMatch: () => {
           const left = until - run.clock.now();
@@ -1154,7 +1167,6 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
         },
       },
     );
-    exactly(run, resumed);
   }, 120_000);
 
   // The guarantee: during a resume the receiver never holds more than
@@ -1168,6 +1180,7 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
   const piecewise = async (
     name: string,
     order: "echo-first" | "after-the-bound",
+    behaviour: (run: Interrupted, resumed: Resumed) => void = () => undefined,
   ) => {
     const run = await interrupted(name, THREE_WINDOWS, 160);
     await forget(run, false);
@@ -1193,34 +1206,42 @@ describe("an honest immediate transfer and the receiver's write-ahead bound", ()
         ? echoed.then(() => sleep(PIECES * 200 + 1_000))
         : sleep(bound + (PIECES + 1) * 1_000),
     );
-    const resumed = await resume(run, message, "outbox", {
-      toSender: (frame, nth) => {
-        if (frame[0] === FRAME_TYPE_IMMEDIATE_DISPOSITION) {
-          if (order === "echo-first") {
-            echoDelivered?.();
-            return undefined;
-          }
-          return pieces[PIECES - 1];
-        }
-        return nth < replayed ? pieces[Math.floor(nth / perPiece)] : undefined;
+    await resume(
+      run,
+      message,
+      "outbox",
+      (resumed) => {
+        expect(resumed.wire.overflow()).toBe(0);
+        expect(resumed.wire.deepest()).toBeLessThanOrEqual(
+          MAX_QUEUED_FRAMES_PER_CHANNEL,
+        );
+        // The sender's two windows: at most one window of cells undrained
+        // before a stall's resends, which add at most one window.
+        expect(resumed.wire.deepest()).toBeLessThan(2 * SEND_RECEIPT_WINDOW);
+        behaviour(run, resumed);
       },
-    });
-    expect(resumed.wire.deepest()).toBeLessThanOrEqual(
-      MAX_QUEUED_FRAMES_PER_CHANNEL,
+      {
+        toSender: (frame, nth) => {
+          if (frame[0] === FRAME_TYPE_IMMEDIATE_DISPOSITION) {
+            if (order === "echo-first") {
+              echoDelivered?.();
+              return undefined;
+            }
+            return pieces[PIECES - 1];
+          }
+          return nth < replayed
+            ? pieces[Math.floor(nth / perPiece)]
+            : undefined;
+        },
+      },
     );
-    // The sender's two windows: at most one window of cells undrained
-    // before a stall's resends, which add at most one window.
-    expect(resumed.wire.deepest()).toBeLessThan(2 * SEND_RECEIPT_WINDOW);
-    return { run, resumed };
   };
 
   test("the echo first, then the replay a piece at a time: never more than the queue holds", async () => {
-    const { run, resumed } = await piecewise(
-      "piecewise-echo-first",
-      "echo-first",
-    );
-    // The pass waited for every piece, so it sent only what was lacking.
-    expect(resumed.wire.sends).toEqual(run.lacking);
+    await piecewise("piecewise-echo-first", "echo-first", (run, resumed) => {
+      // The pass waited for every piece, so it sent only what was lacking.
+      expect(resumed.wire.sends).toEqual(run.lacking);
+    });
   }, 120_000);
 
   test("the replay arrives only after the sender's bound, a piece at a time: never more than the queue holds", async () => {

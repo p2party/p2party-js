@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## [Unreleased]
 
+- Sending chat messages and files reuses at most four fixed-size WebAssembly
+  memories per page, including when the application retains transfer handles.
+  The SDK verifies and compiles the cryptography binary once per runtime.
+  Two transfers can use the pool at once. Waiting rooms take turns as slots
+  become available. The durable outbox still holds up to 32 pending messages.
+  Standalone sessions wipe and release their own heap on `destroy()`.
 - A peer id is now checked against the key it is named with: it must be the
   one derived from that key, as the signaling server derives it. A signaling
   frame naming any other pair is dropped before it reaches a connection,

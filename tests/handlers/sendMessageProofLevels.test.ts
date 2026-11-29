@@ -342,9 +342,18 @@ describe("handleSendMessage closes the message's proof levels when the delivery 
       ROOM,
       [epc],
       [],
-      module,
-      merkleModule,
       TRANSFER_ID,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        acquire: async () => ({
+          encryption: module,
+          merkle: merkleModule,
+          release() {},
+        }),
+      },
     );
 
     const job = await enqueued;

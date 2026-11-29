@@ -6,6 +6,12 @@ import type { IRTCPeerConnection } from "./interfaces";
 /**
  * Enforce one cumulative edge budget across Redux roster state and concrete
  * transports, including PCs inserted while their WASM initialization awaits.
+ * Each open peer transport owns one receive heap. All rooms in this page
+ * share four send heaps. Identity operations add temporary heaps, and each
+ * standalone session owns one until destroy(). At about 124 memories per
+ * desktop Chromium renderer in our test, one 64-edge room fits the heap
+ * budget. Android's estimated 16 slots leave at most 12 edges before other
+ * allocations. The protocol's 64-peer limit is not a mobile capacity claim.
  *
  * Callers run this under the stable room-configuration mutex immediately
  * before registry insertion, making concurrent identities observe each other.

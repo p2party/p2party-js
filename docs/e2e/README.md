@@ -18,6 +18,16 @@ All runs use the **development** WASM (`src/cryptography/libcrypto.wasm`,
 `npm run predist` before these — it overwrites that artifact with the
 web-only production build that cannot instantiate under Bun.
 
+## Send memory regression
+
+With a disposable signaling worker on loopback and the SDK built, run
+`bun docs/e2e/send-memory/run.mjs ws://127.0.0.1:5987/ws` from the SDK
+checkout. The harness loads the built SDK in two fresh Chromium processes,
+retains all transfer handles, and checks delivery receipts for 80 sequential
+sends and bursts of 64, 70 and 80. It retries a message only when the SDK
+explicitly refused to admit it to the durable outbox. It checks a ceiling of
+four new send heaps and one verified binary fetch per browser page.
+
 ## `webrtc-e2e/` — session-API + CoverRuntime over real WebRTC
 
 Bundles `src/session.ts` (and, for cover, the `CoverRuntime`) with

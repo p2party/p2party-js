@@ -5,8 +5,6 @@ import {
   MessageDeliveryError,
 } from "../../handlers/handleSendMessage";
 
-import { wasmLoader } from "../../cryptography/wasmLoader";
-import cryptoMemory from "../../cryptography/memory";
 import { CHUNK_LEN } from "../../utils/constants";
 import { planMessageChunkCount } from "../../utils/splitToChunks";
 
@@ -23,11 +21,6 @@ export interface RTCChannelMessageParamsExtension extends RTCSendMessageParams {
   dataChannels: IRTCDataChannel[];
 }
 
-/**
- * Every logical send owns independent fixed WASM memories. Large-file hashing,
- * per-message reconciliation, and reconnect waits therefore never hold a
- * process-wide crypto mutex or block sends in another room.
- */
 const webrtcMessageQuery: BaseQueryFn<
   RTCChannelMessageParamsExtension,
   SendMessageResult | undefined
@@ -69,11 +62,6 @@ const webrtcMessageQuery: BaseQueryFn<
       effectiveChunkSize,
       effectivePercentageFilledChunk,
     );
-  const encryptionModule = await wasmLoader(cryptoMemory.protocolV3Memory());
-  // Streaming file hashes and sliced Merkle trees keep only the hash state
-  // and a fixed input buffer in WASM. Tree levels live on the JS heap.
-  const merkleModule = await wasmLoader(cryptoMemory.protocolV3Memory());
-
   // MessageDeliveryError must be RETURNED, not thrown. RTK Query serializes an
   // error that escapes a queryFn — the caller then receives a plain object, so
   // `instanceof MessageDeliveryError` is false and `.result` with its per-peer
@@ -81,14 +69,7 @@ const webrtcMessageQuery: BaseQueryFn<
   // through `unwrap()` intact, which is what MessageTransferHandle.done
   // documents and what the README tells callers to check.
   try {
-    return { data: await sendOrThrow() };
-  } catch (error) {
-    if (error instanceof MessageDeliveryError) return { error };
-    throw error;
-  }
-
-  async function sendOrThrow() {
-    return await handleSendMessage(
+    const result = await handleSendMessage(
       data,
       api,
       label,
@@ -98,14 +79,16 @@ const webrtcMessageQuery: BaseQueryFn<
       // lookup by (roomId, peerId).
       peerConnections,
       dataChannels,
-      encryptionModule,
-      merkleModule,
       transferId,
       effectiveMinChunks,
       effectiveChunkSize,
       effectivePercentageFilledChunk,
       metadataSchemaVersion,
     );
+    return { data: result };
+  } catch (error) {
+    if (error instanceof MessageDeliveryError) return { error };
+    throw error;
   }
 };
 

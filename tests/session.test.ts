@@ -541,6 +541,29 @@ describe("public store-free session API", () => {
       restoreSession(snapshot.subarray(0, snapshot.length - 1), cryptoOptions),
     ).rejects.toThrow();
 
+    const NativeMemory = WebAssembly.Memory;
+    const heaps: WebAssembly.Memory[] = [];
+    let restored: P2PartySession;
+    try {
+      WebAssembly.Memory = class extends NativeMemory {
+        constructor(description: WebAssembly.MemoryDescriptor) {
+          super(description);
+          heaps.push(this);
+        }
+      };
+      restored = await restoreSession(snapshot, cryptoOptions);
+    } finally {
+      WebAssembly.Memory = NativeMemory;
+    }
+    expect(heaps).toHaveLength(1);
+    expect(new Uint8Array(heaps[0].buffer).some((byte) => byte !== 0)).toBe(
+      true,
+    );
+    await restored.destroy();
+    expect(new Uint8Array(heaps[0].buffer).every((byte) => byte === 0)).toBe(
+      true,
+    );
+    await restored.destroy();
     await alice.destroy();
     expect(alice.canEncrypt).toBe(false);
     await expect(alice.serialize()).rejects.toThrow("destroyed");
@@ -698,11 +721,7 @@ describe("public store-free session sparse-PQ healing", () => {
       postRestore,
     );
     snapshot.fill(0);
-    await Promise.all([
-      alice.destroy(),
-      bob.destroy(),
-      restoredBob.destroy(),
-    ]);
+    await Promise.all([alice.destroy(), bob.destroy(), restoredBob.destroy()]);
   });
 
   test("encrypt is blocked while a healing exchange is mid-flight", async () => {

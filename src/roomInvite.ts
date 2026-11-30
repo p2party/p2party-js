@@ -56,9 +56,6 @@ const hexToBytes = (hex: string): Uint8Array => {
   return output;
 };
 
-export const generateRoomCapability = (): Uint8Array =>
-  globalThis.crypto.getRandomValues(new Uint8Array(ROOM_CAPABILITY_BYTES));
-
 export const encodeRoomCapabilityBase64Url = (
   capability: Uint8Array,
 ): string => {

@@ -71,28 +71,6 @@ export const randomBytesToString = (
   });
 };
 
-export const generateRandomRoomUrl = async (
-  lenMin: number,
-  lenMax?: number,
-  withAlphabetSmall = true,
-  withAlphabetCapital = true,
-  withNumbers = true,
-): Promise<string> => {
-  lenMax ??= lenMin;
-  if (lenMax === 0 && lenMin === lenMax) return "";
-
-  const len =
-    lenMax > lenMin ? await randomNumberInRange(lenMin, lenMax) : lenMin;
-  const url = await randomBytesToString(
-    len,
-    withAlphabetSmall,
-    withAlphabetCapital,
-    withNumbers,
-  );
-
-  return url;
-};
-
 export function uniformInt(min: number, max: number): number {
   if (!(max > min)) return min;
   const range = max - min; // > 0

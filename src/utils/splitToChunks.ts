@@ -26,7 +26,7 @@ import { setMessage, deleteMessage } from "../reducers/roomSlice";
 import { buildMerkleProofLevels } from "../cryptography/merkle";
 import { hashFileStreaming } from "../cryptography/hashStream";
 import {
-  generateRandomRoomUrl,
+  randomBytesToString,
   randomNumberInRange,
 } from "../cryptography/utils";
 import { crypto_hash_sha512_BYTES } from "../cryptography/interfaces";
@@ -137,7 +137,7 @@ export const splitToChunks = async (
   const messageType = getMessageType(message);
   const name =
     messageType === MessageType.Text
-      ? await generateRandomRoomUrl(256)
+      ? await randomBytesToString(256)
       : (message as File).name.substring(0, 255);
 
   const file =

@@ -14,7 +14,7 @@ The SDK uses native typed-array codecs for room hashes and transfer identifiers.
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-This release pairs **SDK 0.16.0** with signaling protocol **5**. The
+This release pairs **SDK 0.17.0** with signaling protocol **5**. The
 protocol between peers remains **4**. Upgrade a self-hosted signaling server
 to 0.2.0 or later before updating its clients. This SDK opens a keyless
 WebSocket URL, signs a challenge bound to the host, and joins with a hash of the
@@ -96,6 +96,8 @@ by themselves provide continuous traffic-analysis resistance.
 
 Create every new room with `await p2party.createNamedRoom()`. Its `name` and `words` are the invitation. A share link or QR code may carry the name alone. On both devices, `deriveNamedRoom(name, words)` produces a 32-byte capability and a separate 32-byte CPace PIN. Use the existing immediate PIN policy with hybrid ML-KEM-768. Browsers can import these functions from `p2party/session` inside a dedicated worker. Set the WASM source on that worker before derivation when self-hosting.
 
+Apps that used `generateRoomInvite`, `generateRandomRoomUrl` or `generateRoomCapability` to create a room must switch to `createNamedRoom()`. Display `name` and `words` to the creator. On a guest device call `deriveNamedRoom(name, words)`, then `joinNamedRoom`. The codecs still open existing links and 24-word invitations.
+
 The four words have 44 bits of randomly generated entropy. The signaling operator sees a room locator against which guesses can be checked offline. Each guess takes one Argon2id computation with 64 MiB and two passes. Existing random-capability invitations encode 256 bits. An optional fifth word checks spelling and adds no entropy. [RFC 9106, Argon2](https://www.rfc-editor.org/rfc/rfc9106) · [RFC 5869, HKDF](https://www.rfc-editor.org/rfc/rfc5869)
 
 ### Relay a single send
@@ -104,11 +106,11 @@ Capture the people on the selected channel with `p2party.channelRecipients(roomI
 
 ## Install
 
-The tagged GitHub release provides the checked 0.16.0 archive.
-[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.16.0)
+The tagged GitHub release provides the checked 0.17.0 archive.
+[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.17.0)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.16.0/p2party-0.16.0.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.17.0/p2party-0.17.0.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -116,8 +118,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 256 -c p2party-0.16.0.tgz.sha256
-npm install ./p2party-0.16.0.tgz
+shasum -a 256 -c p2party-0.17.0.tgz.sha256
+npm install ./p2party-0.17.0.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -126,8 +128,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.16.0 dist.integrity
-openssl dgst -sha512 -binary p2party-0.16.0.tgz | openssl base64 -A
+npm view p2party@0.17.0 dist.integrity
+openssl dgst -sha512 -binary p2party-0.17.0.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.
@@ -826,8 +828,8 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <title>p2party in one file</title>
 
 <script
-  src="https://cdn.p2party.com/@0.16.0/p2party.min.js"
-  integrity="sha384-JTXfNN1k51aM7dViyXSrNqeHvCldle2Y7N4IpnRoSzBZr1kXXoeU4nNfFpI/YRwa"
+  src="https://cdn.p2party.com/@0.17.0/p2party.min.js"
+  integrity="sha384-difIQuoY5//Ta3XuC0Mwdt14XTkllqUX/mgOXkKUg8Evu2qmT8p9StqspzqN+lEL"
   crossorigin="anonymous"
 ></script>
 

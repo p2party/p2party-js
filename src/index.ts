@@ -116,7 +116,6 @@ import {
   encodeRoomCapabilityBase64Url,
   encodeRoomCapabilityWords,
   encodeRoomInviteFragment,
-  generateRoomCapability,
   normalizeRoomCapability,
   ROOM_INVITE_WORDLIST_ID,
 } from "./roomInvite";
@@ -2241,12 +2240,6 @@ const purge = async () => {
   }
 };
 
-const newRoomUrl = async () => {
-  return encodeRoomCapabilityBase64Url(generateRoomCapability());
-};
-
-const newRoomInvite = () => encodeRoomInviteFragment(generateRoomCapability());
-
 /**
  * Read-only diagnostic: what drives this page's scheduled-cover wake-ups now,
  * "worker" (its shared timer worker), "page" (page timers: no worker can run
@@ -2304,16 +2297,11 @@ export const p2party = {
   purgeIdentity,
   purgeRoom,
   purge,
-  /** @deprecated Legacy capability format. Use createNamedRoom for new rooms. */
-  generateRandomRoomUrl: newRoomUrl,
-  /** @deprecated Legacy capability format. Use createNamedRoom for new rooms. */
-  generateRoomInvite: newRoomInvite,
   normalizeNamedRoomName,
   generateNamedRoomName,
   createNamedRoom,
   generateNamedRoomPin,
   deriveNamedRoom,
-  generateRoomCapability,
   encodeRoomCapabilityBase64Url,
   decodeRoomCapabilityBase64Url,
   decodeRoomCapability,

@@ -8,7 +8,6 @@ import {
   encodeRoomCapabilityBase64Url,
   encodeRoomCapabilityWords,
   encodeRoomInviteFragment,
-  generateRoomCapability,
   normalizeRoomCapability,
   ROOM_CAPABILITY_BASE64URL_CHARS,
   ROOM_CAPABILITY_BYTES,
@@ -93,14 +92,5 @@ describe("room invite codec", () => {
     await expect(decodeRoomCapabilityWords(tampered.join(" "))).rejects.toThrow(
       "checksum",
     );
-  });
-
-  test("generation returns direct uniform 32-byte capability material", () => {
-    const first = generateRoomCapability();
-    const second = generateRoomCapability();
-
-    expect(first).toHaveLength(ROOM_CAPABILITY_BYTES);
-    expect(second).toHaveLength(ROOM_CAPABILITY_BYTES);
-    expect(Buffer.from(first)).not.toEqual(Buffer.from(second));
   });
 });

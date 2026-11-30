@@ -372,30 +372,11 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
     await this.peerConnection.setRemoteDescription({ type: "answer", sdp });
   }
 
-  /**
-   * Post-connect DTLS binding check, copied in substance from
-   * `handleHandshake.ts`'s `verifyDtlsFingerprints`: the fingerprints the two
-   * SDP blobs declared (and that the handshake transcript is bound to) must
-   * equal the live certificates `getStats()` reports. A disagreement means the
-   * DTLS transport terminates on a different certificate than the one that was
-   * authenticated — i.e. someone rewrote SDP after the transcript was bound —
-   * so it throws.
-   *
-   * Returns `"unsupported"` (not a failure) when the engine reports neither a
-   * `transport` stat nor any `certificate` rows: that is Firefox, which
-   * implements neither, and treating it as a mismatch would make every
-   * rendezvous fail there. What survives without the check is what the
-   * transcript already binds — both SDP fingerprints — so an attacker who
-   * rewrites SDP still produces a transcript both peers reject. Where the
-   * engine can answer, a disagreement stays fatal, and so does a certificate
-   * that cannot be located at all: a tripwire that cannot confirm must abort.
-   */
+  /** Match both signed SDP fingerprints against the connected browser transport. */
   async verifyCertificates(
     localFingerprint: Uint8Array,
     remoteFingerprint: Uint8Array,
   ): Promise<"verified" | "unsupported"> {
-    // getStats() on a closed connection rejects with a DOMException; failing
-    // here keeps every error out of this module shaped like this module's.
     this.#assertOpen();
     const expectedLocal = expectedFingerprintHex(
       localFingerprint,
@@ -405,61 +386,71 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
       remoteFingerprint,
       "remoteFingerprint",
     );
-
-    const stats = await this.peerConnection.getStats();
-
-    // RTCStatsReport only exposes forEach (no `.get` in the DOM typings), and
-    // per the webrtc-stats spec the Map key IS each report's own id — report.id
-    // itself is not guaranteed to be echoed back on every implementation — so
-    // matching is done against the forEach key, falling back to report.id.
-    let localCertificateId: string | undefined;
-    let remoteCertificateId: string | undefined;
+    const pc = this.peerConnection;
+    const fingerprints = new Map<string, string>();
     let reportsCertificates = false;
-    stats.forEach((report: RTCStatEntry) => {
-      if (report.type === "transport") {
-        localCertificateId = report.localCertificateId ?? localCertificateId;
-        remoteCertificateId = report.remoteCertificateId ?? remoteCertificateId;
-      }
-      if (report.type === "certificate") reportsCertificates = true;
-    });
-
-    if (!reportsCertificates && localCertificateId === undefined)
-      return "unsupported";
-
-    const liveFingerprint = (id: string | undefined): string | null => {
-      if (!id) return null;
-      let found: string | null = null;
-      stats.forEach((report: RTCStatEntry, key: string) => {
-        if (
-          report.type === "certificate" &&
-          (key === id || report.id === id) &&
-          report.fingerprint &&
-          // A certificate row that declares another digest cannot be compared
-          // against a SHA-256 SDP fingerprint; skipping it fails closed below.
-          (report.fingerprintAlgorithm === undefined ||
-            report.fingerprintAlgorithm.toLowerCase() === "sha-256")
-        )
-          found = normalizeFingerprintHex(report.fingerprint);
+    let localId: string | undefined, remoteId: string | undefined;
+    try {
+      const stats = await pc.getStats();
+      stats.forEach((row: RTCStatEntry, key: string) => {
+        if (row.type === "certificate") reportsCertificates = true;
+        if (row.type === "transport") {
+          localId = row.localCertificateId ?? localId;
+          remoteId = row.remoteCertificateId ?? remoteId;
+        } else if (
+          row.type === "certificate" &&
+          row.fingerprint &&
+          (row.fingerprintAlgorithm ?? "sha-256").toLowerCase() === "sha-256"
+        ) {
+          const value = normalizeFingerprintHex(row.fingerprint);
+          fingerprints.set(key, value);
+          if (row.id) fingerprints.set(row.id, value);
+        }
       });
-      return found;
-    };
-
-    const liveLocal = liveFingerprint(localCertificateId);
-    const liveRemote = liveFingerprint(remoteCertificateId);
-
-    if (liveLocal === null || liveLocal !== expectedLocal)
+    } catch (error) {
+      if (!(
+        error instanceof DOMException && error.name === "NotSupportedError"
+      ))
+        throw error;
+    }
+    let local = localId && fingerprints.get(localId);
+    let remote = remoteId && fingerprints.get(remoteId);
+    if (!local) {
+      const certificates = pc.getConfiguration?.().certificates;
+      if (certificates?.length === 1) {
+        const sha256 = certificates[0]
+          .getFingerprints?.()
+          .find((fp) => fp.algorithm?.toLowerCase() === "sha-256");
+        if (sha256?.value) local = normalizeFingerprintHex(sha256.value);
+      }
+    }
+    if (!remote) {
+      const dtls = pc.sctp?.transport;
+      const leaf =
+        dtls?.state === "connected"
+          ? dtls.getRemoteCertificates?.()[0]
+          : undefined;
+      if (leaf?.byteLength)
+        remote = toHex(
+          new Uint8Array(await crypto.subtle.digest("SHA-256", leaf)),
+        );
+    }
+    if (
+      (local && local !== expectedLocal) ||
+      (remote && remote !== expectedRemote)
+    )
       throw new WebRtcProviderError(
         "certificate",
-        "DTLS fingerprint mismatch: the local certificate was not found in the " +
-          "stats report or does not match the local SDP fingerprint",
+        "DTLS fingerprint mismatch with the authenticated SDP",
       );
-    if (liveRemote === null || liveRemote !== expectedRemote)
+    if (local && remote) return "verified";
+    // A transport that advertises a certificate must supply usable evidence.
+    if (reportsCertificates || localId || remoteId)
       throw new WebRtcProviderError(
         "certificate",
-        "DTLS fingerprint mismatch: the remote certificate was not found in the " +
-          "stats report or does not match the remote SDP fingerprint (possible MITM)",
+        "The live DTLS certificate could not be verified",
       );
-    return "verified";
+    return "unsupported";
   }
 
   /** Idempotent teardown: unblocks every waiter, then closes channel and pc. */

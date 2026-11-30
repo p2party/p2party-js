@@ -6,7 +6,7 @@
 
 # p2party
 
-From **Create a room → Try blind chat**, a host supplies two store addresses. The SDK checks both signed profiles and the guest joins with the private link. Two Chromium browsers using separate durable stores exchanged verified messages in **815–920 ms** across four local runs with the compact profile. Each store scan fell from 1,380,336 bytes to **141,296 bytes** per peer. At a simulated 20 Mbit/s, the 145 ms schedule missed read deadlines. A 500 ms interval passed. [Chat using participant-provided stores](https://p2party.com/blind-chat/) · [Run the one-tab trial](https://p2party.com/blind-chat/demo/) · [Timing study, earlier research and limits](examples/browser-rendezvous/compact-profile.md)
+From **Create a room → Try blind chat**, send one private invitation using the hosted pair or supply two store addresses. The SDK checks both signed profiles and lets the browsers join in either order. Local encrypted exchanges with delayed joins passed in Chromium, Firefox and WebKit. Two Chromium browsers using separate durable stores exchanged verified messages in **815–920 ms** across four local runs with the compact profile. Each store scan fell from 1,380,336 bytes to **141,296 bytes** per peer. At a simulated 20 Mbit/s, the 145 ms schedule missed read deadlines. A 500 ms interval passed. [Open a blind chat](https://p2party.com/blind-chat/) · [Run the one-tab trial](https://p2party.com/blind-chat/demo/) · [Timing study, earlier research and limits](examples/browser-rendezvous/compact-profile.md)
 
 Protocol-v4 end-to-end encryption and reliable file transfer over a WebRTC
 room mesh.

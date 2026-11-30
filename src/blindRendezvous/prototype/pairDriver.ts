@@ -1110,6 +1110,10 @@ export class PairDriver {
       order < 0
         ? [local.operationId, remote.operationId]
         : [remote.operationId, local.operationId];
+    // A later arrival can see only windows after it joined. Announce our
+    // original signed presence again in the existing padded publication slot.
+    // observePeer runs once per pair, so this cannot create an echo loop.
+    this.publish(local.operation, "PRESENCE");
     this.setPhase("peer-observed");
   }
 

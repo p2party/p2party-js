@@ -243,6 +243,34 @@ export async function runBrowserTrial(
   }
 }
 
+type ConnectionStage =
+  "identity" | "route" | "certificate" | "handshake" | "authenticated";
+
+function connectionError(message: string) {
+  const error = new Error(message);
+  error.name = "BlindChatConnectionError";
+  return error;
+}
+
+async function browserRtcConfig(config: RTCConfiguration) {
+  if (typeof RTCPeerConnection !== "function")
+    throw connectionError(
+      "This browser cannot open a WebRTC data channel. Open the link in another browser.",
+    );
+  if (config.certificates?.length || !RTCPeerConnection.generateCertificate)
+    return config;
+  try {
+    const certificate = await RTCPeerConnection.generateCertificate({
+      name: "ECDSA",
+      namedCurve: "P-256",
+    });
+    return { ...config, certificates: [certificate] };
+  } catch {
+    // The engine may still expose both live fingerprints through getStats().
+    return config;
+  }
+}
+
 /** Connect a single visitor to a real peer through their selected stores. */
 export async function connectBrowserPeer(options: {
   wasm: ArrayBuffer;
@@ -253,7 +281,7 @@ export async function connectBrowserPeer(options: {
   windowMs: number;
   rtcConfig: RTCConfiguration;
   signal: AbortSignal;
-  onProgress: (state: "identity" | "authenticated") => void;
+  onProgress: (state: ConnectionStage) => void;
 }) {
   const { signal, onProgress } = options;
   signal.throwIfAborted();
@@ -261,6 +289,18 @@ export async function connectBrowserPeer(options: {
   const lifetime = AbortSignal.any([signal, controller.signal]);
   let peer: PrototypeRun | undefined;
   let checkedCertificate = false;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let stage: ConnectionStage | undefined;
+  const advance = (next: ConnectionStage, ms: number, message: string) => {
+    if (next === stage) return;
+    stage = next;
+    clearTimeout(deadline);
+    deadline = setTimeout(
+      () => authenticated.reject(connectionError(message)),
+      ms,
+    );
+    onProgress(next);
+  };
   const stop = () => {
     controller.abort();
     return peer?.stop();
@@ -284,7 +324,7 @@ export async function connectBrowserPeer(options: {
       requireTwoStores: true,
       deliveryProfile: browserChatProfiles.compact.name,
       deliveryWindowMs: BigInt(options.windowMs),
-      rtcConfig: options.rtcConfig,
+      rtcConfig: await browserRtcConfig(options.rtcConfig),
       storeFetch: participantFetch(
         lifetime,
         options.storeTickets
@@ -298,21 +338,57 @@ export async function connectBrowserPeer(options: {
       ),
       onEvent: ({ kind }) => {
         if (lifetime.aborted) return;
-        if (kind === "peer-observed") onProgress("identity");
-        if (kind === "dtls-verified") checkedCertificate = true;
-        if (kind === "dtls-unsupported")
+        if (kind === "presence-published" && options.storeTickets)
+          advance(
+            "discovery",
+            16000,
+            "Both people checked in, but the browsers could not find each other through the stores. Keep both tabs open and reconnect.",
+          );
+        if (kind === "peer-observed")
+          advance(
+            "identity",
+            15000,
+            "The other browser did not complete the invitation check. Keep both tabs open and reconnect.",
+          );
+        if (kind === "accepted")
+          advance(
+            "route",
+            32000,
+            "Your browsers verified the invitation but could not open a direct connection. Try another network or a named room with a relay.",
+          );
+        if (kind === "webrtc-connected")
+          advance(
+            "certificate",
+            8000,
+            "The browser did not finish checking the live certificate. Reconnect or open the link in another browser.",
+          );
+        if (kind === "dtls-verified") {
+          checkedCertificate = true;
+          advance(
+            "handshake",
+            10000,
+            "The encrypted handshake timed out. Keep both tabs open and reconnect.",
+          );
+        }
+        if (kind === "dtls-unsupported") {
           authenticated.reject(
-            Error(
-              "This browser cannot verify the live connection certificate. Try Chromium.",
+            connectionError(
+              "This browser cannot verify the live connection certificate. Open this invitation in another browser.",
             ),
           );
+          void stop();
+        }
         if (
           kind === "failed" ||
           kind === "session-failed" ||
           kind === "run-stopped"
         )
           authenticated.reject(
-            Error("The two peers could not authenticate this connection."),
+            connectionError(
+              stage === "route"
+                ? "Your browsers could not open a direct connection. Try another network or a named room with a relay."
+                : "The two browsers could not verify this connection. Reconnect using the same invitation.",
+            ),
           );
         if (kind === "session-authenticated" && checkedCertificate)
           authenticated.resolve();
@@ -332,6 +408,7 @@ export async function connectBrowserPeer(options: {
     await stop();
     throw error;
   } finally {
+    clearTimeout(deadline);
     lifetime.removeEventListener("abort", interrupted);
   }
 }

@@ -145,7 +145,7 @@ class FakeCarrier {
 
   register(name: string, driver: PairDriver): void {
     this.members.push({ name, driver });
-    this.cursor.set(name, 0);
+    this.cursor.set(name, this.log.length);
   }
 
   async pump(maxRounds = 24): Promise<void> {
@@ -401,9 +401,19 @@ describe("prototype pair driver", () => {
     expect(handoffA.sessionRole).not.toBe(handoffB.sessionRole);
     expect(handoffA.rendezvousRole).not.toBe(handoffB.rendezvousRole);
 
-    // Two presences plus one HELLO/ACCEPT/OFFER/ANSWER: every operation was
-    // delivered twice and nothing was authored twice.
-    expect(carrier.log).toHaveLength(6);
+    // Each participant republishes its identical signed presence once. The
+    // four identity and transport operations are each published exactly once.
+    const presence = carrier.log.filter(
+      (entry) => entry.workKind === "PRESENCE",
+    );
+    expect(presence).toHaveLength(4);
+    for (const original of presence.slice(0, 2))
+      expect(
+        presence
+          .slice(2)
+          .filter((entry) => entry.operation === original.operation),
+      ).toHaveLength(1);
+    expect(carrier.log).toHaveLength(8);
     const workKinds = carrier.log.map((entry) => entry.workKind);
     expect(workKinds).toContain("IDENTITY_HELLO");
     expect(workKinds).toContain("IDENTITY_ACCEPT");
@@ -421,6 +431,32 @@ describe("prototype pair driver", () => {
     expect(audit.sdpRemote).toContain("a=fingerprint:sha-256");
     expect(audit.sdpLocal).not.toBe(audit.sdpRemote);
   }, 120_000);
+
+  test("a later subscriber authenticates after the first presence has rolled out of its scan", async () => {
+    const carrier = new FakeCarrier();
+    const capability = new Uint8Array(32).fill(0x43);
+    const early = await createParty({
+      carrier,
+      name: "early",
+      capability,
+      sdp: sdpBytes("aaaa", 0xaa),
+    });
+    await early.driver.start();
+    await carrier.pump();
+    const late = await createParty({
+      carrier,
+      name: "late",
+      capability,
+      sdp: sdpBytes("bbbb", 0xbb),
+    });
+    await late.driver.start();
+    await carrier.pump();
+    expect(early.driver.phase).toBe("handoff");
+    expect(late.driver.phase).toBe("handoff");
+    expect(late.driver.handoff?.rendezvousChannelId).toEqual(
+      early.driver.handoff?.rendezvousChannelId,
+    );
+  });
 
   test("leaves a capability holder for another room at presence-published", async () => {
     const { carrier, a, b } = await runPairedRoom({

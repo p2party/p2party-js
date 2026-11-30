@@ -197,6 +197,56 @@ const makeProviders = () => {
 };
 
 describe("prototype WebRTC bootstrap transport", () => {
+  test("verifies the live data-channel certificate and sole local certificate when stats are absent", async () => {
+    const { alice, bob, a } = makeProviders();
+    try {
+      const der = Uint8Array.of(3, 5, 8);
+      const remote = new Uint8Array(await crypto.subtle.digest("SHA-256", der));
+      a.statsResult = Promise.resolve(new Map() as unknown as RTCStatsReport);
+      const transport = {
+        state: "connected",
+        getRemoteCertificates: () => [der.buffer],
+      };
+      Object.assign(a, {
+        getConfiguration: () => ({
+          certificates: [
+            {
+              getFingerprints: () => [
+                {
+                  algorithm: "sha-256",
+                  value: Buffer.from(fingerprintA).toString("hex"),
+                },
+              ],
+            },
+          ],
+        }),
+        sctp: { transport },
+      });
+      expect(await alice.verifyCertificates(fingerprintA, remote)).toBe(
+        "verified",
+      );
+      await expect(
+        alice.verifyCertificates(fingerprintB, remote),
+      ).rejects.toThrow("mismatch");
+      await expect(
+        alice.verifyCertificates(fingerprintA, fingerprintB),
+      ).rejects.toThrow("mismatch");
+      transport.state = "closed";
+      expect(await alice.verifyCertificates(fingerprintA, remote)).toBe(
+        "unsupported",
+      );
+      // A conflicting live stats record is decisive even if the second API matches.
+      transport.state = "connected";
+      a.statsResult = Promise.resolve(stats(fingerprintB, remote));
+      await expect(
+        alice.verifyCertificates(fingerprintA, remote),
+      ).rejects.toThrow("mismatch");
+    } finally {
+      alice.close();
+      bob.close();
+    }
+  });
+
   test("channel adoption retains both lanes, and repeated access does not duplicate messages", async () => {
     const { alice, bob, a } = makeProviders();
     try {

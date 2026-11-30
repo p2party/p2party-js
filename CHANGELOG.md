@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## Browser experiments
 
+- Fix blind-chat pairing when the other person joins later. The browser can verify its direct connection through either standard WebRTC certificate interface. Staggered two-way exchanges passed in Chromium, Firefox and WebKit. [Browser SDK and verification](examples/browser-rendezvous/README.md)
+
 - Discover a pair of compatible stores from their signed descriptors before creating a blind-chat invitation. Guests open the link and connect. [Browser chat and operator setup](examples/browser-rendezvous/README.md#chat-with-another-person-using-your-stores)
 
 - Compact blind-chat stores use 89.8% fewer carrier bytes per scan. Oversized signed descriptions travel over the same fixed cover slots. Both peers verified application messages in 815–920 ms across four 145 ms local runs. [Results, fault tests and source](examples/browser-rendezvous/compact-profile.md)

@@ -858,7 +858,7 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 
 <script
   src="https://cdn.p2party.com/@0.15.4/p2party.min.js"
-  integrity="sha384-2KfXaaR5StJl8VRCPJL/gyItFEY5HjeKO3V4T+eTJyrzSnHMp6lLYUmGWglGV9D1"
+  integrity="sha384-IfaWZtducAFshd+FwFnxvNgki/9RyRzqj/BMP9hsg6DcXT5BQ9aHRBcajNfd7pqe"
   crossorigin="anonymous"
 ></script>
 
@@ -897,7 +897,7 @@ https://cdn.p2party.com/@<version>/libcrypto.wasm  the cryptographic module
 The `integrity` value above is this release's bundle, and the release build
 fails if the README and the built artifact ever disagree — so it is safe to
 copy verbatim. The worker, if you host it yourself, is
-`integrity=sha384-9m0qNmM5XZpTSGt/sbxUA/5SXQ0rm51vhFlqx+QBKIe/eUuccR9gTSkdvgBIgRsb`.
+`integrity=sha384-C1upqoKKEvT0lBYs/rVBt2BKeKjAqkigmKo8j5n7Rzn8dIN+Thi+6DQzlIRHxOiz`.
 
 The WASM is integrity-checked whether or not you pin the script: that hash is
 compiled into the bundle and cannot be turned off.

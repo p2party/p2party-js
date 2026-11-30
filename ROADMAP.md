@@ -1,5 +1,7 @@
 # Roadmap
 
+The browser lab verifies a signed two-store introduction in a median 11.565 s on one M2 Max, compared with 23.069 s on the four-second reference profile. Both profiles exchanged about 37.05 MB across the two local peers. The SDK study links the earlier research and its limitations. [Measurements and research history](examples/browser-rendezvous/README.md#what-the-browser-spent-on-discovery)
+
 Direction, not a schedule. Nothing here is promised by a date — the only dates
 below say when a measurement or an observation was taken — and anything in
 "Research directions" may turn out to be a bad idea once it is studied

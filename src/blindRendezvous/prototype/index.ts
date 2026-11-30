@@ -1329,7 +1329,7 @@ const connectStores = async (
   emit: (kind: string, detail?: string) => void,
 ): Promise<readonly PrototypeStoreClient[]> => {
   const connected: PrototypeStoreClient[] = [];
-  for (const origin of options.storeOrigins) {
+  const connect = async (origin: string) => {
     try {
       const client = await PrototypeStoreClient.connect({
         origin,
@@ -1346,11 +1346,19 @@ const connectStores = async (
           emit("store-stopped", describeStoreStop(origin, event));
         },
       });
-      connected.push(client);
       emit("store-connected", `${origin} storeId=${client.storeIdHex}`);
+      return client;
     } catch (error) {
       emit("store-unreachable", `${origin}: ${detailOf(error)}`);
+      return null;
     }
+  };
+  // The two independent signed descriptors can travel in one round trip.
+  // Keep the caller's store order and bound outstanding work for longer lists.
+  for (let i = 0; i < options.storeOrigins.length; i += 2) {
+    const pair = options.storeOrigins.slice(i, i + 2);
+    for (const client of await Promise.all(pair.map(connect)))
+      if (client !== null) connected.push(client);
   }
   if (connected.length === 0) fail("no usable store");
   return connected;

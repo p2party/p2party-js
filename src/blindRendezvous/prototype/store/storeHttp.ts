@@ -243,7 +243,10 @@ const canonicalResponse = (
 ): Response =>
   new Response(responseBody(body), {
     status: 200,
-    headers: headersFor(mediaType, cacheControl),
+    headers: {
+      ...headersFor(mediaType, cacheControl),
+      "content-length": String(body.byteLength),
+    },
   });
 
 const textResponse = (status: number, body: string): Response =>

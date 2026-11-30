@@ -6,7 +6,7 @@
 
 # p2party
 
-[Try blind rendezvous in your browser](https://p2party.com/session-lab/#blind-rendezvous). Two local peers verify the same connection through two encrypted batch stores. [Source and build](examples/browser-rendezvous/README.md)
+The two-store browser experiment verifies signed discovery in a median 11.565 seconds on one M2 Max. The previous four-second profile took 23.069 seconds. Both profiles exchanged about 37.05 MB across two local peers. [Try blind rendezvous](https://p2party.com/session-lab/#blind-rendezvous) · [Measurements, build and earlier research](examples/browser-rendezvous/README.md)
 
 Protocol-v4 end-to-end encryption and reliable file transfer over a WebRTC
 room mesh.

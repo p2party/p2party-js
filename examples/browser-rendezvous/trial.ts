@@ -6,7 +6,8 @@ import {
   runBlindRendezvousPrototype,
 } from "../../src/blindRendezvous/prototype";
 import type { PrototypeRun } from "../../src/blindRendezvous/prototype";
-import { PROTOTYPE_DELIVERY_PROFILE_V0 as profile } from "../../src/blindRendezvous/prototype/profile";
+import { selectPrototypeDeliveryProfile } from "../../src/blindRendezvous/prototype/profile";
+import type { PrototypeDeliveryProfileName } from "../../src/blindRendezvous/prototype/profile";
 import { PrototypeStoreCore } from "../../src/blindRendezvous/prototype/store/storeCore";
 import { MemoryStorePersistence } from "../../src/blindRendezvous/prototype/store/storePersistence";
 import { createPrototypeStoreHandler } from "../../src/blindRendezvous/prototype/store/storeHttp";
@@ -17,8 +18,19 @@ export async function runBrowserTrial(
   wasm: ArrayBuffer,
   signal: AbortSignal,
   progress: (step: "discovery" | "identity" | "handoff") => void,
+  {
+    deliveryProfile = "experimental-critical-later-v1",
+    deliveryWindowMs = 2000n,
+  }: {
+    deliveryProfile?: PrototypeDeliveryProfileName;
+    deliveryWindowMs?: bigint;
+  } = {},
 ) {
   const origins = ["http://127.0.0.1:5910", "http://127.0.0.1:5911"];
+  const profile = selectPrototypeDeliveryProfile(
+    deliveryProfile,
+    deliveryWindowMs,
+  );
   const clock = { nowMs: () => BigInt(Date.now()) };
   const start = performance.now();
   const window = ingressWindow(profile.deliveryWindowMs, clock.nowMs());
@@ -32,6 +44,10 @@ export async function runBrowserTrial(
   let timer: ReturnType<typeof setInterval> | undefined;
   let ended = false;
   let requests = 0;
+  let sentBytes = 0;
+  let receivedBytes = 0;
+  let presenceMs = 0;
+  let identityMs = 0;
   const stop = () => {
     ended = true;
     clearInterval(timer);
@@ -64,7 +80,17 @@ export async function runBrowserTrial(
       request.signal.throwIfAborted();
       const handle = handlers.get(new URL(request.url).origin);
       if (!handle) throw Error("Unknown local rendezvous store");
+      if (init?.body instanceof ArrayBuffer || ArrayBuffer.isView(init?.body)) {
+        sentBytes += init.body.byteLength;
+      } else if (request.body) {
+        sentBytes += (await request.clone().arrayBuffer()).byteLength;
+      }
       const response = await handle(request);
+      const length = response.headers.get("content-length");
+      receivedBytes +=
+        length === null
+          ? (await response.clone().arrayBuffer()).byteLength
+          : Number(length);
       requests++;
       return response;
     };
@@ -77,10 +103,18 @@ export async function runBrowserTrial(
         capability: capability.slice(),
         storeOrigins: origins,
         storeFetch: localFetch as typeof fetch,
+        deliveryProfile,
+        deliveryWindowMs,
         wasmBinary: wasm,
         rtcConfig: { iceServers: [] },
         onEvent: ({ kind }) => {
-          if (!ended && kind === "hello-opened") progress("identity");
+          if (ended) return;
+          if (kind === "presence-published" && presenceMs === 0)
+            presenceMs = Math.round(performance.now() - start);
+          if (kind === "hello-opened" && identityMs === 0) {
+            identityMs = Math.round(performance.now() - start);
+            progress("identity");
+          }
         },
       });
       if (ended) {
@@ -112,6 +146,11 @@ export async function runBrowserTrial(
     return {
       milliseconds: Math.round(performance.now() - start),
       requests,
+      sentBytes,
+      receivedBytes,
+      presenceMs,
+      identityMs,
+      windowMs: Number(profile.deliveryWindowMs),
       stores: handlers.size,
     };
   } finally {

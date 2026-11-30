@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## Browser experiments
 
+- The browser lab verifies a signed two-store introduction in a median 11.565 s on one M2 Max, compared with 23.069 s on the four-second reference profile. Both profiles exchanged about 37.05 MB across the two local peers. The SDK study links the earlier research and its limitations. [Measurements and research history](examples/browser-rendezvous/README.md#what-the-browser-spent-on-discovery)
+
 - Visitors can run the two-store blind rendezvous through signed peer discovery on one device. The lab uses the same client, store handler and cryptography as the two-browser harness. [Trial and source](examples/browser-rendezvous/README.md)
 
 - The local two-store prototype supports an opt-in delivery profile that schedules identity and safety traffic 400 ms later. With an 800 ms chunk-read delay, verified two-way messages arrived about eight seconds sooner at each of three start phases in two successive experiments. With native reads, both profiles finished in the same delivery window. All 24 exchanges passed. [Measurements and configuration](docs/rendezvous-latency-2026-09/slot-order-study.md)

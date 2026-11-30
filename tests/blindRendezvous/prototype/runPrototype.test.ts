@@ -78,6 +78,35 @@ const until = async (condition: () => boolean, rounds = 2_000) => {
 };
 
 describe("prototype public entry point", () => {
+  test("starts both independent descriptor reads before either one answers", async () => {
+    const origins = ["http://127.0.0.1:5910", "http://127.0.0.1:5911"];
+    const requested: string[] = [];
+    const gate = Promise.withResolvers<void>();
+    const run = runBlindRendezvousPrototype({
+      capability: new Uint8Array(32).fill(0x5d),
+      storeOrigins: origins,
+      wasmBinary,
+      rtcConfig: { iceServers: [] },
+      storeFetch: (async (input: RequestInfo | URL) => {
+        requested.push(
+          new URL(input instanceof Request ? input.url : input).origin,
+        );
+        await gate.promise;
+        return new Response(null, { status: 503 });
+      }) as typeof fetch,
+      onEvent: () => {},
+    });
+    const result = run.catch((error: unknown) => error);
+    try {
+      await until(() => requested.length === 2);
+      expect(requested).toEqual(origins);
+    } finally {
+      gate.resolve();
+    }
+    expect(await result).toBeInstanceOf(Error);
+    expect(String(await result)).toContain("no usable store");
+  });
+
   test("an admission token provider given at the entry point reaches the store client", async () => {
     const token = new Uint8Array(32).fill(0x7e);
     const quotaKey = new Uint8Array(32).fill(0x7f);

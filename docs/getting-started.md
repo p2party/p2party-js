@@ -1,4 +1,4 @@
-# Getting started with p2party 0.15
+# Getting started with p2party 0.16
 
 p2party has two entry points:
 
@@ -21,8 +21,10 @@ IndexedDB when it is unavailable.
 ```ts
 import p2party from "p2party";
 
-const invite = p2party.generateRoomInvite();
-const room = await p2party.joinRoom(invite);
+const invitation = await p2party.createNamedRoom("Friday Poker");
+const room = await p2party.joinNamedRoom(invitation);
+// Show invitation.name and invitation.words to the creator.
+// A guest uses await p2party.deriveNamedRoom(name, words) with joinNamedRoom.
 
 console.log("joined room", room.id);
 ```
@@ -32,8 +34,7 @@ room its id. Use the two separately when you want to render a joining state, or
 when you need a deadline or cancellation:
 
 ```ts
-await p2party.connect(invite);
-const room = await p2party.waitForRoom(invite, {
+const room = await p2party.joinNamedRoom(invitation, undefined, undefined, {
   timeoutMs: 10_000,
   signal: controller.signal,
 });
@@ -57,63 +58,13 @@ the authenticated handshake. A UI should render peer and message state from
 the exported store rather than treating `connect()` as a global room-ready
 event.
 
-## Compact, fragment, and word invites
+## Invitations and authentication
 
-Generate one capability and derive every presentation from the same bytes:
+A new room has a two-word name and four independently generated PIN words. Send a guest the name and four words privately. A name-only link or QR code can prefill the guest’s name field. The guest derives and joins the same immediate hybrid ML-KEM-768 and CPace room. Run derivation in a dedicated worker in a browser interface. The p2party.com client does this for both creation and entry.
 
-```ts
-const capability = p2party.generateRoomCapability();
+An optional fifth word checks a spoken transcription. The four generated words provide 44 bits of entropy. Someone with the room name and a signaling locator can test guesses offline. Each guess runs Argon2id with two passes and 64 MiB. Wallet recovery uses a separate secret. [Argon2, RFC 9106](https://www.rfc-editor.org/rfc/rfc9106)
 
-const compact = p2party.encodeRoomCapabilityBase64Url(capability); // 43 chars
-const fragment = p2party.encodeRoomInviteFragment(capability); // v1.<compact>
-const words = await p2party.encodeRoomCapabilityWords(capability); // 24 words
-
-const fromCompact = p2party.decodeRoomCapabilityBase64Url(compact);
-const fromFragment = p2party.decodeRoomInviteFragment(`#${fragment}`);
-const fromWords = await p2party.decodeRoomCapabilityWords(words);
-
-await p2party.connect(fragment);
-```
-
-`generateRoomInvite()` is the one-line form when only the versioned fragment is
-needed. Put it after `#` in an HTTPS URL so ordinary HTTP requests do not carry
-the capability. Signaling sends the SHA-512 digest of the normalized capability
-as a stable room locator. The service can link connections that join the same room.
-
-The word form is a checksum-protected encoding of the same 256-bit capability,
-not a lower-entropy replacement. Its fixed word-list identifier is exported as
-`ROOM_INVITE_WORDLIST_ID`.
-
-## PIN room with an exact ML-KEM suite
-
-Room policy is immutable after local room creation. Every peer must use the
-same policy and the same PIN bytes. The suite is fixed before the handshake;
-there is no in-band negotiation, downgrade, or classical fallback.
-
-```ts
-import p2party, { type RoomPolicyV1 } from "p2party";
-
-const invite = p2party.generateRoomInvite();
-const policy = {
-  ...p2party.DEFAULT_ROOM_POLICY_V1,
-  authMode: "pin",
-  pqMode: "hybrid-mlkem1024",
-} satisfies RoomPolicyV1;
-const pin = new TextEncoder().encode("replace with a room secret");
-
-try {
-  await p2party.connect(invite, undefined, undefined, { policy, pin });
-} finally {
-  // connect() copied it into the in-memory room vault.
-  pin.fill(0);
-}
-```
-
-The exact supported `pqMode` values are `hybrid-mlkem512`,
-`hybrid-mlkem768`, and `hybrid-mlkem1024`; ML-KEM-768 is the default. PIN
-bytes are deliberately absent from the public policy, Redux, persistent room
-records, and logs. PIN mode adds CPace authentication to the identity and
-ML-KEM handshake; it does not replace identity possession.
+Previously issued random capabilities may still be decoded and joined with their original policy. The compact encoding, versioned fragment and checksum-protected 24 words all encode the same legacy capability. A saved PIN room also requires its original PIN. PIN bytes stay in the in-memory room vault.
 
 The SDK retries an unexpectedly closed signaling socket with bounded backoff.
 Let that controller own recovery: do not call `connect()` on every disconnected

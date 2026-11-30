@@ -2,8 +2,7 @@
  * The whole library in one file: join a room, wait for a peer, send, receive.
  *
  * Serve this directory with any static server that can compile TypeScript
- * (`bunx vite examples/browser-mesh`), open it twice, and paste the invite from
- * the first tab into the second tab's URL fragment.
+ * (`bunx vite examples/browser-mesh`), open it twice, and share the first tab’s name and four words with the second.
  */
 import p2party from "p2party";
 
@@ -15,14 +14,27 @@ const log = (text: string, className = "") => {
   $("log").prepend(line);
 };
 
-// A fragment invite in the URL means "join that room"; otherwise make one.
-// The capability lives after `#`, so it never reaches an HTTP server or log.
-const invite = location.hash.slice(1) || p2party.generateRoomInvite();
-($("invite") as HTMLInputElement).value = invite;
-
-// One call. `connect()` alone would return before the room has an id.
-const room = await p2party.joinRoom(invite, undefined, undefined, {
-  timeoutMs: 30_000,
+await new Promise<void>((resolve) =>
+  $("entry").addEventListener(
+    "submit",
+    (event) => {
+      event.preventDefault();
+      resolve();
+    },
+    { once: true },
+  ),
+);
+const name = ($("name") as HTMLInputElement).value;
+const words = ($("pin") as HTMLInputElement).value;
+const invitation = words
+  ? await p2party.deriveNamedRoom(name, words)
+  : await p2party.createNamedRoom(name);
+if ("words" in invitation)
+  $("invitation").textContent =
+    invitation.name + " / " + String(invitation.words);
+($("pin") as HTMLInputElement).value = "";
+const room = await p2party.joinNamedRoom(invitation, undefined, undefined, {
+  timeoutMs: 30000,
 });
 $("status").textContent = `joined ${room.id} — waiting for a peer…`;
 

@@ -95,3 +95,12 @@ export async function deriveNamedRoom(roomName: string, roomPin: string) {
     checkInput.fill(0);
   }
 }
+
+/** Create a spoken invitation. A guest derives the same keys from its name and words. */
+export async function createNamedRoom(name = "") {
+  const words = generateNamedRoomPin();
+  return {
+    ...(await deriveNamedRoom(name.trim() || generateNamedRoomName(), words)),
+    words,
+  };
+}

@@ -1,6 +1,7 @@
 import {
   normalizeNamedRoomName,
   generateNamedRoomName,
+  createNamedRoom,
   generateNamedRoomPin,
   deriveNamedRoom,
 } from "./namedRoom";
@@ -650,8 +651,8 @@ const waitForRoom = async (
  * every browser caller wants:
  *
  * ```ts
- * const invite = p2party.generateRoomInvite();
- * const room = await p2party.joinRoom(invite);
+ * const invitation = await p2party.createNamedRoom();
+ * const room = await p2party.joinNamedRoom(invitation);
  * console.log("joined", room.id);
  * ```
  */
@@ -665,6 +666,31 @@ const joinRoom = async (
   await connect(roomUrl, signalingServerUrl, rtcConfig, connectOptions);
   return await waitForRoom(roomUrl, { timeoutMs, signal });
 };
+
+/** Join the fixed named-room profile with its two independently derived keys. */
+const joinNamedRoom = (
+  credentials: Pick<
+    Awaited<ReturnType<typeof deriveNamedRoom>>,
+    "capability" | "pin"
+  >,
+  signalingServerUrl?: string,
+  rtcConfig?: RTCConfiguration,
+  options: Omit<ConnectRoomOptions & WaitForRoomOptions, "pin" | "policy"> = {},
+) =>
+  joinRoom(
+    encodeRoomCapabilityBase64Url(credentials.capability),
+    signalingServerUrl,
+    rtcConfig,
+    {
+      ...options,
+      policy: {
+        ...DEFAULT_ROOM_POLICY_V1,
+        authMode: "pin",
+        pqMode: "hybrid-mlkem768",
+      },
+      pin: credentials.pin,
+    },
+  );
 
 export interface WaitForPeersOptions extends WaitForRoomOptions {
   /** Resolve once this many peers have completed the handshake. Default 1. */
@@ -2278,10 +2304,13 @@ export const p2party = {
   purgeIdentity,
   purgeRoom,
   purge,
+  /** @deprecated Legacy capability format. Use createNamedRoom for new rooms. */
   generateRandomRoomUrl: newRoomUrl,
+  /** @deprecated Legacy capability format. Use createNamedRoom for new rooms. */
   generateRoomInvite: newRoomInvite,
   normalizeNamedRoomName,
   generateNamedRoomName,
+  createNamedRoom,
   generateNamedRoomPin,
   deriveNamedRoom,
   generateRoomCapability,
@@ -2348,6 +2377,7 @@ export const p2party = {
   DatabaseUpgradeBlockedError,
   DatabaseWorkerError,
   joinRoom,
+  joinNamedRoom,
   waitForRoom,
   waitForPeers,
   onMessage,
@@ -2424,6 +2454,7 @@ export {
   validateMnemonicWords,
   InvalidRecoveryPhraseError,
   joinRoom,
+  joinNamedRoom,
   waitForRoom,
   waitForPeers,
   onMessage,

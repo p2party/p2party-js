@@ -1485,6 +1485,7 @@ export {
   deriveNamedRoom,
   normalizeNamedRoomName,
   generateNamedRoomName,
+  createNamedRoom,
   generateNamedRoomPin,
 } from "./namedRoom";
 export { setWasmSourceUrl } from "./cryptography/wasmLoader";

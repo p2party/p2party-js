@@ -94,9 +94,9 @@ by themselves provide continuous traffic-analysis resistance.
 
 ### Meet using a room name and four words
 
-Use `generateNamedRoomName()` and `generateNamedRoomPin()` on the creating device. On both devices, `deriveNamedRoom(name, words)` produces a 32-byte capability and a separate 32-byte CPace PIN. Use the existing immediate PIN policy with hybrid ML-KEM-768. Browsers can import these functions from `p2party/session` inside a dedicated worker. Set the WASM source on that worker before derivation when self-hosting.
+Create every new room with `await p2party.createNamedRoom()`. Its `name` and `words` are the invitation. A share link or QR code may carry the name alone. On both devices, `deriveNamedRoom(name, words)` produces a 32-byte capability and a separate 32-byte CPace PIN. Use the existing immediate PIN policy with hybrid ML-KEM-768. Browsers can import these functions from `p2party/session` inside a dedicated worker. Set the WASM source on that worker before derivation when self-hosting.
 
-The four words have 44 bits of randomly generated entropy. The signaling operator sees a room locator against which guesses can be checked offline. Each guess takes one Argon2id computation with 64 MiB and two passes. A random link invitation retains 256 bits. An optional fifth word checks spelling and adds no entropy. [RFC 9106, Argon2](https://www.rfc-editor.org/rfc/rfc9106) · [RFC 5869, HKDF](https://www.rfc-editor.org/rfc/rfc5869)
+The four words have 44 bits of randomly generated entropy. The signaling operator sees a room locator against which guesses can be checked offline. Each guess takes one Argon2id computation with 64 MiB and two passes. Existing random-capability invitations encode 256 bits. An optional fifth word checks spelling and adds no entropy. [RFC 9106, Argon2](https://www.rfc-editor.org/rfc/rfc9106) · [RFC 5869, HKDF](https://www.rfc-editor.org/rfc/rfc5869)
 
 ### Relay a single send
 
@@ -142,7 +142,7 @@ cannot attest.
 
 A complete working page is in
 [`examples/browser-mesh/`](examples/browser-mesh/) — serve it, open it twice,
-paste the invite from the first tab into the second tab's URL fragment:
+give the second tab the name and four PIN words displayed in the first:
 
 ```sh
 bunx vite examples/browser-mesh
@@ -153,9 +153,10 @@ The part that matters is short:
 ```ts
 import p2party from "p2party";
 
-// One 256-bit capability. Share the invite; anyone holding it can join.
-const invite = p2party.generateRoomInvite();
-const room = await p2party.joinRoom(invite);
+// Creator shares invitation.name and invitation.words privately.
+const invitation = await p2party.createNamedRoom("Friday Poker");
+// A guest obtains credentials via await p2party.deriveNamedRoom(name, words).
+const room = await p2party.joinNamedRoom(invitation);
 
 // Fires once per fully-arrived message, already decoded.
 p2party.onMessage(room.id, ({ message }) => {
@@ -175,7 +176,7 @@ the user navigates away:
 const controller = new AbortController();
 // controller.abort() on unmount, route change, or a Cancel button.
 
-const room = await p2party.joinRoom(invite, undefined, undefined, {
+const room = await p2party.joinNamedRoom(invitation, undefined, undefined, {
   timeoutMs: 10_000,
   signal: controller.signal,
 });
@@ -310,45 +311,7 @@ by size. Byte layouts, the handshake ladder and the healing exchange are in
 
 ## What a room invite looks like
 
-One 256-bit capability, three presentations of the same bytes. Whoever holds it
-can join the room, so it is the secret — treat it like one:
-
-```text
-compact   Mg10fDvjVDzXkuboBnfjuNWc26i35rYsjJHKpS7D58s          43 chars
-fragment  v1.Mg10fDvjVDzXkuboBnfjuNWc26i35rYsjJHKpS7D58s      46 chars
-words     craft hill business jelly crystal bunker furnace fresh trend
-          crisp wedding immune flush horse people wolf renew good caught
-          next fancy giggle palace huge                        24 words
-```
-
-In a URL the fragment goes after `#`, which keeps it out of the request line,
-out of `Referer`, and out of ordinary server logs:
-
-```text
-https://p2party.com/#v1.Mg10fDvjVDzXkuboBnfjuNWc26i35rYsjJHKpS7D58s
-```
-
-All three decode to identical bytes, so peers can mix forms — one pastes a
-link, another reads the words aloud over a phone call:
-
-```ts
-const capability = p2party.generateRoomCapability();
-
-const compact = p2party.encodeRoomCapabilityBase64Url(capability); // 43 chars
-const fragment = p2party.encodeRoomInviteFragment(capability); // v1.<compact>
-const words = await p2party.encodeRoomCapabilityWords(capability); // 24 words
-
-const fromWords = await p2party.decodeRoomCapabilityWords(words);
-console.assert(p2party.encodeRoomCapabilityBase64Url(fromWords) === compact);
-
-await p2party.connect(fragment);
-```
-
-`generateRoomInvite()` is the one-liner for the fragment form. The word list is
-[BIP-39 English](https://github.com/bitcoin/bips/blob/master/bip-0039/bip-0039-wordlists.md)
-and is checksum-protected — it encodes the same 256 bits, it is not a
-lower-entropy password. Signaling v5 sends the SHA-512 digest of the canonical capability
-as a stable room locator. The server sees which identities join each locator.
+Every new room has a two-word name and four generated PIN words. A guest enters both on p2party.com. Existing 256-bit invites can still be decoded from their compact spelling, versioned URL fragment or 24-word encoding. Keep these legacy encodings with the room they belong to. Signaling v5 uses a SHA-512 digest of the canonical capability as a stable room locator and sees which identities join it.
 
 To restrict a room to TURN relays, pass `{ relayOnly: true }` as the fourth
 argument to `connect`. The SDK applies the relay ICE policy and forwards only
@@ -871,10 +834,13 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <script type="module">
   // The bundle embeds its worker and fetches its own WASM from the same
   // versioned path, under a build-pinned SHA-384 SRI.
-  const invite = p2party.generateRoomInvite();
-  location.hash = invite; // share this URL; anyone holding it can join
-
-  const room = await p2party.joinRoom(location.hash.slice(1) || invite);
+  const name = prompt("Two-word room name (leave empty to create)");
+  if (name === null) throw Error("Cancelled");
+  const invitation = name.trim()
+    ? await p2party.deriveNamedRoom(name, prompt("Four-word PIN") ?? "")
+    : await p2party.createNamedRoom();
+  if ("words" in invitation) alert(invitation.name + " / " + invitation.words);
+  const room = await p2party.joinNamedRoom(invitation);
 
   p2party.onMessage(room.id, ({ message }) => {
     document.body.append(
@@ -889,7 +855,7 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 </script>
 ```
 
-Open that file in two tabs, paste the first tab's URL into the second, and they
+Open that file in two tabs, enter the first tab’s room name and four words in the second, and they
 connect directly to each other.
 
 The three published objects:

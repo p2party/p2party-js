@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   deriveNamedRoom,
+  createNamedRoom,
   generateNamedRoomName,
   generateNamedRoomPin,
   normalizeNamedRoomName,
@@ -19,6 +20,14 @@ describe("spoken room invitations", () => {
     for (const bad of ["one", "one two three", "one/key", "one\u200dtwo"])
       expect(() => normalizeNamedRoomName(bad)).toThrow();
   });
+
+  test("the only new-room profile reopens from exactly what the creator shares", async () => {
+    const room = await createNamedRoom();
+    const guest = await deriveNamedRoom(room.name, room.words);
+    expect(guest.capability).toEqual(room.capability);
+    expect(guest.pin).toEqual(room.pin);
+    expect(room.words.split(" ")).toHaveLength(4);
+  }, 60000);
 
   // Independently calculated with Node/OpenSSL Argon2id and HKDF.
   test("worker and native implementations agree, including optional check word", async () => {

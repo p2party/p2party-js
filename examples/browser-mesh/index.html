@@ -13,11 +13,12 @@
   <body>
     <h1>p2party</h1>
     <p>
-      Open this page, copy the invite, and paste it after <code>#</code> in a
-      second tab's URL. The two tabs connect directly; the signaling service
-      only introduces them.
+      Create a room in the first browser. Enter its room name and four PIN words in a second browser.
     </p>
-    <input id="invite" readonly />
+    <form id="entry"><label>Room name <input id="name" autocomplete="off" /></label>
+      <label>Four-word PIN from a friend <input id="pin" type="password" autocomplete="off" /></label>
+      <button>Open room</button></form>
+    <p id="invitation"></p>
     <p id="status">starting…</p>
     <form id="send"><input id="text" placeholder="message" autocomplete="off" /><button>send</button></form>
     <div id="log"></div>

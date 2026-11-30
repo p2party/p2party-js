@@ -81,30 +81,31 @@ describe("prototype public entry point", () => {
   test("starts both independent descriptor reads before either one answers", async () => {
     const origins = ["http://127.0.0.1:5910", "http://127.0.0.1:5911"];
     const requested: string[] = [];
+    const readsSeenAtReply: number[] = [];
     const gate = Promise.withResolvers<void>();
+    const release = () => gate.resolve();
     const run = runBlindRendezvousPrototype({
       capability: new Uint8Array(32).fill(0x5d),
       storeOrigins: origins,
       wasmBinary,
       rtcConfig: { iceServers: [] },
-      storeFetch: (async (input: RequestInfo | URL) => {
+      storeFetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
         requested.push(
           new URL(input instanceof Request ? input.url : input).origin,
         );
+        // Hold the first reply until both requests arrive or its deadline fires.
+        if (requested.length === origins.length) release();
+        init?.signal?.addEventListener("abort", release, { once: true });
         await gate.promise;
+        init?.signal?.removeEventListener("abort", release);
+        readsSeenAtReply.push(requested.length);
         return new Response(null, { status: 503 });
       }) as typeof fetch,
       onEvent: () => {},
     });
-    const result = run.catch((error: unknown) => error);
-    try {
-      await until(() => requested.length === 2);
-      expect(requested).toEqual(origins);
-    } finally {
-      gate.resolve();
-    }
-    expect(await result).toBeInstanceOf(Error);
-    expect(String(await result)).toContain("no usable store");
+    await expect(run).rejects.toThrow("no usable store");
+    expect(requested.toSorted()).toEqual(origins);
+    expect(readsSeenAtReply).toEqual([2, 2]);
   });
 
   test("an admission token provider given at the entry point reaches the store client", async () => {

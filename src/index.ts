@@ -1,3 +1,9 @@
+import {
+  normalizeNamedRoomName,
+  generateNamedRoomName,
+  generateNamedRoomPin,
+  deriveNamedRoom,
+} from "./namedRoom";
 import { leaveMembershipsForPurge } from "./utils/purgeMemberships";
 export type { PurgeMembershipResult } from "./utils/purgeMemberships";
 import { deriveRoomLocator } from "./utils/roomLocator";
@@ -2274,6 +2280,10 @@ export const p2party = {
   purge,
   generateRandomRoomUrl: newRoomUrl,
   generateRoomInvite: newRoomInvite,
+  normalizeNamedRoomName,
+  generateNamedRoomName,
+  generateNamedRoomPin,
+  deriveNamedRoom,
   generateRoomCapability,
   encodeRoomCapabilityBase64Url,
   decodeRoomCapabilityBase64Url,

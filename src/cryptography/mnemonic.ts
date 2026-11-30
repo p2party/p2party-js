@@ -149,6 +149,7 @@ export const argon2 = async (
       throw new Error("Could not generate argon2id for mnemonic.");
     return Uint8Array.from(seed);
   } finally {
+    mnemonicInt8Array.fill(0);
     zeroFree(module, seed);
     zeroFree(
       module,

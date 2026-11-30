@@ -14,7 +14,7 @@ The SDK uses native typed-array codecs for room hashes and transfer identifiers.
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-This release pairs **SDK 0.15.4** with signaling protocol **5**. The
+This release pairs **SDK 0.16.0** with signaling protocol **5**. The
 protocol between peers remains **4**. Upgrade a self-hosted signaling server
 to 0.2.0 or later before updating its clients. This SDK opens a keyless
 WebSocket URL, signs a challenge bound to the host, and joins with a hash of the
@@ -92,17 +92,23 @@ The current signaling operator can observe room membership, peer identities,
 network metadata, and timing. Fixed message cells and in-transfer decoys do not
 by themselves provide continuous traffic-analysis resistance.
 
+### Meet using a room name and four words
+
+Use `generateNamedRoomName()` and `generateNamedRoomPin()` on the creating device. On both devices, `deriveNamedRoom(name, words)` produces a 32-byte capability and a separate 32-byte CPace PIN. Use the existing immediate PIN policy with hybrid ML-KEM-768. Browsers can import these functions from `p2party/session` inside a dedicated worker. Set the WASM source on that worker before derivation when self-hosting.
+
+The four words have 44 bits of randomly generated entropy. The signaling operator sees a room locator against which guesses can be checked offline. Each guess takes one Argon2id computation with 64 MiB and two passes. A random link invitation retains 256 bits. An optional fifth word checks spelling and adds no entropy. [RFC 9106, Argon2](https://www.rfc-editor.org/rfc/rfc9106) · [RFC 5869, HKDF](https://www.rfc-editor.org/rfc/rfc5869)
+
 ### Relay a single send
 
 Capture the people on the selected channel with `p2party.channelRecipients(roomId, channel)`. After reconnecting with `{ relayOnly: true }`, wait until those keys are present in `p2party.channelRecipients(roomId, channel, true)`. Pass `{ relayRecipients: keys }` as the last argument to `sendMessage`. The sender checks this requirement for initial transmission and recovery. A direct connection used earlier may already have exposed the sender's address. The recipient sees a normal end-to-end encrypted message. [W3C, WebRTC 1.0, §4.2.3](https://www.w3.org/TR/webrtc/#dom-rtcicetransportpolicy-relay)
 
 ## Install
 
-The tagged GitHub release provides the checked 0.15.4 archive.
-[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.15.4)
+The tagged GitHub release provides the checked 0.16.0 archive.
+[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.16.0)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.15.4/p2party-0.15.4.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.16.0/p2party-0.16.0.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -110,8 +116,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 256 -c p2party-0.15.4.tgz.sha256
-npm install ./p2party-0.15.4.tgz
+shasum -a 256 -c p2party-0.16.0.tgz.sha256
+npm install ./p2party-0.16.0.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -120,8 +126,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.15.4 dist.integrity
-openssl dgst -sha512 -binary p2party-0.15.4.tgz | openssl base64 -A
+npm view p2party@0.16.0 dist.integrity
+openssl dgst -sha512 -binary p2party-0.16.0.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.
@@ -857,7 +863,7 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <title>p2party in one file</title>
 
 <script
-  src="https://cdn.p2party.com/@0.15.4/p2party.min.js"
+  src="https://cdn.p2party.com/@0.16.0/p2party.min.js"
   integrity="sha384-IfaWZtducAFshd+FwFnxvNgki/9RyRzqj/BMP9hsg6DcXT5BQ9aHRBcajNfd7pqe"
   crossorigin="anonymous"
 ></script>

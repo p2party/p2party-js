@@ -1479,3 +1479,12 @@ export const restoreSession = async (
     decoded.pqCheckpoint.fill(0);
   }
 };
+
+// Store-free entry for deriving a named invitation inside a dedicated worker.
+export {
+  deriveNamedRoom,
+  normalizeNamedRoomName,
+  generateNamedRoomName,
+  generateNamedRoomPin,
+} from "./namedRoom";
+export { setWasmSourceUrl } from "./cryptography/wasmLoader";

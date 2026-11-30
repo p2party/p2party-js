@@ -27,10 +27,11 @@ it and can retry cleanup after restart. Protocol-v3 peer sessions and saved v3
 crypto state require a fresh handshake. Independent security review remains
 open. [Release notes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
-P2Party Testnet 1 is a separate, valueless native-transfer experiment. Its
+Hazel is P2Party’s public testnet for valueless native transfers. Its
 first funded unit was spent with ML-DSA-65 by ethers at height 2 and with
 SLH-DSA-SHA2-192s by viem at height 3. One validator recorded both
-receipts. Rooms work independently of the ledger.
+receipts. Existing wallets can stay offline through the upgrade at height 4
+and use the same backup for their next payment. Rooms work independently of the ledger.
 [Verify both public receipts](docs/testnet-1.md#verify-the-first-public-transfers)
 
 ## Measured on the development branch, November 29

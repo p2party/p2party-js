@@ -827,7 +827,7 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 
 <script
   src="https://cdn.p2party.com/@0.16.0/p2party.min.js"
-  integrity="sha384-IfaWZtducAFshd+FwFnxvNgki/9RyRzqj/BMP9hsg6DcXT5BQ9aHRBcajNfd7pqe"
+  integrity="sha384-JTXfNN1k51aM7dViyXSrNqeHvCldle2Y7N4IpnRoSzBZr1kXXoeU4nNfFpI/YRwa"
   crossorigin="anonymous"
 ></script>
 

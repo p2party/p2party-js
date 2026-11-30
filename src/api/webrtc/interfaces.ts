@@ -7,6 +7,7 @@ import type { PeerHandshakeFailureReason } from "../../reducers/roomSlice";
 import type { PeerSocketGenerationSource } from "./peerSocketGeneration";
 
 export interface IRTCPeerConnection extends RTCPeerConnection {
+  readonly createdRelayOnly?: boolean;
   /** The room this transport belongs to. A room/peer pair owns one PC. */
   roomId: string;
   withPeerId: string;
@@ -178,6 +179,7 @@ export interface RTCOpenChannelParams {
 }
 
 export interface RTCSendMessageParams {
+  relayRecipients?: readonly string[];
   /** Random 32-byte lowercase-hex identity allocated by the public API. */
   transferId: string;
   data?: string | File;

@@ -34,6 +34,7 @@ const webrtcMessageQuery: BaseQueryFn<
 > = async (
   {
     data,
+    relayRecipients,
     transferId,
     label,
     roomId,
@@ -105,6 +106,8 @@ const webrtcMessageQuery: BaseQueryFn<
       effectiveChunkSize,
       effectivePercentageFilledChunk,
       metadataSchemaVersion,
+      relayRecipients,
+      pending?.relayOnly,
     );
   }
 };

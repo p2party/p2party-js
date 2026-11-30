@@ -187,6 +187,9 @@ export const handleConnectToPeer = async (
 
       const pc = new RTCPeerConnection(currentRtcConfig);
       epc = pc as IRTCPeerConnection;
+      Object.defineProperty(epc, "createdRelayOnly", {
+        value: currentRtcConfig.iceTransportPolicy === "relay",
+      });
       epc.roomId = roomId;
       epc.withPeerId = peerId;
       epc.withPeerPublicKey = peerPublicKey;

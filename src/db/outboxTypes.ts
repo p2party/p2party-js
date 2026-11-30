@@ -14,6 +14,7 @@ export interface OutboxRecipient {
 }
 
 export interface OutboxManifest {
+  relayOnly?: true;
   transferId: string;
   senderPublicKey: string;
   identityRevision: bigint;
@@ -41,6 +42,7 @@ export interface OutboxManifest {
 }
 
 export interface OutboxCreate {
+  relayOnly?: true;
   transferId: string;
   senderPublicKey: string;
   roomId: string;

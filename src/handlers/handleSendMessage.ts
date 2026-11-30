@@ -1,4 +1,8 @@
 import {
+  isRelayTransport,
+  outboxPolicyBinding,
+} from "../api/webrtc/messageRoute";
+import {
   hasImmediateRemoteCancel,
   sendImmediateCancel,
 } from "./immediateDisposition";
@@ -2551,7 +2555,7 @@ export const handleSendMessage = async (
   api: BaseQueryApi,
   label: string,
   roomId: string,
-  peerConnections: IRTCPeerConnection[],
+  allConnections: IRTCPeerConnection[],
   dataChannels: IRTCDataChannel[],
   encryptionModule: LibCrypto,
   merkleModule: LibCrypto,
@@ -2560,12 +2564,20 @@ export const handleSendMessage = async (
   chunkSize = CHUNK_LEN,
   percentageFilledChunk = 0.9,
   metadataSchemaVersion = 1,
+  relayRecipients?: readonly string[],
+  resumeOnRelay = false,
 ): Promise<SendMessageResult | undefined> => {
   const transfer = claimTransfer(roomId, transferId);
   let session: OutboxSession | undefined;
   let prepared = false;
   let failure: unknown;
   try {
+    const relayOnly = relayRecipients !== undefined || resumeOnRelay;
+    // A restricted attempt can only open or re-open channels on these native
+    // relay-only transports. A subsequent attempt takes a fresh snapshot.
+    const peerConnections = relayOnly
+      ? allConnections.filter(isRelayTransport)
+      : allConnections;
     const state = api.getState() as State;
     const room = state.rooms.find((r) => r.id === roomId);
     if (!room || room.signalingActive === false)
@@ -2584,7 +2596,7 @@ export const handleSendMessage = async (
         senderPublicKey,
         roomId,
         roomUrl: room.url,
-        policyHex,
+        policyHex: outboxPolicyBinding(policyHex, relayOnly),
       });
       if (
         !claimed.accepted ||
@@ -2613,7 +2625,7 @@ export const handleSendMessage = async (
       const channel = room.channels.find((c) => c.label === label);
       if (!channel) throw new Error("No channel with label " + label);
       const membership = [...room.peers, ...(room.knownPeers ?? [])];
-      const recipients = channel.peerIds
+      let recipients = channel.peerIds
         .map((peerId) => {
           const publicKey =
             membership.find((p) => p.peerId === peerId)?.peerPublicKey ??
@@ -2628,6 +2640,27 @@ export const handleSendMessage = async (
           (peer, index, peers) =>
             peers.findIndex((p) => p.publicKey === peer.publicKey) === index,
         );
+      if (relayRecipients) {
+        const wanted = new Set(relayRecipients);
+        recipients = recipients.filter((peer) => wanted.has(peer.publicKey));
+        if (
+          !wanted.size ||
+          wanted.size !== recipients.length ||
+          recipients.some(
+            (peer) =>
+              !peerConnections.some(
+                (pc) =>
+                  pc.roomId === roomId &&
+                  pc.withPeerId === peer.peerId &&
+                  pc.withPeerPublicKey === peer.publicKey &&
+                  isResumableAuthenticatedTransport(pc, roomId, peer.peerId),
+              ),
+          )
+        )
+          throw new Error(
+            "A relay connection to every selected recipient is required",
+          );
+      }
       const totalSize =
         typeof data === "string"
           ? new TextEncoder().encode(data).length
@@ -2647,6 +2680,7 @@ export const handleSendMessage = async (
           roomId,
           roomUrl: room.url,
           policyHex,
+          ...(relayOnly ? { relayOnly: true as const } : {}),
           channelLabel: label,
           filename:
             typeof data === "string" ? "message" : data.name.slice(0, 255),

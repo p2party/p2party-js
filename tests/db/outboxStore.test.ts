@@ -79,8 +79,16 @@ const chunk = (transferId: string, chunkIndex: number): NewChunk => ({
 });
 const create = async (sequence = 1): Promise<OutboxLease> =>
   (await executeOutbox({ kind: "create", input: input(sequence) })).lease!;
-const prepare = async (sequence = 1): Promise<OutboxLease> => {
-  const lease = await create(sequence);
+const prepare = async (
+  sequence = 1,
+  relayOnly?: true,
+): Promise<OutboxLease> => {
+  const lease = (
+    await executeOutbox({
+      kind: "create",
+      input: { ...input(sequence), relayOnly },
+    })
+  ).lease!;
   await storeOutboxChunk(chunk(lease.transferId, 0), lease);
   await storeOutboxChunk(chunk(lease.transferId, 1), lease);
   for (let index = 0; index < 2; index++)
@@ -138,6 +146,17 @@ const claim = (
   });
 
 describe("durable outbox transactions across worker lifetimes", () => {
+  test("a regular or older tab cannot claim a relayed message after a restart", async () => {
+    const lease = await prepare(1, true);
+    await executeOutbox({ kind: "release", lease });
+    expect((await claim(lease)).accepted).toBe(false);
+    const next = await claim(lease, "relay-tab", {
+      policyHex: policyHex + ":relay",
+    });
+    expect(next.accepted).toBe(true);
+    expect(next.manifest?.relayOnly).toBe(true);
+  });
+
   test("partial staging cannot publish or claim, and expiration removes its bytes", async () => {
     const lease = await create();
     await storeOutboxChunk(chunk(lease.transferId, 0), lease);

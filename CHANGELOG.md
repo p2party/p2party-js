@@ -4,6 +4,10 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.15.4] — 2026-11-30
+
+A sender can require TURN for one message or file and bind it to the authenticated recipients present when they pressed Send. Initial delivery and durable retries use connections created with the browser's relay-only ICE policy. An older tab cannot acquire a restricted outbox record. The recipient continues using the existing encrypted message format.
+
 ## [0.15.3] — 2026-11-30
 
 - Room message metadata now uses one native DataView per operation, and the SDK uses the runtime’s typed-array hex codec where available. It preserves the v4 peer wire bytes, including a UTF-8 name cut at byte 256. On an Apple M2 Max with Bun 1.4.5, median 16 KiB hex decoding fell from 551.14 to 2.55 microseconds. File metadata encoding fell from 0.52 to 0.25 microseconds. [Reproduce both measurements](scripts/bench-wire-codecs.ts)

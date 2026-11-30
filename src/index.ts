@@ -118,6 +118,7 @@ import signalingServerApi, {
   requestCurrentSocketRoomLeave,
   sendRoomRequestMessage,
 } from "./api/signalingServerApi";
+import { isRelayTransport } from "./api/webrtc/messageRoute";
 import webrtcApi, { snapshotPeerConnections } from "./api/webrtc";
 import {
   getRoomIceConfigurationMutex,
@@ -1103,6 +1104,33 @@ export interface MessageTransferHandle {
   cancel(): Promise<void>;
 }
 
+/** Authenticated identities on this channel. Pass a snapshot to sendMessage
+ * to keep a one-message relay bound to the people present before reconnecting. */
+const channelRecipients = (
+  roomId: string,
+  label: string,
+  relayOnly = false,
+): string[] => {
+  const room = store.getState().rooms.find((entry) => entry.id === roomId);
+  const channel = room?.channels.find((entry) => entry.label === label);
+  if (!room || !channel) return [];
+  return [
+    ...new Set(
+      snapshotPeerConnections()
+        .filter(
+          (pc) =>
+            pc.roomId === roomId &&
+            channel.peerIds.includes(pc.withPeerId) &&
+            pc.connectionState === "connected" &&
+            room.handshakeStatusByPeer?.[pc.withPeerId]?.status ===
+              "authenticated" &&
+            (!relayOnly || isRelayTransport(pc)),
+        )
+        .map((pc) => pc.withPeerPublicKey),
+    ),
+  ];
+};
+
 const sendMessage = (
   data: string | File,
   toChannel: string,
@@ -1112,9 +1140,18 @@ const sendMessage = (
   chunkSize = CHUNK_LEN,
   metadataSchemaVersion = 1,
   transferId = createTransferId(),
+  options?: { relayRecipients: readonly string[] },
 ): MessageTransferHandle => {
   if (!/^[0-9a-f]{64}$/.test(transferId))
     throw new Error("Invalid transfer ID");
+  const relayRecipients =
+    options && Array.from(new Set(options.relayRecipients));
+  if (
+    relayRecipients &&
+    (relayRecipients.length === 0 ||
+      relayRecipients.some((key) => !/^[0-9a-f]{64}$/.test(key)))
+  )
+    throw new Error("Choose an authenticated recipient for the relay");
   const transfer = beginTransfer(roomId, transferId);
   const request = dispatch(
     webrtcApi.endpoints.sendMessage.initiate(
@@ -1122,6 +1159,7 @@ const sendMessage = (
         transferId,
         data,
         label: toChannel,
+        relayRecipients,
         roomId,
         minChunks,
         chunkSize,
@@ -1193,6 +1231,13 @@ const resumePendingMessages = (
           ),
       );
       if (!hasRecipient) continue;
+      if (
+        message.relayOnly &&
+        !channelRecipients(roomId, message.channelLabel, true).some((key) =>
+          message.remainingRecipients.some((peer) => peer.publicKey === key),
+        )
+      )
+        continue;
       try {
         const result = await dispatch(
           webrtcApi.endpoints.sendMessage.initiate(
@@ -2205,6 +2250,7 @@ export const p2party = {
   getRoomStats: getDBRoomStats,
   // openChannel,
   sendMessage,
+  channelRecipients,
   listPendingMessages,
   resumePendingMessages,
   cancelPendingMessage,

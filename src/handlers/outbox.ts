@@ -12,6 +12,7 @@ import type {
 } from "../db/outboxTypes";
 
 export interface PendingMessage {
+  relayOnly?: true;
   transferId: string;
   roomId: string;
   channelLabel: string;
@@ -30,6 +31,7 @@ export interface PendingMessage {
 }
 
 export const pendingMessageView = (row: OutboxManifest): PendingMessage => ({
+  ...(row.relayOnly ? { relayOnly: true as const } : {}),
   transferId: row.transferId,
   roomId: row.roomId,
   channelLabel: row.channelLabel,

@@ -1,3 +1,4 @@
+import { outboxPolicyBinding } from "../api/webrtc/messageRoute";
 import { getDB } from "./src/getDB";
 import { decodeRoomPolicyV1, encodeRoomPolicyV1 } from "../roomPolicy";
 import { hexToUint8Array, uint8ArrayToHex } from "../utils/uint8array";
@@ -192,6 +193,7 @@ export async function executeOutbox(
         );
       const manifest: OutboxManifest = {
         ...input,
+        policyHex: outboxPolicyBinding(input.policyHex, input.relayOnly),
         identityRevision: current.recordRevision,
         recipients: input.recipients.map((r) => ({ ...r, delivered: false })),
         createdAt: now,

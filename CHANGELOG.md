@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## Browser experiments
 
+- Compact blind-chat stores use 89.8% fewer carrier bytes per scan. Oversized signed descriptions travel over the same fixed cover slots. Both peers verified application messages in 815–920 ms across four 145 ms local runs. [Results, fault tests and source](examples/browser-rendezvous/compact-profile.md)
+
 - Two visitors can exchange encrypted text through their own HTTPS rendezvous stores. Each browser checks the selected store pair and the live connection certificate. [Browser chat and operator setup](examples/browser-rendezvous/README.md#chat-with-another-person-using-your-stores)
 
 - Persist each opaque append once in SQLite. Forty appends took a median 42.2 ms of store CPU, down from 253.6 ms. [Durable-store and two-browser timings](examples/browser-rendezvous/fast-handoff.md#two-browsers-and-durable-stores)

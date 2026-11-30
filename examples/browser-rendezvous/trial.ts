@@ -16,6 +16,7 @@ import { MemoryStorePersistence } from "../../src/blindRendezvous/prototype/stor
 import { createPrototypeStoreHandler } from "../../src/blindRendezvous/prototype/store/storeHttp";
 import { ingressWindow } from "../../src/blindRendezvous/publicWindow";
 import { PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS } from "../../src/utils/constants";
+import { browserChatProfiles } from "./browserProfiles";
 
 export async function runBrowserTrial(
   wasm: ArrayBuffer,
@@ -113,7 +114,10 @@ export async function runBrowserTrial(
         rtcConfig: {
           iceServers: [],
           iceCandidatePoolSize:
-            deliveryProfile === "experimental-early-read-v1" ? 1 : 0,
+            deliveryProfile === browserChatProfiles.full.name ||
+            deliveryProfile === browserChatProfiles.compact.name
+              ? 1
+              : 0,
         },
         onEvent: ({ kind }) => {
           if (ended) return;
@@ -185,6 +189,7 @@ export async function connectBrowserPeer(options: {
   capability: Uint8Array;
   origins: readonly [string, string];
   windowMs: number;
+  profile?: keyof typeof browserChatProfiles;
   rtcConfig: RTCConfiguration;
   signal: AbortSignal;
   onProgress: (state: "identity" | "authenticated") => void;
@@ -216,7 +221,7 @@ export async function connectBrowserPeer(options: {
       capability: options.capability,
       storeOrigins: options.origins,
       requireTwoStores: true,
-      deliveryProfile: "experimental-early-read-v1",
+      deliveryProfile: browserChatProfiles[options.profile ?? "full"].name,
       deliveryWindowMs: BigInt(options.windowMs),
       rtcConfig: options.rtcConfig,
       storeFetch: (url, init) =>

@@ -6,21 +6,21 @@ The standard browser experiment stops after verified discovery. It makes no exte
 
 ## Chat with another person using your stores
 
-Open **Blind chat with a peer**, enter the two operators’ HTTPS store origins and select their shared window interval. Send the private invitation to one person. Both people choose **Connect to peer** after reviewing the endpoints and traffic estimate. The invitation secret stays in the URL fragment. Each browser verifies two distinct signed store identities, the live WebRTC certificate and the protocol-v4 session before enabling the composer. Each browser starts with one minute and can explicitly add time. Use Chromium on a network that permits a direct connection. Each store and the STUN service can see the visitor’s IP, and the peer can learn it through WebRTC. [Open blind chat on p2party.com](https://p2party.com/session-lab/#blind-chat)
+Open **Blind chat with a peer**, enter the two operators’ HTTPS store origins and choose their shared store profile and window interval. Send the private invitation to one person. Both people choose **Connect to peer** after reviewing the endpoints and traffic estimate. The invitation secret stays in the URL fragment. Each browser verifies two distinct signed store identities, the live WebRTC certificate and the protocol-v4 session before enabling the composer. Each browser starts with one minute and can explicitly add time. Use Chromium on a network that permits a direct connection. Each store and the STUN service can see the visitor’s IP, and the peer can learn it through WebRTC. [Open blind chat on p2party.com](https://p2party.com/session-lab/#blind-chat)
 
 Each operator runs a separate store with its own key and SQLite database. Start from the SDK checkout with dependencies installed and its pinned WebAssembly module built. [Build the SDK from source](../../CONTRIBUTING.md#building-from-source) Set the same delivery profile and interval at both stores. Give the operator’s HTTPS reverse proxy a private route to the loopback listener. Preserve the request path and return the store’s CORS headers. Apply the deployment’s access and egress limits at the proxy. The page supports stores that accept participants without a browser bearer token, including HTTPS origins reachable through a private network. The outgoing store requests omit cookies.
 
 ```sh
 export P2PARTY_STORE_PROTOTYPE=1 P2PARTY_STORE_OPEN_ALLOCATION=1
 export P2PARTY_STORE_PUBLIC_ORIGIN=https://store.example
-export P2PARTY_STORE_DELIVERY_PROFILE=experimental-early-read-v1
+export P2PARTY_STORE_DELIVERY_PROFILE=experimental-compact-v1
 export P2PARTY_STORE_WINDOW_MS=1000 P2PARTY_STORE_PORT=5910
 export P2PARTY_STORE_DB=/path/to/private/store.sqlite
 export P2PARTY_STORE_KEY_FILE=/path/to/private/store.key
 bun run store:prototype
 ```
 
-The example origin and private directory are operator settings. The listener binds to `127.0.0.1` and signs the advertised HTTPS origin into its descriptor. Use distinct keys and origins. Keep each database with its original key, origin and profile when restarting. At 1,000 ms a browser downloads about 166 MB of padded bodies per connected minute across both stores. At 500 ms it needs about 331 MB and at 200 ms about 828 MB, before overhead and retries. The one-tab discovery trial is available to anyone without operating a store. [Store installation, lifetime and retention](../../docs/blind-rendezvous-two-store-prototype.md)
+The example origin and private directory are operator settings. Each store binds to loopback and signs its HTTPS origin. Give fresh compact stores distinct keys and databases. An existing database remains tied to its key, origin and signed profile. Choose **Original** on the website for stores running `experimental-early-read-v1`. Its invitations still select that profile. Compact scans cost about **17 MB per connected minute at 1,000 ms**, 34 MB at 500 ms, 85 MB at 200 ms, or 117 MB at 145 ms per browser across both stores. HTTP, checkpoints, uploads and retries add traffic. The original profile costs 166 MB per minute at 1,000 ms. [Timing study and failure cases](compact-profile.md) · [Store installation and retention](../../docs/blind-rendezvous-two-store-prototype.md)
 
 Build the browser module with the repository’s pinned Bun. Supply the matching SDK WASM to `runBrowserTrial(wasm, signal, progress)`. Its `trialRoomPolicy` export describes the same immutable policy the pair driver uses.
 
@@ -29,6 +29,8 @@ bash examples/browser-rendezvous/build.sh /tmp/p2party-discovery.mjs
 ```
 
 ## What the browser spent on discovery
+
+The current compact fast trial completed in 631–706 ms and transferred 3.85–3.93 MB across both in-tab peers. The older schedules below provide the historical comparisons. [Compact profile and real two-peer timings](compact-profile.md)
 
 The later 115 ms experiment reached a median **693.5 ms** for the in-tab handoff. Two networked browser contexts and durable stores missed deadlines at the shorter intervals. [Stage timings, traffic and failure cases](fast-handoff.md)
 

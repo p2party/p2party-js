@@ -1,5 +1,7 @@
 # How quickly can two fresh peers find each other?
 
+The subsequent compact profile reduces the fixed scan and supports long offers across successive slots. [Two-browser timings, network shaping and fault tests](compact-profile.md)
+
 On 30 November 2026 two fresh peers on one M2 Max verified the same channel and reciprocal DTLS fingerprints in **654–731 ms** across six foreground Chromium trials at a 115 ms window. The median was **693.5 ms**. The browser had loaded the code and cryptography before the timer started. Each run created fresh identities, connection candidates, an invitation and two separately keyed in-tab stores. [Individual measurements](fast-handoff.jsonl)
 
 | Timing from start                     | Median across six runs |

@@ -143,16 +143,21 @@ const requireProvider = (
  * Padding is what makes real and dummy objects the same length; a caller that
  * skipped it would publish a length that varies with the operation.
  */
+const carrierFramingOverhead =
+  encodeCanonical(carrierPlaintextV1Schema, {
+    operationBytes: new Uint8Array(0),
+    carrierPadding: new Uint8Array(0),
+  }).length + CARRIER_AEAD_SUITE_1_TAG_BYTES;
+
+export const carrierPayloadCapacity = (
+  fixedCarrierObjectBytes: number,
+): number => fixedCarrierObjectBytes - carrierFramingOverhead;
+
 export const buildCarrierPlaintext = (
   operationBytes: Uint8Array,
   fixedCarrierObjectBytes: number,
 ): CarrierPlaintextV1 => {
-  const framingOverhead =
-    encodeCanonical(carrierPlaintextV1Schema, {
-      operationBytes: new Uint8Array(0),
-      carrierPadding: new Uint8Array(0),
-    }).length + CARRIER_AEAD_SUITE_1_TAG_BYTES;
-  const available = fixedCarrierObjectBytes - framingOverhead;
+  const available = carrierPayloadCapacity(fixedCarrierObjectBytes);
   if (operationBytes.length > available)
     fail("operation does not fit this profile's carrier size class");
   return {

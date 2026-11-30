@@ -36,7 +36,7 @@ export interface DeliverySizeClassV1 {
 
 export interface DeliveryProfileV1 {
   version: 1;
-  carrierEnvelopeCodec: 1;
+  carrierEnvelopeCodec: 1 | 2;
   publicStoreProtocol: 1;
   carrierAeadSuite: 1;
   admissionScheme: number;
@@ -481,7 +481,23 @@ export const withDeliveryWindowMs = (
 };
 
 export type PrototypeDeliveryProfileName =
-  "pinned" | "experimental-critical-later-v1" | "experimental-early-read-v1";
+  | "pinned"
+  | "experimental-critical-later-v1"
+  | "experimental-early-read-v1"
+  | "experimental-compact-v1";
+
+/** Fixed carrier-object downloads for one peer at one store, excluding HTTP and checkpoints. */
+export function publicScanBytesPerStore(profile: DeliveryProfileV1): number {
+  const hash = new Uint8Array(32);
+  return profile.sizeClasses.reduce(
+    (total, sizeClass) =>
+      total +
+      sizeClass.publicChunksPerWindow *
+        profile.publicChunkObjectCount *
+        carrierObjectWireBytes(profile, sizeClass.id, hash),
+    0,
+  );
+}
 
 /** Give the store at least two wake-up opportunities between finalization and
  * the earliest scheduled read. The bound retains the recovery cadence of
@@ -505,7 +521,8 @@ export const selectPrototypeDeliveryProfile = (
   let profile = PROTOTYPE_DELIVERY_PROFILE_V0;
   if (
     name === "experimental-critical-later-v1" ||
-    name === "experimental-early-read-v1"
+    name === "experimental-early-read-v1" ||
+    name === "experimental-compact-v1"
   ) {
     // Rotate roles one slot later within each size class. Presence takes the
     // first slot, leaving more time after the read for dependent flights.
@@ -519,7 +536,7 @@ export const selectPrototypeDeliveryProfile = (
         })),
       })),
     };
-    if (name === "experimental-early-read-v1") {
+    if (name !== "experimental-critical-later-v1") {
       // Same five cover slots, classes and eight allocations. Give the
       // authenticated response more of the window after the fixed public read.
       const offsets = [
@@ -539,11 +556,19 @@ export const selectPrototypeDeliveryProfile = (
         })),
       };
     }
+    if (name === "experimental-compact-v1") {
+      profile = {
+        ...profile,
+        carrierEnvelopeCodec: 2,
+        sizeClasses: profile.sizeClasses.map((sizeClass) => ({
+          ...sizeClass,
+          fixedCarrierObjectBytes: sizeClass.id === 0 ? 4352 : 2048,
+        })),
+      };
+    }
     validateDeliveryProfileGeometry(profile);
   } else if (name !== "pinned") {
-    fail(
-      "unknown prototype delivery profile; expected pinned, experimental-critical-later-v1 or experimental-early-read-v1",
-    );
+    fail("unknown prototype delivery profile name");
   }
   return windowMs === undefined
     ? profile

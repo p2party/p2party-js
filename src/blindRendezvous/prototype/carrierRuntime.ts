@@ -85,6 +85,10 @@ import {
 } from "../publicWindow";
 import { PROTOTYPE_MAX_READ_WINDOWS } from "../../utils/constants";
 import { sizeClassForPayloadClass } from "./profile";
+import {
+  CarrierFragmentReader,
+  frameCarrierOperation,
+} from "./carrierFragments";
 import { buildAppendAdmission } from "./storeClient";
 import { operationServiceRole } from "./workKinds";
 
@@ -364,13 +368,12 @@ const readIsLost = (status: WindowScan["status"]): boolean =>
   status === "stopped";
 
 interface OutboxEntry {
-  /** The exact canonical bytes both stores carry, identical across carriers. */
-  readonly operationBytes: Uint8Array;
+  readonly frames: readonly Uint8Array[];
   readonly sizeClassId: number;
   readonly role: OperationServiceRoleV1;
   readonly workKind: ServiceWorkKindV1;
   /** `storeIdHex` values this entry is still owed to. */
-  readonly targets: Set<string>;
+  readonly targets: Map<string, number>;
 }
 
 /* ------------------------------------------------------------------ *
@@ -436,6 +439,10 @@ export class CarrierRuntime {
 
   readonly #schedulers: readonly StoreSchedulerState[];
   readonly #outbox: OutboxEntry[] = [];
+  readonly #fragmentReaders = new Map<
+    PrototypeStoreClient,
+    CarrierFragmentReader
+  >();
   readonly #seen = new Set<string>();
   readonly #backfilled = new Set<string>();
   readonly #hinted = new Set<string>();
@@ -577,6 +584,7 @@ export class CarrierRuntime {
   /** Disarm the schedule and wipe the allocation secrets still held. */
   stop(): void {
     this.#activeRun = null;
+    this.#fragmentReaders.clear();
     this.#windowReads.clear();
     this.#scanStatuses.clear();
     if (this.#handle !== null) this.#timers.clearTimeout(this.#handle);
@@ -1197,7 +1205,7 @@ export class CarrierRuntime {
       });
       return;
     }
-    const { object, entry } = built;
+    const { object, entry, frameIndex } = built;
     // `stop` wipes the allocation secrets, so a runtime stopped while this
     // handler was sealing must not go on to sign an admission with zeroes.
     if (!this.#activeRun) return;
@@ -1251,8 +1259,10 @@ export class CarrierRuntime {
     }
     if (held === null) return;
 
-    if (entry !== null) {
-      entry.targets.delete(storeIdHex);
+    if (entry !== null && entry.targets.get(storeIdHex) === frameIndex) {
+      if (frameIndex + 1 === entry.frames.length)
+        entry.targets.delete(storeIdHex);
+      else entry.targets.set(storeIdHex, frameIndex + 1);
       if (entry.targets.size === 0) this.#dropEntry(entry);
     }
     // The receipt is the whole input to the custody check the next scan runs:
@@ -1294,17 +1304,20 @@ export class CarrierRuntime {
   ): Promise<{
     readonly object: Uint8Array;
     readonly entry: OutboxEntry | null;
+    readonly frameIndex: number;
   } | null> {
     if (entry !== null) {
       try {
+        const frameIndex = entry.targets.get(store.storeIdHex)!;
         return {
           object: await this.#sealObject(
             store,
             window,
             sizeClass,
-            entry.operationBytes,
+            entry.frames[frameIndex],
           ),
           entry,
+          frameIndex,
         };
       } catch (error) {
         // Not a store fault: the store did nothing here, and blaming it for
@@ -1323,6 +1336,7 @@ export class CarrierRuntime {
       return {
         object: await this.#coverObject(store, window, sizeClass),
         entry: null,
+        frameIndex: 0,
       };
     } catch {
       // Cover this profile cannot build means its own geometry is unusable;
@@ -1769,13 +1783,34 @@ export class CarrierRuntime {
       // of unrelated rooms sharing one carrier.
       if (plaintext === null || run !== this.#activeRun) return null;
       operationBytes = plaintext.operationBytes;
+      if (this.#profile.carrierEnvelopeCodec === 2) {
+        let reader = this.#fragmentReaders.get(store);
+        if (!reader) {
+          reader = new CarrierFragmentReader();
+          this.#fragmentReaders.set(store, reader);
+        }
+        const assembled = reader.read(
+          operationBytes,
+          this.#sizeClass(sizeClassId),
+          window,
+        );
+        if (assembled === null) return null;
+        operationBytes = assembled;
+      }
     } catch {
       return null;
     }
 
     try {
+      const operation = decodeOperation(operationBytes);
+      if (
+        this.#profile.carrierEnvelopeCodec === 2 &&
+        operation.operationPayloadClass !==
+          this.#sizeClass(sizeClassId).operationPayloadClass
+      )
+        return null;
       return await validateAndIdentifyOperationCandidate(
-        decodeOperation(operationBytes),
+        operation,
         context,
         this.#module,
       );
@@ -1946,11 +1981,14 @@ export class CarrierRuntime {
       });
     }
     this.#outbox.push({
-      operationBytes,
+      frames:
+        this.#profile.carrierEnvelopeCodec === 2
+          ? frameCarrierOperation(operationBytes, sizeClass)
+          : [operationBytes],
       sizeClassId: sizeClass.id,
       role: operationServiceRole(workKind),
       workKind,
-      targets: new Set(targets),
+      targets: new Map(targets.map((store) => [store, 0])),
     });
   }
 

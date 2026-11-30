@@ -88,20 +88,29 @@ const WINDOW_MS = argOf("window-ms", 4000);
 const DEADLINE_MS = argOf("deadline-ms", 180_000);
 const PINNED_COHORT = 8;
 const SLOT_ORDER = stringArgOf("slot-order", "pinned");
-if (!["pinned", "critical-later", "early-read"].includes(SLOT_ORDER))
-  throw new Error("Expected --slot-order=pinned, critical-later or early-read");
+if (!["pinned", "critical-later", "early-read", "compact"].includes(SLOT_ORDER))
+  throw new Error(
+    "Expected --slot-order=pinned, critical-later, early-read or compact",
+  );
 const COHORT = argOf("cohort", null);
 const DELIVERY_PROFILE =
-  SLOT_ORDER === "pinned"
-    ? "pinned"
-    : SLOT_ORDER === "early-read"
-      ? "experimental-early-read-v1"
-      : "experimental-critical-later-v1";
+  SLOT_ORDER === "pinned" ? "pinned" : `experimental-${SLOT_ORDER}-v1`;
 const PROFILE_ENV = {
   P2PARTY_STORE_DELIVERY_PROFILE: DELIVERY_PROFILE,
   P2PARTY_BLIND_COHORT: COHORT === null ? "" : String(COHORT),
 };
 const START_PHASE = argOf("start-phase-ms", null);
+const SDP_PADDING = argOf("sdp-padding-bytes", 0);
+const DOWNLINK_MBPS = argOf("downlink-mbps", 0);
+if (
+  !Number.isInteger(SDP_PADDING) ||
+  (SDP_PADDING !== 0 && SDP_PADDING < 5000) ||
+  SDP_PADDING > 28000 ||
+  !Number.isFinite(DOWNLINK_MBPS) ||
+  DOWNLINK_MBPS < 0 ||
+  DOWNLINK_MBPS > 1000
+)
+  throw Error("Invalid SDP padding or per-browser download rate");
 if (
   START_PHASE !== null &&
   (!Number.isSafeInteger(START_PHASE) ||
@@ -133,7 +142,7 @@ if (CHUNK_DELAY && REQUESTED !== "healthy")
  * it has left to make it. Nothing announced that choice before this constant
  * existed.
  */
-const EXPECTED_TRANSPORT_PAYLOAD_CLASS = 0;
+const EXPECTED_TRANSPORT_PAYLOAD_CLASS = SDP_PADDING ? 1 : 0;
 
 /**
  * Which of design §5's routes a store request went to, from its URL.
@@ -611,6 +620,48 @@ const runScenario = async (name, index, profileInfo) => {
   const openPage = async (label, origins) => {
     const context = await browser.newContext();
     const page = await context.newPage();
+    if (SDP_PADDING > 0) {
+      // Exercise large signed connection descriptions while retaining the
+      // browser's real fingerprints, candidates, ICE, DTLS and data channel.
+      await page.addInitScript((padding) => {
+        const proto = RTCPeerConnection.prototype;
+        const original = Object.getOwnPropertyDescriptor(
+          proto,
+          "localDescription",
+        ).get;
+        Object.defineProperty(proto, "localDescription", {
+          configurable: true,
+          get() {
+            const description = original.call(this);
+            return description === null
+              ? null
+              : new RTCSessionDescription({
+                  type: description.type,
+                  sdp:
+                    description.sdp +
+                    "a=x-fixture:" +
+                    "p".repeat(padding) +
+                    "\r\n",
+                });
+          },
+        });
+      }, SDP_PADDING);
+    }
+    if (DOWNLINK_MBPS > 0) {
+      const session = await context.newCDPSession(page);
+      await session.send("Network.enable");
+      await session.send("Network.emulateNetworkConditionsByRule", {
+        offline: false,
+        matchedNetworkConditions: [
+          {
+            urlPattern: "",
+            latency: 0,
+            downloadThroughput: (DOWNLINK_MBPS * 1e6) / 8,
+            uploadThroughput: -1,
+          },
+        ],
+      });
+    }
     if (CHUNK_DELAY > 0) {
       // Defer handing a successful local chunk fetch back to the client.
       // The checkpoint, uploads, browser HTTP cache and store remain native.
@@ -723,7 +774,9 @@ const runScenario = async (name, index, profileInfo) => {
         storeOrigins: origins,
         rtcConfig: {
           iceServers: [],
-          iceCandidatePoolSize: SLOT_ORDER === "early-read" ? 1 : 0,
+          iceCandidatePoolSize: ["early-read", "compact"].includes(SLOT_ORDER)
+            ? 1
+            : 0,
         },
         deliveryProfile: DELIVERY_PROFILE,
         deliveryWindowMs: String(WINDOW_MS),
@@ -1582,6 +1635,8 @@ try {
             slotOrder: SLOT_ORDER,
             profileHash: profileInfo.deliveryProfileHash,
             requestedPhaseMs: START_PHASE,
+            sdpPaddingBytes: SDP_PADDING,
+            downlinkMbps: DOWNLINK_MBPS,
             actualPhaseMs: outcome.startPhase,
             chunkReplyDelayMs: CHUNK_DELAY,
             delayedReads: outcome.delayedReads,

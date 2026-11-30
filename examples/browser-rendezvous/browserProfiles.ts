@@ -13,7 +13,12 @@ function describe(name: PrototypeDeliveryProfileName) {
   };
 }
 
+export const compactChatWindows = [1000, 500, 200, 145] as const;
+
 export const browserChatProfiles = {
-  compact: describe("experimental-compact-v1"),
+  compact: {
+    ...describe("experimental-compact-v1"),
+    windows: compactChatWindows,
+  },
   full: describe("experimental-early-read-v1"),
 } as const;

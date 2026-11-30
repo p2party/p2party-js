@@ -318,6 +318,35 @@ describe("prototype store client", () => {
     });
   });
 
+  test("discovers an allowed signed profile in one public read", async () => {
+    await withStore(async (store, clock) => {
+      const requests: string[] = [];
+      const record = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        requests.push(
+          (init?.method ?? "GET") + " " + new URL(String(input)).pathname,
+        );
+        return fetch(input, init);
+      }) as typeof fetch;
+      const options = {
+        origin: store.origin,
+        module: cryptoModule,
+        nowMs: () => clock.now,
+        fetch: record,
+      };
+      const other = withDeliveryWindowMs(PROTOTYPE_DELIVERY_PROFILE_V0, 2_000n);
+      await expect(
+        PrototypeStoreClient.discoverProfile(options, [other, profile]),
+      ).resolves.toEqual({
+        storeIdHex: hex(store.core.storeId),
+        windowMs: Number(profile.deliveryWindowMs),
+      });
+      expect(requests).toEqual(["GET " + PROTOTYPE_STORE_ROUTES.descriptor]);
+      await expect(
+        PrototypeStoreClient.discoverProfile(options, [other]),
+      ).rejects.toThrow(StoreClientError);
+    });
+  });
+
   test("a store of the previous prototype version is refused with a typed version error", async () => {
     await withStore(async (store, clock) => {
       // A prototype-v0 store knows none of this client's paths: it answers
@@ -419,6 +448,18 @@ describe("prototype store client", () => {
 
       await expect(
         connect(store.origin, clock, { fetch: forged }),
+      ).rejects.toThrow(StoreClientError);
+
+      await expect(
+        PrototypeStoreClient.discoverProfile(
+          {
+            origin: store.origin,
+            module: cryptoModule,
+            nowMs: () => clock.now,
+            fetch: forged,
+          },
+          [profile],
+        ),
       ).rejects.toThrow(StoreClientError);
 
       // A store that does not advertise this profile's compatibility hash is

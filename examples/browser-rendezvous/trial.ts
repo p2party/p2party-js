@@ -16,15 +16,64 @@ import { MemoryStorePersistence } from "../../src/blindRendezvous/prototype/stor
 import { createPrototypeStoreHandler } from "../../src/blindRendezvous/prototype/store/storeHttp";
 import { ingressWindow } from "../../src/blindRendezvous/publicWindow";
 import { PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS } from "../../src/utils/constants";
-import { browserChatProfiles } from "./browserProfiles";
+import { browserChatProfiles, compactChatWindows } from "./browserProfiles";
+import { PrototypeStoreClient } from "../../src/blindRendezvous/prototype/storeClient";
+
+const participantFetch =
+  (signal: AbortSignal): typeof fetch =>
+  (url, init) =>
+    fetch(url, {
+      ...init,
+      credentials: "omit",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+    });
+
+/** Before creating an invitation, check the two participant-supplied stores
+ * using descriptor GETs only. Opening an invitation makes no store requests. */
+export async function inspectBrowserStores(
+  wasm: ArrayBuffer,
+  origins: readonly [string, string],
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const module = await loadPrototypeCrypto(wasm);
+  signal.throwIfAborted();
+  const profiles = compactChatWindows.map((ms) =>
+    selectPrototypeDeliveryProfile(
+      browserChatProfiles.compact.name,
+      BigInt(ms),
+    ),
+  );
+  const responses = await Promise.all(
+    origins.map((origin) =>
+      PrototypeStoreClient.discoverProfile(
+        {
+          origin,
+          module,
+          fetch: participantFetch(signal),
+          nowMs: () => BigInt(Date.now()),
+        },
+        profiles,
+      ),
+    ),
+  );
+  signal.throwIfAborted();
+  if (responses[0].storeIdHex === responses[1].storeIdHex)
+    throw Error("The two addresses identify the same store");
+  if (responses[0].windowMs !== responses[1].windowMs)
+    throw Error("The two stores have different schedules");
+  return responses[0].windowMs;
+}
 
 export async function runBrowserTrial(
   wasm: ArrayBuffer,
   signal: AbortSignal,
   progress: (step: "discovery" | "identity" | "handoff") => void,
   {
-    deliveryProfile = "experimental-critical-later-v1",
-    deliveryWindowMs = 2000n,
+    deliveryProfile = "experimental-compact-v1",
+    deliveryWindowMs = 115n,
   }: {
     deliveryProfile?: PrototypeDeliveryProfileName;
     deliveryWindowMs?: bigint;
@@ -189,7 +238,6 @@ export async function connectBrowserPeer(options: {
   capability: Uint8Array;
   origins: readonly [string, string];
   windowMs: number;
-  profile?: keyof typeof browserChatProfiles;
   rtcConfig: RTCConfiguration;
   signal: AbortSignal;
   onProgress: (state: "identity" | "authenticated") => void;
@@ -221,16 +269,10 @@ export async function connectBrowserPeer(options: {
       capability: options.capability,
       storeOrigins: options.origins,
       requireTwoStores: true,
-      deliveryProfile: browserChatProfiles[options.profile ?? "full"].name,
+      deliveryProfile: browserChatProfiles.compact.name,
       deliveryWindowMs: BigInt(options.windowMs),
       rtcConfig: options.rtcConfig,
-      storeFetch: (url, init) =>
-        fetch(url, {
-          ...init,
-          signal: init?.signal
-            ? AbortSignal.any([lifetime, init.signal])
-            : lifetime,
-        }),
+      storeFetch: participantFetch(lifetime),
       onEvent: ({ kind }) => {
         if (lifetime.aborted) return;
         if (kind === "peer-observed") onProgress("identity");

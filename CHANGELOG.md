@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## Browser experiments
 
+- Discover a pair of compatible stores from their signed descriptors before creating a blind-chat invitation. Guests open the link and connect. [Browser chat and operator setup](examples/browser-rendezvous/README.md#chat-with-another-person-using-your-stores)
+
 - Compact blind-chat stores use 89.8% fewer carrier bytes per scan. Oversized signed descriptions travel over the same fixed cover slots. Both peers verified application messages in 815–920 ms across four 145 ms local runs. [Results, fault tests and source](examples/browser-rendezvous/compact-profile.md)
 
 - Two visitors can exchange encrypted text through their own HTTPS rendezvous stores. Each browser checks the selected store pair and the live connection certificate. [Browser chat and operator setup](examples/browser-rendezvous/README.md#chat-with-another-person-using-your-stores)

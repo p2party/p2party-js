@@ -1444,8 +1444,9 @@ const textDecoder = new TextDecoder("utf-8", { fatal: true });
  */
 type StoreTransport = (...args: Parameters<typeof fetch>) => Promise<Response>;
 
-const transportOf = (options: StoreClientOptions): StoreTransport =>
-  options.fetch ?? ((...args) => globalThis.fetch(...args));
+const transportOf = (
+  options: Pick<StoreClientOptions, "fetch">,
+): StoreTransport => options.fetch ?? ((...args) => globalThis.fetch(...args));
 
 const hexOf = (value: Uint8Array): string =>
   [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -1740,13 +1741,47 @@ export class PrototypeStoreClient {
     const profile = structuredClone(options.profile);
     if (!bytesEqual(await deliveryProfileHash(profile), profileHash))
       fail("the delivery profile hash does not match the local profile");
-    const transport = transportOf(options);
+    const { client } = await this.#connectProfile(
+      options,
+      [{ profile, profileHash }],
+      requestDeadlineMs(profile),
+    );
+    return client;
+  }
 
-    // The descriptor fetch is bounded like every later request, and for the
-    // same reason: a store that accepts this connection and then says nothing
-    // would otherwise leave the caller's whole composition waiting on one
-    // origin before the run has begun.
-    const deadlineMs = requestDeadlineMs(profile);
+  /** Read just the public descriptor. Use the same origin, signature, route,
+   * retention and compatibility checks as a normal connection. No allocation
+   * or room secret is needed to learn the store's signed delivery settings. */
+  static async discoverProfile(
+    options: Omit<StoreClientOptions, "profile" | "profileHash">,
+    profiles: readonly DeliveryProfileV1[],
+  ): Promise<{ storeIdHex: string; windowMs: number }> {
+    const candidates = await Promise.all(
+      profiles.map(async (value) => {
+        const profile = structuredClone(value);
+        return { profile, profileHash: await deliveryProfileHash(profile) };
+      }),
+    );
+    const { client, selected } = await this.#connectProfile(
+      options,
+      candidates,
+      5000,
+    );
+    return {
+      storeIdHex: client.storeIdHex,
+      windowMs: Number(selected.deliveryWindowMs),
+    };
+  }
+
+  static async #connectProfile(
+    options: Omit<StoreClientOptions, "profile" | "profileHash">,
+    candidates: readonly {
+      profile: DeliveryProfileV1;
+      profileHash: Uint8Array;
+    }[],
+    deadlineMs: number,
+  ) {
+    const transport = transportOf(options);
     const deadline = armDeadline(options.timers ?? platformTimers, deadlineMs);
     let served: PrototypeStoreDescriptorDocumentV1;
     try {
@@ -1821,6 +1856,15 @@ export class PrototypeStoreClient {
         `storeClient: the store states a retention of ${String(descriptor.retentionWindows)} windows, more than the ${String(PROTOTYPE_STORE_MAX_RETENTION_WINDOWS)} this client accepts`,
       );
 
+    const selected =
+      candidates.length === 1
+        ? candidates[0]
+        : candidates.find(({ profileHash }) =>
+            descriptorSupportsProfile(descriptor, profileHash),
+          );
+    if (!selected)
+      fail("the store does not serve a supported delivery profile");
+    const { profile, profileHash } = selected;
     // Prototype compatibility is deliberately its own hash: a store that
     // advertises release compatibility bytes is refused rather than
     // half-spoken to.
@@ -1886,8 +1930,8 @@ export class PrototypeStoreClient {
       ]),
     );
 
-    return new PrototypeStoreClient(
-      { ...options, profile },
+    const client = new PrototypeStoreClient(
+      { ...options, profile, profileHash },
       {
         storeId: storeIdBytes,
         descriptor,
@@ -1901,6 +1945,7 @@ export class PrototypeStoreClient {
         objectBytesByClass,
       },
     );
+    return { client, selected: profile };
   }
 
   /** True once this store has been caught in a fault no absence explains. */

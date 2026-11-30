@@ -24,6 +24,7 @@
  * registry.
  */
 
+import { bytesEqual } from "../../canonicalSchema";
 import { encodeStoreWitnessRecordV1 } from "../storeWire";
 
 import type {
@@ -149,7 +150,7 @@ export interface StorePersistencePort {
    * same bytes without them.
    *
    * They are an accelerator, not a source of truth. An implementation may
-   * omit them (`MemoryStorePersistence` does), and a window finalized before
+   * omit them, and a window finalized before
    * they were written, or whose rows failed to save, has none; the core then
    * answers from `loadWindow`. They are consulted only after the clock has
    * decided that the read is of a finalized, retained window, so a row never
@@ -330,6 +331,9 @@ export class MemoryStorePersistence implements StorePersistencePort {
   // Windows are u64, so a decimal string is the only lossless Map key.
   readonly #windows = new Map<string, StoreWindowState>();
   readonly #witnesses = new Map<string, MemoryWitnessWindow>();
+  // Keep just the most recent window's signed HTTP bodies. Older reads use
+  // the persisted window. Each caller still receives its own writable bytes.
+  #recent: StoreFinalizedResponses | undefined;
 
   async loadWindow(window: bigint): Promise<StoreWindowState | null> {
     const stored = this.#windows.get(String(window));
@@ -338,6 +342,37 @@ export class MemoryStorePersistence implements StorePersistencePort {
 
   async saveWindow(state: StoreWindowState): Promise<void> {
     this.#windows.set(String(state.window), copyStoreWindowState(state));
+    if (this.#recent?.window === state.window) this.#recent = undefined;
+  }
+
+  async saveFinalizedResponses(
+    responses: StoreFinalizedResponses,
+  ): Promise<void> {
+    if (this.#windows.get(String(responses.window))?.finalized)
+      this.#recent = structuredClone(responses);
+  }
+
+  async loadChunkResponse(
+    window: bigint,
+    sizeClass: number,
+    chunkIndex: bigint,
+  ): Promise<Uint8Array | null> {
+    if (this.#recent?.window !== window) return null;
+    const chunk = this.#recent.chunks.find(
+      (row) => row.sizeClass === sizeClass && row.chunkIndex === chunkIndex,
+    );
+    return chunk ? Uint8Array.from(chunk.body) : null;
+  }
+
+  async loadCheckpointResponse(
+    window: bigint,
+    descriptorHash: Uint8Array,
+  ): Promise<Uint8Array | null> {
+    const recent = this.#recent;
+    return recent?.window === window &&
+      bytesEqual(recent.descriptorHash, descriptorHash)
+      ? Uint8Array.from(recent.checkpoint)
+      : null;
   }
 
   async lastFinalizedWindow(): Promise<bigint | null> {
@@ -386,7 +421,10 @@ export class MemoryStorePersistence implements StorePersistencePort {
 
   async deleteWindowsBefore(window: bigint, limit: number): Promise<number> {
     const doomed = smallestBelow(this.#windows.keys(), window, limit);
-    for (const each of doomed) this.#windows.delete(String(each));
+    for (const each of doomed) {
+      this.#windows.delete(String(each));
+      if (this.#recent?.window === each) this.#recent = undefined;
+    }
     return doomed.length;
   }
 

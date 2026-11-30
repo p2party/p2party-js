@@ -1714,20 +1714,21 @@ export class CarrierRuntime {
     for (const sizeClass of this.#classes) {
       const bucketObjects =
         sizeClass.publicChunksPerWindow * this.#profile.publicChunkObjectCount;
-      for (
-        let position = 0;
-        position < bucketObjects && index < objects.length;
-        position += 1, index += 1
-      ) {
+      const end = Math.min(index + bucketObjects, objects.length);
+      while (index < end) {
         if (run !== this.#activeRun) return [];
-        const candidate = await this.#openObject(
-          store,
-          window,
-          sizeClass.id,
-          objects[index],
-          context,
+        // Opens are independent. Bound pending crypto calls and deliver valid
+        // operations in the same public slot order on every device.
+        const batch = objects.slice(index, Math.min(index + 8, end));
+        const candidates = await Promise.all(
+          batch.map((object) =>
+            this.#openObject(store, window, sizeClass.id, object, context),
+          ),
         );
-        if (candidate !== null) identified.push(candidate);
+        if (run !== this.#activeRun) return [];
+        for (const candidate of candidates)
+          if (candidate !== null) identified.push(candidate);
+        index += batch.length;
       }
     }
     return identified;

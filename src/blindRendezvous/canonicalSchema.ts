@@ -435,19 +435,22 @@ const encodeInto = (
           path,
           `exceeds its ${String(descriptor.maxEntries)}-entry collection bound`,
         );
-      const encoded = entries.map((entry, index) =>
-        encodeCanonical(descriptor.item, entry, `${path}[${String(index)}]`),
-      );
-      if (descriptor.ordering === "sorted-unique") {
-        for (let index = 1; index < encoded.length; index++) {
-          const order = compareBytes(encoded[index - 1], encoded[index]);
+      writer.push(u16be(entries.length));
+      let previous: Uint8Array | undefined;
+      for (const [index, entry] of entries.entries()) {
+        const itemPath = `${path}[${String(index)}]`;
+        if (descriptor.ordering === "sequence") {
+          encodeInto(writer, descriptor.item, entry, itemPath);
+        } else {
+          const encoded = encodeCanonical(descriptor.item, entry, itemPath);
+          const order = previous ? compareBytes(previous, encoded) : -1;
           if (order > 0)
             fail(path, "must be sorted by its complete canonical key");
           if (order === 0) fail(path, "must be duplicate-free");
+          writer.push(encoded);
+          previous = encoded;
         }
       }
-      writer.push(u16be(entries.length));
-      for (const entry of encoded) writer.push(entry);
       return;
     }
     case "record": {

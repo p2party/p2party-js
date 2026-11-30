@@ -481,7 +481,21 @@ export const withDeliveryWindowMs = (
 };
 
 export type PrototypeDeliveryProfileName =
-  "pinned" | "experimental-critical-later-v1";
+  "pinned" | "experimental-critical-later-v1" | "experimental-early-read-v1";
+
+/** Give the store at least two wake-up opportunities between finalization and
+ * the earliest scheduled read. The bound retains the recovery cadence of
+ * stores running the original four-second profile. */
+export function storeFinalizationIntervalMs(
+  profile: DeliveryProfileV1,
+): number {
+  const slack =
+    profile.deliveryWindowMs -
+    profile.chunkFinalizationOffsetMs +
+    profile.publicReadOffsetMs -
+    profile.maxScheduleSkewMs;
+  return Math.max(1, Math.min(250, Number(slack / 2n)));
+}
 
 /** Select locally before deriving the expected signed descriptor compatibility hash. */
 export const selectPrototypeDeliveryProfile = (
@@ -489,7 +503,10 @@ export const selectPrototypeDeliveryProfile = (
   windowMs?: bigint,
 ): DeliveryProfileV1 => {
   let profile = PROTOTYPE_DELIVERY_PROFILE_V0;
-  if (name === "experimental-critical-later-v1") {
+  if (
+    name === "experimental-critical-later-v1" ||
+    name === "experimental-early-read-v1"
+  ) {
     // Rotate roles one slot later within each size class. Presence takes the
     // first slot, leaving more time after the read for dependent flights.
     profile = {
@@ -502,10 +519,30 @@ export const selectPrototypeDeliveryProfile = (
         })),
       })),
     };
+    if (name === "experimental-early-read-v1") {
+      // Same five cover slots, classes and eight allocations. Give the
+      // authenticated response more of the window after the fixed public read.
+      const offsets = [
+        [1400n, 2200n, 2720n],
+        [1600n, 2500n],
+      ];
+      profile = {
+        ...profile,
+        publicReadOffsetMs: 320n,
+        chunkFinalizationOffsetMs: 3000n,
+        sizeClasses: profile.sizeClasses.map((sizeClass) => ({
+          ...sizeClass,
+          appendSchedule: sizeClass.appendSchedule.map((entry, i) => ({
+            ...entry,
+            offsetMs: offsets[sizeClass.id][i],
+          })),
+        })),
+      };
+    }
     validateDeliveryProfileGeometry(profile);
   } else if (name !== "pinned") {
     fail(
-      "unknown prototype delivery profile; expected pinned or experimental-critical-later-v1",
+      "unknown prototype delivery profile; expected pinned, experimental-critical-later-v1 or experimental-early-read-v1",
     );
   }
   return windowMs === undefined

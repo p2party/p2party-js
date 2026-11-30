@@ -48,10 +48,14 @@ import {
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
-import pw from "../../../../p2party.com/node_modules/playwright-core/index.js";
-const { chromium } = pw;
+const playwright = await import(
+  process.env.P2PARTY_PLAYWRIGHT
+    ? pathToFileURL(process.env.P2PARTY_PLAYWRIGHT).href
+    : "../../../../p2party.com/node_modules/playwright-core/index.js"
+);
+const { chromium } = playwright.default ?? playwright;
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(dir, "../../..");
@@ -84,13 +88,15 @@ const WINDOW_MS = argOf("window-ms", 4000);
 const DEADLINE_MS = argOf("deadline-ms", 180_000);
 const PINNED_COHORT = 8;
 const SLOT_ORDER = stringArgOf("slot-order", "pinned");
-if (!["pinned", "critical-later"].includes(SLOT_ORDER))
-  throw new Error(
-    "Expected --slot-order=pinned or --slot-order=critical-later",
-  );
+if (!["pinned", "critical-later", "early-read"].includes(SLOT_ORDER))
+  throw new Error("Expected --slot-order=pinned, critical-later or early-read");
 const COHORT = argOf("cohort", null);
 const DELIVERY_PROFILE =
-  SLOT_ORDER === "pinned" ? "pinned" : "experimental-critical-later-v1";
+  SLOT_ORDER === "pinned"
+    ? "pinned"
+    : SLOT_ORDER === "early-read"
+      ? "experimental-early-read-v1"
+      : "experimental-critical-later-v1";
 const PROFILE_ENV = {
   P2PARTY_STORE_DELIVERY_PROFILE: DELIVERY_PROFILE,
   P2PARTY_BLIND_COHORT: COHORT === null ? "" : String(COHORT),
@@ -715,7 +721,10 @@ const runScenario = async (name, index, profileInfo) => {
       JSON.stringify({
         capabilityHex,
         storeOrigins: origins,
-        rtcConfig: { iceServers: [] },
+        rtcConfig: {
+          iceServers: [],
+          iceCandidatePoolSize: SLOT_ORDER === "early-read" ? 1 : 0,
+        },
         deliveryProfile: DELIVERY_PROFILE,
         deliveryWindowMs: String(WINDOW_MS),
       });
@@ -1510,7 +1519,7 @@ try {
       `--cohort=${COHORT} did not take: the rebuilt profile carries cohortAllocationsPerWindow=${profileInfo.cohortAllocationsPerWindow}`,
     );
 
-  if (SLOT_ORDER === "critical-later") {
+  if (SLOT_ORDER !== "pinned") {
     const observed = profileInfo.sizeClasses.map((c) =>
       c.appendRoles.join("/"),
     );

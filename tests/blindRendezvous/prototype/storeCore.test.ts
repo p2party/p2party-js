@@ -2940,6 +2940,41 @@ describe("prototype store precomputed finalized responses", () => {
     })),
   );
 
+  test("volatile responses isolate caller buffers, bind the descriptor and expire with the window", async () => {
+    const persistence = new MemoryStorePersistence();
+    const { core, setNow } = await harness({ persistence });
+    setNow(FINALIZE_AT);
+    await core.finalizeDue();
+    const chunk = await persistence.loadChunkResponse(CHAIN_START, 0, 0n);
+    const checkpoint = await persistence.loadCheckpointResponse(
+      CHAIN_START,
+      core.descriptorHash,
+    );
+    expect(chunk).not.toBeNull();
+    expect(checkpoint).not.toBeNull();
+    const first = checkpoint![0];
+    checkpoint![0] ^= 255;
+    expect(
+      (await persistence.loadCheckpointResponse(
+        CHAIN_START,
+        core.descriptorHash,
+      ))![0],
+    ).toBe(first);
+    const wrong = Uint8Array.from(core.descriptorHash);
+    wrong[0] ^= 255;
+    expect(
+      await persistence.loadCheckpointResponse(CHAIN_START, wrong),
+    ).toBeNull();
+    await persistence.deleteWindowsBefore(CHAIN_START + 1n, 1);
+    expect(await persistence.loadChunkResponse(CHAIN_START, 0, 0n)).toBeNull();
+    expect(
+      await persistence.loadCheckpointResponse(
+        CHAIN_START,
+        core.descriptorHash,
+      ),
+    ).toBeNull();
+  });
+
   const readPaths = (window: bigint): readonly string[] => [
     `${PROTOTYPE_STORE_ROUTES.checkpoint}/${hex(PROFILE_HASH)}/${String(window)}`,
     ...chunkCoordinates.map(

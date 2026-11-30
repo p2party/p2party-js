@@ -7,6 +7,7 @@ import {
   profileGeometry,
   selectPrototypeDeliveryProfile,
   sizeClassForPayloadClass,
+  storeFinalizationIntervalMs,
   validateDeliveryProfileGeometry,
   withDeliveryWindowMs,
 } from "../../../src/blindRendezvous/prototype/profile";
@@ -45,6 +46,43 @@ describe("prototype delivery profile", () => {
     expect(() => selectPrototypeDeliveryProfile("other")).toThrow(
       ProfileGeometryError,
     );
+  });
+
+  test("short windows keep the fixed cover geometry and wake before the earliest read", () => {
+    for (const w of [100n, 115n, 125n, 500n, 2000n, 4000n]) {
+      const early = selectPrototypeDeliveryProfile(
+        "experimental-early-read-v1",
+        w,
+      );
+      const previous = selectPrototypeDeliveryProfile(
+        "experimental-critical-later-v1",
+        w,
+      );
+      expect(early.cohortAllocationsPerWindow).toBe(
+        previous.cohortAllocationsPerWindow,
+      );
+      expect(early.publicChunkObjectCount).toBe(
+        previous.publicChunkObjectCount,
+      );
+      for (const [i, bucket] of early.sizeClasses.entries()) {
+        const reference = previous.sizeClasses[i];
+        expect({
+          ...bucket,
+          appendSchedule: bucket.appendSchedule.map((entry) => entry.role),
+        }).toEqual({
+          ...reference,
+          appendSchedule: reference.appendSchedule.map((entry) => entry.role),
+        });
+      }
+      const slack =
+        w -
+        early.chunkFinalizationOffsetMs +
+        early.publicReadOffsetMs -
+        early.maxScheduleSkewMs;
+      expect(BigInt(storeFinalizationIntervalMs(early) * 2) <= slack).toBe(
+        true,
+      );
+    }
   });
 
   test("publicChunksPerWindow is minimal for scheduledObjects", () => {

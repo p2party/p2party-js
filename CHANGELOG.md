@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## Browser experiments
 
+- Add an opt-in 115 ms local discovery profile with early reads and fresh host ICE candidates. Both peers verified the connection in 654–731 ms across six foreground trials. [Measurements and two-browser results](examples/browser-rendezvous/fast-handoff.md)
+
 - The browser lab verifies a signed two-store introduction in a median 11.565 s on one M2 Max, compared with 23.069 s on the four-second reference profile. Both profiles exchanged about 37.05 MB across the two local peers. The SDK study links the earlier research and its limitations. [Measurements and research history](examples/browser-rendezvous/README.md#what-the-browser-spent-on-discovery)
 
 - Visitors can run the two-store blind rendezvous through signed peer discovery on one device. The lab uses the same client, store handler and cryptography as the two-browser harness. [Trial and source](examples/browser-rendezvous/README.md)

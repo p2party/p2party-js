@@ -6,7 +6,10 @@ import {
   runBlindRendezvousPrototype,
 } from "../../src/blindRendezvous/prototype";
 import type { PrototypeRun } from "../../src/blindRendezvous/prototype";
-import { selectPrototypeDeliveryProfile } from "../../src/blindRendezvous/prototype/profile";
+import {
+  selectPrototypeDeliveryProfile,
+  storeFinalizationIntervalMs,
+} from "../../src/blindRendezvous/prototype/profile";
 import type { PrototypeDeliveryProfileName } from "../../src/blindRendezvous/prototype/profile";
 import { PrototypeStoreCore } from "../../src/blindRendezvous/prototype/store/storeCore";
 import { MemoryStorePersistence } from "../../src/blindRendezvous/prototype/store/storePersistence";
@@ -48,6 +51,7 @@ export async function runBrowserTrial(
   let receivedBytes = 0;
   let presenceMs = 0;
   let identityMs = 0;
+  const firstPhaseMs: Record<string, number> = {};
   const stop = () => {
     ended = true;
     clearInterval(timer);
@@ -96,7 +100,7 @@ export async function runBrowserTrial(
     };
     timer = setInterval(() => {
       for (const core of cores) void core.finalizeDue().catch(stop);
-    }, 250);
+    }, storeFinalizationIntervalMs(profile));
     progress("discovery");
     const establish = async () => {
       const peer = await runBlindRendezvousPrototype({
@@ -106,9 +110,20 @@ export async function runBrowserTrial(
         deliveryProfile,
         deliveryWindowMs,
         wasmBinary: wasm,
-        rtcConfig: { iceServers: [] },
+        rtcConfig: {
+          iceServers: [],
+          iceCandidatePoolSize:
+            deliveryProfile === "experimental-early-read-v1" ? 1 : 0,
+        },
         onEvent: ({ kind }) => {
           if (ended) return;
+          if (
+            ["peer-observed", "accepted", "offer-opened", "handoff"].includes(
+              kind,
+            ) &&
+            firstPhaseMs[kind] === undefined
+          )
+            firstPhaseMs[kind] = Math.round(performance.now() - start);
           if (kind === "presence-published" && presenceMs === 0)
             presenceMs = Math.round(performance.now() - start);
           if (kind === "hello-opened" && identityMs === 0) {
@@ -150,6 +165,7 @@ export async function runBrowserTrial(
       receivedBytes,
       presenceMs,
       identityMs,
+      firstPhaseMs,
       windowMs: Number(profile.deliveryWindowMs),
       stores: handlers.size,
     };

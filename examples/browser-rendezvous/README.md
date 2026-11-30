@@ -12,6 +12,8 @@ bash examples/browser-rendezvous/build.sh /tmp/p2party-discovery.mjs
 
 ## What the browser spent on discovery
 
+The later 115 ms experiment reached a median **693.5 ms** for the in-tab handoff. Two networked browser contexts and durable stores missed deadlines at the shorter intervals. [Stage timings, traffic and failure cases](fast-handoff.md)
+
 On 30 November 2026, six matched pairs ran on a single M2 Max in foreground Chromium. Each fresh context loaded the same bundle and WASM before timing began. Two clients and two separately keyed local store handlers followed the complete signed discovery path. We alternated the order of the profiles and started at 10%, 40% and 75% of each window twice. The reference selected the original four-second schedule. The public browser lab selected the later identity slot and a two-second schedule.
 
 | Time from starting the trial, median           | Four seconds | Two seconds |

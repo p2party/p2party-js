@@ -67,7 +67,10 @@ import {
 } from "../../../utils/constants";
 import { deliveryProfileHash } from "../../derivations";
 import { ingressWindow } from "../../publicWindow";
-import { selectPrototypeDeliveryProfile } from "../profile";
+import {
+  selectPrototypeDeliveryProfile,
+  storeFinalizationIntervalMs,
+} from "../profile";
 import { PrototypeStoreCore, StoreDescriptorChangedError } from "./storeCore";
 import {
   PROTOTYPE_STORE_MAX_REQUEST_BODY_BYTES,
@@ -88,7 +91,6 @@ const MIN_PORT = 5001;
 const MAX_PORT = 65535;
 const DEFAULT_DB_PATH = "./p2party-store-prototype.sqlite";
 const DEFAULT_KEY_FILE = "./p2party-store-prototype.key";
-const FINALIZE_INTERVAL_MS = 250;
 /**
  * One sweep per interval deletes up to `PROTOTYPE_STORE_SWEEP_BATCH_WINDOWS`
  * windows, against one new window every 4,000 ms at the pinned profile, so a
@@ -377,7 +379,7 @@ const finalizeTimer = setInterval(() => {
       `p2party store: finalization failed (${error instanceof Error ? error.name : "unknown error"})`,
     );
   });
-}, FINALIZE_INTERVAL_MS);
+}, storeFinalizationIntervalMs(profile));
 
 // Off the mutation queue and one batch per tick: a deleted row is one no
 // request reads or writes any more, so the sweep never waits on traffic and

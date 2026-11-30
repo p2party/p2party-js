@@ -4,9 +4,23 @@ import { once } from "node:events";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
-const [bundle, wasmPath] = process.argv.slice(2);
+const [bundle, wasmPath, ...flags] = process.argv.slice(2);
 if (!bundle || !wasmPath)
   throw Error("Supply the browser bundle and its release WASM");
+const option = (name) =>
+  flags.find((flag) => flag.startsWith("--" + name + "="))?.split("=")[1];
+const windowList = option("windows")?.split(",").map(Number);
+const fractions = (option("phases") ?? "0.1,0.4,0.75,0.1,0.4,0.75")
+  .split(",")
+  .map(Number);
+const deadlineMs = Number(option("deadline-ms") ?? 80000);
+if (
+  windowList?.some((w) => !Number.isSafeInteger(w) || w < 1) ||
+  fractions.some((f) => !Number.isFinite(f) || f < 0 || f >= 1) ||
+  !Number.isSafeInteger(deadlineMs) ||
+  deadlineMs <= 0
+)
+  throw Error("Invalid timing settings");
 const { chromium } = await import(
   process.env.P2PARTY_PLAYWRIGHT
     ? pathToFileURL(process.env.P2PARTY_PLAYWRIGHT).href
@@ -30,17 +44,20 @@ await once(server, "listening");
 let browser;
 try {
   browser = await chromium.launch();
-  const profiles = [
+  const profiles = windowList?.map((windowMs) => ({
+    windowMs,
+    deliveryProfile: option("profile") ?? "experimental-early-read-v1",
+  })) ?? [
     { deliveryProfile: "pinned", windowMs: 4000 },
     { deliveryProfile: "experimental-critical-later-v1", windowMs: 2000 },
   ];
-  for (const [pair, fraction] of [0.1, 0.4, 0.75, 0.1, 0.4, 0.75].entries()) {
+  for (const [pair, fraction] of fractions.entries()) {
     for (const profile of pair % 2 ? [...profiles].reverse() : profiles) {
       const page = await browser.newPage();
       try {
         await page.goto("http://127.0.0.1:" + server.address().port);
         const result = await page.evaluate(
-          async ({ profile, fraction }) => {
+          async ({ profile, fraction, deadlineMs }) => {
             const { runBrowserTrial } = await import("/trial.mjs");
             const wasm = await (await fetch("/crypto.wasm")).arrayBuffer();
             const { deliveryProfile, windowMs } = profile;
@@ -49,18 +66,38 @@ try {
               (windowMs + target - (Date.now() % windowMs)) % windowMs;
             await new Promise((resolve) => setTimeout(resolve, delay));
             const startPhaseMs = Date.now() % windowMs;
-            const result = await runBrowserTrial(
-              wasm,
-              AbortSignal.timeout(80000),
-              () => {},
-              {
-                deliveryProfile,
-                deliveryWindowMs: BigInt(windowMs),
-              },
+            const signal = AbortSignal.timeout(deadlineMs);
+            let lastStep = "starting";
+            const timedOut = new Promise((_, reject) =>
+              signal.addEventListener("abort", () => reject(signal.reason), {
+                once: true,
+              }),
             );
-            return { startPhaseMs, ...result };
+            const started = performance.now();
+            try {
+              const result = await Promise.race([
+                runBrowserTrial(
+                  wasm,
+                  signal,
+                  (step) => {
+                    lastStep = step;
+                  },
+                  { deliveryProfile, deliveryWindowMs: BigInt(windowMs) },
+                ),
+                timedOut,
+              ]);
+              return { ok: true, startPhaseMs, ...result };
+            } catch (error) {
+              return {
+                ok: false,
+                startPhaseMs,
+                lastStep,
+                error: error.name,
+                milliseconds: Math.round(performance.now() - started),
+              };
+            }
           },
-          { profile, fraction },
+          { profile, fraction, deadlineMs },
         );
         console.log(
           JSON.stringify({ pair: pair + 1, fraction, ...profile, ...result }),

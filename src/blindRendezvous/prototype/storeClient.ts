@@ -3543,11 +3543,19 @@ export class PrototypeStoreClient {
       for (const [sizeClass, chunks] of chunksByClass)
         for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
           const objects = chunks[chunkIndex].fixedObjects;
-          for (let index = 0; index < objects.length; index++)
-            computed.set(
-              slotKeyOf(sizeClass, BigInt(chunkIndex), index),
-              await sha256(objects[index]),
+          // Each custody digest authenticates a single independent public slot.
+          // Bound native WebCrypto work even for profiles with larger chunks.
+          const parallel = 8;
+          for (let first = 0; first < objects.length; first += parallel) {
+            const digests = await Promise.all(
+              objects.slice(first, first + parallel).map(sha256),
             );
+            for (const [index, digest] of digests.entries())
+              computed.set(
+                slotKeyOf(sizeClass, BigInt(chunkIndex), first + index),
+                digest,
+              );
+          }
         }
       hashes = computed;
       // The first finalized scan's hashes are the ones kept: a later branch

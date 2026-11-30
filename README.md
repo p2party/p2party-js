@@ -6,7 +6,7 @@
 
 # p2party
 
-The two-store browser experiment verifies signed discovery in a median 11.565 seconds on one M2 Max. The previous four-second profile took 23.069 seconds. Both profiles exchanged about 37.05 MB across two local peers. [Try blind rendezvous](https://p2party.com/session-lab/#blind-rendezvous) · [Measurements, build and earlier research](examples/browser-rendezvous/README.md)
+Two fresh peers in one foreground browser verified a blind introduction in **654–731 ms** across six fast-profile trials. The standard two-second schedule took a median 11.565 seconds. The fast trial exchanged about 37 MB inside the tab. [Try blind rendezvous](https://p2party.com/session-lab/#blind-rendezvous) · [Stage timings, two-browser results and earlier research](examples/browser-rendezvous/fast-handoff.md)
 
 Protocol-v4 end-to-end encryption and reliable file transfer over a WebRTC
 room mesh.

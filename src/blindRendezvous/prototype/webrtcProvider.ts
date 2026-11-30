@@ -229,7 +229,7 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
   #offerAccepted = false;
   #answerAccepted = false;
 
-  constructor(options: WebRtcProviderOptions) {
+  constructor(options: WebRtcProviderOptions, prepared?: RTCPeerConnection) {
     if (!options || typeof options !== "object")
       throw new WebRtcProviderError("negotiation", "options are required");
     if (options.role !== "initiator" && options.role !== "responder")
@@ -247,7 +247,7 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
 
     this.role = options.role;
     this.#gatheringTimeoutMs = gatheringTimeoutMs;
-    this.peerConnection = new RTCPeerConnection(options.rtcConfig);
+    this.peerConnection = prepared ?? new RTCPeerConnection(options.rtcConfig);
 
     if (options.role === "initiator") {
       // MUST happen before createOffer(): an offer generated with no data

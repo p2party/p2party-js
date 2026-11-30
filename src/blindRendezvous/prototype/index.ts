@@ -551,12 +551,23 @@ const waitConnected = (
  */
 class LazyWebRtcTransport implements TransportCandidateProvider {
   #provider: WebRtcCandidateProvider | null = null;
+  #prepared: RTCPeerConnection | null = null;
   #closed = false;
 
   constructor(
     private readonly rtcConfig: RTCConfiguration,
     private readonly onCreated: (role: "initiator" | "responder") => void,
   ) {}
+
+  prepareLocalIce(): void {
+    // One fresh connection per edge. Only host candidates may be gathered
+    // early. The driver still authenticates the peer before it releases SDP.
+    if (
+      this.rtcConfig.iceCandidatePoolSize === 1 &&
+      !this.rtcConfig.iceServers?.length
+    )
+      this.#prepared = new RTCPeerConnection(this.rtcConfig);
+  }
 
   /** The concrete provider, or null while the driver has not needed one. */
   get provider(): WebRtcCandidateProvider | null {
@@ -577,6 +588,8 @@ class LazyWebRtcTransport implements TransportCandidateProvider {
 
   close(): void {
     this.#closed = true;
+    this.#prepared?.close();
+    this.#prepared = null;
     this.#provider?.close();
   }
 
@@ -587,10 +600,14 @@ class LazyWebRtcTransport implements TransportCandidateProvider {
     // here.
     if (this.#closed) fail("the run was stopped before WebRTC was needed");
     if (this.#provider !== null) return this.#provider;
-    const provider = new WebRtcCandidateProvider({
-      rtcConfig: this.rtcConfig,
-      role,
-    });
+    const provider = new WebRtcCandidateProvider(
+      {
+        rtcConfig: this.rtcConfig,
+        role,
+      },
+      this.#prepared ?? undefined,
+    );
+    this.#prepared = null;
     this.#provider = provider;
     this.onCreated(role);
     return provider;
@@ -1416,6 +1433,7 @@ export const runBlindRendezvousPrototype = async (
     emit("webrtc-role", role);
   });
 
+  transport.prepareLocalIce();
   return assembleRun({
     module,
     capability: options.capability,
@@ -1429,6 +1447,9 @@ export const runBlindRendezvousPrototype = async (
     clock,
     timers,
     emit,
+  }).catch((error) => {
+    transport.close();
+    throw error;
   });
 };
 

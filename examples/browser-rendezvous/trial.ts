@@ -7,6 +7,7 @@ import {
 } from "../../src/blindRendezvous/prototype";
 import type { PrototypeRun } from "../../src/blindRendezvous/prototype";
 import {
+  PROTOTYPE_ROUTE_PREFIX,
   selectPrototypeDeliveryProfile,
   storeFinalizationIntervalMs,
 } from "../../src/blindRendezvous/prototype/profile";
@@ -20,15 +21,25 @@ import { browserChatProfiles, compactChatWindows } from "./browserProfiles";
 import { PrototypeStoreClient } from "../../src/blindRendezvous/prototype/storeClient";
 
 const participantFetch =
-  (signal: AbortSignal): typeof fetch =>
-  (url, init) =>
-    fetch(url, {
+  (signal: AbortSignal, tickets?: ReadonlyMap<string, string>): typeof fetch =>
+  (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const token = url.pathname.startsWith(PROTOTYPE_ROUTE_PREFIX + "/")
+      ? tickets?.get(url.origin)
+      : undefined;
+    const headers = new Headers(
+      init?.headers ?? (input instanceof Request ? input.headers : undefined),
+    );
+    if (token) headers.set("authorization", "Bearer " + token);
+    return fetch(input, {
       ...init,
+      headers,
       credentials: "omit",
       redirect: "error",
       referrerPolicy: "no-referrer",
       signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
     });
+  };
 
 /** Before creating an invitation, check the two participant-supplied stores
  * using descriptor GETs only. Opening an invitation makes no store requests. */
@@ -237,6 +248,8 @@ export async function connectBrowserPeer(options: {
   wasm: ArrayBuffer;
   capability: Uint8Array;
   origins: readonly [string, string];
+  /** Optional prepaid admission, one opaque ticket per authenticated HTTPS store. */
+  storeTickets?: readonly [string, string];
   windowMs: number;
   rtcConfig: RTCConfiguration;
   signal: AbortSignal;
@@ -272,7 +285,17 @@ export async function connectBrowserPeer(options: {
       deliveryProfile: browserChatProfiles.compact.name,
       deliveryWindowMs: BigInt(options.windowMs),
       rtcConfig: options.rtcConfig,
-      storeFetch: participantFetch(lifetime),
+      storeFetch: participantFetch(
+        lifetime,
+        options.storeTickets
+          ? new Map(
+              options.origins.map((origin, i) => [
+                origin,
+                options.storeTickets![i],
+              ]),
+            )
+          : undefined,
+      ),
       onEvent: ({ kind }) => {
         if (lifetime.aborted) return;
         if (kind === "peer-observed") onProgress("identity");

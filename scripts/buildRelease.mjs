@@ -281,6 +281,8 @@ const validateDocumentedVersions = () => {
       ":!:docs/e2e/desync-status-2026-09-08.md",
       ":!:docs/rendezvous-prior-art-delta-2026-09.md",
       ":!:docs/rendezvous-latency-2026-09/attack-privacy.md",
+      // This paired benchmark identifies the SDK release on which it ran.
+      ":!:docs/rendezvous-latency-2026-09/slot-order-study.md",
       ":!:libsodium/**",
       ":!:src/cryptography/vendor/**",
     ],

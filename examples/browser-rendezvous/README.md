@@ -33,6 +33,8 @@ node examples/browser-rendezvous/measure.mjs /tmp/p2party-discovery.mjs src/cryp
 
 If Playwright is installed in the website checkout, set `P2PARTY_PLAYWRIGHT` to the absolute path of its `node_modules/playwright/index.mjs`. The runner prints one JSON record per verified handoff. [Raw trial records](timing-2026-11-30.jsonl)
 
+A separate run used two Chromium contexts, two HTTP store processes, SQLite and a real WebRTC data channel with the two-second schedule. Both peers recovered the exact 140,005-byte and 9,005-byte messages in every scenario. We exercised two reachable stores, one store closing after presence, one withholding its publications and one reachable by only one of the peers. Every scenario verified delivery in about 11.6 s. The local harness enables host ICE candidates on loopback. Its measurements cover one machine. [Per-peer exchange times and missed slots](browser-exchanges-2026-11-30.jsonl) · [Two-browser harness and assumptions](../../docs/e2e/blind-two-store/README.md)
+
 ## Earlier findings that shaped this experiment
 
 - The July secure-messaging survey and its second review trace the precedents for hybrid ratchets, cover cells and browser channel binding. The September two-store review compares private writes, full scans, private retrieval and replicated stores under different operator assumptions. [Secure-messaging prior art](../../docs/paper-prior-art-and-related-work.md) · [Rendezvous literature and reviewed sources](../../docs/rendezvous-prior-art-delta-2026-09.md)

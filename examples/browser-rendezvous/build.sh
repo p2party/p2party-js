@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Build only the experimental browser entry. The hosting page supplies the
+# matching release WASM through its existing integrity-checked loader.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+bun build examples/browser-rendezvous/trial.ts --target=browser --format=esm --minify \
+  --define:process.env.NODE_ENV='"production"' --define:global=globalThis \
+  --banner='const process={env:{NODE_ENV:"production"},versions:{},platform:"browser",nextTick:(callback,...args)=>queueMicrotask(()=>callback(...args))};' \
+  --outfile="${1:?Supply the output .mjs path}"

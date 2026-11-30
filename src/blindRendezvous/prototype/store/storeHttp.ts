@@ -7,7 +7,7 @@
  * witness routes, an optional admission bearer token. There is no room,
  * member, peer or invitation value in any path, header or body, and no request
  * carries one, which is what lets unrelated rooms share a bucket and cover for
- * each other. The one deliberate exception is `logBodiesPath`, a harness-only file
+ * each other. The one deliberate exception is `recordBodyHex`, a harness-only observer
  * sink that exists precisely so the E2E can *prove* that claim by hexdumping
  * every body the store parsed; a store run for real never sets it.
  *
@@ -47,8 +47,6 @@
  * registry.
  */
 
-import { appendFileSync } from "node:fs";
-
 import { PROTOTYPE_STORE_ADMISSION_TOKEN_BYTES } from "../../../utils/constants";
 import { CanonicalSchemaError } from "../../canonicalSchema";
 import {
@@ -87,7 +85,7 @@ export interface StoreHttpOptions {
    * one hex line, so the E2E can assert the store never received a
    * room-derived value. Never set this on a store anyone relies on.
    */
-  readonly logBodiesPath?: string;
+  readonly recordBodyHex?: (hex: string) => void;
 }
 
 /**
@@ -320,7 +318,7 @@ const POST_MEDIA_TYPES = new Map<string, string>([
 export const createPrototypeStoreHandler = (
   options: StoreHttpOptions,
 ): ((request: Request) => Promise<Response>) => {
-  const { core, logBodiesPath } = options;
+  const { core, recordBodyHex } = options;
 
   // One sentence for the operator, the first time an expired descriptor
   // refuses a request; every later refusal is the same constant 410.
@@ -447,8 +445,7 @@ export const createPrototypeStoreHandler = (
     if (token === null) return malformed();
     // Before parsing, so the audit sees exactly the bytes that arrived rather
     // than a re-encoding of what the store made of them.
-    if (logBodiesPath !== undefined)
-      appendFileSync(logBodiesPath, `${hexOf(body)}\n`);
+    if (recordBodyHex) recordBodyHex(hexOf(body));
 
     switch (kind) {
       case "allocation-token":

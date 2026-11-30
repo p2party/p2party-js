@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -134,7 +134,10 @@ const harness = async (options: HarnessOptions = {}): Promise<Harness> => {
     port: 0,
     fetch: createPrototypeStoreHandler({
       core,
-      logBodiesPath: options.logBodiesPath,
+      recordBodyHex:
+        options.logBodiesPath === undefined
+          ? undefined
+          : (hex) => appendFileSync(options.logBodiesPath!, hex + "\n"),
     }),
   });
   return {

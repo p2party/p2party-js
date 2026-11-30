@@ -6,6 +6,8 @@
 
 # p2party
 
+[Try blind rendezvous in your browser](https://p2party.com/session-lab/#blind-rendezvous). Two local peers verify the same connection through two encrypted batch stores. [Source and build](examples/browser-rendezvous/README.md)
+
 Protocol-v4 end-to-end encryption and reliable file transfer over a WebRTC
 room mesh.
 

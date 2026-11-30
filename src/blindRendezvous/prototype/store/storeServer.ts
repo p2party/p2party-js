@@ -50,7 +50,13 @@
  * registry.
  */
 
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -382,7 +388,13 @@ const listen = (): Bun.Server<undefined> => {
       // conformant; it has no business being reachable from the network.
       hostname: "127.0.0.1",
       maxRequestBodySize: PROTOTYPE_STORE_MAX_REQUEST_BODY_BYTES,
-      fetch: createPrototypeStoreHandler({ core, logBodiesPath }),
+      fetch: createPrototypeStoreHandler({
+        core,
+        recordBodyHex:
+          logBodiesPath === undefined
+            ? undefined
+            : (hex) => appendFileSync(logBodiesPath, hex + "\n"),
+      }),
     });
     // The E2E runs two of these side by side, so "the port is already taken"
     // is the failure an operator will actually hit; it deserves a sentence.

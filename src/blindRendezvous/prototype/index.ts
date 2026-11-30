@@ -257,6 +257,8 @@ export interface PrototypeRunOptions {
    * with a `store-unreachable` event; zero usable stores is a failed run.
    */
   readonly storeOrigins: readonly string[];
+  /** In-process transports may deliver the exact same HTTP requests to local stores. */
+  readonly storeFetch?: typeof fetch;
   readonly wasmBinary: ArrayBuffer;
   readonly rtcConfig: RTCConfiguration;
   /**
@@ -1287,7 +1289,9 @@ export class BlindRendezvousRun implements PrototypeRun {
  * Assembly
  * ------------------------------------------------------------------ */
 
-const loadModule = async (wasmBinary: ArrayBuffer): Promise<LibCrypto> =>
+export const loadPrototypeCrypto = async (
+  wasmBinary: ArrayBuffer,
+): Promise<LibCrypto> =>
   (await libcrypto({
     // A copy: the session API instantiates its own modules from the same
     // buffer afterwards, and an engine that detached this one would take
@@ -1324,6 +1328,7 @@ const connectStores = async (
     try {
       const client = await PrototypeStoreClient.connect({
         origin,
+        fetch: options.storeFetch,
         profile,
         profileHash,
         module,
@@ -1383,7 +1388,7 @@ export const runBlindRendezvousPrototype = async (
         );
   const profileHash = await deliveryProfileHash(profile);
 
-  const module = await loadModule(options.wasmBinary);
+  const module = await loadPrototypeCrypto(options.wasmBinary);
   const identity = await generateSessionIdentity({
     wasmBinary: options.wasmBinary,
   });

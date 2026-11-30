@@ -4,6 +4,10 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## Browser experiments
+
+- Visitors can run the two-store blind rendezvous through signed peer discovery on one device. The lab uses the same client, store handler and cryptography as the two-browser harness. [Trial and source](examples/browser-rendezvous/README.md)
+
 ## [0.17.0] — 2026-11-30
 
 Use `createNamedRoom` for every new room. This release removes the legacy creators `generateRoomInvite`, `generateRandomRoomUrl` and `generateRoomCapability` from the public SDK. The codecs still open existing invitation links and 24-word invitations. Guests with a new invitation enter the shared two-word name and four PIN words.

@@ -260,6 +260,8 @@ export interface PrototypeRunOptions {
    * with a `store-unreachable` event; zero usable stores is a failed run.
    */
   readonly storeOrigins: readonly string[];
+  /** Require both independently keyed stores before publishing any presence. */
+  readonly requireTwoStores?: boolean;
   /** In-process transports may deliver the exact same HTTP requests to local stores. */
   readonly storeFetch?: typeof fetch;
   readonly wasmBinary: ArrayBuffer;
@@ -1377,6 +1379,11 @@ const connectStores = async (
     for (const client of await Promise.all(pair.map(connect)))
       if (client !== null) connected.push(client);
   }
+  if (
+    options.requireTwoStores &&
+    new Set(connected.map((store) => store.storeIdHex)).size < 2
+  )
+    fail("two separately keyed stores must be reachable");
   if (connected.length === 0) fail("no usable store");
   return connected;
 };

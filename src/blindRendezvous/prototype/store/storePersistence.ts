@@ -8,11 +8,9 @@
  * same admission grant; it is not a room identifier or a claim of unique-person
  * identity. The private database exposes more metadata than public chunks.
  *
- * The port is whole-window replace rather than per-row upsert. A window is the
- * unit the specification makes atomic — allocation ordinals, slot bindings and
- * the finalization that freezes both — so a single `saveWindow` is the
- * smallest transaction that can never publish half a finalization. The SQLite
- * implementation (`storeSqlite.ts`) sits behind this same interface.
+ * Each save commits the next window state atomically. The core identifies a
+ * single newly bound slot when appending, so a durable adapter can write only
+ * those bytes. Allocation and finalization saves commit the complete state.
  *
  * Every row is deletable by window: a window row carries its own allocation
  * records (and their admission quota keys) and goes with the precomputed
@@ -117,8 +115,9 @@ export type StoreWitnessInsertOutcome =
 
 export interface StorePersistencePort {
   loadWindow(window: bigint): Promise<StoreWindowState | null>;
-  /** Whole-window replace; the implementation must not alias caller buffers. */
-  saveWindow(state: StoreWindowState): Promise<void>;
+  /** Store the next complete state without aliasing caller buffers. During an
+   * append, adapters may atomically persist just the identified new slot. */
+  saveWindow(state: StoreWindowState, addedSlot?: string): Promise<void>;
   lastFinalizedWindow(): Promise<bigint | null>;
   loadWitnessRecords(window: bigint): Promise<StoreWitnessRecordV1[]>;
   /**

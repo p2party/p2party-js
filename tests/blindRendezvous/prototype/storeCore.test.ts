@@ -2894,6 +2894,51 @@ describe("prototype store precomputed finalized responses", () => {
     }
   };
 
+  test("a schema-two window reopens with binary appends and compacts or expires atomically", async () => {
+    const path = sqlitePath();
+    let disk = new SqliteStorePersistence(path);
+    const state = emptyStoreWindowState(CHAIN_START);
+    const slot = (n: number) => ({
+      objectHash: new Uint8Array(32).fill(n),
+      object: objectOf(n),
+    });
+    state.slots.set("0:0:0", slot(1));
+    await disk.saveWindow(state);
+    disk.close();
+    execRaw(path, "DROP TABLE open_slot; PRAGMA user_version=2");
+    disk = new SqliteStorePersistence(path);
+    try {
+      state.slots.set("0:0:1", slot(2));
+      await disk.saveWindow(state, "0:0:1");
+      disk.close();
+      disk = new SqliteStorePersistence(path);
+      expect((await disk.loadWindow(CHAIN_START))?.slots).toEqual(state.slots);
+      await expect(disk.saveWindow(state, "0:0:1")).rejects.toThrow();
+      execRaw(
+        path,
+        "CREATE TRIGGER fail_merge BEFORE DELETE ON open_slot BEGIN SELECT RAISE(ABORT,'test failure'); END",
+      );
+      await expect(disk.saveWindow(state)).rejects.toThrow();
+      expect((await disk.loadWindow(CHAIN_START))?.slots).toEqual(state.slots);
+      execRaw(path, "DROP TRIGGER fail_merge");
+      await disk.saveWindow(state);
+      expect((await disk.loadWindow(CHAIN_START))?.slots).toEqual(state.slots);
+      state.slots.set("0:0:2", slot(3));
+      await disk.saveWindow(state, "0:0:2");
+      expect(await disk.deleteWindowsBefore(CHAIN_START + 1n, 1)).toBe(1);
+      const inspect = new Database(path, { readonly: true });
+      try {
+        expect(
+          inspect.query("SELECT count(*) AS n FROM open_slot").get(),
+        ).toEqual({ n: 0 });
+      } finally {
+        inspect.close();
+      }
+    } finally {
+      disk.close();
+    }
+  });
+
   /**
    * One finalized window on a real database, with one appended object.
    *

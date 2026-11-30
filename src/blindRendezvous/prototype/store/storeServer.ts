@@ -327,7 +327,21 @@ const module = (await wasmLoader(
   }),
 )) as LibCrypto;
 
-const origin = `http://127.0.0.1:${String(port)}`;
+const listenerOrigin = `http://127.0.0.1:${String(port)}`;
+const origin = setting("P2PARTY_STORE_PUBLIC_ORIGIN") ?? listenerOrigin;
+if (origin !== listenerOrigin) {
+  const advertised = URL.parse(origin);
+  if (
+    !advertised ||
+    advertised.protocol !== "https:" ||
+    advertised.origin !== origin
+  )
+    refuse(
+      "P2PARTY_STORE_PUBLIC_ORIGIN must be a canonical HTTPS origin such as https://store.example",
+    );
+  if (logBodiesPath !== undefined)
+    refuse("request-body recording is reserved for loopback fixtures");
+}
 // The reachable failure here is expiry: with the descriptor anchored to the
 // chain start, a chain older than PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS needs a new
 // descriptor generation that this prototype's persistence cannot express. It
@@ -396,8 +410,8 @@ const listen = (): Bun.Server<undefined> => {
   try {
     return Bun.serve({
       port,
-      // Loopback only. This process answers without authentication and is not
-      // conformant; it has no business being reachable from the network.
+      // Operators terminate HTTPS and apply access/traffic limits at their
+      // proxy. The store listener itself stays private on loopback.
       hostname: "127.0.0.1",
       maxRequestBodySize: PROTOTYPE_STORE_MAX_REQUEST_BODY_BYTES,
       fetch: createPrototypeStoreHandler({
@@ -412,7 +426,7 @@ const listen = (): Bun.Server<undefined> => {
     // is the failure an operator will actually hit; it deserves a sentence.
   } catch (error) {
     refuse(
-      `cannot bind ${origin}: ${error instanceof Error ? error.message : "unknown error"}`,
+      `cannot bind ${listenerOrigin}: ${error instanceof Error ? error.message : "unknown error"}`,
     );
   }
 };
@@ -421,7 +435,8 @@ const server = listen();
 
 console.log(
   [
-    `p2party store prototype: listening on ${origin}`,
+    `p2party store prototype: listening on ${listenerOrigin}`,
+    `advertisedOrigin=${origin}`,
     `storeId=${hexOf(core.storeId)}`,
     `profile=${profileHashHex}`,
     `windowMs=${String(profile.deliveryWindowMs)}`,

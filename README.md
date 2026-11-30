@@ -6,7 +6,7 @@
 
 # p2party
 
-Two fresh peers in one foreground browser verified a blind introduction in **654–731 ms** across six fast-profile trials. The standard two-second schedule took a median 11.565 seconds. The fast trial exchanged about 37 MB inside the tab. [Try blind rendezvous](https://p2party.com/session-lab/#blind-rendezvous) · [Stage timings, two-browser results and earlier research](examples/browser-rendezvous/fast-handoff.md)
+Two fresh peers in one foreground browser verified a blind introduction in **654–731 ms** across six fast-profile trials. The standard two-second schedule took a median 11.565 seconds. The fast trial exchanged about 37 MB inside the tab. Two separate browsers and durable HTTP stores exchanged verified messages in **1.115–1.287 seconds** in four 200 ms trials with all cover writes on time. [Try blind rendezvous](https://p2party.com/session-lab/#blind-rendezvous) · [Chat with a peer through participant-provided stores](https://p2party.com/session-lab/#blind-chat) · [Stage timings, two-browser results and earlier research](examples/browser-rendezvous/fast-handoff.md)
 
 Protocol-v4 end-to-end encryption and reliable file transfer over a WebRTC
 room mesh.

@@ -1416,7 +1416,7 @@ export class PrototypeStoreCore {
     const slots = new Map(state.slots);
     slots.set(key, { objectHash, object });
     const nextState = { ...state, slots };
-    await this.#persistence.saveWindow(nextState);
+    await this.#persistence.saveWindow(nextState, key);
     this.#rememberOpenWindow(nextState);
     return { status: "stored", atMs };
   }

@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { PROTOTYPE_STORE_SQLITE_SCHEMA_VERSION } from "../../../src/utils/constants";
 import { encodeCanonical } from "../../../src/blindRendezvous/canonicalSchema";
 import {
   publicChunkV1Schema,
@@ -920,7 +921,7 @@ describe("prototype store SQLite persistence", () => {
     // What the previous schema left: no response tables, version 1.
     withRawDatabase(path, (db) => {
       db.exec(
-        "DROP TABLE chunk_response; DROP TABLE checkpoint_response; PRAGMA user_version = 1",
+        "DROP TABLE open_slot; DROP TABLE chunk_response; DROP TABLE checkpoint_response; PRAGMA user_version = 1",
       );
     });
 
@@ -948,7 +949,7 @@ describe("prototype store SQLite persistence", () => {
             ?.user_version,
         ),
       ),
-    ).toBe(2);
+    ).toBe(PROTOTYPE_STORE_SQLITE_SCHEMA_VERSION);
   });
 
   test("an older database's witness rows are discarded at open and its windows kept", async () => {

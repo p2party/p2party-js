@@ -73,12 +73,9 @@ const fail: (message: string) => never = (message) => {
 /* ------------------------------------------------------------------ *
  * The hex codec
  *
- * Every byte this port stores in a window row crosses it twice, and a whole
- * window document is megabytes, so this is the hottest code in the store:
- * an append, an allocation, every finalization and every read the
- * precomputed rows do not answer encode or decode the entire document, on
- * one event loop. A per-character-pair codec here is what made the store,
- * not the browser, the cost of a scan.
+ * Allocation snapshots, finalization and uncached reads encode or decode
+ * a potentially multi-megabyte window document on the store event loop.
+ * Open-slot appends store binary rows and bypass this codec.
  *
  * The validation is not optional and must survive any speed work. The store
  * signs what it serves, so a codec that quietly reads an unexpected character
@@ -271,12 +268,12 @@ const textDecoder = new TextDecoder();
 /**
  * Tables, and why they are shaped this way.
  *
- * `window` is the unit the specification makes atomic — ordinals, slot
- * bindings, and the finalization that freezes both — so the whole window is
- * one row and one statement. `finalized` is a column rather than a field
- * inside the blob because `lastFinalizedWindow()` runs on every `finalizeDue`
- * tick and must not have to parse every window's multi-megabyte state to
- * answer `MAX(window)`.
+ * The window row holds a full snapshot of allocations, slot bindings and
+ * finalization. Between snapshots, each accepted append inserts one binary
+ * row in `open_slot`. A snapshot replaces the document and removes those
+ * rows in one transaction. Reading both in one transaction recovers the
+ * same state after restart. An indexed window number and separate finalized
+ * flag let `lastFinalizedWindow()` skip decoding the document.
  *
  * `witness` makes the canonical record bytes half of the primary key, so
  * "idempotent on identical canonical bytes" is enforced by the database
@@ -315,6 +312,13 @@ CREATE TABLE IF NOT EXISTS "window" (
   finalized INTEGER NOT NULL,
   state BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS open_slot (
+  "window" INTEGER NOT NULL,
+  slot TEXT NOT NULL,
+  hash BLOB NOT NULL CHECK(typeof(hash) = 'blob' AND length(hash) = 32),
+  object BLOB NOT NULL CHECK(typeof(object) = 'blob'),
+  PRIMARY KEY ("window", slot)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS witness (
   "window" INTEGER NOT NULL,
   record BLOB NOT NULL,
@@ -349,12 +353,18 @@ CREATE TABLE IF NOT EXISTS checkpoint_response (
 `;
 
 /** The tables a window's rows live in, deleted together by the sweep. */
-const WINDOW_TABLES = ['"window"', "chunk_response", "checkpoint_response"];
+const WINDOW_TABLES = [
+  '"window"',
+  "open_slot",
+  "chunk_response",
+  "checkpoint_response",
+];
 
 /**
  * `PRAGMA user_version` of the schema above. Schema 0 (builds that left the
  * field unset) kept witness rows without the counts that bound them; schema 1
- * had no precomputed response tables.
+ * had no precomputed response tables. Schema 2 stored every open slot inside
+ * the window document. Existing documents are also valid schema 3 snapshots.
  */
 const STORE_SQLITE_SCHEMA_VERSION = PROTOTYPE_STORE_SQLITE_SCHEMA_VERSION;
 
@@ -390,9 +400,9 @@ export class SqliteStorePersistence implements StorePersistencePort {
       if (version < STORE_SQLITE_SCHEMA_VERSION) {
         // Schema 0's witness rows have no counts, so no bound could be
         // enforced over them; they are unauthenticated hints, and discarding
-        // them loses no part of the chain. Schema 1 lacks only the response
-        // tables, which `SCHEMA` has just created empty: its finalized
-        // windows are read from their window rows. Windows and meta are kept.
+        // them loses no part of the chain. Earlier snapshots already carry
+        // their slots. New response and append tables start empty. All
+        // existing window and metadata rows survive the upgrade.
         if (version < 1) this.#db.exec("DELETE FROM witness");
         this.#db.exec(
           `PRAGMA user_version = ${String(STORE_SQLITE_SCHEMA_VERSION)}`,
@@ -410,26 +420,66 @@ export class SqliteStorePersistence implements StorePersistencePort {
    * ---------------------------------------------------------------- */
 
   async loadWindow(window: bigint): Promise<StoreWindowState | null> {
-    const row = this.#db
-      .query<{ state: Uint8Array }, [bigint]>(
-        'SELECT state FROM "window" WHERE "window" = ?',
-      )
-      .get(window);
-    if (row === null) return null;
-    return fromDocument(
-      JSON.parse(textDecoder.decode(row.state)) as StoredWindowDocumentV1,
-    );
+    return this.#db.transaction(() => {
+      const row = this.#db
+        .query<{ state: Uint8Array }, [bigint]>(
+          'SELECT state FROM "window" WHERE "window"=?',
+        )
+        .get(window);
+      if (!row) return null;
+      const state = fromDocument(
+        JSON.parse(textDecoder.decode(row.state)) as StoredWindowDocumentV1,
+      );
+      if (!state.finalized) {
+        const slots = this.#db
+          .query<
+            { slot: string; hash: Uint8Array; object: Uint8Array },
+            [bigint]
+          >('SELECT slot,hash,object FROM open_slot WHERE "window"=?')
+          .all(window);
+        for (const entry of slots) {
+          if (state.slots.has(entry.slot))
+            fail("duplicate slot in persisted open window");
+          state.slots.set(entry.slot, {
+            objectHash: entry.hash,
+            object: entry.object,
+          });
+        }
+      }
+      return state;
+    })();
   }
 
-  async saveWindow(state: StoreWindowState): Promise<void> {
+  async saveWindow(state: StoreWindowState, addedSlot?: string): Promise<void> {
+    if (addedSlot !== undefined) {
+      const slot = state.slots.get(addedSlot);
+      if (state.finalized || !slot)
+        return fail("expected a newly bound open slot");
+      const inserted = this.#db
+        .query(
+          'INSERT INTO open_slot ("window",slot,hash,object) SELECT "window",?,?,? FROM "window" WHERE "window"=? AND finalized=0',
+        )
+        .run(addedSlot, slot.objectHash, slot.object, state.window);
+      if (inserted.changes) return;
+      // A missing window can start with a complete snapshot. Never reopen a
+      // finalized one through this append path, even on a concurrent writer.
+    }
     const blob = textEncoder.encode(JSON.stringify(toDocument(state)));
-    this.#db
-      .query<unknown, [bigint, bigint, Uint8Array]>(
-        'INSERT INTO "window" ("window", finalized, state) VALUES (?, ?, ?)' +
-          ' ON CONFLICT("window") DO UPDATE SET finalized = excluded.finalized,' +
-          " state = excluded.state",
-      )
-      .run(state.window, state.finalized === null ? 0n : 1n, blob);
+    this.#db.transaction(() => {
+      const onConflict =
+        addedSlot === undefined
+          ? "DO UPDATE SET finalized=excluded.finalized,state=excluded.state"
+          : "DO NOTHING";
+      const saved = this.#db
+        .query(
+          `INSERT INTO "window" ("window",finalized,state) VALUES (?,?,?) ON CONFLICT("window") ${onConflict}`,
+        )
+        .run(state.window, state.finalized ? 1n : 0n, blob);
+      if (!saved.changes) return fail("window already exists or is finalized");
+      this.#db
+        .query('DELETE FROM open_slot WHERE "window"=?')
+        .run(state.window);
+    })();
   }
 
   async lastFinalizedWindow(): Promise<bigint | null> {

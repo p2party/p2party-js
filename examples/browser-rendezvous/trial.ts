@@ -178,3 +178,90 @@ export async function runBrowserTrial(
     cores.length = 0;
   }
 }
+
+/** Connect a single visitor to a real peer through their selected stores. */
+export async function connectBrowserPeer(options: {
+  wasm: ArrayBuffer;
+  capability: Uint8Array;
+  origins: readonly [string, string];
+  windowMs: number;
+  rtcConfig: RTCConfiguration;
+  signal: AbortSignal;
+  onProgress: (state: "identity" | "authenticated") => void;
+}) {
+  const { signal, onProgress } = options;
+  signal.throwIfAborted();
+  const controller = new AbortController();
+  const lifetime = AbortSignal.any([signal, controller.signal]);
+  let peer: PrototypeRun | undefined;
+  let checkedCertificate = false;
+  const stop = () => {
+    controller.abort();
+    return peer?.stop();
+  };
+  lifetime.addEventListener(
+    "abort",
+    () => {
+      void peer?.stop();
+    },
+    { once: true },
+  );
+  const authenticated = Promise.withResolvers<void>();
+  void authenticated.promise.catch(() => undefined);
+  const interrupted = () => authenticated.reject(lifetime.reason);
+  lifetime.addEventListener("abort", interrupted, { once: true });
+  try {
+    peer = await runBlindRendezvousPrototype({
+      wasmBinary: options.wasm,
+      capability: options.capability,
+      storeOrigins: options.origins,
+      requireTwoStores: true,
+      deliveryProfile: "experimental-early-read-v1",
+      deliveryWindowMs: BigInt(options.windowMs),
+      rtcConfig: options.rtcConfig,
+      storeFetch: (url, init) =>
+        fetch(url, {
+          ...init,
+          signal: init?.signal
+            ? AbortSignal.any([lifetime, init.signal])
+            : lifetime,
+        }),
+      onEvent: ({ kind }) => {
+        if (lifetime.aborted) return;
+        if (kind === "peer-observed") onProgress("identity");
+        if (kind === "dtls-verified") checkedCertificate = true;
+        if (kind === "dtls-unsupported")
+          authenticated.reject(
+            Error(
+              "This browser cannot verify the live connection certificate. Try Chromium.",
+            ),
+          );
+        if (
+          kind === "failed" ||
+          kind === "session-failed" ||
+          kind === "run-stopped"
+        )
+          authenticated.reject(
+            Error("The two peers could not authenticate this connection."),
+          );
+        if (kind === "session-authenticated" && checkedCertificate)
+          authenticated.resolve();
+      },
+    });
+    lifetime.throwIfAborted();
+    await authenticated.promise;
+    lifetime.throwIfAborted();
+    onProgress("authenticated");
+    const connected = peer;
+    return {
+      send: (bytes: Uint8Array) => connected.sendMessage(bytes, 15000),
+      receive: (timeoutMs: number) => connected.recvMessage(timeoutMs),
+      stop,
+    };
+  } catch (error) {
+    await stop();
+    throw error;
+  } finally {
+    lifetime.removeEventListener("abort", interrupted);
+  }
+}

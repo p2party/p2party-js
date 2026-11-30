@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## Browser experiments
 
+- Two visitors can exchange encrypted text through their own HTTPS rendezvous stores. Each browser checks the selected store pair and the live connection certificate. [Browser chat and operator setup](examples/browser-rendezvous/README.md#chat-with-another-person-using-your-stores)
+
+- Persist each opaque append once in SQLite. Forty appends took a median 42.2 ms of store CPU, down from 253.6 ms. [Durable-store and two-browser timings](examples/browser-rendezvous/fast-handoff.md#two-browsers-and-durable-stores)
+
 - Add an opt-in 115 ms local discovery profile with early reads and fresh host ICE candidates. Both peers verified the connection in 654–731 ms across six foreground trials. [Measurements and two-browser results](examples/browser-rendezvous/fast-handoff.md)
 
 - The browser lab verifies a signed two-store introduction in a median 11.565 s on one M2 Max, compared with 23.069 s on the four-second reference profile. Both profiles exchanged about 37.05 MB across the two local peers. The SDK study links the earlier research and its limitations. [Measurements and research history](examples/browser-rendezvous/README.md#what-the-browser-spent-on-discovery)

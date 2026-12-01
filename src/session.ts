@@ -1495,3 +1495,5 @@ export {
   generateNamedRoomPin,
 } from "./namedRoom";
 export { setWasmSourceUrl } from "./cryptography/wasmLoader";
+
+export { directIceConfiguration, hasRelayCandidate } from "./utils/directIce";

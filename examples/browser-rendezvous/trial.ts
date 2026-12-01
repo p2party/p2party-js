@@ -1,3 +1,4 @@
+import { directIceConfiguration } from "../../src/utils/directIce";
 export { DEFAULT_BLIND_SESSION_POLICY_V1 as trialRoomPolicy } from "../../src/blindRendezvous/roomPolicyV4";
 // Both clients use the normal prototype WebRTC and v4 session implementations.
 // Only the store HTTP transport is local. Each store signs with its own key.
@@ -337,7 +338,9 @@ export async function connectBrowserPeer(options: {
       requireTwoStores: true,
       deliveryProfile: browserChatProfiles.compact.name,
       deliveryWindowMs: BigInt(options.windowMs),
-      rtcConfig: await browserRtcConfig(options.rtcConfig),
+      rtcConfig: await browserRtcConfig(
+        directIceConfiguration(options.rtcConfig),
+      ),
       storeFetch: participantFetch(
         AbortSignal.any([lifetime, introductions.signal]),
         options.storeTickets

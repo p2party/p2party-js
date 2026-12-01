@@ -133,10 +133,14 @@ export const planRoomResponse = (
     return { accepted: false, reason: "stale-room-response" };
 
   const turn =
-    message.turnCredentials === undefined
+    room.directOnly || message.turnCredentials === undefined
       ? null
       : parseTurnCredentials(message.turnCredentials, nowMs);
-  if (message.turnCredentials !== undefined && turn === null)
+  if (
+    !room.directOnly &&
+    message.turnCredentials !== undefined &&
+    turn === null
+  )
     return { accepted: false, reason: "malformed-turn-credentials" };
 
   return {
@@ -156,6 +160,7 @@ export const planRoomResponse = (
     nextRtcConfig: deriveEffectiveRTCConfig(
       room.callerRtcConfig ?? room.rtcConfig,
       turn,
+      room.directOnly,
     ),
   };
 };

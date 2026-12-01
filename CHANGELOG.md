@@ -4,6 +4,10 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.17.2
+
+- Applications can select `directOnly: true` when connecting to a named room. This excludes TURN from caller settings, signaling responses and remote ICE candidates. A conflicting relay-only request fails before gathering addresses. The hosted blind-chat client also requires a direct WebRTC path.
+
 ## 0.17.1
 
 - Expose the room file encoder and verified receiver from `p2party/session`. Applications can deliver files over their existing authenticated group connections without registering a named-room identity. The durable room sender uses the same encoder. [Session API](docs/session-api.md#files-over-an-existing-group-connection)

@@ -8,15 +8,14 @@
 
 From **Create a room → Try blind chat**, send one private invitation using the hosted pair or supply two store addresses. The SDK checks both signed profiles and lets the browsers join in either order. Local encrypted exchanges with delayed joins passed in Chromium, Firefox and WebKit. Two Chromium browsers using separate durable stores exchanged verified messages in **815–920 ms** across four local runs with the compact profile. Each store scan fell from 1,380,336 bytes to **141,296 bytes** per peer. At a simulated 20 Mbit/s, the 145 ms schedule missed read deadlines. A 500 ms interval passed. [Open a blind chat](https://p2party.com/blind-chat/) · [Run the one-tab trial](https://p2party.com/blind-chat/demo/) · [Timing study, earlier research and limits](examples/browser-rendezvous/compact-profile.md)
 
-Protocol-v4 end-to-end encryption and reliable file transfer over a WebRTC
-room mesh.
+The web client uses direct WebRTC connections for text, voice and files. STUN helps peers discover a reachable address. If both networks block direct connectivity, a connection cannot be established. SDK applications select this policy with the `directOnly` room option. [ICE connectivity checks](https://www.rfc-editor.org/rfc/rfc8445)
 
 The SDK uses native typed-array codecs for room hashes and transfer identifiers. File metadata is encoded directly into its fixed-size frame. You can repeat the measurements on your own machine. [Codec benchmark](scripts/bench-wire-codecs.ts) · [Field note](https://p2party.com/blog/recovering-transfers-and-verifying-ledger-moves/#reading-a-signed-payment-without-wasting-a-copy)
 
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-This release pairs **SDK 0.17.1** with signaling protocol **5**. The
+This release pairs **SDK 0.17.2** with signaling protocol **5**. The
 protocol between peers remains **4**. Upgrade a self-hosted signaling server
 to 0.2.0 or later before updating its clients. This SDK opens a keyless
 WebSocket URL, signs a challenge bound to the host, and joins with a hash of the
@@ -114,11 +113,11 @@ Capture the people on the selected channel with `p2party.channelRecipients(roomI
 
 ## Install
 
-The tagged GitHub release provides the checked 0.17.1 archive.
-[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.17.1)
+The tagged GitHub release provides the checked 0.17.2 archive.
+[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.17.2)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.17.1/p2party-0.17.1.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.17.2/p2party-0.17.2.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -126,8 +125,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 256 -c p2party-0.17.1.tgz.sha256
-npm install ./p2party-0.17.1.tgz
+shasum -a 256 -c p2party-0.17.2.tgz.sha256
+npm install ./p2party-0.17.2.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -136,8 +135,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.17.1 dist.integrity
-openssl dgst -sha512 -binary p2party-0.17.1.tgz | openssl base64 -A
+npm view p2party@0.17.2 dist.integrity
+openssl dgst -sha512 -binary p2party-0.17.2.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.
@@ -836,8 +835,8 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <title>p2party in one file</title>
 
 <script
-  src="https://cdn.p2party.com/@0.17.1/p2party.min.js"
-  integrity="sha384-XlE+YT7ZUnXpLA8ZuTBgxWRxTXj2dpjtLRFbyYKdpkuCW7mg9VsipRyqY9qC3t+h"
+  src="https://cdn.p2party.com/@0.17.2/p2party.min.js"
+  integrity="sha384-piyK9VZdPgXPgG+lvXbXMqhz9GP9TuG/vnWv6z6CGT4Bu5MJ3UDOldY4gLjofoJp"
   crossorigin="anonymous"
 ></script>
 

@@ -1,3 +1,4 @@
+import { hasRelayCandidate } from "../../utils/directIce";
 import webrtcApi from ".";
 // import signalingServerApi from "../signalingServerApi";
 
@@ -34,8 +35,13 @@ const webrtcSetIceCandidateQuery: BaseQueryFn<
   api,
 ) => {
   return runRoomPeerExclusive(roomId, peerId, async () => {
-    const { keyPair } = api.getState() as State;
+    const { keyPair, rooms } = api.getState() as State;
     const candidateInit = normalizeIceCandidate(candidate);
+    if (
+      hasRelayCandidate(candidateInit.candidate ?? "") &&
+      rooms?.some((room) => room.id === roomId && room.directOnly)
+    )
+      return { data: undefined };
 
     const connectionIndex = findRoomPeerConnectionIndex(
       peerConnections,

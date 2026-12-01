@@ -1,3 +1,4 @@
+import { hasRelayCandidate } from "../../utils/directIce";
 /**
  * Real WebRTC transport for the flagged two-store rendezvous prototype.
  *
@@ -216,6 +217,7 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
   readonly role: "initiator" | "responder";
 
   readonly #gatheringTimeoutMs: number;
+  readonly #directOnly: boolean;
   readonly #channelWaiters: Array<{
     resolve: (channel: RTCDataChannel) => void;
     reject: (error: Error) => void;
@@ -245,6 +247,11 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
         "gatheringTimeoutMs must be a positive finite number of milliseconds",
       );
 
+    this.#directOnly = !(options.rtcConfig.iceServers ?? []).some(({ urls }) =>
+      (Array.isArray(urls) ? urls : [urls]).some((url) =>
+        /^turns?:/i.test(url.trim()),
+      ),
+    );
     this.role = options.role;
     this.#gatheringTimeoutMs = gatheringTimeoutMs;
     this.peerConnection = prepared ?? new RTCPeerConnection(options.rtcConfig);
@@ -330,6 +337,16 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
     return this.#localSdpBytes("offer");
   }
 
+  #remoteSdp(bytes: Uint8Array, type: "offer" | "answer"): string {
+    const sdp = decodeSdp(bytes, type);
+    if (this.#directOnly && hasRelayCandidate(sdp))
+      throw new WebRtcProviderError(
+        "negotiation",
+        "The invitation requires a direct WebRTC connection.",
+      );
+    return sdp;
+  }
+
   /** Set the remote offer and return the complete-ICE answer. */
   async acceptOffer(remoteSdp: Uint8Array): Promise<Uint8Array> {
     this.#assertOpen();
@@ -343,7 +360,7 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
         "negotiation",
         "acceptOffer() may only be called once",
       );
-    const sdp = decodeSdp(remoteSdp, "offer");
+    const sdp = this.#remoteSdp(remoteSdp, "offer");
     this.#offerAccepted = true;
 
     await this.peerConnection.setRemoteDescription({ type: "offer", sdp });
@@ -366,7 +383,7 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
         "negotiation",
         "acceptAnswer() may only be called once",
       );
-    const sdp = decodeSdp(remoteSdp, "answer");
+    const sdp = this.#remoteSdp(remoteSdp, "answer");
     this.#answerAccepted = true;
 
     await this.peerConnection.setRemoteDescription({ type: "answer", sdp });

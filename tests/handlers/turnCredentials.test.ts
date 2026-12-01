@@ -1,3 +1,7 @@
+import {
+  directIceConfiguration,
+  hasRelayCandidate,
+} from "../../src/utils/directIce";
 import { deriveRoomLocator } from "../../src/utils/roomLocator";
 import { afterEach, describe, expect, test } from "bun:test";
 import { configureStore } from "@reduxjs/toolkit";
@@ -88,6 +92,47 @@ const response = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe("relay credentials from signaling", () => {
+  test("direct rooms ignore credentials from older signaling workers and retain only STUN", () => {
+    const store = configureStore({ reducer: { rooms: roomReducer } });
+    store.dispatch(
+      setRoom({
+        url: ROOM_URL,
+        id: "",
+        directOnly: true,
+        rtcConfig: {
+          iceServers: [
+            {
+              urls: ["stun:lookup.example:3478", ...valid.urls],
+              credential: "unused",
+            },
+          ],
+        },
+      }),
+    );
+    const plan = planRoomResponse(
+      response(),
+      store.getState().rooms,
+      claim(1),
+      NOW_MS,
+    );
+    if (!plan.accepted) throw Error(plan.reason);
+    store.dispatch(plan.action);
+    expect(plan.expiresAtUnixSeconds).toBeNull();
+    expect(store.getState().rooms[0].rtcConfig).toEqual({
+      iceServers: [{ urls: ["stun:lookup.example:3478"] }],
+    });
+    expect(() =>
+      directIceConfiguration({ iceTransportPolicy: "relay" }),
+    ).toThrow();
+    const candidate =
+      "candidate:1 1 udp 100 192.0.2.2 1234 typ relay raddr 0.0.0.0 rport 0";
+    expect(hasRelayCandidate(candidate)).toBe(true);
+    expect(hasRelayCandidate("v=0\r\na=" + candidate + "\r\n")).toBe(true);
+    expect(hasRelayCandidate(candidate.replace("typ relay", "typ srflx"))).toBe(
+      false,
+    );
+  });
+
   test("accepts an exact bounded bundle with an opaque tag and matching expiry", () => {
     const accepted = parseTurnCredentials(valid, NOW_MS);
     expect(accepted).toEqual(valid);

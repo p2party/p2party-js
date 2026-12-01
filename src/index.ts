@@ -260,6 +260,8 @@ type State = Omit<InternalState, "rooms"> & { rooms: Room[] };
 // };
 
 export interface ConnectRoomOptions {
+  /** Use only direct ICE paths and ignore signaling-provided TURN credentials. */
+  directOnly?: boolean;
   /** Restrict ICE gathering and signaling to TURN relay candidates. */
   relayOnly?: boolean;
   /**
@@ -309,6 +311,14 @@ const activateSignalingRoom = async (
         `Cannot activate more than ${String(MAX_ACTIVE_SIGNALING_ROOMS)} rooms`,
       );
 
+    if (
+      existing?.signalingActive &&
+      args.directOnly !== undefined &&
+      args.directOnly !== (existing.directOnly ?? false)
+    )
+      throw new Error(
+        "Disconnect the room before changing its direct connection policy.",
+      );
     const callerConfigChanged =
       existing !== undefined &&
       args.rtcConfig !== undefined &&
@@ -319,6 +329,7 @@ const activateSignalingRoom = async (
         ? deriveEffectiveRTCConfig(
             args.rtcConfig,
             existing.signalingTurnCredentials,
+            args.directOnly ?? existing.directOnly,
           )
         : undefined;
     const appliedLiveConfiguration =
@@ -509,6 +520,7 @@ const connect = async (
     const callerConfig =
       rtcConfig ?? rooms[roomIndex]?.callerRtcConfig ?? defaultRTCConfig;
     await activateSignalingRoom(roomUrl, {
+      directOnly: options.directOnly,
       onlyConnectWithKnownPeers: persistedKnownOnly,
       rtcConfig:
         options.relayOnly === undefined

@@ -1,3 +1,4 @@
+import { directIceConfiguration } from "../utils/directIce";
 import { createSlice } from "@reduxjs/toolkit";
 import { isUUID } from "../utils/formatValidation";
 
@@ -78,6 +79,7 @@ export interface SetRoomArgs {
   canBeConnectionRelay?: boolean;
   onlyConnectWithKnownPeers?: boolean;
   rtcConfig?: RTCConfiguration;
+  directOnly?: boolean;
   /** Public/authenticated room settings only. PIN bytes never enter Redux. */
   policy?: RoomPolicyV1;
 }
@@ -476,7 +478,9 @@ export const mergeIceServers = (
 export const deriveEffectiveRTCConfig = (
   callerRtcConfig: RTCConfiguration,
   signalingTurnCredentials: TurnCredentials | null,
+  directOnly = false,
 ): RTCConfiguration => {
+  if (directOnly) return directIceConfiguration(callerRtcConfig);
   const effective = cloneRTCConfiguration(callerRtcConfig);
   if (!signalingTurnCredentials) return effective;
 
@@ -503,6 +507,7 @@ const updateCallerRTCConfig = (
   room.rtcConfig = deriveEffectiveRTCConfig(
     room.callerRtcConfig,
     room.signalingTurnCredentials,
+    room.directOnly,
   );
 };
 
@@ -573,6 +578,7 @@ const roomSlice = createSlice({
         url,
         id,
         canBeConnectionRelay,
+        directOnly,
         rtcConfig,
         onlyConnectWithKnownPeers,
         policy,
@@ -599,7 +605,11 @@ const roomSlice = createSlice({
           state[roomIndex].signalingActive = true;
           if (canBeConnectionRelay != undefined)
             state[roomIndex].canBeConnectionRelay = canBeConnectionRelay;
-          if (rtcConfig) updateCallerRTCConfig(state[roomIndex], rtcConfig);
+          const room = state[roomIndex];
+          if (directOnly !== undefined) room.directOnly = directOnly;
+          if (room.directOnly) room.signalingTurnCredentials = null;
+          if (rtcConfig || directOnly !== undefined)
+            updateCallerRTCConfig(room, rtcConfig ?? room.callerRtcConfig);
           if (onlyConnectWithKnownPeers != undefined) {
             state[roomIndex].onlyConnectWithKnownAddresses =
               onlyConnectWithKnownPeers;
@@ -614,8 +624,13 @@ const roomSlice = createSlice({
             canBeConnectionRelay: canBeConnectionRelay ?? true,
             onlyConnectWithKnownAddresses: onlyConnectWithKnownPeers ?? false,
             callerRtcConfig,
+            directOnly,
             signalingTurnCredentials: null,
-            rtcConfig: deriveEffectiveRTCConfig(callerRtcConfig, null),
+            rtcConfig: deriveEffectiveRTCConfig(
+              callerRtcConfig,
+              null,
+              directOnly,
+            ),
             roomResponseGeneration: 0,
             signalingActive: true,
             policy: canonicalizeRoomPolicyV1(policy ?? DEFAULT_ROOM_POLICY_V1),
@@ -641,7 +656,11 @@ const roomSlice = createSlice({
           state[roomIndex].signalingActive = true;
           if (canBeConnectionRelay != undefined)
             state[roomIndex].canBeConnectionRelay = canBeConnectionRelay;
-          if (rtcConfig) updateCallerRTCConfig(state[roomIndex], rtcConfig);
+          const room = state[roomIndex];
+          if (directOnly !== undefined) room.directOnly = directOnly;
+          if (room.directOnly) room.signalingTurnCredentials = null;
+          if (rtcConfig || directOnly !== undefined)
+            updateCallerRTCConfig(room, rtcConfig ?? room.callerRtcConfig);
           if (onlyConnectWithKnownPeers != undefined) {
             state[roomIndex].onlyConnectWithKnownAddresses =
               onlyConnectWithKnownPeers;
@@ -656,8 +675,13 @@ const roomSlice = createSlice({
             canBeConnectionRelay: canBeConnectionRelay ?? true,
             onlyConnectWithKnownAddresses: onlyConnectWithKnownPeers ?? false,
             callerRtcConfig,
+            directOnly,
             signalingTurnCredentials: null,
-            rtcConfig: deriveEffectiveRTCConfig(callerRtcConfig, null),
+            rtcConfig: deriveEffectiveRTCConfig(
+              callerRtcConfig,
+              null,
+              directOnly,
+            ),
             roomResponseGeneration: 0,
             signalingActive: true,
             policy: canonicalizeRoomPolicyV1(policy ?? DEFAULT_ROOM_POLICY_V1),
@@ -703,17 +727,19 @@ const roomSlice = createSlice({
         return;
 
       room.id = roomId;
-      room.signalingTurnCredentials = turnCredentials
-        ? {
-            ...turnCredentials,
-            urls: Array.isArray(turnCredentials.urls)
-              ? [...turnCredentials.urls]
-              : turnCredentials.urls,
-          }
-        : null;
+      room.signalingTurnCredentials =
+        !room.directOnly && turnCredentials
+          ? {
+              ...turnCredentials,
+              urls: Array.isArray(turnCredentials.urls)
+                ? [...turnCredentials.urls]
+                : turnCredentials.urls,
+            }
+          : null;
       room.rtcConfig = deriveEffectiveRTCConfig(
         room.callerRtcConfig,
         room.signalingTurnCredentials,
+        room.directOnly,
       );
       room.roomResponseGeneration = requestGeneration;
     },
@@ -735,15 +761,17 @@ const roomSlice = createSlice({
       room.roomResponseGeneration = action.payload.previousRequestGeneration;
       room.signalingActive = action.payload.previousSignalingActive;
       const previous = action.payload.previousTurnCredentials;
-      room.signalingTurnCredentials = previous
-        ? {
-            ...previous,
-            urls: [...previous.urls],
-          }
-        : null;
+      room.signalingTurnCredentials =
+        !room.directOnly && previous
+          ? {
+              ...previous,
+              urls: [...previous.urls],
+            }
+          : null;
       room.rtcConfig = deriveEffectiveRTCConfig(
         room.callerRtcConfig,
         room.signalingTurnCredentials,
+        room.directOnly,
       );
     },
 
@@ -762,7 +790,11 @@ const roomSlice = createSlice({
       )
         return;
       room.signalingTurnCredentials = null;
-      room.rtcConfig = deriveEffectiveRTCConfig(room.callerRtcConfig, null);
+      room.rtcConfig = deriveEffectiveRTCConfig(
+        room.callerRtcConfig,
+        null,
+        room.directOnly,
+      );
     },
 
     setRoomPolicy: (state, action: PayloadAction<SetRoomPolicyArgs>) => {
@@ -1191,6 +1223,7 @@ const roomSlice = createSlice({
         room.rtcConfig = deriveEffectiveRTCConfig(
           room.callerRtcConfig,
           room.signalingTurnCredentials,
+          room.directOnly,
         );
       }
     },

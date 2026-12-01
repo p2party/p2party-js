@@ -1,3 +1,4 @@
+import { hasRelayCandidate } from "../../utils/directIce";
 import { debugLog } from "../../utils/debug";
 import signalingServerApi from "../signalingServerApi";
 
@@ -76,7 +77,12 @@ const webrtcSetDescriptionQuery: BaseQueryFn<
   api,
 ) => {
   return runRoomPeerExclusive(roomId, peerId, async () => {
-    const { keyPair } = api.getState() as State;
+    const { keyPair, rooms } = api.getState() as State;
+    if (
+      hasRelayCandidate(description.sdp) &&
+      rooms?.some((room) => room.id === roomId && room.directOnly)
+    )
+      return { error: "The peer offered a relay in a direct-only room." };
 
     let connectionIndex = findRoomPeerConnectionIndex(
       peerConnections,

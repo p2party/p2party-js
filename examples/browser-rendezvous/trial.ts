@@ -252,6 +252,7 @@ export async function runBrowserTrial(
 type ConnectionStage =
   | "discovery"
   | "identity"
+  | "exchange"
   | "route"
   | "certificate"
   | "handshake"
@@ -362,6 +363,12 @@ export async function connectBrowserPeer(options: {
             "The other browser did not complete the invitation check. Keep both tabs open and reconnect.",
           );
         if (kind === "accepted")
+          advance(
+            "exchange",
+            32000,
+            "The invitation was verified, but the browsers could not exchange connection details through the servers. Reconnect using the same invitation.",
+          );
+        if (kind === "handoff")
           advance(
             "route",
             32000,

@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## Browser experiments
 
+- A compact store returns a verified checkpoint and five chunks in one read. A browser whose signed connection offer arrives after the store's cutoff can recover it in an earlier scheduled replication slot. A two-browser run with 84 ms of added round-trip latency reached verified messages in both directions. [Reproduction and browser measurements](examples/browser-rendezvous/README.md#late-offers-on-wide-area-links)
+
 - Fix blind-chat pairing when the other person joins later. The browser can verify its direct connection through either standard WebRTC certificate interface. Staggered two-way exchanges passed in Chromium, Firefox and WebKit. [Browser SDK and verification](examples/browser-rendezvous/README.md)
 
 - Discover a pair of compatible stores from their signed descriptors before creating a blind-chat invitation. Guests open the link and connect. [Browser chat and operator setup](examples/browser-rendezvous/README.md#chat-with-another-person-using-your-stores)

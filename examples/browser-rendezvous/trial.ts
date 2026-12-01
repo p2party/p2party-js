@@ -250,7 +250,12 @@ export async function runBrowserTrial(
 }
 
 type ConnectionStage =
-  "identity" | "route" | "certificate" | "handshake" | "authenticated";
+  | "discovery"
+  | "identity"
+  | "route"
+  | "certificate"
+  | "handshake"
+  | "authenticated";
 
 function connectionError(message: string) {
   const error = new Error(message);

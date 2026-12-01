@@ -374,6 +374,8 @@ interface OutboxEntry {
   readonly workKind: ServiceWorkKindV1;
   /** `storeIdHex` values this entry is still owed to. */
   readonly targets: Map<string, number>;
+  /** Stores that signed a late-window refusal for this copy. */
+  readonly backfillTargets: Set<string>;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1233,7 +1235,12 @@ export class CarrierRuntime {
       kind: "append",
       storeIdHex,
       window,
-      detail: entry === null ? "cover" : entry.workKind,
+      detail:
+        entry === null
+          ? "cover"
+          : entry.backfillTargets.has(storeIdHex)
+            ? "REPLICATION_OR_BACKFILL"
+            : entry.workKind,
       count: objectOrdinal,
     });
 
@@ -1247,8 +1254,20 @@ export class CarrierRuntime {
       result === null ||
       (result.status !== "stored" && result.status !== "already-present")
     ) {
-      // The entry stays queued: it goes out at the next slot of this role,
-      // never as an extra request inside this window.
+      // A late public slot can miss the cutoff on every round trip. Recover
+      // the same frame at this store's earlier, already scheduled replica slot.
+      // Other stores and all observable request times and sizes are untouched.
+      if (
+        held !== null &&
+        result?.status === "window-finalized" &&
+        entry?.targets.get(storeIdHex) === frameIndex &&
+        schedule.some(
+          (slot) =>
+            slot.role === "state-replication" &&
+            slot.offsetMs < schedule[event.entryIndex].offsetMs,
+        )
+      )
+        entry.backfillTargets.add(storeIdHex);
       this.#emit({
         kind: "missed",
         storeIdHex,
@@ -1989,6 +2008,7 @@ export class CarrierRuntime {
       role: operationServiceRole(workKind),
       workKind,
       targets: new Map(targets.map((store) => [store, 0])),
+      backfillTargets: new Set(),
     });
   }
 
@@ -2000,7 +2020,9 @@ export class CarrierRuntime {
   ): OutboxEntry | null {
     for (const entry of this.#outbox)
       if (
-        entry.role === role &&
+        (entry.backfillTargets.has(storeIdHex)
+          ? "state-replication"
+          : entry.role) === role &&
         entry.sizeClassId === sizeClassId &&
         entry.targets.has(storeIdHex)
       )

@@ -63,6 +63,10 @@ If Playwright is installed in the website checkout, set `P2PARTY_PLAYWRIGHT` to 
 
 A separate run used two Chromium contexts, two HTTP store processes, SQLite and a real WebRTC data channel with the two-second schedule. Both peers recovered the exact 140,005-byte and 9,005-byte messages in every scenario. We exercised two reachable stores, one store closing after presence, one withholding its publications and one reachable by only one of the peers. Every scenario verified delivery in about 11.6 s. The local harness enables host ICE candidates on loopback. Its measurements cover one machine. [Per-peer exchange times and missed slots](browser-exchanges-2026-11-30.jsonl) · [Two-browser harness and assumptions](../../docs/e2e/blind-two-store/README.md)
 
+## Membership beyond the first peer
+
+The prototype can retain its latest signed room scan with `trackRoomRoster`. The client can project eligible contacts and selected neighbours from `driver.roomRosterSnapshot()` using the existing SDK policy. A stale scan yields `null`. Three local browser contexts each verified the other two contact identities. A fourth context on the same stores with a different invitation recognized none. The hosted chat still reserves one host and one guest and opens one authenticated channel. [Three-browser experiment and reproduction](../../docs/e2e/blind-two-store/README.md#three-members-discovering-one-another)
+
 ## Earlier findings that shaped this experiment
 
 - The July secure-messaging survey and its second review trace the precedents for hybrid ratchets, cover cells and browser channel binding. The September two-store review compares private writes, full scans, private retrieval and replicated stores under different operator assumptions. [Secure-messaging prior art](../../docs/paper-prior-art-and-related-work.md) · [Rendezvous literature and reviewed sources](../../docs/rendezvous-prior-art-delta-2026-09.md)

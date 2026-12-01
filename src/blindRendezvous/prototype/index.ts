@@ -252,6 +252,8 @@ export interface PrototypeRunEvent {
 }
 
 export interface PrototypeRunOptions {
+  /** Retain the latest verified scan for driver.roomRosterSnapshot(). */
+  readonly trackRoomRoster?: boolean;
   /** The 32-byte room capability both endpoints hold out of band. */
   readonly capability: Uint8Array;
   /**
@@ -1444,6 +1446,7 @@ export const runBlindRendezvousPrototype = async (
   return assembleRun({
     module,
     capability: options.capability,
+    trackRoomRoster: options.trackRoomRoster,
     identity,
     stores,
     profile,
@@ -1468,6 +1471,7 @@ export const runBlindRendezvousPrototype = async (
  * @internal
  */
 export interface RunAssembly {
+  readonly trackRoomRoster?: boolean;
   readonly module: LibCrypto;
   readonly capability: Uint8Array;
   readonly identity: GeneratedSessionIdentity;
@@ -1497,6 +1501,7 @@ export const assembleRun = async (
   let run: BlindRendezvousRun | null = null;
 
   const driver = new PairDriver({
+    trackRoomRoster: assembly.trackRoomRoster,
     module: assembly.module,
     capability: assembly.capability,
     // The driver signs with the stable Ed25519 identity and proves the X25519

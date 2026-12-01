@@ -72,9 +72,13 @@ const stringArgOf = (name, fallback) => {
 const SCENARIOS = ["healthy", "kill-a", "withhold-a", "unreachable-b-for-one"];
 
 const REQUESTED = stringArgOf("scenario", "all");
-if (REQUESTED !== "all" && !SCENARIOS.includes(REQUESTED)) {
+if (
+  REQUESTED !== "all" &&
+  REQUESTED !== "group-roster" &&
+  !SCENARIOS.includes(REQUESTED)
+) {
   process.stderr.write(
-    `unknown --scenario=${REQUESTED}; expected one of ${SCENARIOS.join(", ")}, all\n`,
+    `unknown --scenario=${REQUESTED}; expected one of ${SCENARIOS.join(", ")}, group-roster, all\n`,
   );
   process.exit(2);
 }
@@ -479,6 +483,7 @@ const REPORTED_PHASES = [
 const MISSED_PRINT_LIMIT = 3;
 
 const scenarioConfig = {
+  "group-roster": { faultA: null, originsB: "both", killA: false },
   healthy: { faultA: null, originsB: "both", killA: false },
   "kill-a": { faultA: null, originsB: "both", killA: true },
   "withhold-a": { faultA: "withhold", originsB: "both", killA: false },
@@ -755,6 +760,106 @@ const runScenario = async (name, index, profileInfo) => {
       headless: true,
       args: ["--no-sandbox", "--disable-features=WebRtcHideLocalIpsWithMdns"],
     });
+
+    if (name === "group-roster") {
+      const pages = await Promise.all(
+        Array.from({ length: 4 }, async () => {
+          const page = await browser.newPage();
+          await page.goto(`http://localhost:${PAGE_PORT}/`);
+          await page.waitForFunction(
+            () => typeof window.__blind?.run === "function",
+          );
+          return page;
+        }),
+      );
+      const outsider = Buffer.from(
+        crypto.getRandomValues(new Uint8Array(32)),
+      ).toString("hex");
+      const joinDelay = argOf("roster-join-delay-ms", 0);
+      if (
+        !Number.isSafeInteger(joinDelay) ||
+        joinDelay < 0 ||
+        joinDelay > 60000
+      )
+        throw Error("Invalid roster arrival delay");
+      const startMember = (i) =>
+        pages[i].evaluate(
+          (options) => window.__blind.run(JSON.stringify(options)),
+          {
+            capabilityHex: i === 3 ? outsider : capabilityHex,
+            storeOrigins: [originA, originB],
+            trackRoomRoster: true,
+            deliveryProfile: DELIVERY_PROFILE,
+            deliveryWindowMs: String(WINDOW_MS),
+            rtcConfig: { iceServers: [] },
+          },
+        );
+      let lastStart = Date.now();
+      if (joinDelay) {
+        await Promise.all([0, 1, 3].map(startMember));
+        await sleep(joinDelay);
+        lastStart = Date.now();
+        await startMember(2);
+      } else {
+        await Promise.all([0, 1, 2, 3].map(startMember));
+      }
+      const keys = await Promise.all(
+        pages.map(async (page) => {
+          const key = await page.waitForFunction(
+            () => window.__blind.rosterKey(),
+            undefined,
+            { timeout: 20000 },
+          );
+          return key.jsonValue();
+        }),
+      );
+      const known = keys.slice(0, 3);
+      if (new Set(keys.map((k) => Buffer.from(k).toString("hex"))).size !== 4)
+        throw Error("The four browser identities must be distinct");
+      await Promise.all(
+        pages
+          .slice(0, 3)
+          .map((page) =>
+            page.waitForFunction(
+              async (keys) =>
+                (await window.__blind.contacts(keys))?.length === 2,
+              known,
+              { timeout: 20000, polling: 150 },
+            ),
+          ),
+      );
+      const observedMs = Date.now() - lastStart;
+      for (let i = 0; i < 3; i++) {
+        const peer = (i + 1) % 3;
+        await pages[i].waitForFunction(
+          async ([keys, blocked]) =>
+            (await window.__blind.contacts(keys, [blocked]))?.length === 1,
+          [known, known[peer]],
+          { timeout: 5000 },
+        );
+      }
+      await pages[3].waitForFunction(
+        async (keys) => (await window.__blind.contacts(keys))?.length === 0,
+        known,
+        { timeout: 5000 },
+      );
+      await Promise.all(
+        pages.map((page) => page.evaluate(() => window.__blind.stop())),
+      );
+      say(
+        "GROUP_ROSTER " +
+          JSON.stringify({
+            participants: 3,
+            verifiedOtherContactsPerParticipant: 2,
+            afterBlockingOne: 1,
+            contactsUnderOtherInvitation: 0,
+            stores: 2,
+            lateJoinMs: joinDelay,
+            afterLastStartMs: observedMs,
+          }),
+      );
+      return { name, ok: true, problems: [] };
+    }
 
     const originsForA = [originA, originB];
     const originsForB =
@@ -1664,7 +1769,7 @@ try {
     };
     say(
       `${outcome.name.padEnd(24)} ${(outcome.ok ? "PASS" : "FAIL").padEnd(9)} ` +
-        `${seconds(outcome.connectedMs ?? 0).padStart(7)}   ${span("A").padStart(15)}   ${span("B").padStart(15)}   ` +
+        `${(outcome.connectedMs == null ? "—" : seconds(outcome.connectedMs)).padStart(7)}   ${span("A").padStart(15)}   ${span("B").padStart(15)}   ` +
         `${outcome.topologies === undefined ? "—" : `${outcome.topologies[0]} / ${outcome.topologies[1]}`}`,
     );
   }

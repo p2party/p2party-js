@@ -18,7 +18,11 @@
 //
 // Progress is pushed to `window.__blindEvent(json)` when the driver exposed
 // one; the page still works standalone when it did not.
-import { runBlindRendezvousPrototype } from "../../../src/blindRendezvous/prototype";
+import {
+  loadPrototypeCrypto,
+  runBlindRendezvousPrototype,
+} from "../../../src/blindRendezvous/prototype";
+import { projectThreeContacts } from "./contactRoster";
 
 import type { CarrierCounters } from "../../../src/blindRendezvous/prototype/carrierRuntime";
 import type { PrototypeDeliveryProfileName } from "../../../src/blindRendezvous/prototype/profile";
@@ -35,6 +39,7 @@ const te = new TextEncoder();
 const td = new TextDecoder();
 
 interface BlindRunOptionsJson {
+  readonly trackRoomRoster?: boolean;
   /** 32 bytes, as lowercase hex or standard base64. Exactly one is required. */
   readonly capabilityHex?: string;
   readonly capabilityBase64?: string;
@@ -90,6 +95,7 @@ const loadWasm = async (url: string): Promise<ArrayBuffer> => {
  * ------------------------------------------------------------------ */
 
 let active: PrototypeRun | null = null;
+let rosterCrypto: Awaited<ReturnType<typeof loadPrototypeCrypto>> | undefined;
 const events: PrototypeRunEvent[] = [];
 
 const activeRun = (): PrototypeRun => {
@@ -110,8 +116,12 @@ const run = async (optionsJson: string): Promise<{ started: true }> => {
   if (active !== null) throw new Error("__blind.run() was already called");
   const options = JSON.parse(optionsJson) as BlindRunOptionsJson;
   const wasmBinary = await loadWasm(options.wasmUrl ?? "./libcrypto.wasm");
+  if (options.trackRoomRoster)
+    rosterCrypto = await loadPrototypeCrypto(wasmBinary);
 
   active = await runBlindRendezvousPrototype({
+    trackRoomRoster: options.trackRoomRoster,
+    requireTwoStores: options.trackRoomRoster,
     capability: capabilityOf(options),
     storeOrigins: options.storeOrigins,
     wasmBinary,
@@ -148,6 +158,34 @@ const audit = (): PrototypeRunAudit => activeRun().auditSecrets();
 
 const topology = (): string => activeRun().storeTopology();
 
+const rosterKey = () => {
+  const scan = activeRun().driver.roomRosterSnapshot();
+  return scan
+    ? Array.from(scan.localPresenceOwnership.localStableIdentityKeys[0])
+    : null;
+};
+const contacts = async (keys: number[][], denied: number[][] = []) => {
+  const scan = activeRun().driver.roomRosterSnapshot();
+  if (!scan || !rosterCrypto) return null;
+  const view = await projectThreeContacts(
+    scan,
+    keys.map((k) => Uint8Array.from(k)),
+    denied.map((k) => Uint8Array.from(k)),
+    rosterCrypto,
+  );
+  if (
+    view.projectionStatus !== "ready" ||
+    view.plannerStatus !== "ready" ||
+    view.state.localPresenceOperationId === null
+  )
+    return null;
+  return view.state.peers
+    .filter(
+      (p) => p.eligibility === "local-address-book-proved" && p.desiredEdge,
+    )
+    .map((p) => Array.from(p.stableIdentityCommitment));
+};
+
 const faults = (): readonly BlindFaultJson[] =>
   activeRun()
     .faults()
@@ -180,6 +218,8 @@ declare global {
       recv: (timeoutMs?: number) => Promise<string>;
       audit: () => PrototypeRunAudit;
       topology: () => string;
+      rosterKey: typeof rosterKey;
+      contacts: typeof contacts;
       faults: () => readonly BlindFaultJson[];
       counters: () => CarrierCounters;
       events: () => readonly PrototypeRunEvent[];
@@ -196,6 +236,8 @@ window.__blind = {
   recv,
   audit,
   topology,
+  rosterKey,
+  contacts,
   faults,
   counters,
   events: () => events,

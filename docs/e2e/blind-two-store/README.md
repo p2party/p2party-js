@@ -12,6 +12,26 @@ tree moves. Run the browser bundle build after `npm run release:pack` to test th
 production WASM. The script copies `src/cryptography/libcrypto.wasm` next to
 the page and bundles the loader from the same checkout.
 
+## Three members discovering one another
+
+The `group-roster` scenario opens three isolated Chromium contexts with the same random room capability and a fourth context with a different capability. All four use the same two signed store processes. The test supplies the three members’ independently known public contact keys to each browser. Each browser runs the ordinary encrypted scan with `trackRoomRoster: true`, takes `driver.roomRosterSnapshot()` and applies the SDK’s local contact policy and sparse connection planner. Ownership proofs are verified against the supplied keys. Membership inspection adds no store requests. The fourth browser must have a fresh, valid view of its own presence before its empty result counts.
+
+| Third participant’s arrival                 | Time from the last start until all three saw both contacts |
+| ------------------------------------------- | ---------------------------------------------------------: |
+| 4.5 seconds after the first clients started |                                                     932 ms |
+| 15 seconds after the first clients started  |                                                     782 ms |
+
+Both trials used a 500 ms store interval on one laptop. Blocking one contact left exactly one eligible peer in each group member’s local view. The isolated fourth browser recognized zero group contacts. The timings end at roster verification. The existing browser driver still opens one authenticated messaging channel per run. Group delivery requires multiple independently authenticated channels and separate membership admission. [Protocol design, §4.10](../../../spec/spec-architecture-l2-blind-rendezvous.md#410-local-connection-planner-and-sparse-default)
+
+Build the harness, supply a local Playwright installation, then run either arrival time. The stores and browser contexts are temporary.
+
+```sh
+bash docs/e2e/blind-two-store/build.sh
+P2PARTY_PLAYWRIGHT=/path/to/p2party.com/node_modules/playwright-core/index.js \
+  node docs/e2e/blind-two-store/run.mjs --scenario=group-roster --slot-order=compact \
+  --window-ms=500 --roster-join-delay-ms=15000
+```
+
 ## `provider-smoke.*` — the WebRTC transport provider on its own
 
 Proves `src/blindRendezvous/prototype/webrtcProvider.ts` in isolation: no store,

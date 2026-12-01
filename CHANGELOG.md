@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## Browser experiments
 
+- A client can inspect the other eligible members of a blind room using its existing verified store scan. In a Chromium trial, a third member joined 15 seconds late and all three recognized their two contacts within 782 ms of that final start. [Browser test, scope and raw output format](docs/e2e/blind-two-store/README.md#three-members-discovering-one-another)
+
 - An authenticated browser session can finish its timed store introduction and keep its encrypted WebRTC channel. In a local eight-browser run, four pairs continued chatting while a fifth used the freed seats. The original eight browsers made zero additional store requests. [Browser lifecycle](examples/browser-rendezvous/README.md#chat-with-another-person-using-your-stores)
 
 - A compact store returns a verified checkpoint and five chunks in one read. A browser whose signed connection offer arrives after the store's cutoff can recover it in an earlier scheduled replication slot. A two-browser run with 84 ms of added round-trip latency reached verified messages in both directions. [Reproduction and browser measurements](examples/browser-rendezvous/README.md#late-offers-on-wide-area-links)

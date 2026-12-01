@@ -28,6 +28,8 @@ import {
 } from "../../../src/blindRendezvous/prototype/transportCandidates";
 import { operationServiceRole } from "../../../src/blindRendezvous/prototype/workKinds";
 import { generateSessionIdentity } from "../../../src/session";
+import { projectThreeContacts } from "../../../docs/e2e/blind-two-store/contactRoster";
+import { stableIdentityCommitment } from "../../../src/blindRendezvous/derivations";
 
 import type { OuterValidatedIdentifiedOperationV1 } from "../../../src/blindRendezvous/coreReduce";
 import type {
@@ -213,6 +215,7 @@ const createParty = async (options: {
   readonly capability: Uint8Array;
   readonly sdp: Uint8Array;
   readonly forgeOwnership?: boolean;
+  readonly trackRoomRoster?: boolean;
   readonly clock?: { nowMs(): bigint };
 }): Promise<Party> => {
   const identity = await generateSessionIdentity({ wasmBinary });
@@ -223,6 +226,7 @@ const createParty = async (options: {
   const driver = new PairDriver({
     module,
     capability: options.capability,
+    trackRoomRoster: options.trackRoomRoster,
     identity: {
       ed25519PublicKey: identity.ed25519PublicKey,
       ed25519SecretKey: identity.ed25519SecretKey,
@@ -271,6 +275,69 @@ const runPairedRoom = async (options: {
 };
 
 describe("prototype pair driver", () => {
+  test("three endpoints project the other two proved contacts from their existing scan", async () => {
+    const carrier = new FakeCarrier();
+    const capability = random(32);
+    let now = NOW_MS;
+    const parties = await Promise.all(
+      ["a", "b", "c"].map((name, i) =>
+        createParty({
+          carrier,
+          name,
+          capability,
+          sdp: sdpBytes(name.repeat(4), i + 1),
+          trackRoomRoster: true,
+          clock: { nowMs: () => now },
+        }),
+      ),
+    );
+    await Promise.all(parties.map(({ driver }) => driver.start()));
+    await carrier.pump(1);
+    const scans = parties.map(({ driver }) => driver.roomRosterSnapshot()!);
+    const keys = scans.map(
+      (s) => s.localPresenceOwnership.localStableIdentityKeys[0],
+    );
+    const commitments = await Promise.all(
+      keys.map((key) => stableIdentityCommitment(scans[0].roomContextId, key)),
+    );
+    const writes = carrier.log.length;
+    for (const [i, scan] of scans.entries()) {
+      const view = await projectThreeContacts(scan, keys, [], module);
+      const expected = commitments
+        .filter((_, n) => n !== i)
+        .map(hex)
+        .sort();
+      expect(view.projectionStatus).toBe("ready");
+      expect(
+        view.state.peers.map((p) => hex(p.stableIdentityCommitment)).sort(),
+      ).toEqual(expected);
+      expect(
+        view.state.peers.every(
+          (p) => p.eligibility === "local-address-book-proved" && p.desiredEdge,
+        ),
+      ).toBe(true);
+      const blocked = (i + 1) % parties.length;
+      const restricted = await projectThreeContacts(
+        scan,
+        keys,
+        [keys[blocked]],
+        module,
+      );
+      expect(
+        restricted.state.peers.map((p) => hex(p.stableIdentityCommitment)),
+      ).toEqual(expected.filter((id) => id !== hex(commitments[blocked])));
+      scan.roomContextId.fill(0);
+      expect(parties[i].driver.roomRosterSnapshot()?.roomContextId).not.toEqual(
+        scan.roomContextId,
+      );
+    }
+    expect(carrier.log.length).toBe(writes);
+    now += parties[0].driver.roomPolicy.protocolLimits.logicalWindowMs;
+    for (const { driver } of parties) {
+      expect(driver.roomRosterSnapshot()).toBeNull();
+      driver.destroy();
+    }
+  });
   test("knownOperations is pruned past retention", async () => {
     const policy = copyBlindDefaultPolicy();
     const logicalWindowMs = policy.protocolLimits.logicalWindowMs;

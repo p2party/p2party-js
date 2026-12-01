@@ -206,6 +206,8 @@ export interface PairDriverOptions {
   readonly capability: Uint8Array;
   readonly roomPolicy?: RoomPolicyV4;
   readonly identity: PairDriverIdentity;
+  /** Retain the latest reduced room state for local roster inspection. */
+  readonly trackRoomRoster?: boolean;
   readonly publish: (
     operation: AuthenticatedRoomOperationV1,
     workKind: ServiceWorkKindV1,
@@ -485,6 +487,8 @@ export class PairDriver {
   private readonly module: LibCrypto;
   private readonly capability: Uint8Array;
   private readonly identity: PairDriverIdentity;
+  private readonly trackRoomRoster: boolean;
+  private rosterState: CoreRoomStateV1 | null = null;
   private readonly publish: PairDriverOptions["publish"];
   private readonly transport: TransportCandidateProvider;
   private readonly clock: { nowMs(): bigint };
@@ -575,6 +579,7 @@ export class PairDriver {
         options.identity.x25519CrossSignature,
       ),
     };
+    this.trackRoomRoster = options.trackRoomRoster === true;
     this.publish = options.publish;
     this.transport = options.transport;
     this.clock = options.clock;
@@ -749,7 +754,11 @@ export class PairDriver {
     }
     const logicalWindow = this.logicalWindow();
     this.pruneKnownOperations(logicalWindow);
-    if (this.isFailedEdge() || this.localPresence === null) return;
+    if (
+      this.localPresence === null ||
+      (this.isFailedEdge() && !this.trackRoomRoster)
+    )
+      return;
 
     const state = await coreReduce(
       [...this.knownOperations.values()],
@@ -757,6 +766,8 @@ export class PairDriver {
       this.module,
     );
 
+    if (this.trackRoomRoster) this.rosterState = state;
+    if (this.isFailedEdge()) return;
     if (this.remotePresence === null) await this.observePeer(state);
     if (
       this.remotePresence !== null &&
@@ -781,6 +792,35 @@ export class PairDriver {
       if (await this.handlePairOperation(snapshot))
         this.handledPairOperationIds.add(key);
     }
+  }
+
+  /**
+   * Local input to the SDK's roster projection. A stale or unavailable scan
+   * yields null. The caller owns its copy and cannot mutate live pair state.
+   * Session admission requires its own authenticated evidence.
+   */
+  roomRosterSnapshot() {
+    const state = this.rosterState;
+    if (
+      !state ||
+      state.referenceWindow !== this.logicalWindow() ||
+      !this.localPresence ||
+      !this.authorSecretKey ||
+      !this.receiverSecretKey
+    )
+      return null;
+    return structuredClone({
+      version: 1 as const,
+      roomContextId: this.roomContextId,
+      roomPolicy: this.roomPolicy,
+      referenceWindow: state.referenceWindow,
+      coreRoomState: state,
+      localPresenceOwnership: {
+        version: 1 as const,
+        localPresenceOperationIds: [this.localPresence.operationId],
+        localStableIdentityKeys: [this.identity.ed25519PublicKey],
+      },
+    });
   }
 
   /**
@@ -810,6 +850,7 @@ export class PairDriver {
 
   /** Wipe every secret this driver still owns. Idempotent. */
   destroy(): void {
+    this.rosterState = null;
     this.capability.fill(0);
     this.identity.ed25519SecretKey.fill(0);
     this.roomRootBytes?.fill(0);

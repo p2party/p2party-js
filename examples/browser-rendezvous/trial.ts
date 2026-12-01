@@ -135,7 +135,13 @@ export async function runBrowserTrial(
       });
       signal.throwIfAborted();
       cores.push(core);
-      handlers.set(origin, createPrototypeStoreHandler({ core }));
+      handlers.set(
+        origin,
+        createPrototypeStoreHandler({
+          core,
+          wholeWindowReads: profile.carrierEnvelopeCodec === 2,
+        }),
+      );
     }
     // The client still encodes, signs and verifies each wire message. There
     // is no default fetch here, even if a client asks for an unexpected URL.

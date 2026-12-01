@@ -788,6 +788,7 @@ describe("prototype store HTTP handler", () => {
       token: "/p2party/prototype-v1/allocation-token",
       allocation: "/p2party/prototype-v1/allocation",
       append: "/p2party/prototype-v1/append",
+      window: "/p2party/prototype-v1/window",
       checkpoint: "/p2party/prototype-v1/checkpoint",
       chunk: "/p2party/prototype-v1/chunk",
       witness: "/p2party/prototype-v1/witness",

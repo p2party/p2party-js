@@ -48,6 +48,12 @@ import {
   PROTOTYPE_STORE_DISAGREEMENT_LIMIT,
   PROTOTYPE_STORE_MAX_RETENTION_WINDOWS,
 } from "../../utils/constants";
+import {
+  WINDOW_READ_HEADER,
+  WINDOW_READ_MAX_BYTES,
+  boundedWindowBytes,
+  decodeWindowRead,
+} from "./windowRead";
 import { bytesEqual } from "../canonicalSchema";
 import {
   allocationAppendSignedMessage,
@@ -1582,6 +1588,7 @@ export class PrototypeStoreClient {
   readonly #storeId: Uint8Array;
   readonly #storeKey: Uint8Array;
   readonly #chainStart: bigint;
+  readonly #wholeWindowReads: boolean;
   readonly #objectBytesByClass: ReadonlyMap<number, number>;
   readonly #requestDeadlineMs: number;
   readonly #timers: CarrierTimers;
@@ -1682,6 +1689,7 @@ export class PrototypeStoreClient {
       readonly carrierContextId: Uint8Array;
       readonly chainStart: bigint;
       readonly profileHash: Uint8Array;
+      readonly wholeWindowReads: boolean;
       readonly objectBytesByClass: ReadonlyMap<number, number>;
     },
   ) {
@@ -1695,6 +1703,7 @@ export class PrototypeStoreClient {
     this.#fetch = transportOf(options);
     this.#profile = options.profile;
     this.#geometry = profileGeometry(options.profile);
+    this.#wholeWindowReads = pinned.wholeWindowReads;
     this.#profileHash = pinned.profileHash;
     this.#profileHex = hexOf(pinned.profileHash);
     this.#storeId = pinned.storeId;
@@ -1784,6 +1793,7 @@ export class PrototypeStoreClient {
     const transport = transportOf(options);
     const deadline = armDeadline(options.timers ?? platformTimers, deadlineMs);
     let served: PrototypeStoreDescriptorDocumentV1;
+    let wholeWindowReads: boolean;
     try {
       let response: Response;
       try {
@@ -1816,6 +1826,7 @@ export class PrototypeStoreClient {
         fail("the descriptor answer is not from a prototype store");
 
       try {
+        wholeWindowReads = response.headers.get(WINDOW_READ_HEADER) === "1";
         served = decodePrototypeStoreDescriptorDocumentV1(
           new Uint8Array(await response.arrayBuffer()),
         );
@@ -1942,6 +1953,8 @@ export class PrototypeStoreClient {
         ),
         chainStart,
         profileHash,
+        wholeWindowReads:
+          wholeWindowReads && profile.carrierEnvelopeCodec === 2,
         objectBytesByClass,
       },
     );
@@ -2402,22 +2415,9 @@ export class PrototypeStoreClient {
     const classes = [...this.#profile.sizeClasses].sort(
       (left, right) => left.id - right.id,
     );
-    const checkpointPromise = this.#get(
-      `${PROTOTYPE_STORE_ROUTES.checkpoint}/${this.#profileHex}/${String(window)}`,
-      window,
-    );
-    const chunkPromises = classes.map((sizeClass) =>
-      Array.from({ length: sizeClass.publicChunksPerWindow }, (_, index) =>
-        this.#get(
-          `${PROTOTYPE_STORE_ROUTES.chunk}/${this.#profileHex}/${String(window)}/${String(sizeClass.id)}/${String(index)}`,
-          window,
-        ),
-      ),
-    );
-    const [checkpointAnswer, chunkAnswers] = await Promise.all([
-      checkpointPromise,
-      Promise.all(chunkPromises.map((promises) => Promise.all(promises))),
-    ]);
+    const answers = await this.#windowAnswers(window, classes);
+    if (!answers) return this.#unreadableOutcome(window, empty("unreachable"));
+    const [checkpointAnswer, chunkAnswers] = answers;
 
     const checkpointStatus = await this.#readCheckpoint(
       window,
@@ -2648,6 +2648,7 @@ export class PrototypeStoreClient {
     path: string,
     window: bigint | null,
     init?: RequestInit,
+    maxBytes?: number,
   ): Promise<RequestAnswer | null> {
     const generation = this.#backoff.generation;
     const deadline = armDeadline(this.#timers, this.#requestDeadlineMs);
@@ -2711,7 +2712,22 @@ export class PrototypeStoreClient {
         );
       let bytes: Uint8Array;
       try {
-        bytes = new Uint8Array(await response.arrayBuffer());
+        if (
+          maxBytes !== undefined &&
+          Number(response.headers.get("content-length")) > maxBytes
+        ) {
+          void response.body?.cancel().catch(() => undefined);
+          return this.#reject(
+            "unreachable",
+            window,
+            "Oversized whole-window response",
+            null,
+          );
+        }
+        bytes =
+          maxBytes === undefined
+            ? new Uint8Array(await response.arrayBuffer())
+            : await boundedWindowBytes(response, maxBytes);
       } catch {
         // The deadline covers the body too: a store that sends headers and
         // then stops writing is the same stall as one that never answered.
@@ -2728,6 +2744,65 @@ export class PrototypeStoreClient {
     } finally {
       deadline.clear();
     }
+  }
+
+  async #windowAnswers(
+    window: bigint,
+    classes: DeliveryProfileV1["sizeClasses"],
+  ): Promise<[RequestAnswer | null, (RequestAnswer | null)[][]] | null> {
+    if (this.#wholeWindowReads) {
+      const path =
+        PROTOTYPE_STORE_ROUTES.window +
+        "/" +
+        this.#profileHex +
+        "/" +
+        String(window);
+      const answer = await this.#request(
+        path,
+        window,
+        undefined,
+        WINDOW_READ_MAX_BYTES,
+      );
+      if (!answer) return null;
+      try {
+        const parts = decodeWindowRead(
+          answer.bytes,
+          1 + classes.reduce((sum, c) => sum + c.publicChunksPerWindow, 0),
+        );
+        const receivedMs = answer.receivedMs;
+        let offset = 1;
+        const chunks = classes.map(({ publicChunksPerWindow }) =>
+          Array.from({ length: publicChunksPerWindow }, () => ({
+            bytes: parts[offset++],
+            receivedMs,
+          })),
+        );
+        return [{ bytes: parts[0], receivedMs }, chunks];
+      } catch {
+        return this.#reject(
+          "unreachable",
+          window,
+          "Invalid whole-window response",
+          null,
+        );
+      }
+    }
+    const checkpointPromise = this.#get(
+      `${PROTOTYPE_STORE_ROUTES.checkpoint}/${this.#profileHex}/${String(window)}`,
+      window,
+    );
+    const chunkPromises = classes.map((sizeClass) =>
+      Array.from({ length: sizeClass.publicChunksPerWindow }, (_, index) =>
+        this.#get(
+          `${PROTOTYPE_STORE_ROUTES.chunk}/${this.#profileHex}/${String(window)}/${String(sizeClass.id)}/${String(index)}`,
+          window,
+        ),
+      ),
+    );
+    return Promise.all([
+      checkpointPromise,
+      Promise.all(chunkPromises.map((promises) => Promise.all(promises))),
+    ]);
   }
 
   async #get(

@@ -48,6 +48,7 @@
  */
 
 import { PROTOTYPE_STORE_ADMISSION_TOKEN_BYTES } from "../../../utils/constants";
+import { WINDOW_READ_HEADER } from "../windowRead";
 import { CanonicalSchemaError } from "../../canonicalSchema";
 import {
   PROTOTYPE_ANY_VERSION_PATH,
@@ -80,6 +81,7 @@ import type { PrototypeStoreCore } from "./storeCore";
 
 export interface StoreHttpOptions {
   readonly core: PrototypeStoreCore;
+  readonly wholeWindowReads?: boolean;
   /**
    * Harness only. When set, every POST body the store parses is appended as
    * one hex line, so the E2E can assert the store never received a
@@ -350,8 +352,8 @@ export const createPrototypeStoreHandler = (
       { status: 200, headers: headersFor(JSON_MEDIA_TYPE, NO_STORE) },
     );
 
-  const descriptor = (): Response =>
-    canonicalResponse(
+  const descriptor = (): Response => {
+    const response = canonicalResponse(
       encodePrototypeStoreDescriptorDocumentV1(core.descriptorDocument()),
       PROTOTYPE_STORE_MEDIA_TYPES.descriptor,
       // The descriptor is re-signed at every start, so a cached copy would
@@ -359,8 +361,19 @@ export const createPrototypeStoreHandler = (
       NO_STORE,
     );
 
+    if (options.wholeWindowReads) {
+      response.headers.set(WINDOW_READ_HEADER, "1");
+      response.headers.append(
+        "access-control-expose-headers",
+        WINDOW_READ_HEADER,
+      );
+    }
+    return response;
+  };
+
   const get = async (kind: string, rest: string[]): Promise<Response> => {
-    if (kind === "checkpoint") {
+    const whole = kind === "window" && options.wholeWindowReads;
+    if (kind === "checkpoint" || whole) {
       if (rest.length !== 2) return notFound();
       const profileHash = parseProfileHash(rest[0]);
       const window = parseU64(rest[1]);
@@ -368,10 +381,16 @@ export const createPrototypeStoreHandler = (
       // Encoded rather than structured: a finalized window's response bytes
       // were fixed when it was signed, so this route serves one stored row
       // when there is one and decodes the window only when there is not.
-      const read = await core.readCheckpointEncoded(profileHash, window);
+      if (whole && !bytesEqual(profileHash, core.profileHash))
+        return malformed();
+      const read = whole
+        ? await core.readWindowEncoded(profileHash, window)
+        : await core.readCheckpointEncoded(profileHash, window);
       return canonicalResponse(
         read.bytes,
-        PROTOTYPE_STORE_MEDIA_TYPES.checkpoint,
+        whole
+          ? PROTOTYPE_STORE_MEDIA_TYPES.window
+          : PROTOTYPE_STORE_MEDIA_TYPES.checkpoint,
         read.finalized ? IMMUTABLE : NO_STORE,
       );
     }

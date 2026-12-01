@@ -1,3 +1,4 @@
+import { WINDOW_READ_HEADER } from "../../../src/blindRendezvous/prototype/windowRead";
 import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
@@ -33,6 +34,8 @@ import {
 } from "../../../src/utils/constants";
 import {
   PROTOTYPE_DELIVERY_PROFILE_V0,
+  PROTOTYPE_STORE_PROTOCOL,
+  selectPrototypeDeliveryProfile,
   carrierObjectWireBytes,
   withDeliveryWindowMs,
 } from "../../../src/blindRendezvous/prototype/profile";
@@ -141,6 +144,7 @@ const startStore = async (
     seed?: Uint8Array;
     fault?: "withhold" | null;
     chainStart?: bigint;
+    compact?: boolean;
     retentionWindows?: number;
     /** How far the store's clock runs ahead of the shared clock. */
     aheadMs?: bigint;
@@ -163,7 +167,9 @@ const startStore = async (
   const core = await PrototypeStoreCore.create({
     module: cryptoModule,
     seed: options.seed ?? SEED,
-    profile,
+    profile: options.compact
+      ? selectPrototypeDeliveryProfile("experimental-compact-v1", 500n)
+      : profile,
     clock: { nowMs: () => clock.now + (options.aheadMs ?? 0n) },
     persistence: new MemoryStorePersistence(),
     chainStartIngressWindow: options.chainStart ?? CHAIN_START,
@@ -173,7 +179,10 @@ const startStore = async (
     allocationAdmission: options.allocationAdmission,
     retentionWindows: options.retentionWindows,
   });
-  const storeHandler = createPrototypeStoreHandler({ core });
+  const storeHandler = createPrototypeStoreHandler({
+    core,
+    wholeWindowReads: options.compact,
+  });
   handler =
     options.wrap === undefined ? storeHandler : options.wrap(storeHandler);
   return {
@@ -496,6 +505,81 @@ describe("prototype store client", () => {
       expect(result?.status).toBe("stored");
       expect(client.faults).toEqual([]);
     });
+  });
+
+  test("a compact scan fetches one complete window and verifies the same objects as individual reads", async () => {
+    const compact = selectPrototypeDeliveryProfile(
+      "experimental-compact-v1",
+      500n,
+    );
+    const clock = {
+      now: ingressWindowStartMs(CHAIN_START, compact.deliveryWindowMs),
+    };
+    const store = await startStore(clock, { compact: true });
+    const reads: string[] = [];
+    let mode: "packed" | "individual" | "truncated" = "packed";
+    try {
+      const open = async () =>
+        PrototypeStoreClient.connect({
+          origin: store.origin,
+          profile: compact,
+          profileHash: await deliveryProfileHash(compact),
+          module: cryptoModule,
+          nowMs: () => clock.now,
+          fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const resp = await fetch(input, init);
+            const path = new URL(String(input)).pathname;
+            if (
+              path === PROTOTYPE_STORE_ROUTES.descriptor &&
+              mode === "individual"
+            ) {
+              const headers = new Headers(resp.headers);
+              headers.delete(WINDOW_READ_HEADER);
+              return new Response(resp.body, { headers });
+            }
+            if (path !== PROTOTYPE_STORE_ROUTES.descriptor) reads.push(path);
+            if (
+              path.startsWith(PROTOTYPE_STORE_ROUTES.window + "/") &&
+              mode === "truncated"
+            )
+              return new Response(new Uint8Array([0, 0]), {
+                headers: { "x-p2party-store": PROTOTYPE_STORE_PROTOCOL },
+              });
+            return resp;
+          }) as typeof fetch,
+        });
+      const packed = await open();
+      clock.now += compact.chunkFinalizationOffsetMs;
+      await store.core.finalizeDue();
+      const whole = await packed.scanWindow(CHAIN_START);
+      expect(whole.status).toBe("finalized");
+      expect(reads.length).toBe(1);
+      expect(reads[0]).toContain(PROTOTYPE_STORE_ROUTES.window + "/");
+      mode = "individual";
+      const other = await open();
+      reads.length = 0;
+      const separate = await other.scanWindow(CHAIN_START);
+      expect(separate.status).toBe("finalized");
+      expect(separate.checkpointHash).toEqual(whole.checkpointHash);
+      expect(
+        separate.objects.every((o, i) =>
+          Buffer.from(o).equals(whole.objects[i]),
+        ),
+      ).toBe(true);
+      expect(separate.objects.length).toBe(whole.objects.length);
+      expect(reads.length).toBe(
+        1 +
+          compact.sizeClasses.reduce((n, c) => n + c.publicChunksPerWindow, 0),
+      );
+      mode = "truncated";
+      reads.length = 0;
+      const missing = await packed.scanWindow(CHAIN_START);
+      expect(missing.status).toBe("unreachable");
+      expect(missing.objects).toEqual([]);
+      expect(reads.length).toBe(1);
+    } finally {
+      store.stop();
+    }
   });
 
   test("scans not-final before finalization and finalized after", async () => {

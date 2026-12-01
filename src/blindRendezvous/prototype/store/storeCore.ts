@@ -121,6 +121,7 @@ import {
   validateStoreDescriptor,
   validateStoreRoute,
 } from "../../storeDescriptor";
+import { encodeWindowRead } from "../windowRead";
 import {
   carrierObjectWireBytes,
   profileGeometry,
@@ -1688,6 +1689,31 @@ export class PrototypeStoreCore {
       kind: "finalized",
       descriptor: copyDescriptor(this.#descriptor),
       checkpoint: copyCheckpoint(await this.#finalizedCheckpoint(window)),
+    };
+  }
+
+  async readWindowEncoded(
+    profileHash: Uint8Array,
+    window: bigint,
+  ): Promise<StoreEncodedRead> {
+    const reads = await Promise.all([
+      this.readCheckpointEncoded(profileHash, window),
+      ...this.#sizeClasses.flatMap(({ id, publicChunksPerWindow }) =>
+        Array.from({ length: publicChunksPerWindow }, (_, index) =>
+          this.readChunkEncoded(
+            {
+              deliveryProfileHash: profileHash,
+              ingressWindow: window,
+              sizeClass: id,
+            },
+            BigInt(index),
+          ),
+        ),
+      ),
+    ]);
+    return {
+      bytes: encodeWindowRead(reads.map((read) => read.bytes)),
+      finalized: reads.every((read) => read.finalized),
     };
   }
 

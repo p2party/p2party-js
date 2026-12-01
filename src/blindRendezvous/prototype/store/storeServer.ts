@@ -416,6 +416,7 @@ const listen = (): Bun.Server<undefined> => {
       maxRequestBodySize: PROTOTYPE_STORE_MAX_REQUEST_BODY_BYTES,
       fetch: createPrototypeStoreHandler({
         core,
+        wholeWindowReads: profile.carrierEnvelopeCodec === 2,
         recordBodyHex:
           logBodiesPath === undefined
             ? undefined

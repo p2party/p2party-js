@@ -25,8 +25,8 @@
  *      handoff together, so a schedule that stopped with the session would
  *      put both of them silent at an instant the pair's handshake chose, which
  *      a store joins across its log. The schedule runs until the caller stops
- *      the run. (`"unsupported"` — an engine with no certificate stats — is
- *      reported and allowed, exactly as `webrtcProvider.ts` documents.)
+ *      the run. The OPEN prototype reports engines without live certificate
+ *      evidence. A selected-contact run ends its edge before the handshake.
  *   3. NOTHING HERE IS NODE. This module is bundled for the browser with
  *      `bun build --target=browser`, so it may not import `node:*`, the Redux
  *      layer, or anything under `prototype/store/` (which reaches for
@@ -64,6 +64,7 @@ import type { RoomPqMode } from "../../roomPolicy";
 import type {
   EncryptedSessionMessage,
   GeneratedSessionIdentity,
+  LocalSessionIdentity,
   P2PartySession,
 } from "../../session";
 import type {
@@ -252,6 +253,11 @@ export interface PrototypeRunEvent {
 }
 
 export interface PrototypeRunOptions {
+  /** Select one independently known contact. Both browsers supply their own local identity. */
+  readonly contact?: {
+    readonly localIdentity: GeneratedSessionIdentity;
+    readonly peerEd25519Key: Uint8Array;
+  };
   /** Retain the latest verified scan for driver.roomRosterSnapshot(). */
   readonly trackRoomRoster?: boolean;
   /** The 32-byte room capability both endpoints hold out of band. */
@@ -656,6 +662,7 @@ export interface RunTransport {
 
 /** @internal */
 export interface RunParts {
+  readonly requireVerifiedCertificate?: boolean;
   readonly driver: PairDriver;
   readonly runtime: CarrierRuntime;
   readonly transport: RunTransport;
@@ -670,6 +677,15 @@ export interface RunParts {
   readonly emit: (kind: string, detail?: string) => void;
 }
 
+const copySessionIdentity = (
+  identity: LocalSessionIdentity,
+): LocalSessionIdentity => ({
+  ed25519PublicKey: Uint8Array.from(identity.ed25519PublicKey),
+  x25519PublicKey: Uint8Array.from(identity.x25519PublicKey),
+  x25519SecretKey: Uint8Array.from(identity.x25519SecretKey),
+  x25519CrossSignature: Uint8Array.from(identity.x25519CrossSignature),
+});
+
 /**
  * One endpoint of a run. Exported for the composition tests only; a page gets
  * one from `runBlindRendezvousPrototype`.
@@ -681,7 +697,8 @@ export class BlindRendezvousRun implements PrototypeRun {
   readonly runtime: CarrierRuntime;
 
   readonly #transport: RunTransport;
-  readonly #identity: GeneratedSessionIdentity;
+  readonly #requireVerifiedCertificate: boolean;
+  readonly #identity: LocalSessionIdentity;
   readonly #pqMode: RoomPqMode;
   readonly #wasmBinary: ArrayBuffer;
   readonly #handshakeTimeoutMs: number;
@@ -720,7 +737,9 @@ export class BlindRendezvousRun implements PrototypeRun {
     this.driver = parts.driver;
     this.runtime = parts.runtime;
     this.#transport = parts.transport;
-    this.#identity = parts.identity;
+    this.#requireVerifiedCertificate =
+      parts.requireVerifiedCertificate === true;
+    this.#identity = copySessionIdentity(parts.identity);
     this.#pqMode = parts.pqMode;
     this.#wasmBinary = parts.wasmBinary;
     this.#handshakeTimeoutMs = parts.handshakeTimeoutMs;
@@ -1078,6 +1097,7 @@ export class BlindRendezvousRun implements PrototypeRun {
     });
     this.#stopping = stopping;
     this.#stopped = true;
+    this.#identity.x25519SecretKey.fill(0);
 
     const session = this.#session;
     if (session !== null) void session.destroy().catch(() => undefined);
@@ -1261,6 +1281,8 @@ export class BlindRendezvousRun implements PrototypeRun {
     );
     if (this.#stopped) fail("the run stopped during certificate verification");
     this.#emit(verdict === "verified" ? "dtls-verified" : "dtls-unsupported");
+    if (this.#requireVerifiedCertificate && verdict !== "verified")
+      fail("the selected contact requires a verifiable live DTLS certificate");
 
     const transport = dataChannelTransport(channel);
     this.#appTransport = transport;
@@ -1400,6 +1422,27 @@ const connectStores = async (
 export const runBlindRendezvousPrototype = async (
   options: PrototypeRunOptions,
 ): Promise<PrototypeRun> => {
+  const contact = options.contact && {
+    localIdentity: {
+      ...copySessionIdentity(options.contact.localIdentity),
+      ed25519SecretKey: Uint8Array.from(
+        options.contact.localIdentity.ed25519SecretKey,
+      ),
+    },
+    peerEd25519Key: Uint8Array.from(options.contact.peerEd25519Key),
+  };
+  try {
+    return await startPrototype(options, contact);
+  } finally {
+    contact?.localIdentity.ed25519SecretKey.fill(0);
+    contact?.localIdentity.x25519SecretKey.fill(0);
+  }
+};
+
+const startPrototype = async (
+  options: PrototypeRunOptions,
+  contact: PrototypeRunOptions["contact"],
+): Promise<PrototypeRun> => {
   const clock = options.clock ?? { nowMs: () => BigInt(Date.now()) };
   // Wrapped, not the bare globals: a WebIDL operation called as a method of
   // anything but `window` throws "Illegal invocation" in Chromium. The cast
@@ -1425,9 +1468,11 @@ export const runBlindRendezvousPrototype = async (
   const profileHash = await deliveryProfileHash(profile);
 
   const module = await loadPrototypeCrypto(options.wasmBinary);
-  const identity = await generateSessionIdentity({
-    wasmBinary: options.wasmBinary,
-  });
+  const identity =
+    contact?.localIdentity ??
+    (await generateSessionIdentity({
+      wasmBinary: options.wasmBinary,
+    }));
   const stores = await connectStores(
     options,
     profile,
@@ -1447,6 +1492,7 @@ export const runBlindRendezvousPrototype = async (
     module,
     capability: options.capability,
     trackRoomRoster: options.trackRoomRoster,
+    expectedPeerEd25519Key: contact?.peerEd25519Key,
     identity,
     stores,
     profile,
@@ -1471,6 +1517,7 @@ export const runBlindRendezvousPrototype = async (
  * @internal
  */
 export interface RunAssembly {
+  readonly expectedPeerEd25519Key?: Uint8Array;
   readonly trackRoomRoster?: boolean;
   readonly module: LibCrypto;
   readonly capability: Uint8Array;
@@ -1501,6 +1548,7 @@ export const assembleRun = async (
   let run: BlindRendezvousRun | null = null;
 
   const driver = new PairDriver({
+    expectedPeerEd25519Key: assembly.expectedPeerEd25519Key,
     trackRoomRoster: assembly.trackRoomRoster,
     module: assembly.module,
     capability: assembly.capability,
@@ -1564,6 +1612,7 @@ export const assembleRun = async (
   });
 
   run = new BlindRendezvousRun({
+    requireVerifiedCertificate: assembly.expectedPeerEd25519Key !== undefined,
     driver,
     runtime,
     transport: assembly.transport,

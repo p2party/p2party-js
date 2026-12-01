@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## Browser experiments
 
+- A browser can select an independently known contact inside a shared blind room. In a three-browser Chromium trial, two selected contacts exchanged authenticated messages while a third browser held the same invitation. [Selection, verification and timings](docs/e2e/blind-two-store/README.md#connecting-to-a-selected-contact-in-a-shared-room)
+
 - A client can inspect the other eligible members of a blind room using its existing verified store scan. In a Chromium trial, a third member joined 15 seconds late and all three recognized their two contacts within 782 ms of that final start. [Browser test, scope and raw output format](docs/e2e/blind-two-store/README.md#three-members-discovering-one-another)
 
 - An authenticated browser session can finish its timed store introduction and keep its encrypted WebRTC channel. In a local eight-browser run, four pairs continued chatting while a fifth used the freed seats. The original eight browsers made zero additional store requests. [Browser lifecycle](examples/browser-rendezvous/README.md#chat-with-another-person-using-your-stores)

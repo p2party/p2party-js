@@ -23,6 +23,7 @@ import {
   runBlindRendezvousPrototype,
 } from "../../../src/blindRendezvous/prototype";
 import { projectThreeContacts } from "./contactRoster";
+import { generateSessionIdentity } from "../../../src/session";
 
 import type { CarrierCounters } from "../../../src/blindRendezvous/prototype/carrierRuntime";
 import type { PrototypeDeliveryProfileName } from "../../../src/blindRendezvous/prototype/profile";
@@ -39,6 +40,7 @@ const te = new TextEncoder();
 const td = new TextDecoder();
 
 interface BlindRunOptionsJson {
+  readonly peerContactKey?: number[];
   readonly trackRoomRoster?: boolean;
   /** 32 bytes, as lowercase hex or standard base64. Exactly one is required. */
   readonly capabilityHex?: string;
@@ -95,6 +97,16 @@ const loadWasm = async (url: string): Promise<ArrayBuffer> => {
  * ------------------------------------------------------------------ */
 
 let active: PrototypeRun | null = null;
+let contactIdentity:
+  Awaited<ReturnType<typeof generateSessionIdentity>> | undefined;
+const prepareContactIdentity = async () => {
+  if (active || contactIdentity)
+    throw new Error("Contact identity already in use");
+  contactIdentity = await generateSessionIdentity({
+    wasmBinary: await loadWasm("./libcrypto.wasm"),
+  });
+  return Array.from(contactIdentity.ed25519PublicKey);
+};
 let rosterCrypto: Awaited<ReturnType<typeof loadPrototypeCrypto>> | undefined;
 const events: PrototypeRunEvent[] = [];
 
@@ -119,7 +131,18 @@ const run = async (optionsJson: string): Promise<{ started: true }> => {
   if (options.trackRoomRoster)
     rosterCrypto = await loadPrototypeCrypto(wasmBinary);
 
-  active = await runBlindRendezvousPrototype({
+  if (options.peerContactKey && !contactIdentity)
+    throw new Error(
+      "Prepare the local contact identity before starting the run",
+    );
+  const starting = runBlindRendezvousPrototype({
+    contact:
+      options.peerContactKey && contactIdentity
+        ? {
+            localIdentity: contactIdentity,
+            peerEd25519Key: Uint8Array.from(options.peerContactKey),
+          }
+        : undefined,
     trackRoomRoster: options.trackRoomRoster,
     requireTwoStores: options.trackRoomRoster,
     capability: capabilityOf(options),
@@ -134,6 +157,10 @@ const run = async (optionsJson: string): Promise<{ started: true }> => {
       : { deliveryWindowMs: BigInt(options.deliveryWindowMs) }),
     onEvent: publish,
   });
+  contactIdentity?.ed25519SecretKey.fill(0);
+  contactIdentity?.x25519SecretKey.fill(0);
+  contactIdentity = undefined;
+  active = await starting;
   return { started: true };
 };
 
@@ -157,6 +184,10 @@ const recv = async (
 const audit = (): PrototypeRunAudit => activeRun().auditSecrets();
 
 const topology = (): string => activeRun().storeTopology();
+const connectedContact = () => {
+  const handoff = activeRun().driver.handoff;
+  return handoff ? Array.from(handoff.peerStableEd25519PublicKey) : null;
+};
 
 const rosterKey = () => {
   const scan = activeRun().driver.roomRosterSnapshot();
@@ -213,6 +244,8 @@ const stop = (): { stopped: true } => {
 declare global {
   interface Window {
     __blind: {
+      prepareContactIdentity: typeof prepareContactIdentity;
+      connectedContact: typeof connectedContact;
       run: (optionsJson: string) => Promise<{ started: true }>;
       send: (text: string, timeoutMs?: number) => Promise<{ bytes: number }>;
       recv: (timeoutMs?: number) => Promise<string>;
@@ -231,6 +264,8 @@ declare global {
 }
 
 window.__blind = {
+  prepareContactIdentity,
+  connectedContact,
   run,
   send,
   recv,

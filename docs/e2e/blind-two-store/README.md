@@ -32,6 +32,30 @@ P2PARTY_PLAYWRIGHT=/path/to/p2party.com/node_modules/playwright-core/index.js \
   --window-ms=500 --roster-join-delay-ms=15000
 ```
 
+## Connecting to a selected contact in a shared room
+
+The `selected-contact` scenario exercises one authenticated conversation in a room that three browsers can discover. Each isolated Chromium context holds the same invitation, publishes one presence and uses its own scheduled carrier to the same two local stores. Each browser generates its identity locally. The harness shares only their public contact keys.
+
+Alice and Bob join first. Bob selects Alice. Alice sees Bob's valid presence and waits for Carol, whose public key she already knows. Carol later selects Alice. The pair driver verifies Carol's ownership proof before opening her edge, and each endpoint checks the key again during its signed identity exchange. Both browsers verify the live WebRTC certificate and complete the protocol-v4 handshake before sending a fresh message in each direction. Bob's browser stays online and receives no session.
+
+| Carol's delay after the early browsers saw one another | Final run, from starting Carol until both messages arrived | Earlier development runs |
+| -----------------------------------------------------: | ---------------------------------------------------------: | -----------------------: |
+|                                            4.5 seconds |                                                   3,294 ms |                 3,407 ms |
+|                                             15 seconds |                                                   3,310 ms |    3,494 ms and 3,288 ms |
+
+These are individual laptop runs with the compact 500 ms store interval and host ICE candidates. The experiment selects one known contact per browser through `runBlindRendezvousPrototype({ …, contact: { localIdentity, peerEd25519Key } })`. Each browser obtains its peer's key independently. The public sponsored invitation currently serves two people.
+
+A conversation among all three still needs a session and transcript per selected edge, a single serialized room author chain across those edges, and room-wide admission and resource accounting. Starting a new pair driver per contact would publish extra presences and duplicate the cover schedule. [Sparse topology, limits and admission](../../../spec/spec-architecture-l2-blind-rendezvous.md#410-local-connection-planner-and-sparse-default)
+
+For that implementation, open each candidate HELLO once per eligible local receiver key under the room's shared open budget. Dispatch the authenticated endpoint tuple to its edge and let the existing admission service check the contact, planner and replay evidence. An edge failure must release only that edge's transport and keys. The participant keeps its fixed store schedule until the introduction lease ends. [Open budget](../../../src/blindRendezvous/pairOpenBudget.ts) · [Admission preparation](../../../src/blindRendezvous/identityHelloAdmission.ts)
+
+```sh
+bash docs/e2e/blind-two-store/build.sh
+P2PARTY_PLAYWRIGHT=/path/to/p2party.com/node_modules/playwright-core/index.js \
+  node docs/e2e/blind-two-store/run.mjs --scenario=selected-contact \
+  --slot-order=compact --window-ms=500 --roster-join-delay-ms=15000
+```
+
 ## `provider-smoke.*` — the WebRTC transport provider on its own
 
 Proves `src/blindRendezvous/prototype/webrtcProvider.ts` in isolation: no store,

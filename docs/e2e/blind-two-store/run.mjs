@@ -75,10 +75,11 @@ const REQUESTED = stringArgOf("scenario", "all");
 if (
   REQUESTED !== "all" &&
   REQUESTED !== "group-roster" &&
+  REQUESTED !== "selected-contact" &&
   !SCENARIOS.includes(REQUESTED)
 ) {
   process.stderr.write(
-    `unknown --scenario=${REQUESTED}; expected one of ${SCENARIOS.join(", ")}, group-roster, all\n`,
+    `unknown --scenario=${REQUESTED}; expected one of ${SCENARIOS.join(", ")}, group-roster, selected-contact, all\n`,
   );
   process.exit(2);
 }
@@ -483,6 +484,7 @@ const REPORTED_PHASES = [
 const MISSED_PRINT_LIMIT = 3;
 
 const scenarioConfig = {
+  "selected-contact": { faultA: null, originsB: "both", killA: false },
   "group-roster": { faultA: null, originsB: "both", killA: false },
   healthy: { faultA: null, originsB: "both", killA: false },
   "kill-a": { faultA: null, originsB: "both", killA: true },
@@ -761,9 +763,10 @@ const runScenario = async (name, index, profileInfo) => {
       args: ["--no-sandbox", "--disable-features=WebRtcHideLocalIpsWithMdns"],
     });
 
-    if (name === "group-roster") {
+    if (name === "group-roster" || name === "selected-contact") {
+      const selectedContact = name === "selected-contact";
       const pages = await Promise.all(
-        Array.from({ length: 4 }, async () => {
+        Array.from({ length: selectedContact ? 3 : 4 }, async () => {
           const page = await browser.newPage();
           await page.goto(`http://localhost:${PAGE_PORT}/`);
           await page.waitForFunction(
@@ -775,18 +778,32 @@ const runScenario = async (name, index, profileInfo) => {
       const outsider = Buffer.from(
         crypto.getRandomValues(new Uint8Array(32)),
       ).toString("hex");
-      const joinDelay = argOf("roster-join-delay-ms", 0);
+      const joinDelay = argOf(
+        "roster-join-delay-ms",
+        selectedContact ? 4500 : 0,
+      );
       if (
         !Number.isSafeInteger(joinDelay) ||
         joinDelay < 0 ||
         joinDelay > 60000
       )
         throw Error("Invalid roster arrival delay");
+      // Only public address-book keys cross the browser boundary. Each
+      // participant has one room capability, one carrier and one identity.
+      const pinned = selectedContact
+        ? await Promise.all(
+            pages.map((page) =>
+              page.evaluate(() => window.__blind.prepareContactIdentity()),
+            ),
+          )
+        : undefined;
+      const initialMembers = selectedContact ? [0, 1] : [0, 1, 3];
       const startMember = (i) =>
         pages[i].evaluate(
           (options) => window.__blind.run(JSON.stringify(options)),
           {
             capabilityHex: i === 3 ? outsider : capabilityHex,
+            peerContactKey: pinned?.[i === 0 ? 2 : 0],
             storeOrigins: [originA, originB],
             trackRoomRoster: true,
             deliveryProfile: DELIVERY_PROFILE,
@@ -796,12 +813,92 @@ const runScenario = async (name, index, profileInfo) => {
         );
       let lastStart = Date.now();
       if (joinDelay) {
-        await Promise.all([0, 1, 3].map(startMember));
+        await Promise.all(initialMembers.map(startMember));
+        if (pinned) {
+          // Both early browsers saw one another under this same invitation.
+          for (const i of initialMembers)
+            await pages[i].waitForFunction(
+              async (keys) =>
+                (await window.__blind.contacts(keys))?.length === 1,
+              pinned,
+              { timeout: 20000, polling: 150 },
+            );
+          if (
+            await pages[0].evaluate(() =>
+              window.__blind.events().some((e) => e.kind === "peer-observed"),
+            )
+          )
+            throw Error("The unselected early member occupied the pinned edge");
+        }
         await sleep(joinDelay);
         lastStart = Date.now();
         await startMember(2);
       } else {
-        await Promise.all([0, 1, 2, 3].map(startMember));
+        await Promise.all(pages.map((_, i) => startMember(i)));
+      }
+      if (pinned) {
+        if (
+          new Set(pinned.map((k) => Buffer.from(k).toString("hex"))).size !== 3
+        )
+          throw Error("The three contact identities must be distinct");
+        await Promise.all(
+          [0, 2].map((i) =>
+            pages[i].waitForFunction(
+              (key) => {
+                const events = window.__blind.events();
+                return (
+                  events.some((e) => e.kind === "dtls-verified") &&
+                  events.some((e) => e.kind === "session-authenticated") &&
+                  JSON.stringify(window.__blind.connectedContact()) ===
+                    JSON.stringify(key)
+                );
+              },
+              pinned[i === 0 ? 2 : 0],
+              { timeout: DEADLINE_MS, polling: 100 },
+            ),
+          ),
+        );
+        const messages = [crypto.randomUUID(), crypto.randomUUID()];
+        const received = await Promise.all(
+          [0, 2].map(async (i, n) => {
+            const other = pages[i === 0 ? 2 : 0];
+            const [text] = await Promise.all([
+              other.evaluate((ms) => window.__blind.recv(ms), DEADLINE_MS),
+              pages[i].evaluate(
+                ([text, ms]) => window.__blind.send(text, ms),
+                [messages[n], DEADLINE_MS],
+              ),
+            ]);
+            return text;
+          }),
+        );
+        if (received.some((text, i) => text !== messages[i]))
+          throw Error(
+            "The authenticated recipients did not recover both messages",
+          );
+        const other = await pages[1].evaluate(() => ({
+          handoff: window.__blind.connectedContact(),
+          events: window.__blind.events().map((e) => e.kind),
+        }));
+        if (other.handoff || other.events.includes("session-authenticated"))
+          throw Error("The unselected member obtained a session");
+        say(
+          "SELECTED_CONTACT " +
+            JSON.stringify({
+              participants: 3,
+              roomCapabilities: 1,
+              stores: 2,
+              authenticatedParticipants: 2,
+              messagesReceived: received.length,
+              unsolicitedSessions: 0,
+              lateJoinMs: joinDelay,
+              afterLastStartMs: Date.now() - lastStart,
+            }),
+        );
+        await Promise.all(
+          pages.map((p) => p.evaluate(() => window.__blind.stop())),
+        );
+        return { name, ok: true, problems: [] };
       }
       const keys = await Promise.all(
         pages.map(async (page) => {

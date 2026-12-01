@@ -61,6 +61,8 @@ import {
 } from "../operation";
 import {
   encodePresenceV1,
+  OperationPayloadValidationError,
+  validateCorePresenceFactOwnershipV1,
   validatePresenceOwnershipV1,
 } from "../operationPayload";
 import {
@@ -206,6 +208,8 @@ export interface PairDriverOptions {
   readonly capability: Uint8Array;
   readonly roomPolicy?: RoomPolicyV4;
   readonly identity: PairDriverIdentity;
+  /** Out-of-band contact key. Prove ownership before initiating or answering. */
+  readonly expectedPeerEd25519Key?: Uint8Array;
   /** Retain the latest reduced room state for local roster inspection. */
   readonly trackRoomRoster?: boolean;
   readonly publish: (
@@ -238,6 +242,9 @@ interface ObservedPresence {
   readonly presence: PresenceV1;
 }
 
+/** Another room member can legitimately address a HELLO to this same presence. */
+class HelloForDifferentEdge extends Error {}
+
 export interface IdentityHelloOpenPolicyPrototypeOptions {
   readonly module: LibCrypto;
   readonly roomPqMode: RoomPqMode;
@@ -248,6 +255,7 @@ export interface IdentityHelloOpenPolicyPrototypeOptions {
   readonly recipientHybridKemSecretKey: Uint8Array;
   readonly localPresenceOperationId: Uint8Array;
   readonly localStableEd25519PublicKey: Uint8Array;
+  readonly expectedPeerEd25519Key?: Uint8Array;
   readonly remotePresence: ObservedPresence;
   readonly expectedPairEdgeId: Uint8Array;
   readonly candidate: ActivePairOperationCandidateSnapshotV1;
@@ -262,7 +270,7 @@ export interface IdentityHelloOpenPolicyPrototypeResultV1 {
  * Open one candidate `IDENTITY_HELLO` under the prototype's explicit OPEN
  * admission policy.
  *
- * `null` means "not this candidate" (routing tag, KEM, or AEAD mismatch) and
+ * `null` means another edge, or a routing tag, KEM or AEAD mismatch, and
  * must be ignored. A throw means authenticated bytes failed the closed
  * identity gate and the caller must account it as a rejected pair attempt.
  *
@@ -341,6 +349,9 @@ export const openIdentityHelloOpenPolicyPrototype = async (
         plaintext,
       });
     },
+  }).catch((error: unknown) => {
+    if (error instanceof HelloForDifferentEdge) return null;
+    throw error;
   });
   if (opened === null) return null;
   if (hello === undefined)
@@ -357,6 +368,7 @@ const validateAuthenticatedHelloPrototype = async (options: {
   readonly roomPolicy: RoomPolicyV4;
   readonly localPresenceOperationId: Uint8Array;
   readonly localStableEd25519PublicKey: Uint8Array;
+  readonly expectedPeerEd25519Key?: Uint8Array;
   readonly remotePresence: ObservedPresence;
   readonly expectedPairEdgeId: Uint8Array;
   readonly candidate: ActivePairOperationCandidateSnapshotV1;
@@ -377,6 +389,11 @@ const validateAuthenticatedHelloPrototype = async (options: {
   const endpoints = plaintext.endpointPresenceOperationIds;
   if (compareBytes(endpoints[0], endpoints[1]) >= 0)
     return rejectAuthenticated("endpoint presence ids are not ascending");
+  if (
+    bytesEqual(endpoints[1], options.localPresenceOperationId) &&
+    !bytesEqual(endpoints[0], remotePresence.operationId)
+  )
+    throw new HelloForDifferentEdge();
   if (
     !bytesEqual(endpoints[1], options.localPresenceOperationId) ||
     !bytesEqual(endpoints[0], remotePresence.operationId)
@@ -401,6 +418,13 @@ const validateAuthenticatedHelloPrototype = async (options: {
 
   const hello = plaintext.body.value;
   const senderStableKey = hello.senderIdentity.ed25519PublicKey;
+  if (
+    options.expectedPeerEd25519Key &&
+    !bytesEqual(senderStableKey, options.expectedPeerEd25519Key)
+  )
+    return rejectAuthenticated(
+      "HELLO identity differs from the selected contact",
+    );
   if (bytesEqual(senderStableKey, options.localStableEd25519PublicKey))
     return rejectAuthenticated("a presence cannot pair with itself");
 
@@ -487,6 +511,8 @@ export class PairDriver {
   private readonly module: LibCrypto;
   private readonly capability: Uint8Array;
   private readonly identity: PairDriverIdentity;
+  private readonly expectedPeerKey: Uint8Array | undefined;
+  private expectedPeerCommitment: Uint8Array | undefined;
   private readonly trackRoomRoster: boolean;
   private rosterState: CoreRoomStateV1 | null = null;
   private readonly publish: PairDriverOptions["publish"];
@@ -579,6 +605,15 @@ export class PairDriver {
         options.identity.x25519CrossSignature,
       ),
     };
+    if (options.expectedPeerEd25519Key !== undefined) {
+      if (this.roomPolicy.admissionFloor.mode !== "capability")
+        fail("the selected-contact prototype requires capability admission");
+      if (options.expectedPeerEd25519Key.length !== 32)
+        fail("expected peer Ed25519 public key must be 32 bytes");
+      this.expectedPeerKey = Uint8Array.from(options.expectedPeerEd25519Key);
+      if (bytesEqual(this.expectedPeerKey, this.identity.ed25519PublicKey))
+        fail("the selected contact must be another identity");
+    }
     this.trackRoomRoster = options.trackRoomRoster === true;
     this.publish = options.publish;
     this.transport = options.transport;
@@ -983,6 +1018,11 @@ export class PairDriver {
       this.logicalWindow(),
     );
     this.roomContextIdBytes = Uint8Array.from(this.baseContext.roomContextId);
+    if (this.expectedPeerKey)
+      this.expectedPeerCommitment = await stableIdentityCommitment(
+        this.roomContextIdBytes,
+        this.expectedPeerKey,
+      );
     this.roomRootBytes = await roomRoot(this.capability, this.policyHashBytes);
     this.roomPqModeValue = decodeRoomPolicyV1(
       this.roomPolicy.sessionPolicyV1,
@@ -1115,10 +1155,9 @@ export class PairDriver {
   /**
    * Pick the one other presence in the room and fix the rendezvous roles.
    *
-   * The stable ownership proof cannot be checked here: the stable key is
-   * deliberately absent from room-wide presence and only arrives inside the
-   * identity flight, where the HELLO validator does verify it. Under the
-   * prototype's OPEN policy every other presence is an acceptable peer.
+   * Known contacts supply their stable key independently of this scan. Verify
+   * their ownership proof before publishing any pair flight. The original
+   * OPEN profile learns the key inside the authenticated identity flight.
    */
   private async observePeer(state: CoreRoomStateV1): Promise<void> {
     const local = this.requireLocalPresence();
@@ -1128,6 +1167,29 @@ export class PairDriver {
       if (bytesEqual(fact.presenceOperationId, local.operationId)) continue;
       if (bytesEqual(fact.presence.core.stableIdentityCommitment, commitment))
         continue;
+      if (this.expectedPeerKey && this.expectedPeerCommitment) {
+        if (
+          !bytesEqual(
+            fact.presence.core.stableIdentityCommitment,
+            this.expectedPeerCommitment,
+          )
+        )
+          continue;
+        try {
+          await validateCorePresenceFactOwnershipV1(
+            fact,
+            this.expectedPeerKey,
+            {
+              roomContextId: this.roomContextId,
+              roomPolicy: this.roomPolicy,
+            },
+            this.module,
+          );
+        } catch (error) {
+          if (error instanceof OperationPayloadValidationError) continue;
+          throw error;
+        }
+      }
       const candidate = this.knownOperations.get(hex(fact.presenceOperationId));
       if (candidate === undefined) continue;
       remote = {
@@ -1271,6 +1333,7 @@ export class PairDriver {
         recipientHybridKemSecretKey: this.receiverSecretKey,
         localPresenceOperationId: local.operationId,
         localStableEd25519PublicKey: this.identity.ed25519PublicKey,
+        expectedPeerEd25519Key: this.expectedPeerKey,
         remotePresence: remote,
         expectedPairEdgeId: this.requirePairEdge(),
         candidate,
@@ -1529,6 +1592,13 @@ export class PairDriver {
 
     const accept = plaintext.body.value;
     const responderStableKey = accept.responderIdentity.ed25519PublicKey;
+    if (
+      this.expectedPeerKey &&
+      !bytesEqual(responderStableKey, this.expectedPeerKey)
+    )
+      return rejectAuthenticated(
+        "ACCEPT identity differs from the selected contact",
+      );
     if (bytesEqual(responderStableKey, this.identity.ed25519PublicKey))
       return rejectAuthenticated("a presence cannot pair with itself");
     const expectedCommitment = await stableIdentityCommitment(

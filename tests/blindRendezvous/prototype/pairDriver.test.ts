@@ -23,6 +23,7 @@ import { copyBlindDefaultPolicy } from "../../../src/blindRendezvous/roomPolicyV
 import { PairDriver } from "../../../src/blindRendezvous/prototype/pairDriver";
 import {
   buildOfferCandidates,
+  compareBytes,
   selectWebRtcCandidate,
   validateWebRtcSdp,
 } from "../../../src/blindRendezvous/prototype/transportCandidates";
@@ -215,10 +216,13 @@ const createParty = async (options: {
   readonly capability: Uint8Array;
   readonly sdp: Uint8Array;
   readonly forgeOwnership?: boolean;
+  readonly identity?: Awaited<ReturnType<typeof generateSessionIdentity>>;
+  readonly expectedPeerEd25519Key?: Uint8Array;
   readonly trackRoomRoster?: boolean;
   readonly clock?: { nowMs(): bigint };
 }): Promise<Party> => {
-  const identity = await generateSessionIdentity({ wasmBinary });
+  const identity =
+    options.identity ?? (await generateSessionIdentity({ wasmBinary }));
   identity.x25519SecretKey.fill(0);
   const transport = new FakeTransport(options.sdp);
   const phases: PairDriverPhase[] = [];
@@ -227,6 +231,7 @@ const createParty = async (options: {
     module,
     capability: options.capability,
     trackRoomRoster: options.trackRoomRoster,
+    expectedPeerEd25519Key: options.expectedPeerEd25519Key,
     identity: {
       ed25519PublicKey: identity.ed25519PublicKey,
       ed25519SecretKey: identity.ed25519SecretKey,
@@ -275,6 +280,83 @@ const runPairedRoom = async (options: {
 };
 
 describe("prototype pair driver", () => {
+  test("a valid HELLO from a different room member leaves the selected edge available", async () => {
+    const carrier = new FakeCarrier();
+    const capability = random(32);
+    const members = [];
+    for (const [index, name] of ["first", "second", "third"].entries()) {
+      const party = await createParty({
+        carrier,
+        capability,
+        name,
+        sdp: sdpBytes(name, index + 1),
+      });
+      await party.driver.start();
+      const presence = await validateAndIdentifyOperationCandidate(
+        carrier.log.at(-1)!.operation,
+        party.driver.validationContextAt(LOGICAL_WINDOW),
+        module,
+      );
+      members.push({ party, presence });
+    }
+    // The highest presence is the responder to either genuine sender.
+    members.sort((a, b) =>
+      compareBytes(a.presence.operationId, b.presence.operationId),
+    );
+    const [intended, other, receiver] = members;
+    await receiver.party.driver.ingest([receiver.presence, intended.presence]);
+    await other.party.driver.ingest([other.presence, receiver.presence]);
+    const hello = carrier.log.find(
+      (entry) => entry.workKind === "IDENTITY_HELLO",
+    )!;
+    const candidate = await validateAndIdentifyOperationCandidate(
+      hello.operation,
+      receiver.party.driver.validationContextAt(LOGICAL_WINDOW),
+      module,
+    );
+    await receiver.party.driver.ingest([other.presence, candidate]);
+    expect(receiver.party.driver.phase).toBe("peer-observed");
+    await intended.party.driver.ingest([intended.presence, receiver.presence]);
+    await carrier.pump();
+    expect(receiver.party.driver.phase).toBe("handoff");
+    expect(intended.party.driver.phase).toBe("handoff");
+    expect(other.party.driver.handoff).toBeNull();
+    for (const { party } of members) party.driver.destroy();
+  });
+  test("a pinned contact must prove ownership before its edge consumes the room's connection", async () => {
+    const carrier = new FakeCarrier();
+    const capability = random(32);
+    const contact = await generateSessionIdentity({ wasmBinary });
+    const recipient = await createParty({
+      carrier,
+      capability,
+      name: "recipient",
+      sdp: sdpBytes("aaaa", 0xaa),
+      expectedPeerEd25519Key: contact.ed25519PublicKey,
+    });
+    const earlier = await createParty({
+      carrier,
+      capability,
+      name: "earlier",
+      sdp: sdpBytes("bbbb", 0xbb),
+    });
+    const badProof = await createParty({
+      carrier,
+      capability,
+      name: "unproved",
+      sdp: sdpBytes("cccc", 0xcc),
+      identity: contact,
+      forgeOwnership: true,
+    });
+    await recipient.driver.start();
+    await earlier.driver.start();
+    await carrier.pump();
+    await badProof.driver.start();
+    await carrier.pump();
+    expect(recipient.phases).toEqual(["presence-published"]);
+    expect(recipient.driver.handoff).toBeNull();
+    expect(recipient.transport.remoteOffer).toBeNull();
+  });
   test("three endpoints project the other two proved contacts from their existing scan", async () => {
     const carrier = new FakeCarrier();
     const capability = random(32);

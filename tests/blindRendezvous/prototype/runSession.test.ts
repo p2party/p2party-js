@@ -234,6 +234,7 @@ const endpoint = (
   connection: FakeConnection,
   identity: GeneratedSessionIdentity,
   peer: GeneratedSessionIdentity,
+  requireVerifiedCertificate: boolean,
 ): Endpoint => {
   const events: { readonly kind: string; readonly detail?: string }[] = [];
   const waiters: {
@@ -252,6 +253,7 @@ const endpoint = (
     stableEdgeId: new Uint8Array(32).fill(0x34),
   };
   const run = new BlindRendezvousRun({
+    requireVerifiedCertificate,
     // The run reads only `handoff`; the pair exchange is not under test.
     driver: { handoff } as unknown as PairDriver,
     // The run calls only `stop()`; the carrier schedule is not under test.
@@ -293,7 +295,10 @@ interface Pair {
 }
 
 /** Two endpoints whose providers share one in-memory data channel. */
-const pair = async (time: FakeTime): Promise<Pair> => {
+const pair = async (
+  time: FakeTime,
+  requireVerifiedCertificate = false,
+): Promise<Pair> => {
   const [initiatorIdentity, responderIdentity] = await Promise.all([
     generateSessionIdentity({ wasmBinary }),
     generateSessionIdentity({ wasmBinary }),
@@ -350,6 +355,7 @@ const pair = async (time: FakeTime): Promise<Pair> => {
     forInitiator,
     initiatorIdentity,
     responderIdentity,
+    requireVerifiedCertificate,
   );
   const responder = endpoint(
     time,
@@ -358,6 +364,7 @@ const pair = async (time: FakeTime): Promise<Pair> => {
     forResponder,
     responderIdentity,
     initiatorIdentity,
+    requireVerifiedCertificate,
   );
   return {
     initiator,
@@ -1022,6 +1029,22 @@ describe("prototype run session", () => {
       both.stop();
     }
   }, 30_000);
+
+  test("a selected contact with no live certificate evidence sends no handshake frames", async () => {
+    const both = await pair(new FakeTime(), true);
+    try {
+      both.initiator.connection.statsResult = Promise.resolve(
+        new Map() as unknown as RTCStatsReport,
+      );
+      both.initiator.run.handlePhase("handoff");
+      const outcome = await sessionOutcome(both.initiator);
+      expect(outcome.kind).toBe("session-failed");
+      expect(outcome.detail).toContain("verifiable live DTLS certificate");
+      expect(both.initiator.channel.sent).toHaveLength(0);
+    } finally {
+      both.stop();
+    }
+  });
 
   test.each(["verified", "mismatched"] as const)(
     "a certificate mismatch ends the session before any protocol byte is sent (%s)",

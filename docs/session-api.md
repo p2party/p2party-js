@@ -30,6 +30,10 @@ import {
 } from "p2party/session";
 ```
 
+## Files over an existing group connection
+
+Use `createRoomFileCodec({ wasmBinary })` with an authenticated, ordered carrier. Give each transfer its own receiver. Feed the writes from `codec.encode(file, signal)` to `codec.receiver()` in order. The receiver reports saved bytes and returns a completed `File` only after verifying its SHA-512. The sender and receiver share the named-room implementation of the padded file cells, metadata and chunk geometry. The carrier owns authorization, acknowledgments and duplicate suppression. This API keeps its partial file in the open session. Named rooms additionally have an IndexedDB outbox for recovery.
+
 ## Complete Node/Bun example
 
 This executable example uses two in-memory byte pipes. Replace those pipes with

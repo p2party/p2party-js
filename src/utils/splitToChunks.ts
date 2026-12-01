@@ -1,16 +1,11 @@
 import { outboxRequest } from "../db/api";
 import type { OutboxLease } from "../db/outboxTypes";
-import { getMessageType, getMimeType, MessageType } from "./messageTypes";
+import { getMimeType } from "./messageTypes";
+import { planRoomPayload, prepareRoomPayload } from "./roomPayload";
 import { uint8ArrayToHex } from "./uint8array";
 import { hashMerkleLeaf } from "./leafHash";
-import { deserializeMetadata, serializeMetadata } from "./metadata";
-import {
-  CHUNK_LEN,
-  CHUNK_SIZE_FLOOR,
-  MAX_MESSAGE_SIZE,
-  METADATA_LEN,
-  PROOF_LEN,
-} from "./constants";
+import { deserializeMetadata } from "./metadata";
+import { CHUNK_LEN, METADATA_LEN, PROOF_LEN } from "./constants";
 
 import {
   setDBNewChunk,
@@ -24,11 +19,6 @@ import {
 import { setMessage, deleteMessage } from "../reducers/roomSlice";
 
 import { buildMerkleProofLevels } from "../cryptography/merkle";
-import { hashFileStreaming } from "../cryptography/hashStream";
-import {
-  randomBytesToString,
-  randomNumberInRange,
-} from "../cryptography/utils";
 import { crypto_hash_sha512_BYTES } from "../cryptography/interfaces";
 
 import type { BaseQueryApi } from "@reduxjs/toolkit/query";
@@ -39,33 +29,7 @@ import type { TransferAbortHandle } from "../handlers/transferAbort";
 
 export const metadataSchemaVersions = [1];
 
-export const planMessageChunkCount = (
-  totalSize: number,
-  minChunks = 1,
-  chunkSize = CHUNK_LEN,
-  percentageFilledChunk = 0.9,
-): number => {
-  if (minChunks < 1) throw new Error("Need at least one chunk.");
-  if (percentageFilledChunk < 0.0001 || percentageFilledChunk > 0.99)
-    throw new Error(
-      "Percentage of useful data in chunk should be in (0, 0.99].",
-    );
-  if (chunkSize > CHUNK_LEN || chunkSize <= CHUNK_SIZE_FLOOR)
-    throw new Error(
-      `Chunk length needs to be between ${String(CHUNK_SIZE_FLOOR)} and ${String(CHUNK_LEN)}`,
-    );
-  if (!Number.isSafeInteger(totalSize) || totalSize < 1)
-    throw new Error("No data to split in chunks");
-  if (totalSize > MAX_MESSAGE_SIZE)
-    throw new Error(
-      `Message exceeds the ${String(MAX_MESSAGE_SIZE)} byte protocol limit`,
-    );
-
-  const maxRealBytesPerChunk = Math.ceil(chunkSize * percentageFilledChunk);
-  const realChunks = Math.ceil(totalSize / maxRealBytesPerChunk);
-
-  return Math.max(minChunks, realChunks);
-};
+export { planMessageChunkCount } from "./roomPayload";
 
 // IndexedDB accounts more than the source bytes: every outbound cell keeps its
 // full padded body, metadata, eventual Merkle proof and record/index keys, while
@@ -134,26 +98,13 @@ export const splitToChunks = async (
   if (!metadataSchemaVersions.includes(metadataSchemaVersion))
     throw new Error("Unknown metadata version schema.");
 
-  const messageType = getMessageType(message);
-  const name =
-    messageType === MessageType.Text
-      ? await randomBytesToString(256)
-      : (message as File).name.substring(0, 255);
-
-  const file =
-    typeof message === "string" ? new TextEncoder().encode(message) : message;
-
-  const totalSize =
-    // room.peers.length *
-    typeof message === "string"
-      ? (file as Uint8Array).length
-      : (file as File).size;
-  const totalChunks = planMessageChunkCount(
-    totalSize,
+  const plan = await planRoomPayload(
+    message,
     minChunks,
     chunkSize,
     percentageFilledChunk,
   );
+  const { name, totalSize, messageType, totalChunks } = plan;
   const storage = await navigator.storage.estimate();
   const quota = storage.quota ?? 10 * 1024 * 1024 * 1024;
   const usage = storage.usage ?? 64 * 1024;
@@ -168,92 +119,27 @@ export const splitToChunks = async (
       "Not enough space to stage the padded encrypted transfer in the browser.",
     );
 
-  const date = new Date();
-
-  // Hash the full content. A string is already in memory (crypto.subtle). A File
-  // is streamed from disk through the WASM incremental SHA-512 (hashFileStreaming)
-  // so the whole file is never resident — this is what makes arbitrarily large
-  // files sendable. Both produce plain SHA-512, so the value is unchanged.
-  let sha512: Uint8Array;
-  if (transfer.signal.aborted)
-    throw transfer.signal.reason instanceof Error
-      ? transfer.signal.reason
-      : new Error("Message transfer cancelled");
-  if (typeof message === "string") {
-    const hashArrayBuffer = await window.crypto.subtle.digest(
-      "SHA-512",
-      (file as Uint8Array).buffer as ArrayBuffer,
-    );
-    sha512 = new Uint8Array(hashArrayBuffer);
-  } else {
-    sha512 = await hashFileStreaming(
-      file as File,
-      merkleModule,
-      transfer.signal,
-    );
-  }
-  if (transfer.signal.aborted)
-    throw transfer.signal.reason instanceof Error
-      ? transfer.signal.reason
-      : new Error("Message transfer cancelled");
+  const {
+    hash: sha512,
+    date,
+    cells,
+  } = await prepareRoomPayload(
+    plan,
+    merkleModule,
+    transfer.signal,
+    metadataSchemaVersion,
+  );
   const sha512Hex = uint8ArrayToHex(sha512);
   transfer.bindHash(sha512Hex);
-
-  const m = {
-    schemaVersion: metadataSchemaVersion,
-    messageType,
-    hash: sha512,
-    name,
-    totalSize,
-    date,
-  };
-
-  let offset = 0;
-
-  const chunk = new Uint8Array(chunkSize);
   const chunkHashes = new Uint8Array(totalChunks * crypto_hash_sha512_BYTES);
-  const maxChunkStartIndex = Math.floor(
-    chunkSize * (1 - percentageFilledChunk),
-  );
-  const maxBytesToCopy = Math.ceil(chunkSize * percentageFilledChunk);
-  for (let i = 0; i < totalChunks; i++) {
-    if (transfer.signal.aborted) break;
-
-    window.crypto.getRandomValues(chunk);
-    const chunkStartIndex = await randomNumberInRange(0, maxChunkStartIndex);
-    const remainingBytes = totalSize - offset;
-    const bytesToCopy = Math.min(Math.max(remainingBytes, 0), maxBytesToCopy);
-
-    let chunkEndIndex = chunkStartIndex + bytesToCopy;
-
-    if (remainingBytes > 0) {
-      const blob = file.slice(offset, offset + bytesToCopy);
-      if (typeof message === "string") {
-        chunk.set(blob as Uint8Array, chunkStartIndex);
-      } else {
-        const buffer = await (blob as Blob).arrayBuffer();
-        if (transfer.signal.aborted) break;
-        chunk.set(new Uint8Array(buffer), chunkStartIndex);
-      }
-
-      offset += bytesToCopy;
-    } else {
-      const start = chunkEndIndex + totalSize + 1;
-      const end = Number.MAX_SAFE_INTEGER - start;
-      const r = await randomNumberInRange(start, end);
-      chunkEndIndex += r;
-    }
-
+  for await (const {
+    index: i,
+    data: chunk,
+    metadata: mSerialized,
+  } of cells()) {
     const hash = await hashMerkleLeaf(chunk);
     const leafHash = uint8ArrayToHex(hash);
     chunkHashes.set(hash, i * crypto_hash_sha512_BYTES);
-
-    const mSerialized = serializeMetadata({
-      ...m,
-      chunkStartIndex,
-      chunkEndIndex,
-      chunkIndex: i,
-    });
 
     // A failed staging write is fatal. Sending a partial tree would make the
     // transfer unrecoverable while presenting misleading progress to the UI.

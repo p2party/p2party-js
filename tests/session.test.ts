@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import {
+  createRoomFileCodec,
   createSession,
   generateSessionIdentity,
   restoreSession,
@@ -17,6 +18,7 @@ import * as pqMessageKey from "../src/cryptography/pqMessageKey";
 import { MAX_ACTIVE_RECEIVE_KEYS } from "../src/handlers/pqHealingRuntime";
 import {
   CHUNK_LEN,
+  METADATA_LEN,
   MAX_SKIP,
   MAX_SKIP_SESSION,
   PROTOCOL_VERSION,
@@ -698,11 +700,7 @@ describe("public store-free session sparse-PQ healing", () => {
       postRestore,
     );
     snapshot.fill(0);
-    await Promise.all([
-      alice.destroy(),
-      bob.destroy(),
-      restoredBob.destroy(),
-    ]);
+    await Promise.all([alice.destroy(), bob.destroy(), restoredBob.destroy()]);
   });
 
   test("encrypt is blocked while a healing exchange is mid-flight", async () => {
@@ -1291,5 +1289,48 @@ describe("session PQ combiner", () => {
     );
     expectBytes(await bob.decrypt(message), katPlaintext(kat.plaintextLength));
     await bob.destroy();
+  });
+});
+
+describe("room files on an authenticated session carrier", () => {
+  const signal = new AbortController().signal;
+  test("multiple writes deliver the exact binary and report only verified completion", async () => {
+    const codec = await createRoomFileCodec(cryptoOptions);
+    const data = new Uint8Array(1_200_003);
+    for (let n = 0; n < data.length; n++) data[n] = (n * 17) & 255;
+    const source = new File([data], "test.bin");
+    const receive = codec.receiver();
+    let previous = 0,
+      count = 0,
+      result: File | undefined;
+    for await (const { bytes, sentSize } of codec.encode(source, signal)) {
+      const progress = await receive(bytes, signal);
+      expect(progress.savedSize).toBe(sentSize);
+      expect(sentSize).toBeGreaterThan(previous);
+      expect(Boolean(progress.file)).toBe(sentSize === source.size);
+      result = progress.file;
+      previous = sentSize;
+      count++;
+    }
+    expect(count).toBeGreaterThan(1);
+    expect(result?.name).toBe(source.name);
+    expect(new Uint8Array(await result!.arrayBuffer())).toEqual(data);
+    expect(result?.type).toBe("application/octet-stream");
+  });
+  test("truncation, cancellation and a changed content hash never finish a file", async () => {
+    const codec = await createRoomFileCodec(cryptoOptions);
+    const receive = codec.receiver();
+    const file = new File(["voice bytes"], "recording.webm");
+    for await (const { bytes } of codec.encode(file, signal)) {
+      await expect(receive(bytes.slice(0, -1), signal)).rejects.toThrow();
+      const different = bytes.slice();
+      const meta = new DataView(bytes.buffer);
+      const start = Number(meta.getBigUint64(METADATA_LEN - 24));
+      different[METADATA_LEN + start] ^= 1;
+      await expect(receive(different, signal)).rejects.toThrow("SHA-512");
+      await expect(receive(bytes, AbortSignal.abort())).rejects.toThrow();
+      expect((await receive(bytes, signal)).file?.size).toBe(file.size);
+      await expect(receive(bytes, signal)).rejects.toThrow();
+    }
   });
 });

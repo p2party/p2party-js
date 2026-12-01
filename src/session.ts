@@ -1,5 +1,7 @@
 import libcrypto from "./cryptography/libcrypto";
 import { wasmLoader } from "./cryptography/wasmLoader";
+import { roomFileCodec } from "./sessionRoomFiles";
+export { MAX_ROOM_FILE_WRITE, type RoomFileProgress } from "./sessionRoomFiles";
 import { secureRandomUint32 } from "./cryptography/random";
 import { newKeyPair } from "./cryptography/ed25519";
 import {
@@ -320,6 +322,10 @@ const loadSessionCrypto = async (
   }
   return (await wasmLoader(wasmMemory)) as LibCrypto;
 };
+
+/** Use room file cells on an application-supplied authenticated ordered carrier. */
+export const createRoomFileCodec = async (options?: SessionCryptoOptions) =>
+  roomFileCodec(await loadSessionCrypto(options));
 
 const validateLocalIdentity = (identity: LocalSessionIdentity): void => {
   if (!identity || typeof identity !== "object")

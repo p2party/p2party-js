@@ -1,12 +1,11 @@
 import { assertMetadataV1, deserializeMetadata } from "../utils/metadata";
 import { getMimeType, MessageType } from "../utils/messageTypes";
 import { uint8ArrayToHex } from "../utils/uint8array";
-import { isStorableChunkRange } from "../utils/chunkBounds";
+import { realRoomChunkSize } from "../utils/chunkBounds";
 import { createChunkReceiptToken } from "../utils/receiptToken";
 import { DatabaseUnavailableError } from "../db/dbErrors";
 import {
   MAX_REPORTED_RECEIVE_STORAGE_ERRORS,
-  MESSAGE_LEN,
   METADATA_LEN,
   PROOF_LEN,
 } from "../utils/constants";
@@ -449,12 +448,7 @@ export const handleReceiveMessage = async (
     const metadata = deserializeMetadata(metadataArray);
     assertMetadataV1(metadata);
 
-    const chunkSize =
-      metadata.chunkEndIndex - metadata.chunkStartIndex > metadata.totalSize
-        ? 0
-        : metadata.chunkEndIndex - metadata.chunkStartIndex > MESSAGE_LEN
-          ? 0
-          : metadata.chunkEndIndex - metadata.chunkStartIndex;
+    const chunkSize = realRoomChunkSize(metadata, chunk.length);
 
     const rejectedResult = (): ReceiveMessageResult => ({
       date: metadata.date,
@@ -470,17 +464,6 @@ export const handleReceiveMessage = async (
     });
 
     if (chunkSize === 0) return rejectedResult();
-
-    // The real-data offsets come from attacker-controllable metadata; reject
-    // anything outside the padded chunk or inverted.
-    if (
-      !isStorableChunkRange(
-        metadata.chunkStartIndex,
-        metadata.chunkEndIndex,
-        chunk.length,
-      )
-    )
-      return rejectedResult();
 
     const receiptToken = await createChunkReceiptToken(
       merkleRoot,

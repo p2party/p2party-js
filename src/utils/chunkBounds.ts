@@ -16,3 +16,19 @@ export const isStorableChunkRange = (
   chunkStartIndex >= 0 &&
   chunkEndIndex >= chunkStartIndex &&
   chunkEndIndex <= chunkLength;
+
+/** Real bytes in a validated v1 cell. Padding and invalid ranges earn no data receipt. */
+export const realRoomChunkSize = (
+  metadata: {
+    chunkStartIndex: number;
+    chunkEndIndex: number;
+    totalSize: number;
+  },
+  chunkLength: number,
+): number => {
+  const { chunkStartIndex: start, chunkEndIndex: end, totalSize } = metadata;
+  return end - start <= totalSize &&
+    isStorableChunkRange(start, end, chunkLength)
+    ? end - start
+    : 0;
+};

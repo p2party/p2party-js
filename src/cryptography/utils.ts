@@ -30,7 +30,7 @@ export const randomNumberInRange = (
       const randomBytes = new Uint8Array(bytesNeeded);
       let value = limit; // force at least one draw
       while (value >= limit) {
-        window.crypto.getRandomValues(randomBytes);
+        globalThis.crypto.getRandomValues(randomBytes);
         value = 0n;
         for (let i = 0; i < bytesNeeded; i++) {
           value = (value << 8n) + BigInt(randomBytes[i]);

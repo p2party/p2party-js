@@ -4,6 +4,10 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.17.1
+
+- Expose the room file encoder and verified receiver from `p2party/session`. Applications can deliver files over their existing authenticated group connections without registering a named-room identity. The durable room sender uses the same encoder. [Session API](docs/session-api.md#files-over-an-existing-group-connection)
+
 ## Browser experiments
 
 - A browser can select an independently known contact inside a shared blind room. In a three-browser Chromium trial, two selected contacts exchanged authenticated messages while a third browser held the same invitation. [Selection, verification and timings](docs/e2e/blind-two-store/README.md#connecting-to-a-selected-contact-in-a-shared-room)

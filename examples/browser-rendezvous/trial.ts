@@ -299,6 +299,7 @@ export async function connectBrowserPeer(options: {
   signal.throwIfAborted();
   const controller = new AbortController();
   const lifetime = AbortSignal.any([signal, controller.signal]);
+  const introductions = new AbortController();
   let peer: PrototypeRun | undefined;
   let checkedCertificate = false;
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -338,7 +339,7 @@ export async function connectBrowserPeer(options: {
       deliveryWindowMs: BigInt(options.windowMs),
       rtcConfig: await browserRtcConfig(options.rtcConfig),
       storeFetch: participantFetch(
-        lifetime,
+        AbortSignal.any([lifetime, introductions.signal]),
         options.storeTickets
           ? new Map(
               options.origins.map((origin, i) => [
@@ -418,6 +419,10 @@ export async function connectBrowserPeer(options: {
     onProgress("authenticated");
     const connected = peer;
     return {
+      finishIntroduction: () => {
+        connected.runtime.stop();
+        introductions.abort();
+      },
       send: (bytes: Uint8Array) => connected.sendMessage(bytes, 15000),
       receive: (timeoutMs: number) => connected.recvMessage(timeoutMs),
       stop,

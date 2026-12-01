@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## Browser experiments
 
+- An authenticated browser session can finish its timed store introduction and keep its encrypted WebRTC channel. In a local eight-browser run, four pairs continued chatting while a fifth used the freed seats. The original eight browsers made zero additional store requests. [Browser lifecycle](examples/browser-rendezvous/README.md#chat-with-another-person-using-your-stores)
+
 - A compact store returns a verified checkpoint and five chunks in one read. A browser whose signed connection offer arrives after the store's cutoff can recover it in an earlier scheduled replication slot. A two-browser run with 84 ms of added round-trip latency reached verified messages in both directions. [Reproduction and browser measurements](examples/browser-rendezvous/README.md#late-offers-on-wide-area-links)
 
 - Fix blind-chat pairing when the other person joins later. The browser can verify its direct connection through either standard WebRTC certificate interface. Staggered two-way exchanges passed in Chromium, Firefox and WebKit. [Browser SDK and verification](examples/browser-rendezvous/README.md)

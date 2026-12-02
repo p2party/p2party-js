@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   observeIceConnection,
+  reportIceStats,
   type IceObservation,
 } from "../../src/utils/iceObservation";
 import {
@@ -12,11 +13,13 @@ import {
 import { boundedWindowBytes } from "../../src/blindRendezvous/prototype/windowRead";
 
 test("ICE reports contain aggregate candidate types and the selected pair only", async () => {
+  let samples = 0;
   const pc = Object.assign(new EventTarget(), {
     iceGatheringState: "gathering",
     iceConnectionState: "new",
-    getStats: async () =>
-      new Map([
+    getStats: async () => {
+      samples++;
+      return new Map([
         ["transport", { type: "transport", selectedCandidatePairId: "chosen" }],
         [
           "chosen",
@@ -42,12 +45,14 @@ test("ICE reports contain aggregate candidate types and the selected pair only",
             address: "192.0.2.1",
           },
         ],
-      ]),
+      ]);
+    },
   });
   const seen: IceObservation[] = [],
     controller = new AbortController();
-  observeIceConnection(
-    pc as unknown as RTCPeerConnection,
+  const peer = pc as unknown as RTCPeerConnection;
+  const sampleAfterAuthentication = observeIceConnection(
+    peer,
     (event) => seen.push(event),
     controller.signal,
   );
@@ -58,7 +63,10 @@ test("ICE reports contain aggregate candidate types and the selected pair only",
   );
   pc.iceConnectionState = "connected";
   pc.dispatchEvent(new Event("iceconnectionstatechange"));
-  await Promise.resolve();
+  expect(samples).toBe(0);
+  // Named rooms and blind introductions share the handshake's own sample.
+  reportIceStats(peer, await peer.getStats());
+  expect(samples).toBe(1);
   expect(seen.at(-1)).toMatchObject({
     stage: "ice-connected",
     detail: {
@@ -71,7 +79,12 @@ test("ICE reports contain aggregate candidate types and the selected pair only",
   expect(JSON.stringify(seen)).not.toMatch(
     /2001:db8|192\.0\.2|chosen|CandidateId/,
   );
+  // A standalone session can sample once its authentication has finished.
+  await sampleAfterAuthentication?.();
+  expect(samples).toBe(2);
   controller.abort();
+  await sampleAfterAuthentication?.();
+  expect(samples).toBe(2);
   const count = seen.length;
   pc.iceConnectionState = "failed";
   pc.dispatchEvent(new Event("iceconnectionstatechange"));

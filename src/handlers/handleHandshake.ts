@@ -1,3 +1,4 @@
+import { reportIceStats } from "../utils/iceObservation";
 import {
   readSigningIdentityId,
   contactProofBytes,
@@ -89,6 +90,7 @@ export const verifyDtlsFingerprints = async (
   );
 
   const stats = await epc.getStats();
+  reportIceStats(epc, stats);
 
   // RTCStatsReport only exposes forEach (no .get in the DOM typings), and per
   // the webrtc-stats spec the Map key IS each report's own id — report.id

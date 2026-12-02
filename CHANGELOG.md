@@ -4,6 +4,10 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.18.3
+
+- Named rooms and blind introductions now read the selected ICE pair from the handshake’s existing browser statistics. Sampling on the earlier ICE event in 0.18.2 delayed authentication and caused refresh failures in two Chromium profiles on one Mac. The standalone observer returns a function for applications to call once their session is authenticated.
+
 ## 0.18.2
 
 - Browsers can count store response bytes, finalized discovery windows and missed windows during a booked introduction. Two stores serving the same window count once. The clock sample reports the store’s estimated offset from the device and the request round-trip time in milliseconds.

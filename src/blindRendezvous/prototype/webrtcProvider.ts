@@ -1,3 +1,4 @@
+import { reportIceStats } from "../../utils/iceObservation";
 import { hasRelayCandidate } from "../../utils/directIce";
 /**
  * Real WebRTC transport for the flagged two-store rendezvous prototype.
@@ -409,6 +410,7 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
     let localId: string | undefined, remoteId: string | undefined;
     try {
       const stats = await pc.getStats();
+      reportIceStats(pc, stats);
       stats.forEach((row: RTCStatEntry, key: string) => {
         if (row.type === "certificate") reportsCertificates = true;
         if (row.type === "transport") {

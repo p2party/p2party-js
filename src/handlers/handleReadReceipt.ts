@@ -1,3 +1,4 @@
+import { reportRoomStage } from "../utils/roomConnectionObservation";
 import { getDBNewChunkByReceipt } from "../db/api";
 
 import { decompileChannelMessageLabel } from "../utils/channelLabel";
@@ -118,6 +119,7 @@ export const handleReadReceipt = async (
       // Completion is an edge fact, not a room-global fact. Marking one peer
       // complete must not set the shared message to "all peers complete".
       const newlyAccepted = markTransferComplete(room.id, peerId, transferId);
+      if (newlyAccepted) reportRoomStage(room.id, "first-ack");
       if (!newlyAccepted)
         return {
           kind: "peer-complete",
@@ -166,6 +168,7 @@ export const handleReadReceipt = async (
           transferId,
           chunkIndex,
         );
+        if (newlyAccepted) reportRoomStage(room.id, "first-ack");
         return {
           kind: "chunk-acked",
           peerId,

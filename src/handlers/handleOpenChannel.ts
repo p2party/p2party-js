@@ -1,3 +1,4 @@
+import { reportRoomStage } from "../utils/roomConnectionObservation";
 import { readSigningIdentityId } from "../contactIdentity";
 import { deriveRoomLocator } from "../utils/roomLocator";
 import { debugLog } from "../utils/debug";
@@ -916,6 +917,7 @@ export const handleOpenChannel = async (
             }),
           );
 
+          reportRoomStage(roomId, "session-ready");
           // The handshake installed epc.pqHealingState; give it its live
           // WebRTC owner. In immediate mode control cells use this main
           // channel; retry exhaustion or a forked control slot fails the

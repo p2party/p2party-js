@@ -15,7 +15,7 @@ The SDK uses native typed-array codecs for room hashes and transfer identifiers.
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-This release pairs **SDK 0.18.1** with signaling protocol **5**. The
+This release pairs **SDK 0.18.2** with signaling protocol **5**. The
 protocol between peers remains **4**. Upgrade a self-hosted signaling server
 to 0.2.0 or later before updating its clients. This SDK opens a keyless
 WebSocket URL, signs a challenge bound to the host, and joins with a hash of the
@@ -115,11 +115,11 @@ Capture the people on the selected channel with `p2party.channelRecipients(roomI
 
 ## Install
 
-The tagged GitHub release provides the checked 0.18.1 archive.
-[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.18.1)
+The tagged GitHub release provides the checked 0.18.2 archive.
+[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.18.2)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.18.1/p2party-0.18.1.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.18.2/p2party-0.18.2.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -127,8 +127,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 256 -c p2party-0.18.1.tgz.sha256
-npm install ./p2party-0.18.1.tgz
+shasum -a 256 -c p2party-0.18.2.tgz.sha256
+npm install ./p2party-0.18.2.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -137,8 +137,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.18.1 dist.integrity
-openssl dgst -sha512 -binary p2party-0.18.1.tgz | openssl base64 -A
+npm view p2party@0.18.2 dist.integrity
+openssl dgst -sha512 -binary p2party-0.18.2.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.
@@ -842,8 +842,8 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <title>p2party in one file</title>
 
 <script
-  src="https://cdn.p2party.com/@0.18.1/p2party.min.js"
-  integrity="sha384-3QwpugZDzF5anYULVbpE+zW+wcKCAMr8bQXUQNjL0spjGuqYTli2byro8V9kCexB"
+  src="https://cdn.p2party.com/@0.18.2/p2party.min.js"
+  integrity="sha384-yWpYK7twdL1olZyAlIfABrrzZR23ldFOlzjrfBjxsz4AkfRzV0lhah5rBjM6vJyQ"
   crossorigin="anonymous"
 ></script>
 

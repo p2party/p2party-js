@@ -236,6 +236,8 @@ import type { KeyPair } from "./reducers/keyPairSlice";
 import type { RoomPolicyV1 } from "./roomPolicy";
 import type { SendMessageResult } from "./handlers/handleSendMessage";
 import { getTransferAcks } from "./handlers/reconcile";
+import { observeRoomConnection } from "./utils/roomConnectionObservation";
+export type { IceObservation } from "./utils/iceObservation";
 // Exported so consumers can narrow the rejection of `MessageTransferHandle.done`
 // and read its per-peer outcomes, rather than matching on an error message.
 import { MessageDeliveryError } from "./handlers/handleSendMessage";
@@ -2276,6 +2278,7 @@ const getCoverTimerSource = (): "worker" | "page" | "none" =>
   readCoverTimerSource();
 
 export const p2party = {
+  observeRoomConnection,
   store,
   commonStateSelector,
   signalingServerSelector,

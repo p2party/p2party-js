@@ -1,4 +1,8 @@
 import libcrypto from "./cryptography/libcrypto";
+export {
+  observeIceConnection,
+  type IceObservation,
+} from "./utils/iceObservation";
 import { wasmLoader } from "./cryptography/wasmLoader";
 import { roomFileCodec } from "./sessionRoomFiles";
 export { MAX_ROOM_FILE_WRITE, type RoomFileProgress } from "./sessionRoomFiles";

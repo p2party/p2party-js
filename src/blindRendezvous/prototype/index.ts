@@ -272,6 +272,12 @@ export interface PrototypeRunOptions {
   readonly requireTwoStores?: boolean;
   /** In-process transports may deliver the exact same HTTP requests to local stores. */
   readonly storeFetch?: typeof fetch;
+  readonly onDownloaded?: (bytes: number) => void;
+  readonly onReadWindows?: (
+    outcome: "scanned" | "missed",
+    count: number,
+  ) => void;
+  readonly onPeerConnection?: (pc: RTCPeerConnection) => void;
   readonly wasmBinary: ArrayBuffer;
   readonly rtcConfig: RTCConfiguration;
   /**
@@ -568,7 +574,10 @@ class LazyWebRtcTransport implements TransportCandidateProvider {
 
   constructor(
     private readonly rtcConfig: RTCConfiguration,
-    private readonly onCreated: (role: "initiator" | "responder") => void,
+    private readonly onCreated: (
+      role: "initiator" | "responder",
+      pc: RTCPeerConnection,
+    ) => void,
   ) {}
 
   prepareLocalIce(): void {
@@ -621,7 +630,7 @@ class LazyWebRtcTransport implements TransportCandidateProvider {
     );
     this.#prepared = null;
     this.#provider = provider;
-    this.onCreated(role);
+    this.onCreated(role, provider.peerConnection);
     return provider;
   }
 }
@@ -1379,6 +1388,7 @@ const connectStores = async (
       const client = await PrototypeStoreClient.connect({
         origin,
         fetch: options.storeFetch,
+        onDownloaded: options.onDownloaded,
         profile,
         profileHash,
         module,
@@ -1486,8 +1496,9 @@ const startPrototype = async (
     emit,
   );
 
-  const transport = new LazyWebRtcTransport(options.rtcConfig, (role) => {
+  const transport = new LazyWebRtcTransport(options.rtcConfig, (role, pc) => {
     emit("webrtc-role", role);
+    options.onPeerConnection?.(pc);
   });
 
   transport.prepareLocalIce();
@@ -1495,6 +1506,7 @@ const startPrototype = async (
     module,
     capability: options.capability,
     trackRoomRoster: options.trackRoomRoster,
+    onReadWindows: options.onReadWindows,
     expectedPeerEd25519Key: contact?.peerEd25519Key,
     identity,
     stores,
@@ -1520,6 +1532,7 @@ const startPrototype = async (
  * @internal
  */
 export interface RunAssembly {
+  readonly onReadWindows?: PrototypeRunOptions["onReadWindows"];
   readonly expectedPeerEd25519Key?: Uint8Array;
   readonly trackRoomRoster?: boolean;
   readonly module: LibCrypto;
@@ -1599,6 +1612,13 @@ export const assembleRun = async (
     // overlapping itself when an ICE wait outlives a delivery window.
     onOperations: (fresh) => driver.ingest(fresh),
     onEvent: (event) => {
+      if (event.kind === "windows-scanned" || event.kind === "windows-missed") {
+        assembly.onReadWindows?.(
+          event.kind === "windows-scanned" ? "scanned" : "missed",
+          event.count ?? 1,
+        );
+        return;
+      }
       const where = event.storeIdHex ?? "runtime";
       const detail = `${where} w${String(event.window)}${
         event.detail === undefined ? "" : `: ${event.detail}`

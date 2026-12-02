@@ -1,3 +1,4 @@
+import { observeRoomAdmission } from "../utils/roomConnectionObservation";
 import { hasTerminalPeerHandshakeFailure } from "./handshakeFailure";
 import { debugLog } from "../utils/debug";
 import { isUUID, isHexadecimal } from "../utils/formatValidation";
@@ -398,6 +399,7 @@ const handleWebSocketMessage = async (
           );
           if (!committed)
             throw new Error("roomRequest: atomic room transition was rejected");
+          observeRoomAdmission(plan.roomUrl, plan.roomId);
         } catch (error) {
           clearRoomCredentialRefreshIfOwned(refreshReservation);
           releaseRoomIceConfigurationMutex(plan.roomUrl);

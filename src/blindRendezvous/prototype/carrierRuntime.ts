@@ -131,7 +131,14 @@ export type StoreTopology =
 
 export interface CarrierEvent {
   readonly kind:
-    "allocated" | "append" | "scan" | "operations" | "fault" | "missed";
+    | "allocated"
+    | "append"
+    | "scan"
+    | "operations"
+    | "fault"
+    | "missed"
+    | "windows-scanned"
+    | "windows-missed";
   readonly storeIdHex?: string;
   readonly window: bigint;
   readonly detail?: string;
@@ -927,6 +934,20 @@ export class CarrierRuntime {
       ingressWindow(deliveryWindowMs, nowMs) - BigInt(MAX_READ_WINDOWS);
     if (this.#window < oldest) {
       const skipped = oldest - this.#window;
+      // The public read lags one window. An already released read will
+      // settle through its union, even if its HTTP requests are still pending.
+      const readAlreadyDue =
+        this.#window === 0n ||
+        this.#queue
+          .slice(0, this.#index)
+          .some((event) => event.kindByte === EVENT_READ);
+      const missedReads = Number(skipped) - Number(readAlreadyDue);
+      if (missedReads > 0)
+        this.#emit({
+          kind: "windows-missed",
+          window: this.#window,
+          count: missedReads,
+        });
       for (const state of this.#schedulers)
         this.#emit({
           kind: "missed",
@@ -1595,6 +1616,10 @@ export class CarrierRuntime {
     const key = String(window);
     if (this.#windowReads.get(key) === union) this.#windowReads.delete(key);
     if (!this.#activeRun) return;
+    if (union.finalized > 0)
+      this.#emit({ kind: "windows-scanned", window, count: 1 });
+    else if (union.failed > 0)
+      this.#emit({ kind: "windows-missed", window, count: 1 });
     if (union.finalized === 0 && union.failed > 0)
       this.#emit({
         kind: "missed",

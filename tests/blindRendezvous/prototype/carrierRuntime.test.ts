@@ -1091,6 +1091,11 @@ describe("prototype carrier runtime", () => {
       await world.advance(windowStartMs(W2) + profile.publicReadOffsetMs + 1n);
 
       // Both stores carried it; the reader must be handed it exactly once.
+      expect(
+        reader.events.filter(
+          (event) => event.kind === "windows-scanned" && event.window === W1,
+        ),
+      ).toHaveLength(1);
       expect(reader.received.map((entry) => hex(entry.operationId))).toEqual([
         presenceId,
       ]);

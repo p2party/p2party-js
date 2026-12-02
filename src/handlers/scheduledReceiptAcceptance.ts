@@ -1,3 +1,4 @@
+import { reportRoomStage } from "../utils/roomConnectionObservation";
 import { getDBNewChunkByReceipt } from "../db/api";
 import { uint8ArrayToHex } from "../utils/uint8array";
 import {
@@ -69,6 +70,7 @@ export const acceptScheduledReceipt = async (
       return true;
     if (!(await dependencies.persist(owner)) || !isCurrent()) return false;
     markTransferComplete(owner.roomId, owner.peerId, owner.transferId);
+    reportRoomStage(owner.roomId, "first-ack");
     return true;
   }
   const chunk = await dependencies.getChunk(owner.merkleRootHex, hex);
@@ -102,6 +104,7 @@ export const acceptScheduledReceipt = async (
     owner.transferId,
     chunk.chunkIndex,
   );
+  reportRoomStage(owner.roomId, "first-ack");
   return true;
 };
 

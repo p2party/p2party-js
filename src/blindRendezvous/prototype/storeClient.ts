@@ -177,6 +177,8 @@ export interface StoreClientOptions {
   readonly module: LibCrypto;
   /** Injected so a test, a worker or a proxy can supply its own transport. */
   readonly fetch?: typeof fetch;
+  /** Decoded body bytes consumed by this client. Includes partially read windows. */
+  readonly onDownloaded?: (bytes: number) => void;
   readonly nowMs: () => bigint;
   /** Optional independent wall clock for validating the signed descriptor and route. */
   readonly validityNowMs?: () => bigint;
@@ -1596,6 +1598,7 @@ export class PrototypeStoreClient {
   readonly #timers: CarrierTimers;
   readonly #admissionTokens: StoreAdmissionTokenProvider | undefined;
   readonly #onStopped: ((event: StoreStopEvent) => void) | undefined;
+  readonly #onDownloaded: StoreClientOptions["onDownloaded"];
 
   readonly #nowMs: () => bigint;
   readonly #validityNowMs?: () => bigint;
@@ -1717,6 +1720,7 @@ export class PrototypeStoreClient {
     this.#timers = options.timers ?? platformTimers;
     this.#admissionTokens = options.admissionTokens;
     this.#onStopped = options.onStopped;
+    this.#onDownloaded = options.onDownloaded;
     this.#nowMs = options.nowMs;
     this.#validityNowMs = options.validityNowMs;
     this.#descriptor = copyDescriptor(pinned.descriptor);
@@ -1796,6 +1800,18 @@ export class PrototypeStoreClient {
     }[],
     deadlineMs: number,
   ) {
+    const observer = options.onDownloaded;
+    if (observer)
+      options = {
+        ...options,
+        onDownloaded(bytes) {
+          try {
+            observer(bytes);
+          } catch {
+            /* An observer cannot invalidate a store response. */
+          }
+        },
+      };
     const transport = transportOf(options);
     const deadline = armDeadline(options.timers ?? platformTimers, deadlineMs);
     let served: PrototypeStoreDescriptorDocumentV1;
@@ -1833,9 +1849,9 @@ export class PrototypeStoreClient {
 
       try {
         wholeWindowReads = response.headers.get(WINDOW_READ_HEADER) === "1";
-        served = decodePrototypeStoreDescriptorDocumentV1(
-          new Uint8Array(await response.arrayBuffer()),
-        );
+        const descriptorBytes = new Uint8Array(await response.arrayBuffer());
+        options.onDownloaded?.(descriptorBytes.byteLength);
+        served = decodePrototypeStoreDescriptorDocumentV1(descriptorBytes);
       } catch (error) {
         return fail(
           `the store descriptor document is not canonical: ${
@@ -2730,10 +2746,15 @@ export class PrototypeStoreClient {
             null,
           );
         }
-        bytes =
-          maxBytes === undefined
-            ? new Uint8Array(await response.arrayBuffer())
-            : await boundedWindowBytes(response, maxBytes);
+        if (maxBytes === undefined) {
+          bytes = new Uint8Array(await response.arrayBuffer());
+          this.#onDownloaded?.(bytes.byteLength);
+        } else
+          bytes = await boundedWindowBytes(
+            response,
+            maxBytes,
+            this.#onDownloaded,
+          );
       } catch {
         // The deadline covers the body too: a store that sends headers and
         // then stops writing is the same stall as one that never answered.

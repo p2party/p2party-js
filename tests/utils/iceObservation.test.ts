@@ -1,0 +1,116 @@
+import { expect, test } from "bun:test";
+import {
+  observeIceConnection,
+  type IceObservation,
+} from "../../src/utils/iceObservation";
+import {
+  observeNewRoomEdge,
+  observeRoomAdmission,
+  observeRoomConnection,
+  reportRoomStage,
+} from "../../src/utils/roomConnectionObservation";
+import { boundedWindowBytes } from "../../src/blindRendezvous/prototype/windowRead";
+
+test("ICE reports contain aggregate candidate types and the selected pair only", async () => {
+  const pc = Object.assign(new EventTarget(), {
+    iceGatheringState: "gathering",
+    iceConnectionState: "new",
+    getStats: async () =>
+      new Map([
+        ["transport", { type: "transport", selectedCandidatePairId: "chosen" }],
+        [
+          "chosen",
+          {
+            type: "candidate-pair",
+            localCandidateId: "local",
+            remoteCandidateId: "remote",
+          },
+        ],
+        [
+          "local",
+          {
+            type: "local-candidate",
+            candidateType: "host",
+            address: "2001:db8::1",
+          },
+        ],
+        [
+          "remote",
+          {
+            type: "remote-candidate",
+            candidateType: "srflx",
+            address: "192.0.2.1",
+          },
+        ],
+      ]),
+  });
+  const seen: IceObservation[] = [],
+    controller = new AbortController();
+  observeIceConnection(
+    pc as unknown as RTCPeerConnection,
+    (event) => seen.push(event),
+    controller.signal,
+  );
+  pc.dispatchEvent(
+    Object.assign(new Event("icecandidate"), {
+      candidate: { type: "host", address: "2001:db8::1" },
+    }),
+  );
+  pc.iceConnectionState = "connected";
+  pc.dispatchEvent(new Event("iceconnectionstatechange"));
+  await Promise.resolve();
+  expect(seen.at(-1)).toMatchObject({
+    stage: "ice-connected",
+    detail: {
+      hostCandidates: 1,
+      globalIPv6: true,
+      localType: "host",
+      remoteType: "srflx",
+    },
+  });
+  expect(JSON.stringify(seen)).not.toMatch(
+    /2001:db8|192\.0\.2|chosen|CandidateId/,
+  );
+  controller.abort();
+  const count = seen.length;
+  pc.iceConnectionState = "failed";
+  pc.dispatchEvent(new Event("iceconnectionstatechange"));
+  expect(seen).toHaveLength(count);
+});
+
+test("a named room only observes its own first validated receipt and stops on abort", () => {
+  const controller = new AbortController(),
+    seen: string[] = [];
+  observeRoomConnection(
+    "room A",
+    (event) => seen.push(event.stage),
+    controller.signal,
+  );
+  observeRoomAdmission("room A", "id A");
+  observeNewRoomEdge("room B", "id B", new EventTarget() as RTCPeerConnection);
+  reportRoomStage("id B", "first-ack");
+  reportRoomStage("id A", "first-ack");
+  reportRoomStage("id A", "first-ack");
+  controller.abort();
+  reportRoomStage("id A", "session-ready");
+  expect(seen).toEqual(["admitted", "first-ack"]);
+});
+
+test("consumed store bytes include a partial window without Content-Length", async () => {
+  let bytes = 0;
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(Uint8Array.of(1, 2));
+        c.enqueue(Uint8Array.of(3, 4, 5));
+        c.close();
+      },
+    }),
+  );
+  await expect(
+    boundedWindowBytes(response, 4, (n) => {
+      bytes += n;
+    }),
+  ).rejects.toThrow("exceeds limit");
+  expect(bytes).toBe(5);
+});

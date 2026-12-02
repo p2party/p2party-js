@@ -1,4 +1,8 @@
 import { pairedStoreClock } from "./storeClock";
+import {
+  observeIceConnection,
+  type IceObservation,
+} from "../../src/utils/iceObservation";
 import { PROTOTYPE_STORE_ROUTES } from "../../src/blindRendezvous/prototype/storeRoutes";
 import { directIceConfiguration } from "../../src/utils/directIce";
 export { DEFAULT_BLIND_SESSION_POLICY_V1 as trialRoomPolicy } from "../../src/blindRendezvous/roomPolicyV4";
@@ -28,6 +32,7 @@ const participantFetch =
     signal: AbortSignal,
     tickets?: ReadonlyMap<string, string>,
     clock?: ReturnType<typeof pairedStoreClock>,
+    measuredClock?: (offsetMs: number, rttMs: number) => void,
   ): typeof fetch =>
   async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
@@ -52,12 +57,16 @@ const participantFetch =
       signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
     });
     if (sample && response.ok) {
-      clock.observe(
-        url.origin,
-        response.headers.get("x-p2party-server-time-ms"),
-        sent,
-        performance.now(),
-      );
+      const received = performance.now();
+      const stamp = response.headers.get("x-p2party-server-time-ms");
+      if (stamp && /^\d{13}$/u.test(stamp)) {
+        const rtt = received - sent;
+        measuredClock?.(
+          Math.round(Number(stamp) - Date.now() + rtt / 2),
+          Math.round(rtt),
+        );
+      }
+      clock.observe(url.origin, stamp, sent, received);
       if (clock.problem) throw clock.problem;
     }
     return response;
@@ -280,6 +289,18 @@ type ConnectionStage =
   | "handshake"
   | "authenticated";
 
+export type BrowserConnectionMeasurement =
+  | IceObservation
+  | { stage: "store-clock"; detail: { offsetMs: number; rttMs: number } }
+  | {
+      stage: "store-checkin";
+      detail: {
+        scannedWindows: number;
+        missedWindows: number;
+        bytesDownloaded: number;
+      };
+    };
+
 function connectionError(message: string) {
   const error = new Error(message);
   error.name = "BlindChatConnectionError";
@@ -318,6 +339,7 @@ export async function connectBrowserPeer(options: {
   rtcConfig: RTCConfiguration;
   signal: AbortSignal;
   onProgress: (state: ConnectionStage) => void;
+  onMeasurement?: (event: BrowserConnectionMeasurement) => void;
 }) {
   const { signal, onProgress } = options;
   const clock = options.storeTickets
@@ -340,6 +362,24 @@ export async function connectBrowserPeer(options: {
   signal.throwIfAborted();
   const controller = new AbortController();
   const lifetime = AbortSignal.any([signal, controller.signal]);
+  let bytesDownloaded = 0,
+    scannedWindows = 0,
+    missedWindows = 0;
+  let checkedIn = false;
+  const measure = (event: BrowserConnectionMeasurement) => {
+    try {
+      options.onMeasurement?.(event);
+    } catch {
+      /* Diagnostics do not gate discovery. */
+    }
+  };
+  const reportReads = () => {
+    if (checkedIn && options.onMeasurement)
+      measure({
+        stage: "store-checkin",
+        detail: { scannedWindows, missedWindows, bytesDownloaded },
+      });
+  };
   const introductions = new AbortController();
   let peer: PrototypeRun | undefined;
   let checkedCertificate = false;
@@ -376,6 +416,18 @@ export async function connectBrowserPeer(options: {
       capability: options.capability,
       storeOrigins: options.origins,
       requireTwoStores: true,
+      ...(options.onMeasurement && {
+        onDownloaded: (size: number) => {
+          bytesDownloaded += size;
+        },
+        onReadWindows: (outcome: "scanned" | "missed", count: number) => {
+          if (outcome === "scanned") scannedWindows += count;
+          else missedWindows += count;
+          reportReads();
+        },
+        onPeerConnection: (pc: RTCPeerConnection) =>
+          observeIceConnection(pc, measure, lifetime),
+      }),
       ...(clock && { clock, storeValidityNowMs: () => BigInt(Date.now()) }),
       deliveryProfile: browserChatProfiles.compact.name,
       deliveryWindowMs: BigInt(options.windowMs),
@@ -393,9 +445,15 @@ export async function connectBrowserPeer(options: {
             )
           : undefined,
         clock,
+        (offsetMs, rttMs) =>
+          measure({ stage: "store-clock", detail: { offsetMs, rttMs } }),
       ),
       onEvent: ({ kind }) => {
         if (lifetime.aborted) return;
+        if (kind === "presence-published" && !checkedIn) {
+          checkedIn = true;
+          reportReads();
+        }
         if (kind === "presence-published" && options.storeTickets)
           advance(
             "discovery",
@@ -469,12 +527,14 @@ export async function connectBrowserPeer(options: {
       finishIntroduction: () => {
         connected.runtime.stop();
         introductions.abort();
+        reportReads();
       },
       send: (bytes: Uint8Array) => connected.sendMessage(bytes, 15000),
       receive: (timeoutMs: number) => connected.recvMessage(timeoutMs),
       stop,
     };
   } catch (error) {
+    reportReads();
     await stop();
     if (clock?.problem) throw connectionError(clock.problem.message);
     throw error;

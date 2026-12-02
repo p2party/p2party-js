@@ -1,4 +1,5 @@
 import { debugLog } from "../utils/debug";
+import { observeNewRoomEdge } from "../utils/roomConnectionObservation";
 import { isUUID } from "../utils/formatValidation";
 
 import { handleQueuedIceCandidates } from "./handleQueuedIceCandidates";
@@ -183,6 +184,7 @@ export const handleConnectToPeer = async (
       );
 
       const pc = new RTCPeerConnection(currentRtcConfig);
+      observeNewRoomEdge(roomUrl, roomId, pc);
       epc = pc as IRTCPeerConnection;
       Object.defineProperty(epc, "createdRelayOnly", {
         value: currentRtcConfig.iceTransportPolicy === "relay",

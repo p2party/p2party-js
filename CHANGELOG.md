@@ -4,6 +4,11 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.18.2
+
+- Browsers can count store response bytes, finalized discovery windows and missed windows during a booked introduction. Two stores serving the same window count once. The clock sample reports the store’s estimated offset from the device and the request round-trip time in milliseconds.
+- Applications can observe ICE candidate counts, selected candidate types, authenticated sessions and the first verified message receipt in a named room. Observations stay on the device and the caller can stop observing by aborting its signal.
+
 ## 0.18.1
 
 - Hosted introductions use the stores' clocks to schedule discovery during a booking. This release identifies the source already used by the website after 0.18.0. The clock-offset check used two browsers on one machine. The cause of the home Wi-Fi to mobile-data failure is still unknown. [Browser discovery timing](examples/browser-rendezvous/README.md)

@@ -11,11 +11,11 @@ describe("incremental signaling peer roster", () => {
     };
     const first = {
       id: "00000000-0000-4000-8000-000000000002",
-      publicKey: "22".repeat(32),
+      publicKey: "01" + "22".repeat(32),
     };
     const second = {
       id: "00000000-0000-4000-8000-000000000003",
-      publicKey: "33".repeat(32),
+      publicKey: "02" + "22".repeat(32),
     };
 
     let peers = mergePeerRosterDelta([], [first], self);

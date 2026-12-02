@@ -1,7 +1,7 @@
 {
   "name": "p2party",
   "description": "Protocol-v4 end-to-end encryption and reliable file transfer over a WebRTC room mesh",
-  "version": "0.17.2",
+  "version": "0.18.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/p2party/p2party-js.git"
@@ -56,6 +56,10 @@
       "require": "./lib/index.js",
       "default": "./lib/index.mjs"
     },
+    "./contact-verifier": {
+      "types": "./lib/contactVerifier.d.ts",
+      "import": "./lib/contact-verifier.mjs"
+    },
     "./session": {
       "types": "./lib/session.d.ts",
       "import": "./lib/session.mjs",
@@ -81,6 +85,7 @@
     "lib/index.min.js",
     "lib/session.js",
     "lib/session.mjs",
+    "lib/contact-verifier.mjs",
     "lib/libcrypto.wasm",
     "lib/libcrypto.provenance.json",
     "docs/getting-started.md",

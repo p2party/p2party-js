@@ -1,3 +1,9 @@
+import { readSigningIdentityId, signingSecretBytes } from "../contactIdentity";
+import {
+  assertContactKeySeed,
+  getContactSignatureProvider,
+} from "../cryptography/contactSignature";
+import { uint8ArrayToHex } from "../utils/uint8array";
 /**
  * Main-realm ownership boundary for the persisted Ed25519 identity.
  *
@@ -54,12 +60,27 @@ const captureConsistentIdentity = async (
   if (
     !(pub instanceof ArrayBuffer) ||
     !(secret instanceof ArrayBuffer) ||
-    pub.byteLength !== 32 ||
-    secret.byteLength !== 64
+    secret.byteLength !== signingSecretBytes(new Uint8Array(pub))
   )
     throw new Error("Ed25519 identity has invalid key lengths");
 
   const publicKey = Uint8Array.from(new Uint8Array(pub));
+  const credential = readSigningIdentityId(
+    uint8ArrayToHex(publicKey),
+  )?.credential;
+  if (credential) {
+    const secretKey = Uint8Array.from(new Uint8Array(secret));
+    try {
+      await assertContactKeySeed(
+        { ...credential, seed: secretKey },
+        await getContactSignatureProvider(),
+      );
+      return { input: { pub, secret }, material: { publicKey, secretKey } };
+    } catch (error) {
+      secretKey.fill(0);
+      throw error;
+    }
+  }
   const material = await captureConsistentEd25519KeyMaterial({
     secretKey: new Uint8Array(secret),
     inputLabel: "db: Ed25519 identity secret key",

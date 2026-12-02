@@ -1,3 +1,8 @@
+import {
+  contactProofBytes,
+  contactSuites,
+  type ContactPqSuite,
+} from "../../src/contactIdentity";
 import { describe, expect, test, beforeAll } from "bun:test";
 
 import { PQ_TAG } from "../../src/utils/constants";
@@ -1265,6 +1270,47 @@ describe("runHandshake wiring (inbox + channel registry)", () => {
         responderLease,
       ),
     ).toBe(false);
+  });
+
+  test("a named peer gets exactly one signing proof frame of the pinned suite, after key confirmation", () => {
+    for (const suite of Object.keys(contactSuites) as ContactPqSuite[]) {
+      for (const initiator of [true, false]) {
+        for (const mismatch of [true, false]) {
+          const room = "proof",
+            peer = "peer";
+          const lease = setHandshakeChannel(
+            room,
+            peer,
+            { send() {} },
+            "hybrid-mlkem768",
+            initiator,
+            suite,
+          );
+          try {
+            const flights = [
+              [HS_STEP_HELLO, HELLO_PAYLOAD_LEN],
+              [HS_STEP_CONFIRM, CONFIRM_PAYLOAD_LEN],
+            ];
+            if (initiator) flights.push([HS_STEP_FINISH, FINISH_PAYLOAD_LEN]);
+            for (const [step, length] of flights) {
+              const frame = new Uint8Array(length);
+              frame[0] = step;
+              expect(deliverHandshakeFrame(room, peer, frame, lease)).toBe(
+                true,
+              );
+            }
+            const proof = new Uint8Array(contactProofBytes(suite));
+            proof[0] = mismatch ? 0xff : contactSuites[suite].id;
+            expect(deliverHandshakeFrame(room, peer, proof, lease)).toBe(
+              !mismatch,
+            );
+            expect(deliverHandshakeFrame(room, peer, proof, lease)).toBe(false);
+          } finally {
+            clearHandshakeChannel(room, peer, undefined, lease);
+          }
+        }
+      }
+    }
   });
 
   test("deliverHandshakeFrame feeds frames the runHandshake transport recvs", () => {

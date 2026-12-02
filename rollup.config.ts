@@ -102,6 +102,12 @@ const sessionConfig = {
   ],
 };
 
+const verifierConfig = {
+  input: "src/contactVerifier.ts",
+  plugins: createPlugins(false),
+  output: { file: path.join(dir, "contact-verifier.mjs"), format: "es" },
+};
+
 const rootPlugins = isSessionOnly ? [] : createPlugins(true);
 const rootConfigs = [
   // UMD
@@ -156,5 +162,5 @@ const rootConfigs = [
 ];
 
 export default isSessionOnly
-  ? [sessionConfig]
-  : [...rootConfigs, sessionConfig];
+  ? [sessionConfig, verifierConfig]
+  : [...rootConfigs, sessionConfig, verifierConfig];

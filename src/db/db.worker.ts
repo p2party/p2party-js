@@ -1,3 +1,5 @@
+import { isSigningIdentityId } from "../utils/identityRole";
+import { signingSecretBytes } from "../contactIdentity";
 import type { RoomMembershipAuthority } from "./types";
 import { executeOutbox, getSendDB, storeOutboxChunk } from "./outboxStore";
 import type {
@@ -46,11 +48,7 @@ import {
   receiveProgress,
   type ReceiveManifest,
 } from "./receiveManifest";
-import {
-  getWrapKey,
-  wrapSecret,
-  unwrapSecret,
-} from "./ratchetWrap";
+import { getWrapKey, wrapSecret, unwrapSecret } from "./ratchetWrap";
 
 import type {
   MessageData,
@@ -2850,7 +2848,6 @@ async function fnSetDBSendQueue(item: SendQueue): Promise<void> {
 }
 
 const PIN_ATTEMPT_META_PREFIX = "pinAttempts:v2:";
-const PIN_IDENTITY_RE = /^[0-9a-f]{64}$/;
 
 const assertPinAttemptScope = (
   roomId: string,
@@ -2860,15 +2857,15 @@ const assertPinAttemptScope = (
     throw new Error("PIN attempt room ID must not be empty");
   if (
     peerIdentityEd25519 !== undefined &&
-    !PIN_IDENTITY_RE.test(peerIdentityEd25519)
+    !isSigningIdentityId(peerIdentityEd25519)
   )
     throw new Error(
-      "PIN attempt peer identity must be 32-byte lowercase hexadecimal",
+      "PIN attempt peer identity must be a canonical lowercase hexadecimal signing identity",
     );
 };
 
 // A length-prefixed room component prevents one room ID from becoming another
-// room's deletion prefix. The stable Ed25519 identity — never the transient
+// room's deletion prefix. The stable signing identity — never the transient
 // signaling peer ID — is the bucket that follows a peer across reconnects.
 const pinAttemptRoomMetaPrefix = (roomId: string): string =>
   `${PIN_ATTEMPT_META_PREFIX}${roomId.length}:${roomId}:`;
@@ -3038,7 +3035,7 @@ const IDENTITY_ED25519_REVISION_META_ID = "identityEd25519Revision";
 const IDENTITY_ED25519_RECORD_VERSION = 1;
 const FIRST_IDENTITY_ED25519_REVISION = 1n;
 const UINT64_MAX = 0xffff_ffff_ffff_ffffn;
-const WRAPPED_ED25519_SECRET_BYTES = 12 + 64 + 16;
+const WRAP_OVERHEAD_BYTES = 12 + 16;
 
 interface LegacyStoredIdentityEd25519 {
   pub: ArrayBuffer;
@@ -3084,7 +3081,9 @@ const edIdentityPublicMatchesSecretSuffix = (
   pub: ArrayBuffer,
   secret: ArrayBuffer,
 ): boolean => {
-  if (pub.byteLength !== 32 || secret.byteLength !== 64) return false;
+  if (secret.byteLength !== signingSecretBytes(new Uint8Array(pub)))
+    return false;
+  if (pub.byteLength !== 32) return true; // PQ seeds have no public suffix. The client verifies their fingerprint.
   const publicBytes = new Uint8Array(pub);
   const secretBytes = new Uint8Array(secret);
   let difference = 0;
@@ -3135,11 +3134,15 @@ const requireStoredEdIdentityBytes = (
 ): LegacyStoredIdentityEd25519 => {
   const pub = record.pub;
   const wrappedSecret = record.wrappedSecret;
-  if (!(pub instanceof ArrayBuffer) || pub.byteLength !== 32)
+  if (
+    !(pub instanceof ArrayBuffer) ||
+    signingSecretBytes(new Uint8Array(pub)) === undefined
+  )
     throw new Error("Stored Ed25519 public key has an invalid length");
   if (
     !(wrappedSecret instanceof ArrayBuffer) ||
-    wrappedSecret.byteLength !== WRAPPED_ED25519_SECRET_BYTES
+    wrappedSecret.byteLength - WRAP_OVERHEAD_BYTES !==
+      signingSecretBytes(new Uint8Array(pub))
   )
     throw new Error("Stored Ed25519 wrapped secret is malformed");
   return { pub, wrappedSecret };
@@ -3313,10 +3316,7 @@ async function fnGetIdentityEd25519(): Promise<IdentityEd25519 | undefined> {
         wrapKey,
         snapshot.identity.wrappedSecret,
       );
-      if (
-        secret.byteLength !== 64 ||
-        !edIdentityPublicMatchesSecretSuffix(snapshot.identity.pub, secret)
-      ) {
+      if (!edIdentityPublicMatchesSecretSuffix(snapshot.identity.pub, secret)) {
         new Uint8Array(secret).fill(0);
         throw new Error(
           "Stored Ed25519 public and secret keys are inconsistent",
@@ -3361,8 +3361,8 @@ async function fnSetIdentityEd25519(
     if (
       !(identity.pub instanceof ArrayBuffer) ||
       !(identity.secret instanceof ArrayBuffer) ||
-      identity.pub.byteLength !== 32 ||
-      identity.secret.byteLength !== 64
+      identity.secret.byteLength !==
+        signingSecretBytes(new Uint8Array(identity.pub))
     )
       throw new Error("Ed25519 identity has invalid key lengths");
     if (!edIdentityPublicMatchesSecretSuffix(identity.pub, identity.secret))
@@ -3475,7 +3475,10 @@ const parseStoredIdentityDerivation = (
   if (!isIdentityDerivation(record.derivation)) return undefined;
   const boundPub = record.boundPub;
   if (boundPub !== null && !(boundPub instanceof ArrayBuffer)) return undefined;
-  if (boundPub instanceof ArrayBuffer && boundPub.byteLength !== 32)
+  if (
+    boundPub instanceof ArrayBuffer &&
+    signingSecretBytes(new Uint8Array(boundPub)) === undefined
+  )
     return undefined;
   return {
     version: IDENTITY_DERIVATION_RECORD_VERSION,

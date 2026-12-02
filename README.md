@@ -15,7 +15,7 @@ The SDK uses native typed-array codecs for room hashes and transfer identifiers.
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-This release pairs **SDK 0.17.2** with signaling protocol **5**. The
+This release pairs **SDK 0.18.0** with signaling protocol **5**. The
 protocol between peers remains **4**. Upgrade a self-hosted signaling server
 to 0.2.0 or later before updating its clients. This SDK opens a keyless
 WebSocket URL, signs a challenge bound to the host, and joins with a hash of the
@@ -70,7 +70,7 @@ Applications with a peer-coordinated group can send attachments and voice record
   [docs/references.md](docs/references.md).
 - An identity created from a recovery phrase can be restored on another device:
   12 to 48 words drawn from the same wordlist, checksummed with SHA-512 and
-  stretched into the Ed25519 seed with argon2id. The derivation runs one way, so
+  stretched with Argon2id. Save the signing algorithm alongside the phrase and optional password. The derivation runs one way, so
   a randomly generated identity cannot be exported — it can only be replaced by
   a recoverable one. See
   [Back up and restore your identity](#back-up-and-restore-your-identity).
@@ -115,11 +115,11 @@ Capture the people on the selected channel with `p2party.channelRecipients(roomI
 
 ## Install
 
-The tagged GitHub release provides the checked 0.17.2 archive.
-[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.17.2)
+The tagged GitHub release provides the checked 0.18.0 archive.
+[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.18.0)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.17.2/p2party-0.17.2.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.18.0/p2party-0.18.0.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -127,8 +127,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 256 -c p2party-0.17.2.tgz.sha256
-npm install ./p2party-0.17.2.tgz
+shasum -a 256 -c p2party-0.18.0.tgz.sha256
+npm install ./p2party-0.18.0.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -137,8 +137,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.17.2 dist.integrity
-openssl dgst -sha512 -binary p2party-0.17.2.tgz | openssl base64 -A
+npm view p2party@0.18.0 dist.integrity
+openssl dgst -sha512 -binary p2party-0.18.0.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.
@@ -421,15 +421,20 @@ materializing large files.
 
 ## Back up and restore your identity
 
-An identity is an Ed25519 key pair in browser storage. Lose the profile and you
-lose the identity — unless it was created from a recovery phrase, because the
-phrase is the only thing that can reproduce it.
+Named rooms use the selected identity to answer the signaling server’s fresh login challenge and authenticate connections to other members. The account secret stays on the device. Ed25519 is the default. ML-DSA-65 and SLH-DSA-SHA2-192s use a native signing provider. Record the algorithm, recovery phrase and optional password. Choosing a different algorithm produces a different contact.
 
-Three calls, introduced together: `getIdentityBackupStatus()` reports whether
-the identity in use can be backed up at all, `createRecoverableIdentity()`
-replaces it with one a phrase derives and hands back that phrase once, and
-`restoreIdentityFromMnemonic()` adopts the identity a phrase encodes — on this
-device or any other.
+```ts
+p2party.setContactSignatureProvider(
+  () => import("@p2party/ledger-client/crypto"),
+);
+const { mnemonic, publicKey } = await p2party.createRecoverableIdentity({
+  signingSuite: "ML-DSA-65",
+});
+// On the other device, configure the same provider before restoring.
+await p2party.restoreIdentityFromMnemonic(mnemonic, undefined, "ML-DSA-65");
+```
+
+The room’s ML-KEM key agreement and the account’s signature serve different purposes. The application can retire an identity algorithm using `setAllowedIdentitySigningSuites` on its SDK entry point. The policy applies when starting a session or signing in. The separate blind-store protocol has its own credentials. [Session authentication and proof sizes](docs/session-api.md#contact-signing-algorithms)
 
 ```ts
 // Can the identity in use be backed up at all?
@@ -476,7 +481,7 @@ await p2party.connect(roomUrl);
 
 **What the phrase is.** 12 to 48 words from the shared wordlist, checksummed
 with SHA-512 and stretched by argon2id — salted with the optional password —
-into the Ed25519 seed. It borrows the BIP-39 English words and nothing else, so
+into the recovery root. Ed25519 uses this seed directly. The PQ suites derive independent native seeds with HKDF-SHA-512 under a suite-specific label. It borrows the BIP-39 English words and nothing else, so
 no BIP-39 wallet can restore one of these identities —
 [docs/references.md](docs/references.md) has the exact differences. The
 derivation runs one way: an identity can be _created_ from a phrase, never
@@ -837,8 +842,8 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <title>p2party in one file</title>
 
 <script
-  src="https://cdn.p2party.com/@0.17.2/p2party.min.js"
-  integrity="sha384-piyK9VZdPgXPgG+lvXbXMqhz9GP9TuG/vnWv6z6CGT4Bu5MJ3UDOldY4gLjofoJp"
+  src="https://cdn.p2party.com/@0.18.0/p2party.min.js"
+  integrity="sha384-gGtJ0N353u8KPubxdT7kmTLsDf0vPnbd0SCPBcr88xGpUjWAfak+TthS+QP4bvhS"
   crossorigin="anonymous"
 ></script>
 
@@ -880,7 +885,7 @@ https://cdn.p2party.com/@<version>/libcrypto.wasm  the cryptographic module
 The `integrity` value above is this release's bundle, and the release build
 fails if the README and the built artifact ever disagree — so it is safe to
 copy verbatim. The worker, if you host it yourself, is
-`integrity=sha384-C1upqoKKEvT0lBYs/rVBt2BKeKjAqkigmKo8j5n7Rzn8dIN+Thi+6DQzlIRHxOiz`.
+`integrity=sha384-sRM0tdAE85in2kiVgN2zKo63002R6RBXBUm3LHOeYJGOzwi2A5NB0f945u306aqp`.
 
 The WASM is integrity-checked whether or not you pin the script: that hash is
 compiled into the bundle and cannot be turned off.

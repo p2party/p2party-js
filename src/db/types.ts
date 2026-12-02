@@ -364,13 +364,13 @@ export interface IdentityEd25519KeyMaterial {
   secret: ArrayBuffer;
 }
 
-/** Ed25519 account identity returned by the worker read boundary. */
+/** Signing identity returned by the worker read boundary. */
 export interface IdentityEd25519 extends IdentityEd25519KeyMaterial {
   /** Persistent, non-reused uint64 revision allocated by IndexedDB. */
   recordRevision: bigint;
 }
 
-/** At-rest Ed25519 record (meta key "identityEd25519"). */
+/** At-rest signing identity record (meta key "identityEd25519"). */
 export interface StoredIdentityEd25519 {
   version: 1;
   pub: ArrayBuffer;
@@ -385,7 +385,7 @@ export interface StoredIdentityEd25519Revision {
 }
 
 /**
- * How the current Ed25519 account identity came into being. "mnemonic" means it
+ * How the current account signing identity came into being. "mnemonic" means it
  * was derived from a recovery phrase and can therefore be reproduced from one;
  * "random" means it was generated from a random seed and is unrecoverable.
  * Non-secret: it says nothing about the phrase or the key, only about whether a
@@ -398,7 +398,7 @@ export interface StoredIdentityDerivation {
   version: 1;
   derivation: IdentityDerivation;
   /**
-   * The Ed25519 public key this claim describes, when one was stored at the
+   * The canonical signing identity this claim describes, when one was stored at the
    * time it was recorded. A flag whose binding no longer matches the stored
    * account key is reported as unknown rather than carried over: claiming
    * recoverability for a key that was never derived from a phrase would hand

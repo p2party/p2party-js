@@ -1,3 +1,4 @@
+import { isSigningProofHex, isSigningKeyPairHex } from "../contactIdentity";
 import { createListenerMiddleware, isAnyOf } from "@reduxjs/toolkit";
 import { isUUID, isHexadecimal } from "../utils/formatValidation";
 
@@ -44,7 +45,7 @@ keyPairListenerMiddleware.startListening({
     if (setKeyPair.match(action)) {
       const { publicKey, secretKey } = action.payload;
 
-      if (publicKey.length === 64 && secretKey.length === 128) {
+      if (isSigningKeyPairHex(publicKey, secretKey)) {
         localStorage.setItem("publicKey", action.payload.publicKey);
         // Clean v3 migration: the secret is wrapped in IndexedDB by the
         // signaling bootstrap and remains memory-only in Redux.
@@ -56,9 +57,8 @@ keyPairListenerMiddleware.startListening({
       if (
         isUUID(peerId) &&
         isHexadecimal(challenge) &&
-        isHexadecimal(signature) &&
         challenge.length === 64 &&
-        signature.length === 128
+        isSigningProofHex(signature)
       ) {
         localStorage.setItem("peerId", peerId);
         localStorage.setItem("challenge", challenge);

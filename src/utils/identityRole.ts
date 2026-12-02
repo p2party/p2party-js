@@ -1,12 +1,5 @@
-/**
- * Deterministic role for one stable Ed25519 identity edge.
- *
- * Lexical ordering is safe only for the one canonical wire representation:
- * exactly 32 bytes encoded as 64 lowercase hexadecimal characters. Rejecting
- * uppercase/invalid encodings is part of role agreement, not cosmetic input
- * cleanup — otherwise two peers can compare different strings for the same key
- * and both (or neither) decide to open the persistent `main` channel.
- */
+import { readSigningIdentityId } from "../contactIdentity";
+
 export const CANONICAL_ED25519_IDENTITY_RE = /^[0-9a-f]{64}$/;
 
 export const isCanonicalEd25519Identity = (
@@ -23,14 +16,30 @@ export const assertCanonicalEd25519Identity = (
     throw new Error(`${label} must be 32-byte lowercase hexadecimal`);
 };
 
+/** Role ordering and storage keys use the full, suite-qualified identity. */
+export const isSigningIdentityId = (value: unknown): value is string =>
+  readSigningIdentityId(value) !== undefined;
+
+export const assertSigningIdentityId = (
+  value: string,
+  label = "Signing identity",
+): void => {
+  if (!isSigningIdentityId(value))
+    throw new Error(
+      `${label} must be a canonical lowercase hexadecimal signing identity`,
+    );
+};
+
 export const isIdentityInitiator = (
   selfPublicKey: string,
   peerPublicKey: string,
 ): boolean => {
-  assertCanonicalEd25519Identity(selfPublicKey, "Self Ed25519 identity");
-  assertCanonicalEd25519Identity(peerPublicKey, "Peer Ed25519 identity");
+  assertSigningIdentityId(selfPublicKey, "Self identity");
+  assertSigningIdentityId(peerPublicKey, "Peer identity");
   if (selfPublicKey === peerPublicKey)
-    throw new Error("Cannot assign a protocol role to the same Ed25519 identity");
+    throw new Error(
+      "Cannot assign a protocol role to the same signing identity",
+    );
   return selfPublicKey < peerPublicKey;
 };
 

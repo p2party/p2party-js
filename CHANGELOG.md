@@ -4,6 +4,11 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.18.0
+
+- Named-room contacts can create and restore an Ed25519, ML-DSA-65 or SLH-DSA-SHA2-192s identity. The same choice authenticates the socket login and the live peer handshake. Save the signing algorithm together with the phrase and optional password.
+- Standalone sessions accept mixed signing algorithms, bind the expected fingerprints and roles to the handshake, and verify a fresh proof before exposing the session. Applications can retire signing suites. A small `p2party/contact-verifier` entry exposes the proof verifier and routing metadata to server implementations. [Session API](docs/session-api.md#contact-signing-algorithms)
+
 ## 0.17.2
 
 - Applications can select `directOnly: true` when connecting to a named room. This excludes TURN from caller settings, signaling responses and remote ICE candidates. A conflicting relay-only request fails before gathering addresses. The hosted blind-chat client also requires a direct WebRTC path.

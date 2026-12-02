@@ -308,7 +308,12 @@ const validateDocumentedVersions = () => {
       .split("\n")
       .forEach((line, index) => {
         if (autoSynced.test(line)) return;
-        for (const [version] of line.matchAll(stale))
+        // This benchmark pins liboqs independently of the SDK release.
+        const sdkReferences = line.replace(
+          /\bliboqs \d+\.\d+\.\d+\b/gu,
+          "liboqs",
+        );
+        for (const [version] of sdkReferences.matchAll(stale))
           fail(
             `${relativePath}:${index + 1} names released version ${version}, but this release is ${current} — ${line.trim()}`,
           );
@@ -503,6 +508,7 @@ const validatePackList = (packResult, declarationPaths) => {
     "lib/index.d.ts",
     "lib/session.js",
     "lib/session.mjs",
+    "lib/contact-verifier.mjs",
     "lib/session.d.ts",
     "lib/db.worker.js",
     "lib/libcrypto.wasm",
@@ -526,6 +532,7 @@ const runtimeArtifacts = [
   "index.min.js",
   "session.js",
   "session.mjs",
+  "contact-verifier.mjs",
   "libcrypto.wasm",
   "libcrypto.provenance.json",
 ];
@@ -637,13 +644,6 @@ try {
   );
   if (!loaderSource.includes(expectedIntegrity))
     fail("wasmLoader.ts SRI does not match the just-compiled WASM");
-  if (
-    !loaderSource.includes(
-      `process.env.P2PARTY_VERSION ?? "${packageJson.version}"`,
-    )
-  )
-    fail("wasmLoader.ts fallback version does not match package.json");
-
   await validateWasmGlue(sourceWasm);
   // The README embeds digests of the freshly built staging bundles. Update the
   // source before copying it into the package so the archived documentation

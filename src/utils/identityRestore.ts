@@ -1,3 +1,4 @@
+import type { IdentitySigningSuite } from "../contactIdentity";
 /**
  * Identity restore, expressed as effects rather than as calls into the store,
  * the database worker and the signaling API.
@@ -43,6 +44,7 @@ export interface IdentityRestoreEffects {
   readonly deriveIdentity: (
     mnemonic: string,
     password?: string,
+    signingSuite?: IdentitySigningSuite,
   ) => Promise<DerivedIdentityKeyPair>;
   /**
    * Run the identity swap under the same exclusive boundary a purge uses, so
@@ -77,6 +79,7 @@ export interface RestoredIdentity {
 }
 
 export interface CreateRecoverableIdentityOptions {
+  signingSuite?: IdentitySigningSuite;
   /** Entropy bits: 128 gives a 12-word phrase, 256 a 24-word one. */
   strength?: 128 | 256;
   /**
@@ -120,6 +123,7 @@ export const restoreIdentityFromMnemonicWith = async (
   effects: IdentityRestoreEffects,
   mnemonic: string,
   password?: string,
+  signingSuite?: IdentitySigningSuite,
 ): Promise<RestoredIdentity> => {
   const validation = await validateMnemonicPhrase(mnemonic);
   if (!validation.ok)
@@ -127,7 +131,11 @@ export const restoreIdentityFromMnemonicWith = async (
       validation.reason ?? "The recovery phrase is invalid.",
     );
 
-  const identity = await effects.deriveIdentity(mnemonic, password);
+  const identity = await effects.deriveIdentity(
+    mnemonic,
+    password,
+    signingSuite,
+  );
   try {
     return await effects.runExclusive(async () => {
       await runTerminalSettlement(
@@ -174,6 +182,7 @@ export const createRecoverableIdentityWith = async (
     effects,
     mnemonic,
     options?.password,
+    options?.signingSuite,
   );
 
   return { mnemonic, publicKey };

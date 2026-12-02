@@ -318,6 +318,14 @@ bindings from its authenticated connection context. Random shared values, as
 used by the single-process example, demonstrate the API but do not independently
 authenticate a real network path.
 
+## Contact signing algorithms
+
+An application can pin an ML-DSA-65 or SLH-DSA-SHA2-192s fingerprint for either endpoint. Supply a native signer implementing the public `ContactSignatureProvider` interface. The browser build of `@p2party/ledger-client/crypto` implements it. This interface performs cryptography locally and makes no ledger requests.
+
+Generate an independent signing key with `generateContactSigningKey(suite, provider)` and the X25519 agreement key with `generateSessionAgreementKey(crypto)`. Pass the agreement key as `identity` and set `contactAuthentication` to `{local: signingKey, peer: {suite, fingerprint}, provider}`. Send just the suite and fingerprint through the authenticated invitation. Keep the seed on the device. `restoreContactSigningKey(words, password, suite, provider)` derives a stable signing key for a named contact. A different suite gives a new fingerprint. Private groups should generate fresh keys.
+
+Both endpoints commit to the ordered signing suites and fingerprints before key exchange. After the hybrid exchange, each selected signing key proves possession over an HMAC-SHA-512 value derived from the session secret, a fresh transcript binding and the signer's role. The SDK releases the ratchet only after all required proofs verify. A PQ endpoint uses a reserved zero static-signature field and requires its live signature. An Ed25519 endpoint verifies the existing static certificate. A transport carrying the optional proofs must accept an ordered message of 5,262 bytes for ML-DSA-65 or 16,273 bytes for SLH-DSA-SHA2-192s. Supply a receive deadline and close the transport on handshake failure. [NIST, FIPS 204 (2024)](https://doi.org/10.6028/NIST.FIPS.204) · [NIST, FIPS 205 (2024)](https://doi.org/10.6028/NIST.FIPS.205)
+
 ## Authentication and suite selection
 
 No-PIN creation uses:

@@ -5,8 +5,16 @@ import {
   createRoomFileCodec,
   createSession,
   generateSessionIdentity,
+  generateSessionAgreementKey,
   restoreSession,
   SessionReplayError,
+  generateContactSigningKey,
+  signContactDigest,
+  verifyContactDigest,
+  signingIdentityId,
+  readSigningIdentityId,
+  type ContactSignatureProvider,
+  type SessionContactAuthentication,
   type CreateSessionOptions,
   type EncryptedSessionMessage,
   type GeneratedSessionIdentity,
@@ -52,8 +60,10 @@ const makeLink = () => {
   };
 };
 
-const wipeIdentity = (identity: GeneratedSessionIdentity): void => {
-  identity.ed25519SecretKey.fill(0);
+const wipeIdentity = (
+  identity: CreateSessionOptions["identity"] | GeneratedSessionIdentity,
+): void => {
+  if ("ed25519SecretKey" in identity) identity.ed25519SecretKey.fill(0);
   identity.x25519SecretKey.fill(0);
 };
 
@@ -67,10 +77,18 @@ const createPair = async (
     | { mode?: "nopin" }
     | { mode: "pin"; alicePin: Uint8Array; bobPin: Uint8Array } = {},
   pqMode: RoomPqMode = "hybrid-mlkem768",
+  contacts?: {
+    initiator: SessionContactAuthentication;
+    responder: SessionContactAuthentication;
+  },
 ): Promise<Pair> => {
+  const makeIdentity = (signing?: SessionContactAuthentication) =>
+    signing?.local
+      ? generateSessionAgreementKey(cryptoOptions)
+      : generateSessionIdentity(cryptoOptions);
   const [aliceIdentity, bobIdentity] = await Promise.all([
-    generateSessionIdentity(cryptoOptions),
-    generateSessionIdentity(cryptoOptions),
+    makeIdentity(contacts?.initiator),
+    makeIdentity(contacts?.responder),
   ]);
   const aliceToBob = makeLink();
   const bobToAlice = makeLink();
@@ -80,14 +98,18 @@ const createPair = async (
 
   const options = (
     role: "initiator" | "responder",
-    identity: GeneratedSessionIdentity,
-    peerIdentity: GeneratedSessionIdentity,
+    identity: CreateSessionOptions["identity"],
+    peerIdentity: CreateSessionOptions["identity"],
     transport: HandshakeTransport,
   ): CreateSessionOptions => {
     const common = {
       role,
       identity,
-      peerIdentityEd25519PublicKey: peerIdentity.ed25519PublicKey,
+      peerIdentityEd25519PublicKey:
+        "ed25519PublicKey" in peerIdentity
+          ? peerIdentity.ed25519PublicKey
+          : undefined,
+      contactAuthentication: contacts?.[role],
       transport,
       channel: {
         channelId,
@@ -154,6 +176,69 @@ const pingPong = async (
   const back = patternedBytes(24, round + 1);
   expectBytes(await alice.decrypt(await bob.encrypt(back)), back);
 };
+
+test("an algorithm-tagged contact has a separate fingerprint and routing namespace", () => {
+  const route = "11".repeat(32);
+  const pin = { suite: "ML-DSA-65" as const, fingerprint: "22".repeat(32) };
+  expect(readSigningIdentityId(signingIdentityId(pin))).toEqual({
+    publicKey: pin.fingerprint,
+    credential: pin,
+  });
+  expect(readSigningIdentityId(route)).toEqual({ publicKey: route });
+  expect(readSigningIdentityId("ff" + route + pin.fingerprint)).toBeUndefined();
+  expect(readSigningIdentityId("ff" + route)).toBeUndefined();
+});
+
+const nativeProviderPath = process.env.P2PARTY_CONTACT_PROVIDER;
+test.skipIf(!nativeProviderPath)(
+  "compiled ML-DSA and SLH-DSA prove each peer's live session before delivering messages",
+  async () => {
+    const provider = (await import(
+      nativeProviderPath!
+    )) as ContactSignatureProvider;
+    const a = await generateContactSigningKey("ML-DSA-65", provider);
+    const b = await generateContactSigningKey("SLH-DSA-SHA2-192s", provider);
+    try {
+      for (const local of [a, undefined]) {
+        const pair = await createPair({}, "hybrid-mlkem768", {
+          initiator: { local, peer: b, provider },
+          responder: { local: b, peer: local, provider },
+        });
+        try {
+          await pingPong(pair.alice, pair.bob, 1);
+        } finally {
+          await Promise.all([pair.alice.destroy(), pair.bob.destroy()]);
+        }
+      }
+      const digest = new Uint8Array(64);
+      const proof = await signContactDigest("group", a, digest, provider);
+      await verifyContactDigest("group", proof, a, digest, provider);
+      await expect(
+        verifyContactDigest("session", proof, a, digest, provider),
+      ).rejects.toThrow();
+      await expect(
+        verifyContactDigest(
+          "group",
+          proof,
+          { ...a, fingerprint: "00".repeat(32) },
+          digest,
+          provider,
+        ),
+      ).rejects.toThrow();
+      await expect(
+        verifyContactDigest("group", proof, b, digest, provider),
+      ).rejects.toThrow();
+      proof[proof.length - 1] ^= 1;
+      await expect(
+        verifyContactDigest("group", proof, a, digest, provider),
+      ).rejects.toThrow();
+    } finally {
+      a.seed.fill(0);
+      b.seed.fill(0);
+    }
+  },
+  30_000,
+);
 
 interface FixtureMessage {
   plaintext: string;

@@ -1,3 +1,4 @@
+import { isSigningIdentityId } from "./utils/identityRole";
 import {
   normalizeNamedRoomName,
   generateNamedRoomName,
@@ -163,7 +164,19 @@ import { setCurrentRoomUrl } from "./reducers/commonSlice";
 
 import { compileChannelMessageLabel } from "./utils/channelLabel";
 import { uint8ArrayToHex } from "./utils/uint8array";
-import { isCanonicalEd25519Identity } from "./utils/identityRole";
+import {
+  readSigningIdentityId,
+  setAllowedIdentitySigningSuites,
+  type IdentitySigningSuite,
+} from "./contactIdentity";
+import {
+  deriveRecoverableSigningIdentity,
+  setContactSignatureProvider,
+} from "./cryptography/contactSignature";
+export type {
+  IdentitySigningSuite,
+  ContactSignatureProvider,
+} from "./contactIdentity";
 import { signalingAttemptLifecycle } from "./utils/signalingAttemptLifecycle";
 import { signalingRoomOperationLifecycle } from "./utils/signalingRoomOperationLifecycle";
 import {
@@ -1192,7 +1205,7 @@ const sendMessage = (
   if (
     relayRecipients &&
     (relayRecipients.length === 0 ||
-      relayRecipients.some((key) => !/^[0-9a-f]{64}$/.test(key)))
+      relayRecipients.some((key) => !isSigningIdentityId(key)))
   )
     throw new Error("Choose an authenticated recipient for the relay");
   const transfer = beginTransfer(roomId, transferId);
@@ -1978,8 +1991,7 @@ const toIdentityBuffer = (bytes: Uint8Array): ArrayBuffer => {
  * socket, a WebRTC stack or IndexedDB.
  */
 const identityRestoreEffects: IdentityRestoreEffects = {
-  deriveIdentity: async (mnemonic, password) =>
-    await keyPairFromMnemonic(mnemonic, password),
+  deriveIdentity: deriveRecoverableSigningIdentity,
 
   // The same exclusive boundary a purge takes: no connection attempt, room
   // operation or identity bootstrap can interleave with the swap, and any
@@ -2061,16 +2073,18 @@ const identityRestoreEffects: IdentityRestoreEffects = {
  *
  * @param mnemonic - The recovery phrase, in any transcription
  * @param password - The passphrase the identity was created with, if any
- * @returns The restored Ed25519 public key, hex-encoded
+ * @returns The restored suite-qualified signing ID, hex-encoded
  */
 const restoreIdentityFromMnemonic = async (
   mnemonic: string,
   password?: string,
+  signingSuite?: IdentitySigningSuite,
 ): Promise<RestoredIdentity> =>
   await restoreIdentityFromMnemonicWith(
     identityRestoreEffects,
     mnemonic,
     password,
+    signingSuite,
   );
 
 /**
@@ -2087,7 +2101,7 @@ const restoreIdentityFromMnemonic = async (
  *
  * @param options - Entropy bits (128 gives 12 words, 256 gives 24) and an
  *   optional passphrase
- * @returns The recovery phrase and the Ed25519 public key it now derives
+ * @returns The recovery phrase and the signing identity it now derives
  */
 const createRecoverableIdentity = async (
   options?: CreateRecoverableIdentityOptions,
@@ -2110,14 +2124,14 @@ export interface IdentityBackupStatus {
  * describes the stored key — an unreadable provenance hint must never be
  * reported as "this can be backed up".
  *
- * @returns The current Ed25519 public key (empty when there is none) and how it
+ * @returns The current signing identity (empty when there is none) and how it
  *   came into being
  */
 const getIdentityBackupStatus = async (): Promise<IdentityBackupStatus> => {
   let publicKey = keyPairSelector(store.getState()).publicKey;
   // Before the first connection Redux holds no identity, but one may already
   // be stored: reading the status must not depend on having connected.
-  if (!isCanonicalEd25519Identity(publicKey)) {
+  if (!readSigningIdentityId(publicKey)) {
     const stored = await getIdentityEd25519();
     publicKey = stored ? uint8ArrayToHex(new Uint8Array(stored.pub)) : "";
     // The read boundary hands back the account secret; nothing here wants it.
@@ -2348,6 +2362,8 @@ export const p2party = {
   // from one, so `getIdentityBackupStatus` says whether the current one can,
   // and `createRecoverableIdentity` is how a random one is replaced by one
   // that can. Both leave signaling disconnected; reconnect with `connect`.
+  setAllowedIdentitySigningSuites,
+  setContactSignatureProvider,
   createRecoverableIdentity,
   restoreIdentityFromMnemonic,
   getIdentityBackupStatus,
@@ -2447,6 +2463,8 @@ export {
   MessageDeliveryError,
   SignalingVersionMismatchError,
   RemoteRoomRevocationUnconfirmedError,
+  setAllowedIdentitySigningSuites,
+  setContactSignatureProvider,
   createRecoverableIdentity,
   restoreIdentityFromMnemonic,
   getIdentityBackupStatus,

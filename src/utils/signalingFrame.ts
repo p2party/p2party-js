@@ -1,7 +1,7 @@
 import { isUUID } from "./formatValidation";
 
 import { setChannel, setPeer } from "../reducers/roomSlice";
-import { isCanonicalEd25519Identity } from "./identityRole";
+import { isSigningIdentityId } from "./identityRole";
 import { hasCurrentSocketProof } from "./signalingAuth";
 import { debugLog } from "./debug";
 import { SIGNALING_PROTOCOL_VERSION } from "./constants";
@@ -62,7 +62,7 @@ export const sendPeerConnectionRequest = (
 ): WebSocketBaseResult => {
   if (!isUUID(peerId, 4))
     return { error: "Peer connection target must be a UUIDv4" };
-  if (!isCanonicalEd25519Identity(peerPublicKey))
+  if (!isSigningIdentityId(peerPublicKey))
     return { error: "Peer connection target identity is invalid" };
 
   const { keyPair } = api.getState() as State;

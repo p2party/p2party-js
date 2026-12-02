@@ -1,3 +1,9 @@
+import { requireAllowedSigningSuite } from "../contactIdentity";
+import type { SessionContactAuthentication } from "../contactIdentity";
+import {
+  bindContactPolicy,
+  confirmContactAuthentication,
+} from "../cryptography/contactSignature";
 // Store-free protocol-v4 handshake primitives for standalone and WebRTC callers.
 import {
   deriveGenerator,
@@ -211,6 +217,8 @@ export interface HandshakeCoreParams {
   selfIdentityX25519Pub: Uint8Array;
   selfIdentityCrossSignature: Uint8Array;
   peerIdentityEd25519Pub: Uint8Array;
+  /** When present, each pinned PQ identity must prove this fresh session before state is returned. */
+  contactAuthentication?: SessionContactAuthentication;
 }
 
 export interface PqHealingBootstrap {
@@ -359,7 +367,8 @@ export const performHandshakeCore = async (
     mode,
     pqMode = "hybrid-mlkem768",
     pin,
-    channelInput,
+    channelInput: baseInput,
+    contactAuthentication: auth,
     amInitiator,
     idSelfSec,
     selfIdentityX25519Pub,
@@ -367,6 +376,15 @@ export const performHandshakeCore = async (
     peerIdentityEd25519Pub,
   } = params;
 
+  requireAllowedSigningSuite(auth?.local?.suite ?? "Ed25519");
+  requireAllowedSigningSuite(auth?.peer?.suite ?? "Ed25519");
+  const channelInput = auth
+    ? await bindContactPolicy(baseInput, auth.local, auth.peer, amInitiator)
+    : baseInput;
+  if (auth?.local && !allZero(selfIdentityCrossSignature))
+    throw new Error(
+      "The PQ identity profile reserves the static signature field",
+    );
   // The authenticated room policy selects one exact suite before any traffic.
   // Suite construction is deliberately first: a module missing those precise
   // exports cannot enter or emit a handshake, and no fallback is attempted.
@@ -497,19 +515,22 @@ export const performHandshakeCore = async (
         );
     }
 
-    // T5: verify-before-DH, fail-closed. The peer's X25519 identity pub must be
-    // cross-signed by the pinned peer Ed25519 identity; otherwise abort BEFORE
-    // computing any shared secret. The finally-block below wipes ek.secretKey /
-    // cpaceScalar and the catch wipes `secret`, so a throw here is free of leaks.
-    if (
+    // Ed25519 authenticates the static X25519 public key here. In the PQ
+    // profile the signature is made over the complete live exchange below.
+    // The pinned policy chooses the verifier before parsing any peer bytes.
+    if (auth?.peer) {
+      if (!allZero(peerCrossSig))
+        throw new Error("Unexpected static signature in PQ identity profile");
+    } else if (
       !(await verifyIdentityCrossSig(
         peerX25519Pub,
         peerCrossSig,
         peerIdentityEd25519Pub,
         module,
       ))
-    )
+    ) {
       throw new Error("Handshake peer X25519 identity cross-signature invalid");
+    }
 
     // Responder encapsulates directly to the initiator's key; it never creates
     // an unnecessary KEM keypair/private key. Initiator decapsulates only after
@@ -829,6 +850,14 @@ export const performHandshakeCore = async (
       throw new Error("Handshake ratchet initialization failed");
     if (!pqHealingRoot || !pqHealingBinding)
       throw new Error("Handshake PQ-healing bootstrap failed");
+    if (auth)
+      await confirmContactAuthentication(
+        transport,
+        auth,
+        secret,
+        pqHealingBinding,
+        amInitiator,
+      );
     const establishedState = ratchetState;
     ratchetState = null; // ownership transfers to the successful caller
     const establishedPqHealing: PqHealingBootstrap = {

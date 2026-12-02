@@ -1,3 +1,10 @@
+import {
+  readSigningIdentityId,
+  contactProofBytes,
+  contactSuites,
+  type ContactPqSuite,
+} from "../contactIdentity";
+import { getContactSignatureProvider } from "../cryptography/contactSignature";
 import { wipeRatchet } from "../cryptography/ratchet";
 import { getIdentityX25519, recordAuthenticatedPeer } from "../db/api";
 import { store } from "../store";
@@ -169,7 +176,8 @@ interface Inbox {
   expectFinish: boolean;
   channel: IRTCDataChannel | { send: (b: ArrayBuffer | Uint8Array) => void };
   queue: Uint8Array[];
-  nextStep: HandshakeStep | null;
+  peerSigningSuite?: ContactPqSuite;
+  nextStep: HandshakeStep | "contact" | null;
   waiters: Array<{
     resolve: (value: Uint8Array) => void;
     reject: (error: Error) => void;
@@ -193,6 +201,7 @@ export const setHandshakeChannel = (
   channel: IRTCDataChannel | { send: (b: ArrayBuffer | Uint8Array) => void },
   pqMode: RoomPqMode = "hybrid-mlkem768",
   expectFinish = false,
+  peerSigningSuite?: ContactPqSuite,
 ): HandshakeLease => {
   const key = inboxKey(roomId, peerId);
   const previous = inboxes.get(key);
@@ -205,6 +214,7 @@ export const setHandshakeChannel = (
     lease,
     pqMode,
     expectFinish,
+    peerSigningSuite,
     channel,
     queue: [],
     nextStep: 1,
@@ -235,10 +245,14 @@ export const deliverHandshakeFrame = (
 ): boolean => {
   const inbox = inboxes.get(inboxKey(roomId, peerId));
   if (!inbox || inbox.lease !== lease) return false;
-  if (
-    inbox.nextStep === null ||
-    !isHandshakePayloadForStep(payload, inbox.nextStep, inbox.pqMode)
-  ) {
+  const step = inbox.nextStep;
+  const valid =
+    step === "contact"
+      ? inbox.peerSigningSuite !== undefined &&
+        payload.length === contactProofBytes(inbox.peerSigningSuite) &&
+        payload[0] === contactSuites[inbox.peerSigningSuite].id
+      : step !== null && isHandshakePayloadForStep(payload, step, inbox.pqMode);
+  if (!valid) {
     clearHandshakeChannel(
       roomId,
       peerId,
@@ -254,11 +268,13 @@ export const deliverHandshakeFrame = (
     return false;
   }
   inbox.nextStep =
-    inbox.nextStep === 1
+    step === 1
       ? 2
-      : inbox.nextStep === 2 && inbox.expectFinish
+      : step === 2 && inbox.expectFinish
         ? 3
-        : null;
+        : step !== "contact" && inbox.peerSigningSuite
+          ? "contact"
+          : null;
   const next = inbox.waiters.shift();
   if (next) next.resolve(payload);
   else inbox.queue.push(payload);
@@ -398,23 +414,37 @@ export const runHandshake = async (
   // the success path — idSelfSec is the long-term X25519 identity secret.
   let idSelfSec: Uint8Array | null = null;
   let secret: Uint8Array | null = null;
+  let signingSeed: Uint8Array | undefined;
   let state: RatchetState | null = null;
   let pqRuntime: SparsePqHealingState | null = null;
   try {
     await verifyDtlsFingerprints(epc);
 
-    // Tie-break role on the STABLE Ed25519 identity edge (unchanged). The
-    // handshake's DH/verify now uses the dedicated X25519 identity: unwrap its
-    // secret + pub + cross-sig from IndexedDB, and pin the peer's Ed25519 pub as
-    // the anchor the in-band peer X25519 pub must be cross-signed by.
-    const { publicKey } = store.getState().keyPair;
+    // Both endpoints order their full signing IDs before deriving the hybrid session.
+    const { publicKey, secretKey } = store.getState().keyPair;
+    const localId = readSigningIdentityId(publicKey);
+    const peerId = readSigningIdentityId(epc.withPeerPublicKey);
+    if (!localId || !peerId)
+      throw new Error("Invalid handshake signing identity");
     const amInitiator = isIdentityInitiator(publicKey, epc.withPeerPublicKey);
     const identity = await getIdentityX25519();
     if (!identity) throw new Error("X25519 identity not provisioned");
     idSelfSec = new Uint8Array(identity.secret);
     const selfIdentityX25519Pub = new Uint8Array(identity.pub);
     const selfIdentityCrossSignature = new Uint8Array(identity.crossSig);
-    const peerIdentityEd25519Pub = hexToUint8Array(epc.withPeerPublicKey);
+    const peerIdentityEd25519Pub = hexToUint8Array(peerId.publicKey);
+    signingSeed = localId.credential ? hexToUint8Array(secretKey) : undefined;
+    const contactAuthentication =
+      localId.credential || peerId.credential
+        ? {
+            local:
+              localId.credential && signingSeed
+                ? { ...localId.credential, seed: signingSeed }
+                : undefined,
+            peer: peerId.credential,
+            provider: await getContactSignatureProvider(),
+          }
+        : undefined;
 
     const transport = transportForPeer(roomId, epc.withPeerId, handshakeLease);
     const result = await performHandshakeCore(
@@ -429,6 +459,7 @@ export const runHandshake = async (
         selfIdentityX25519Pub,
         selfIdentityCrossSignature,
         peerIdentityEd25519Pub,
+        contactAuthentication,
       },
       module,
     );
@@ -444,9 +475,7 @@ export const runHandshake = async (
       result.pqHealing,
     );
 
-    // performHandshakeCore verified the remote cross-signature under this
-    // Ed25519 key. Consult the durable policy before persisting or opening
-    // any edge for it, including when the block changed during the handshake.
+    // Recheck local membership policy after the peer proved its pinned identity.
     const membership = await recordAuthenticatedPeer(
       epc.withPeerId,
       epc.withPeerPublicKey,
@@ -488,6 +517,7 @@ export const runHandshake = async (
     // secret on every exit; destroy an untransferred PQ runtime with them.
     secret?.fill(0);
     idSelfSec?.fill(0);
+    signingSeed?.fill(0);
     if (state) wipeRatchet(state);
     pqRuntime?.destroy();
     clearHandshakeChannel(

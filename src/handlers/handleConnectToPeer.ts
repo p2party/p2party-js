@@ -43,7 +43,7 @@ import { wasmLoader } from "../cryptography/wasmLoader";
 import { resetRatchetGate } from "./ratchetGate";
 import { claimRatchetGeneration } from "./ratchetPersist";
 import {
-  assertCanonicalEd25519Identity,
+  assertSigningIdentityId,
   isIdentityInitiator,
 } from "../utils/identityRole";
 import { assertTransportIdentityCurrent } from "../utils/transportIdentity";
@@ -76,13 +76,10 @@ export const handleConnectToPeer = async (
   const { keyPair: initialKeyPair } = api.getState() as State;
 
   if (!isUUID(peerId)) throw new Error("PeerId is not a valid uuidv4");
-  assertCanonicalEd25519Identity(
-    initialKeyPair.publicKey,
-    "Self Ed25519 identity",
-  );
-  assertCanonicalEd25519Identity(peerPublicKey, "Peer Ed25519 identity");
+  assertSigningIdentityId(initialKeyPair.publicKey, "Self signing identity");
+  assertSigningIdentityId(peerPublicKey, "Peer signing identity");
   if (peerPublicKey === initialKeyPair.publicKey)
-    throw new Error("Cannot connect to the same Ed25519 identity");
+    throw new Error("Cannot connect to the same signing identity");
 
   const identityMutex = getRoomIdentityMutex(roomId, peerPublicKey);
   await identityMutex.acquire();

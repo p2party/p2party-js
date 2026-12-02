@@ -1,3 +1,11 @@
+import {
+  readSigningIdentityId,
+  requireAllowedSigningSuite,
+} from "../contactIdentity";
+import {
+  getContactSignatureProvider,
+  signContactDigest,
+} from "../cryptography/contactSignature";
 import { hexToUint8Array, uint8ArrayToHex } from "../utils/uint8array";
 import { sign } from "../cryptography/ed25519";
 import { SIGNALING_PROTOCOL_VERSION } from "../utils/constants";
@@ -18,13 +26,24 @@ export const handleChallenge = async (
   const message = new Uint8Array(prefix.length + 32);
   message.set(prefix);
   message.set(hexToUint8Array(challenge), prefix.length);
+  const identity = readSigningIdentityId(keyPair.publicKey);
+  if (!identity) throw new Error("Invalid signing identity");
+  requireAllowedSigningSuite(identity.credential?.suite ?? "Ed25519");
   const secretKey = hexToUint8Array(keyPair.secretKey);
   try {
+    const signature = identity.credential
+      ? await signContactDigest(
+          "login",
+          { ...identity.credential, seed: secretKey },
+          new Uint8Array(await crypto.subtle.digest("SHA-512", message)),
+          await getContactSignatureProvider(),
+        )
+      : await sign(message, secretKey);
     return {
       type: "challenge",
       publicKey: keyPair.publicKey,
       challenge,
-      signature: uint8ArrayToHex(await sign(message, secretKey)),
+      signature: uint8ArrayToHex(signature),
       protocolVersion: SIGNALING_PROTOCOL_VERSION,
     };
   } finally {

@@ -1,3 +1,4 @@
+import { isSigningIdentityId } from "../utils/identityRole";
 import { outboxPolicyBinding } from "../api/webrtc/messageRoute";
 import { getDB } from "./src/getDB";
 import { decodeRoomPolicyV1, encodeRoomPolicyV1 } from "../roomPolicy";
@@ -153,7 +154,7 @@ export async function executeOutbox(
       if (
         uint8ArrayToHex(encodeRoomPolicyV1(policy)) !== input.policyHex ||
         !/^[0-9a-f]{64}$/.test(input.transferId) ||
-        !/^[0-9a-f]{64}$/.test(input.senderPublicKey) ||
+        !isSigningIdentityId(input.senderPublicKey) ||
         !/^[0-9a-f]{64}$/.test(input.roomUrl) ||
         !input.roomId ||
         !input.owner ||
@@ -170,7 +171,7 @@ export async function executeOutbox(
         input.recipients.length === 0 ||
         input.recipients.length > MAX_OUTBOX_RECIPIENTS ||
         input.recipients.some(
-          (r) => !/^[0-9a-f]{64}$/.test(r.publicKey) || !r.peerId,
+          (r) => !isSigningIdentityId(r.publicKey) || !r.peerId,
         ) ||
         new Set(input.recipients.map((r) => r.publicKey)).size !==
           input.recipients.length

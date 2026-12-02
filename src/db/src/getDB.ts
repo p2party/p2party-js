@@ -4,7 +4,7 @@ import type {
   ReceiveActivity,
 } from "../outboxTypes";
 import { openDB, unwrap } from "idb";
-import { isCanonicalEd25519Identity } from "../../utils/identityRole";
+import { isSigningIdentityId } from "../../utils/identityRole";
 
 import { DatabaseUpgradeBlockedError } from "../dbErrors";
 
@@ -195,7 +195,7 @@ export async function getDB(): Promise<IDBPDatabase<RepoSchema>> {
               typeof row.peerPublicKey === "string"
                 ? row.peerPublicKey.toLowerCase()
                 : undefined;
-            if (isCanonicalEd25519Identity(key))
+            if (isSigningIdentityId(key))
               target.put({ ...row, peerPublicKey: key });
             else invalid++;
             cursor.continue();

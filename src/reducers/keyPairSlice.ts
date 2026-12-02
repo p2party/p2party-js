@@ -1,3 +1,4 @@
+import { isSigningProofHex, isSigningKeyPairHex } from "../contactIdentity";
 import { createSlice } from "@reduxjs/toolkit";
 import { isHexadecimal, isUUID } from "../utils/formatValidation";
 
@@ -49,7 +50,7 @@ const keyPairSlice = createSlice({
     setKeyPair: (state, action: PayloadAction<SetKeyPair>) => {
       const { publicKey, secretKey } = action.payload;
 
-      if (publicKey.length === 64 && secretKey.length === 128) {
+      if (isSigningKeyPairHex(publicKey, secretKey)) {
         state.publicKey = action.payload.publicKey;
         state.secretKey = action.payload.secretKey;
       }
@@ -62,10 +63,8 @@ const keyPairSlice = createSlice({
         isUUID(peerId, 4) &&
         isUUID(challengeId) &&
         isHexadecimal(challenge) &&
-        isHexadecimal(signature) &&
         challenge.length === 64 &&
-        // signature.length === 1024
-        signature.length === 128
+        isSigningProofHex(signature)
       ) {
         state.peerId = peerId;
         state.challenge = challenge;
@@ -80,10 +79,8 @@ const keyPairSlice = createSlice({
       if (
         isUUID(peerId, 4) &&
         isHexadecimal(challenge) &&
-        isHexadecimal(signature) &&
         challenge.length === 64 &&
-        // signature.length === 1024
-        signature.length === 128
+        isSigningProofHex(signature)
       ) {
         state.peerId = peerId;
         state.challenge = challenge;

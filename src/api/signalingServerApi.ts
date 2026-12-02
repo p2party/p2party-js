@@ -1,3 +1,8 @@
+import {
+  readSigningIdentityId,
+  isSigningKeyPairHex,
+  requireAllowedSigningSuite,
+} from "../contactIdentity";
 import { isSignalingVersionRefusal } from "../utils/protocolVersion";
 import { debugLog } from "../utils/debug";
 import { createApi } from "@reduxjs/toolkit/query";
@@ -8,10 +13,7 @@ import { signalingServerActions } from "../reducers/signalingServerSlice";
 import handleWebSocketMessage from "../handlers/handleWebSocketMessage";
 
 import { uint8ArrayToHex, hexToUint8Array } from "../utils/uint8array";
-import {
-  assertCanonicalEd25519Identity,
-  isCanonicalEd25519Identity,
-} from "../utils/identityRole";
+import { isCanonicalEd25519Identity } from "../utils/identityRole";
 import {
   signalingAttemptLifecycle,
   type SignalingAttempt,
@@ -50,7 +52,7 @@ import {
 } from "../utils/roomLeaveCoordinator";
 import { randomUuidV4 } from "../utils/correlationId";
 
-import { newKeyPair } from "../cryptography/ed25519";
+import { generateAccountSigningIdentity } from "../cryptography/contactSignature";
 import { stopOutboxOwners } from "../handlers/outbox";
 import { newX25519KeyPair } from "../cryptography/x25519";
 import {
@@ -356,10 +358,7 @@ const websocketBaseQuery: BaseQueryFn<WebSocketParams, undefined> = async (
       storedEdSecret?.fill(0);
 
       const canonicalSecretKey = /^[0-9a-f]{128}$/;
-      if (
-        !isCanonicalEd25519Identity(publicKey) ||
-        !canonicalSecretKey.test(secretKey)
-      ) {
+      if (!isSigningKeyPairHex(publicKey, secretKey)) {
         if (storedEd) {
           publicKey = storedEdPublicKey;
           secretKey = storedEdSecretKey;
@@ -371,6 +370,7 @@ const websocketBaseQuery: BaseQueryFn<WebSocketParams, undefined> = async (
             isCanonicalEd25519Identity(legacyPublic) &&
             canonicalSecretKey.test(legacySecret)
           ) {
+            requireAllowedSigningSuite("Ed25519");
             publicKey = legacyPublic;
             secretKey = legacySecret;
             const secretBytes = hexToUint8Array(secretKey);
@@ -389,7 +389,7 @@ const websocketBaseQuery: BaseQueryFn<WebSocketParams, undefined> = async (
             await setIdentityDerivation("random");
             requireCurrentAttempt();
           } else {
-            const generated = await newKeyPair();
+            const generated = await generateAccountSigningIdentity();
             try {
               requireCurrentAttempt();
               publicKey = uint8ArrayToHex(generated.publicKey);
@@ -426,45 +426,54 @@ const websocketBaseQuery: BaseQueryFn<WebSocketParams, undefined> = async (
         }
         requireCurrentAttempt();
       }
-      assertCanonicalEd25519Identity(publicKey, "Self Ed25519 identity");
+      const signingIdentity = readSigningIdentityId(publicKey);
+      if (!signingIdentity) throw new Error("Invalid signing identity");
+      requireAllowedSigningSuite(
+        signingIdentity.credential?.suite ?? "Ed25519",
+      );
       localStorage.removeItem("secretKey");
 
-      // D2=B: ensure the dedicated X25519 identity exists — generated once, wrapped in
-      // IndexedDB, cross-signed by the Ed25519 identity under a domain separator so
-      // peers trust it transitively. Self-healing: if the stored record's cross-sig no
-      // longer verifies against the current Ed25519 identity (e.g. the Ed25519 key was
-      // rotated/regenerated), it is regenerated so no orphaned cross-sig survives.
-      const edSecretHex = secretKey.length > 0 ? secretKey : keyPair.secretKey;
-      const edPubHex = publicKey.length > 0 ? publicKey : keyPair.publicKey;
-      if (edSecretHex.length > 0 && edPubHex.length > 0) {
-        const existing = await getIdentityX25519();
-        requireCurrentAttempt();
-        const valid =
-          existing != null &&
-          (await verifyIdentityCrossSig(
-            new Uint8Array(existing.pub),
-            new Uint8Array(existing.crossSig),
-            hexToUint8Array(edPubHex),
-          ));
-        requireCurrentAttempt();
-        if (!valid) {
-          const x = await newX25519KeyPair();
-          try {
-            requireCurrentAttempt();
-            const crossSig = await crossSignIdentityX25519(
-              x.publicKey,
-              hexToUint8Array(edSecretHex),
-            );
-            requireCurrentAttempt();
-            await setIdentityX25519({
-              pub: toBuf(x.publicKey),
-              secret: toBuf(x.secretKey),
-              crossSig: toBuf(crossSig),
-            });
-            requireCurrentAttempt();
-          } finally {
-            x.secretKey.fill(0);
-          }
+      // Ed identities certify the static DH key. PQ identities prove ownership
+      // over the fresh hybrid handshake and reserve the certificate bytes as zero.
+      const existing = await getIdentityX25519();
+      requireCurrentAttempt();
+      let valid = false;
+      if (existing) {
+        try {
+          const certificate = new Uint8Array(existing.crossSig);
+          valid = signingIdentity.credential
+            ? certificate.length === 64 &&
+              certificate.every((byte) => byte === 0)
+            : await verifyIdentityCrossSig(
+                new Uint8Array(existing.pub),
+                certificate,
+                hexToUint8Array(publicKey),
+              );
+        } finally {
+          new Uint8Array(existing.secret).fill(0);
+        }
+      }
+      requireCurrentAttempt();
+      if (!valid) {
+        const x = await newX25519KeyPair();
+        const signingSecret = signingIdentity.credential
+          ? undefined
+          : hexToUint8Array(secretKey);
+        try {
+          requireCurrentAttempt();
+          const crossSig = signingSecret
+            ? await crossSignIdentityX25519(x.publicKey, signingSecret)
+            : new Uint8Array(64);
+          requireCurrentAttempt();
+          await setIdentityX25519({
+            pub: toBuf(x.publicKey),
+            secret: toBuf(x.secretKey),
+            crossSig: toBuf(crossSig),
+          });
+          requireCurrentAttempt();
+        } finally {
+          x.secretKey.fill(0);
+          signingSecret?.fill(0);
         }
       }
 

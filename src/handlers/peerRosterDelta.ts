@@ -1,6 +1,6 @@
 import { isUUID } from "../utils/formatValidation";
 
-import { isCanonicalEd25519Identity } from "../utils/identityRole";
+import { isSigningIdentityId } from "../utils/identityRole";
 import { isProtocolVersionCompatible } from "../utils/protocolVersion";
 import { MAX_SIGNALING_ROOM_PEERS } from "../utils/signalingBounds";
 
@@ -29,7 +29,7 @@ export const parsePeerRosterSnapshot = (
     if (
       !peer ||
       !isUUID(peer.id) ||
-      !isCanonicalEd25519Identity(peer.publicKey) ||
+      !isSigningIdentityId(peer.publicKey) ||
       ids.has(peer.id) ||
       keys.has(peer.publicKey)
     )
@@ -64,7 +64,7 @@ export const mergePeerRosterDelta = (
   for (const candidate of delta) {
     if (
       !isUUID(candidate.id) ||
-      !isCanonicalEd25519Identity(candidate.publicKey) ||
+      !isSigningIdentityId(candidate.publicKey) ||
       candidate.id === self.peerId ||
       candidate.publicKey === self.publicKey
     )

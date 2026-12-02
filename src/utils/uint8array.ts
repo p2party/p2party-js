@@ -5,24 +5,21 @@ const byteHex = Array.from({ length: 256 }, (_, byte) =>
 /**
  * Turns an array of Uint8Arrays into one Uint8Array.
  */
-export const concatUint8Arrays = (
-  arrays: Uint8Array[],
-): Promise<Uint8Array> => {
-  return new Promise((resolve) => {
-    let len = 0;
-    const arraysLen = arrays.length;
-    for (let i = 0; i < arraysLen; i++) len += arrays[i].length;
-    const result = new Uint8Array(len);
+export function joinBytes(
+  ...parts: readonly Uint8Array[]
+): Uint8Array<ArrayBuffer> {
+  const size = parts.reduce((total, part) => total + part.length, 0);
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+  return bytes;
+}
 
-    let offset = 0;
-    for (const arr of arrays) {
-      result.set(arr, offset);
-      offset += arr.length;
-    }
-
-    resolve(result);
-  });
-};
+export const concatUint8Arrays = (parts: Uint8Array[]): Promise<Uint8Array> =>
+  new Promise((resolve) => resolve(joinBytes(...parts)));
 
 /**
  * Compares two Uint8Arrays in constant time to prevent timing attacks.

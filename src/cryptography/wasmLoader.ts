@@ -1,3 +1,4 @@
+import { version as packageVersion } from "../../package.json";
 import libcrypto from "./libcrypto";
 import { secureRandomUint32 } from "./random";
 
@@ -5,7 +6,7 @@ if (typeof WebAssembly != "object") {
   throw new Error("no native wasm support detected");
 }
 
-const wasmVersion = process.env.P2PARTY_VERSION ?? "0.17.2";
+const wasmVersion = process.env.P2PARTY_VERSION ?? packageVersion;
 const defaultWasmUrl = new URL(
   `https://cdn.p2party.com/@${wasmVersion}/libcrypto.wasm`,
 );

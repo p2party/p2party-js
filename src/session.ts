@@ -125,7 +125,33 @@ const MAX_PREVIOUS_RECEIVE_CHAINS = MAX_ACTIVE_RECEIVE_KEYS;
 const SESSION_WASM_PAGES = 32;
 const SESSION_METADATA_NAME = "p2party-session";
 
+import type { SessionContactAuthentication } from "./contactIdentity";
+import { captureContactAuth } from "./cryptography/contactSignature";
+export type {
+  IdentitySigningSuite,
+  ContactCredential,
+  ContactPqSuite,
+  ContactSigningKey,
+  ContactSignatureProvider,
+  SessionContactAuthentication,
+} from "./contactIdentity";
+export {
+  setAllowedIdentitySigningSuites,
+  contactSuites,
+  signingIdentityId,
+  readSigningIdentityId,
+  contactProofBytes,
+  isContactPqSuite,
+  isContactProofHex,
+} from "./contactIdentity";
+export {
+  generateContactSigningKey,
+  restoreContactSigningKey,
+  signContactDigest,
+  verifyContactDigest,
+} from "./cryptography/contactSignature";
 export type { HandshakeTransport };
+export { MAX_SESSION_HANDSHAKE_FRAME_BYTES } from "./handlers/handshakeFrame";
 export type { RoomPqMode } from "./roomPolicy";
 
 /**
@@ -169,6 +195,10 @@ export interface LocalSessionIdentity {
   x25519CrossSignature: Uint8Array;
 }
 
+export type SessionAgreementKey = Pick<
+  LocalSessionIdentity,
+  "x25519PublicKey" | "x25519SecretKey"
+>;
 export interface GeneratedSessionIdentity extends LocalSessionIdentity {
   ed25519SecretKey: Uint8Array;
 }
@@ -196,9 +226,11 @@ export type SessionAuth =
 export type CreateSessionOptions = {
   transport: HandshakeTransport;
   role: "initiator" | "responder";
-  identity: LocalSessionIdentity;
+  identity: LocalSessionIdentity | SessionAgreementKey;
   /** Externally pinned (or explicitly TOFU-accepted) peer Ed25519 identity. */
-  peerIdentityEd25519PublicKey: Uint8Array;
+  peerIdentityEd25519PublicKey?: Uint8Array;
+  /** Require both selected post-quantum identities to sign this live hybrid session. */
+  contactAuthentication?: SessionContactAuthentication;
   channel: SessionChannelBinding;
   /** Exact suite chosen out-of-band for both peers; defaults to ML-KEM-768. */
   pqMode?: RoomPqMode;
@@ -327,14 +359,9 @@ const loadSessionCrypto = async (
 export const createRoomFileCodec = async (options?: SessionCryptoOptions) =>
   roomFileCodec(await loadSessionCrypto(options));
 
-const validateLocalIdentity = (identity: LocalSessionIdentity): void => {
+const validateAgreement = (identity: SessionAgreementKey): void => {
   if (!identity || typeof identity !== "object")
     throw new TypeError("identity is required");
-  requireBytes(
-    identity.ed25519PublicKey,
-    "identity.ed25519PublicKey",
-    crypto_sign_ed25519_PUBLICKEYBYTES,
-  );
   requireBytes(
     identity.x25519PublicKey,
     "identity.x25519PublicKey",
@@ -345,37 +372,24 @@ const validateLocalIdentity = (identity: LocalSessionIdentity): void => {
     "identity.x25519SecretKey",
     crypto_scalarmult_curve25519_SCALARBYTES,
   );
-  requireBytes(
-    identity.x25519CrossSignature,
-    "identity.x25519CrossSignature",
-    crypto_sign_ed25519_BYTES,
-  );
 };
-
-const validateLocalIdentityCryptographically = async (
-  identity: LocalSessionIdentity,
+const validateAgreementPair = (
+  identity: SessionAgreementKey,
   module: LibCrypto,
-): Promise<void> => {
-  const derivedPublic = x25519PublicFromSecret(
-    identity.x25519SecretKey,
-    module,
-  );
+) => {
+  const derived = x25519PublicFromSecret(identity.x25519SecretKey, module);
   try {
-    if (!bytesEqual(derivedPublic, identity.x25519PublicKey))
+    if (!bytesEqual(derived, identity.x25519PublicKey))
       throw new Error("identity X25519 public and secret keys do not match");
   } finally {
-    derivedPublic.fill(0);
+    derived.fill(0);
   }
-
-  if (
-    !(await verifyIdentityCrossSig(
-      identity.x25519PublicKey,
-      identity.x25519CrossSignature,
-      identity.ed25519PublicKey,
-      module,
-    ))
-  )
-    throw new Error("identity X25519 cross-signature is invalid");
+};
+export const generateSessionAgreementKey = async (
+  options?: SessionCryptoOptions,
+): Promise<SessionAgreementKey> => {
+  const pair = await newX25519KeyPair(await loadSessionCrypto(options));
+  return { x25519PublicKey: pair.publicKey, x25519SecretKey: pair.secretKey };
 };
 
 export const generateSessionIdentity = async (
@@ -1303,12 +1317,27 @@ export const createSession = async (
     typeof options.transport.recv !== "function"
   )
     throw new TypeError("transport must provide send() and recv()");
-  validateLocalIdentity(options.identity);
-  requireBytes(
-    options.peerIdentityEd25519PublicKey,
-    "peerIdentityEd25519PublicKey",
-    crypto_sign_ed25519_PUBLICKEYBYTES,
-  );
+  validateAgreement(options.identity);
+  const localEd =
+    "ed25519PublicKey" in options.identity ? options.identity : undefined;
+  if (!options.contactAuthentication?.local) {
+    requireBytes(
+      localEd?.ed25519PublicKey,
+      "identity.ed25519PublicKey",
+      crypto_sign_ed25519_PUBLICKEYBYTES,
+    );
+    requireBytes(
+      localEd?.x25519CrossSignature,
+      "identity.x25519CrossSignature",
+      crypto_sign_ed25519_BYTES,
+    );
+  }
+  if (!options.contactAuthentication?.peer)
+    requireBytes(
+      options.peerIdentityEd25519PublicKey,
+      "peerIdentityEd25519PublicKey",
+      crypto_sign_ed25519_PUBLICKEYBYTES,
+    );
   if (!options.channel || typeof options.channel !== "object")
     throw new TypeError("channel binding is required");
   requireBytes(options.channel.channelId, "channel.channelId");
@@ -1351,15 +1380,23 @@ export const createSession = async (
     throw new Error("pin must not be provided in nopin mode");
   }
 
+  const role = options.role;
+  const transport = options.transport;
+  const auth =
+    options.contactAuthentication === undefined
+      ? undefined
+      : captureContactAuth(options.contactAuthentication);
   const identitySecret = copyBytes(options.identity.x25519SecretKey);
-  const identityEd25519Public = copyBytes(options.identity.ed25519PublicKey);
+  const identityPublic = auth?.local
+    ? hexToUint8Array(auth.local.fingerprint)
+    : copyBytes(localEd!.ed25519PublicKey);
   const identityX25519Public = copyBytes(options.identity.x25519PublicKey);
-  const identityCrossSignature = copyBytes(
-    options.identity.x25519CrossSignature,
-  );
-  const peerIdentityEd25519Public = copyBytes(
-    options.peerIdentityEd25519PublicKey,
-  );
+  const identityCrossSignature = auth?.local
+    ? new Uint8Array(64)
+    : copyBytes(localEd!.x25519CrossSignature);
+  const peerIdentityPublic = auth?.peer
+    ? hexToUint8Array(auth.peer.fingerprint)
+    : copyBytes(options.peerIdentityEd25519PublicKey!);
   const channelId = copyBytes(options.channel.channelId);
   const localFingerprint = copyBytes(options.channel.localFingerprint);
   const remoteFingerprint = copyBytes(options.channel.remoteFingerprint);
@@ -1370,30 +1407,34 @@ export const createSession = async (
   let pq: SparsePqHealingState | null = null;
   try {
     const module = await loadSessionCrypto(options.crypto);
-    await validateLocalIdentityCryptographically(
+    validateAgreementPair(
       {
-        ed25519PublicKey: identityEd25519Public,
         x25519PublicKey: identityX25519Public,
         x25519SecretKey: identitySecret,
-        x25519CrossSignature: identityCrossSignature,
       },
       module,
     );
-    const initiator = options.role === "initiator";
+    if (
+      !auth?.local &&
+      !(await verifyIdentityCrossSig(
+        identityX25519Public,
+        identityCrossSignature,
+        identityPublic,
+        module,
+      ))
+    )
+      throw new Error("identity X25519 cross-signature is invalid");
+    const initiator = role === "initiator";
     const channelInput = buildChannelInput({
       channelId,
-      ikInitiator: initiator
-        ? identityEd25519Public
-        : peerIdentityEd25519Public,
-      ikResponder: initiator
-        ? peerIdentityEd25519Public
-        : identityEd25519Public,
+      ikInitiator: initiator ? identityPublic : peerIdentityPublic,
+      ikResponder: initiator ? peerIdentityPublic : identityPublic,
       fpInitiator: initiator ? localFingerprint : remoteFingerprint,
       fpResponder: initiator ? remoteFingerprint : localFingerprint,
       pqMode,
     });
     const result = await performHandshakeCore(
-      options.transport,
+      transport,
       {
         mode,
         pqMode,
@@ -1403,7 +1444,8 @@ export const createSession = async (
         idSelfSec: identitySecret,
         selfIdentityX25519Pub: identityX25519Public,
         selfIdentityCrossSignature: identityCrossSignature,
-        peerIdentityEd25519Pub: peerIdentityEd25519Public,
+        peerIdentityEd25519Pub: peerIdentityPublic,
+        contactAuthentication: auth,
       },
       module,
     );
@@ -1428,6 +1470,7 @@ export const createSession = async (
     return session;
   } finally {
     identitySecret.fill(0);
+    auth?.local?.seed.fill(0);
     pin?.fill(0);
     rootSecret?.fill(0);
     pqHealingRoot?.fill(0);

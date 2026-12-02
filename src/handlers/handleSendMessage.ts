@@ -1,3 +1,4 @@
+import { isSigningIdentityId } from "../utils/identityRole";
 import {
   isRelayTransport,
   outboxPolicyBinding,
@@ -26,10 +27,7 @@ import { handleOpenChannel } from "./handleOpenChannel";
 
 import { fisherYatesShuffle } from "../cryptography/utils";
 import { startMerkleProofLevelsBuild } from "../cryptography/merkle";
-import {
-  crypto_hash_sha512_BYTES,
-  crypto_sign_ed25519_PUBLICKEYBYTES,
-} from "../cryptography/interfaces";
+import { crypto_hash_sha512_BYTES } from "../cryptography/interfaces";
 
 import {
   concatUint8Arrays,
@@ -1515,10 +1513,7 @@ export const runPeerSendFanout = async (
       });
       continue;
     }
-    if (
-      target.epc.withPeerPublicKey.length !==
-      crypto_sign_ed25519_PUBLICKEYBYTES * 2
-    ) {
+    if (!isSigningIdentityId(target.epc.withPeerPublicKey)) {
       outcomes.push({
         peerId: target.peerId,
         status: "skipped",

@@ -61,7 +61,8 @@ import type {
 } from "../utils/interfaces";
 import type { IRTCPeerConnection } from "../api/webrtc/interfaces";
 import { getDBAddressBookEntry, getDBPeerIsBlacklisted } from "../db/api";
-import { isCanonicalEd25519Identity } from "../utils/identityRole";
+import { isSigningProofHex } from "../contactIdentity";
+import { isSigningIdentityId } from "../utils/identityRole";
 import { isProtocolVersionCompatible } from "../utils/protocolVersion";
 import {
   isFreshSignalingChallenge,
@@ -457,7 +458,7 @@ const handleWebSocketMessage = async (
           !isProtocolVersionCompatible(message.protocolVersion) ||
           !isUUID(message.peer.id) ||
           !isUUID(message.roomId, 4) ||
-          !isCanonicalEd25519Identity(message.peer.publicKey)
+          !isSigningIdentityId(message.peer.publicKey)
         )
           break;
         const blacklisted = await getDBPeerIsBlacklisted(
@@ -659,7 +660,7 @@ const handleWebSocketMessage = async (
               message.peers[i].publicKey === keyPair.publicKey ||
               message.peers[i].id === keyPair.peerId ||
               !isUUID(message.peers[i].id) ||
-              !isCanonicalEd25519Identity(message.peers[i].publicKey)
+              !isSigningIdentityId(message.peers[i].publicKey)
             )
               continue;
 
@@ -743,7 +744,7 @@ const handleWebSocketMessage = async (
         if (
           !isProtocolVersionCompatible(message.protocolVersion) ||
           !isUUID(message.fromPeerId) ||
-          !isCanonicalEd25519Identity(message.fromPeerPublicKey) ||
+          !isSigningIdentityId(message.fromPeerPublicKey) ||
           !isUUID(message.roomId) ||
           !isBoundedDescription(message.description)
         ) {
@@ -840,12 +841,10 @@ const handleWebSocketMessage = async (
           isProtocolVersionCompatible(message.protocolVersion) &&
           isUUID(keyPair.peerId) &&
           isHexadecimal(keyPair.challenge) &&
-          isHexadecimal(keyPair.signature) &&
-          // keyPair.signature.length === 1024 &&
-          keyPair.signature.length === 128 &&
+          isSigningProofHex(keyPair.signature) &&
           keyPair.challenge.length === 64 &&
           isUUID(message.fromPeerId) &&
-          isCanonicalEd25519Identity(message.fromPeerPublicKey) &&
+          isSigningIdentityId(message.fromPeerPublicKey) &&
           message.fromPeerId !== keyPair.peerId &&
           message.fromPeerPublicKey !== keyPair.publicKey &&
           isUUID(message.roomId) &&

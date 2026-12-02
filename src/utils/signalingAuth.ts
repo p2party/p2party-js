@@ -1,3 +1,4 @@
+import { isSigningProofHex } from "../contactIdentity";
 import { isUUID } from "./formatValidation";
 
 import { isProtocolVersionCompatible } from "./protocolVersion";
@@ -43,7 +44,7 @@ export const hasCurrentSocketProof = (
   signalingServer.isVerified &&
   isUUID(keyPair.peerId) &&
   /^[0-9a-f]{64}$/u.test(keyPair.challenge) &&
-  /^[0-9a-f]{128}$/u.test(keyPair.signature);
+  isSigningProofHex(keyPair.signature);
 
 /**
  * Exact v5 server challenge. Legacy reconnect credentials are

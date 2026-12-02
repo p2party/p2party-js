@@ -16,6 +16,24 @@ describe("stable identity-edge role", () => {
     expect(isIdentityInitiator(bob, alice)).toBe(false);
   });
 
+  test("different signing suites cannot alias or disagree on who opens the connection", () => {
+    const fingerprint = "ab".repeat(32);
+    for (const [left, right] of [
+      [fingerprint, "01" + fingerprint],
+      ["01" + fingerprint, "02" + fingerprint],
+    ]) {
+      expect(isIdentityInitiator(left, right)).toBe(
+        !isIdentityInitiator(right, left),
+      );
+      expect(shouldAcceptIncomingMain(left, right)).toBe(
+        isIdentityInitiator(right, left),
+      );
+    }
+    expect(() =>
+      isIdentityInitiator(fingerprint, "03" + fingerprint),
+    ).toThrow();
+  });
+
   test("the opener rejects a duplicate remotely-created main while the receiver accepts it", () => {
     const alice = "11".repeat(32);
     const bob = "aa".repeat(32);
@@ -27,7 +45,7 @@ describe("stable identity-edge role", () => {
   test("the same identity fails closed instead of assigning an ambiguous role", () => {
     const identity = "42".repeat(32);
     expect(() => isIdentityInitiator(identity, identity)).toThrow(
-      /same Ed25519 identity/,
+      /same signing identity/,
     );
   });
 

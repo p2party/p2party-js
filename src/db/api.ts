@@ -1,5 +1,5 @@
 import type { RoomMembershipAuthority } from "./types";
-import { isCanonicalEd25519Identity } from "../utils/identityRole";
+import { isSigningIdentityId } from "../utils/identityRole";
 import type {
   FileRemovalNotice,
   FileRemovalRetryScope,
@@ -305,9 +305,9 @@ function callWorker<M extends WorkerMessages["method"]>(
 }
 
 const checkedPeerKey = (peerPublicKey: string): string => {
-  if (!isCanonicalEd25519Identity(peerPublicKey))
+  if (!isSigningIdentityId(peerPublicKey))
     throw new TypeError(
-      "Expected a 32-byte lowercase hexadecimal Ed25519 public key",
+      "Expected a canonical lowercase hexadecimal signing identity",
     );
   return peerPublicKey;
 };

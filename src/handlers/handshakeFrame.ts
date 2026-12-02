@@ -1,3 +1,8 @@
+import {
+  contactSuites,
+  contactProofBytes,
+  type ContactPqSuite,
+} from "../contactIdentity";
 import { getMlKemSuite } from "../cryptography/mlkem";
 import { roomPqModeToParameterSet } from "../roomPolicy";
 
@@ -49,6 +54,12 @@ export const MAX_HANDSHAKE_PAYLOAD_LENGTH = Math.max(
   ...Object.values(HANDSHAKE_PAYLOAD_LENGTHS).flatMap((lengths) =>
     Object.values(lengths),
   ),
+);
+
+/** Maximum SDK payload a transport can receive, including an optional pinned signing proof. */
+export const MAX_SESSION_HANDSHAKE_FRAME_BYTES = Math.max(
+  MAX_HANDSHAKE_PAYLOAD_LENGTH,
+  ...(Object.keys(contactSuites) as ContactPqSuite[]).map(contactProofBytes),
 );
 
 /**

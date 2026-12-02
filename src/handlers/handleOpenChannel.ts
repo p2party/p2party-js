@@ -1,3 +1,4 @@
+import { readSigningIdentityId } from "../contactIdentity";
 import { deriveRoomLocator } from "../utils/roomLocator";
 import { debugLog } from "../utils/debug";
 import {
@@ -309,6 +310,7 @@ export const handleOpenChannel = async (
           extChannel,
           rooms[roomIndex]?.policy.pqMode ?? "hybrid-mlkem768",
           isIdentityInitiator(keyPair.publicKey, epc.withPeerPublicKey),
+          readSigningIdentityId(epc.withPeerPublicKey)?.credential?.suite,
         )
       : undefined;
   let parsedLabel: Awaited<ReturnType<typeof decompileChannelMessageLabel>>;
@@ -852,13 +854,17 @@ export const handleOpenChannel = async (
           if (pinLocator)
             await assertPinAttemptAllowed(pinLocator, epc.withPeerPublicKey);
 
-          // Role tie-break on the stable Ed25519 identity edge.
+          // Both endpoints order the full signing IDs. The transcript binds the fixed-width keys and the selected suites.
           const amInitiator = isIdentityInitiator(
             keyPair.publicKey,
             epc.withPeerPublicKey,
           );
-          const selfIdentityEd25519 = hexToUint8Array(keyPair.publicKey);
-          const peerIdentityEd25519 = hexToUint8Array(epc.withPeerPublicKey);
+          const localId = readSigningIdentityId(keyPair.publicKey);
+          const remoteId = readSigningIdentityId(epc.withPeerPublicKey);
+          if (!localId || !remoteId)
+            throw new Error("Invalid signing identity");
+          const localSigningKey = hexToUint8Array(localId.publicKey);
+          const peerSigningKey = hexToUint8Array(remoteId.publicKey);
           const selfFingerprint = parseFingerprintFromSdp(
             epc.localDescription?.sdp ?? "",
           );
@@ -872,12 +878,8 @@ export const handleOpenChannel = async (
               extChannel.label,
               policyHash,
             ),
-            ikInitiator: amInitiator
-              ? selfIdentityEd25519
-              : peerIdentityEd25519,
-            ikResponder: amInitiator
-              ? peerIdentityEd25519
-              : selfIdentityEd25519,
+            ikInitiator: amInitiator ? localSigningKey : peerSigningKey,
+            ikResponder: amInitiator ? peerSigningKey : localSigningKey,
             fpInitiator: amInitiator ? selfFingerprint : peerFingerprint,
             fpResponder: amInitiator ? peerFingerprint : selfFingerprint,
             pqMode: room.policy.pqMode,

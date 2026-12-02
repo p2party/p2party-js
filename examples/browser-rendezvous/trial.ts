@@ -1,3 +1,5 @@
+import { pairedStoreClock } from "./storeClock";
+import { PROTOTYPE_STORE_ROUTES } from "../../src/blindRendezvous/prototype/storeRoutes";
 import { directIceConfiguration } from "../../src/utils/directIce";
 export { DEFAULT_BLIND_SESSION_POLICY_V1 as trialRoomPolicy } from "../../src/blindRendezvous/roomPolicyV4";
 // Both clients use the normal prototype WebRTC and v4 session implementations.
@@ -22,8 +24,12 @@ import { browserChatProfiles, compactChatWindows } from "./browserProfiles";
 import { PrototypeStoreClient } from "../../src/blindRendezvous/prototype/storeClient";
 
 const participantFetch =
-  (signal: AbortSignal, tickets?: ReadonlyMap<string, string>): typeof fetch =>
-  (input, init) => {
+  (
+    signal: AbortSignal,
+    tickets?: ReadonlyMap<string, string>,
+    clock?: ReturnType<typeof pairedStoreClock>,
+  ): typeof fetch =>
+  async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const token = url.pathname.startsWith(PROTOTYPE_ROUTE_PREFIX + "/")
       ? tickets?.get(url.origin)
@@ -32,7 +38,12 @@ const participantFetch =
       init?.headers ?? (input instanceof Request ? input.headers : undefined),
     );
     if (token) headers.set("authorization", "Bearer " + token);
-    return fetch(input, {
+    const sample =
+      clock &&
+      tickets?.has(url.origin) &&
+      url.pathname === PROTOTYPE_STORE_ROUTES.descriptor;
+    const sent = sample ? performance.now() : 0;
+    const response = await fetch(input, {
       ...init,
       headers,
       credentials: "omit",
@@ -40,6 +51,16 @@ const participantFetch =
       referrerPolicy: "no-referrer",
       signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
     });
+    if (sample && response.ok) {
+      clock.observe(
+        url.origin,
+        response.headers.get("x-p2party-server-time-ms"),
+        sent,
+        performance.now(),
+      );
+      if (clock.problem) throw clock.problem;
+    }
+    return response;
   };
 
 /** Before creating an invitation, check the two participant-supplied stores
@@ -291,12 +312,31 @@ export async function connectBrowserPeer(options: {
   origins: readonly [string, string];
   /** Optional prepaid admission, one opaque ticket per authenticated HTTPS store. */
   storeTickets?: readonly [string, string];
+  /** Remaining booked time, measured by the admitting service. */
+  discoveryTimeoutMs?: number;
   windowMs: number;
   rtcConfig: RTCConfiguration;
   signal: AbortSignal;
   onProgress: (state: ConnectionStage) => void;
 }) {
   const { signal, onProgress } = options;
+  const clock = options.storeTickets
+    ? pairedStoreClock(
+        Number(
+          selectPrototypeDeliveryProfile(
+            browserChatProfiles.compact.name,
+            BigInt(options.windowMs),
+          ).maxScheduleSkewMs,
+        ),
+      )
+    : undefined;
+  const discoveryMs = options.discoveryTimeoutMs ?? 16_000;
+  if (
+    !Number.isSafeInteger(discoveryMs) ||
+    discoveryMs < 1 ||
+    discoveryMs > 2_147_483_647
+  )
+    throw Error("Invalid discovery timeout.");
   signal.throwIfAborted();
   const controller = new AbortController();
   const lifetime = AbortSignal.any([signal, controller.signal]);
@@ -336,6 +376,7 @@ export async function connectBrowserPeer(options: {
       capability: options.capability,
       storeOrigins: options.origins,
       requireTwoStores: true,
+      ...(clock && { clock, storeValidityNowMs: () => BigInt(Date.now()) }),
       deliveryProfile: browserChatProfiles.compact.name,
       deliveryWindowMs: BigInt(options.windowMs),
       rtcConfig: await browserRtcConfig(
@@ -351,14 +392,17 @@ export async function connectBrowserPeer(options: {
               ]),
             )
           : undefined,
+        clock,
       ),
       onEvent: ({ kind }) => {
         if (lifetime.aborted) return;
         if (kind === "presence-published" && options.storeTickets)
           advance(
             "discovery",
-            16000,
-            "Both people checked in, but the browsers could not find each other through the stores. Keep both tabs open and reconnect.",
+            discoveryMs,
+            clock?.uncertain
+              ? "The browsers could not discover each other during this introduction. Keep both tabs open, check automatic date and time on both devices and try the same invitation again."
+              : "Both people checked in, but the browsers could not find each other through the stores. Keep both tabs open and reconnect.",
           );
         if (kind === "peer-observed")
           advance(
@@ -432,6 +476,7 @@ export async function connectBrowserPeer(options: {
     };
   } catch (error) {
     await stop();
+    if (clock?.problem) throw connectionError(clock.problem.message);
     throw error;
   } finally {
     clearTimeout(deadline);

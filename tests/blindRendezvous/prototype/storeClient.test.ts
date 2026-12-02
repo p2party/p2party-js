@@ -214,6 +214,7 @@ const connect = async (
     profileHash?: Uint8Array;
     fetch?: typeof fetch;
     admissionTokens?: StoreClientOptions["admissionTokens"];
+    validityNowMs?: StoreClientOptions["validityNowMs"];
   } = {},
 ): Promise<PrototypeStoreClient> =>
   PrototypeStoreClient.connect({
@@ -224,6 +225,7 @@ const connect = async (
     fetch: overrides.fetch,
     nowMs: () => clock.now,
     admissionTokens: overrides.admissionTokens,
+    validityNowMs: overrides.validityNowMs,
   });
 
 const chunkHeaders = {
@@ -353,6 +355,40 @@ describe("prototype store client", () => {
       await expect(
         PrototypeStoreClient.discoverProfile(options, [other]),
       ).rejects.toThrow(StoreClientError);
+    });
+  });
+
+  test("carrier clock alignment cannot extend a pinned descriptor's lifetime", async () => {
+    await withStore(async (store, clock) => {
+      const end = store.core.descriptorDocument().descriptor.notAfterUnixMs;
+      let wallTime = clock.now;
+      const validityNowMs = () => wallTime;
+      const first = await connect(store.origin, clock, { validityNowMs });
+      wallTime = end;
+      await expect(
+        connect(store.origin, clock, { validityNowMs }),
+      ).rejects.toThrow(StoreClientError);
+      expect((await first.scanWindow(CHAIN_START)).status).toBe("stopped");
+      expect(first.stopped?.reason).toBe("descriptor-expired");
+
+      wallTime = clock.now;
+      const second = await connect(store.origin, clock, {
+        validityNowMs,
+        fetch: (async (input, init) => {
+          const response = await fetch(input, init);
+          if (
+            new URL(String(input)).pathname !==
+            PROTOTYPE_STORE_ROUTES.descriptor
+          )
+            wallTime = end;
+          return response;
+        }) as typeof fetch,
+      });
+      clock.now = FINALIZE_AT;
+      await store.core.finalizeDue();
+      const result = await second.scanWindow(CHAIN_START);
+      expect(result.status).not.toBe("finalized");
+      expect(second.stopped?.reason).toBe("descriptor-expired");
     });
   });
 

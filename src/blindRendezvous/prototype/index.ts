@@ -303,6 +303,8 @@ export interface PrototypeRunOptions {
    * the platform's.
    */
   readonly clock?: { nowMs(): bigint };
+  /** Keep descriptor/route validity independent of an aligned scheduling clock. */
+  readonly storeValidityNowMs?: () => bigint;
   readonly timers?: CarrierTimers;
   readonly onEvent: (event: PrototypeRunEvent) => void;
 }
@@ -1381,6 +1383,7 @@ const connectStores = async (
         profileHash,
         module,
         nowMs: () => clock.nowMs(),
+        validityNowMs: options.storeValidityNowMs,
         timers,
         admissionTokens: options.admissionTokens,
         // Once per store, when its client stops using it: the descriptor it

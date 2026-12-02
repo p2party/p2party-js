@@ -178,6 +178,8 @@ export interface StoreClientOptions {
   /** Injected so a test, a worker or a proxy can supply its own transport. */
   readonly fetch?: typeof fetch;
   readonly nowMs: () => bigint;
+  /** Optional independent wall clock for validating the signed descriptor and route. */
+  readonly validityNowMs?: () => bigint;
   /**
    * The timer pair every request deadline (`requestDeadlineMs`) is armed on,
    * the descriptor fetch at `connect` included. Default: the platform timers.
@@ -1596,6 +1598,7 @@ export class PrototypeStoreClient {
   readonly #onStopped: ((event: StoreStopEvent) => void) | undefined;
 
   readonly #nowMs: () => bigint;
+  readonly #validityNowMs?: () => bigint;
   /**
    * The pinned descriptor every signed refusal is judged under and every
    * evidence record keeps: a private copy, like the key and the hashes.
@@ -1715,6 +1718,7 @@ export class PrototypeStoreClient {
     this.#admissionTokens = options.admissionTokens;
     this.#onStopped = options.onStopped;
     this.#nowMs = options.nowMs;
+    this.#validityNowMs = options.validityNowMs;
     this.#descriptor = copyDescriptor(pinned.descriptor);
     this.#descriptorHash = copyBytes(pinned.descriptorHash);
   }
@@ -1728,7 +1732,9 @@ export class PrototypeStoreClient {
    * push that decision to a caller with less context. Everything after this
    * point degrades instead.
    *
-   * `nowMs` is read here; once as each operation's requests leave (a scan's
+   * `validityNowMs`, when supplied, checks descriptor and route activation
+   * and caps the descriptor lifetime independently of the carrier schedule.
+   * `nowMs` is read once as each operation's requests leave (a scan's
    * leave together), which is also when this client finds the pinned
    * descriptor expired and stops (`StoreStopEvent`); and once as each answer
    * is in. Those readings decide only what is believed without proof —
@@ -1844,7 +1850,7 @@ export class PrototypeStoreClient {
     const descriptor = served.descriptor;
     if (descriptor.version !== 1) fail("unsupported store descriptor version");
 
-    const nowMs = options.nowMs();
+    const nowMs = (options.validityNowMs ?? options.nowMs)();
     const validity = await validateStoreDescriptor(
       descriptor,
       nowMs,
@@ -2740,6 +2746,11 @@ export class PrototypeStoreClient {
           null,
         );
       }
+      // A slow response can straddle the independent descriptor deadline,
+      // including while a stores-aligned scheduling clock still appears valid.
+      const validityNow = this.#validityNowMs?.();
+      if (validityNow !== undefined && this.#expiredAt(validityNow))
+        return null;
       return { bytes, receivedMs: this.#nowMs() };
     } finally {
       deadline.clear();
@@ -2857,18 +2868,23 @@ export class PrototypeStoreClient {
   #gate(): bigint | "stopped" | "backing-off" {
     if (this.#stopped !== null) return "stopped";
     const nowMs = this.#nowMs();
-    if (nowMs >= this.#descriptor.notAfterUnixMs) {
-      this.#stop({
-        reason: "descriptor-expired",
-        storeIdHex: this.storeIdHex,
-        notAfterUnixMs: this.#descriptor.notAfterUnixMs,
-        atMs: nowMs,
-      });
+    const validityNow = this.#validityNowMs?.() ?? nowMs;
+    if (this.#expiredAt(validityNow > nowMs ? validityNow : nowMs))
       return "stopped";
-    }
     if (this.#backoff.delayMs > 0 && nowMs < this.#backoff.untilMs)
       return "backing-off";
     return nowMs;
+  }
+
+  #expiredAt(nowMs: bigint) {
+    if (nowMs < this.#descriptor.notAfterUnixMs) return false;
+    this.#stop({
+      reason: "descriptor-expired",
+      storeIdHex: this.storeIdHex,
+      notAfterUnixMs: this.#descriptor.notAfterUnixMs,
+      atMs: nowMs,
+    });
+    return true;
   }
 
   /**

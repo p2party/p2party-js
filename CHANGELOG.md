@@ -4,6 +4,10 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.18.1
+
+- Hosted introductions use the stores' clocks to schedule discovery during a booking. This release identifies the source already used by the website after 0.18.0. The clock-offset check used two browsers on one machine. The cause of the home Wi-Fi to mobile-data failure is still unknown. [Browser discovery timing](examples/browser-rendezvous/README.md)
+
 ## 0.18.0
 
 - Named-room contacts can create and restore an Ed25519, ML-DSA-65 or SLH-DSA-SHA2-192s identity. The same choice authenticates the socket login and the live peer handshake. Save the signing algorithm together with the phrase and optional password.

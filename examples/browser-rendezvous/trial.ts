@@ -376,7 +376,7 @@ export async function connectBrowserPeer(options: {
           advance(
             "route",
             32000,
-            "Your browsers verified the invitation but could not open a direct connection. Try another network or a named room with a relay.",
+            "Your browsers verified the invitation but could not open a direct connection. Keep both tabs open and try a network that permits peer-to-peer connections.",
           );
         if (kind === "webrtc-connected")
           advance(
@@ -408,7 +408,7 @@ export async function connectBrowserPeer(options: {
           authenticated.reject(
             connectionError(
               stage === "route"
-                ? "Your browsers could not open a direct connection. Try another network or a named room with a relay."
+                ? "Your browsers could not open a direct connection. Keep both tabs open and try a network that permits peer-to-peer connections."
                 : "The two browsers could not verify this connection. Reconnect using the same invitation.",
             ),
           );

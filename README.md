@@ -6,7 +6,7 @@
 
 # p2party
 
-From **Create a room → Try blind chat**, send one private invitation using the hosted pair or supply two store addresses. The SDK checks both signed profiles and lets the browsers join in either order. Local encrypted exchanges with delayed joins passed in Chromium, Firefox and WebKit. Two Chromium browsers using separate durable stores exchanged verified messages in **815–920 ms** across four local runs with the compact profile. Each store scan fell from 1,380,336 bytes to **141,296 bytes** per peer. At a simulated 20 Mbit/s, the 145 ms schedule missed read deadlines. A 500 ms interval passed. [Open a blind chat](https://p2party.com/blind-chat/) · [Run the one-tab trial](https://p2party.com/blind-chat/demo/) · [Timing study, earlier research and limits](examples/browser-rendezvous/compact-profile.md)
+From **Start a blind chat** on the homepage, send one private invitation using the hosted pair or supply two store addresses. The SDK checks both signed profiles and lets the browsers join in either order. Local encrypted exchanges with delayed joins passed in Chromium, Firefox and WebKit. Two Chromium browsers using separate durable stores exchanged verified messages in **815–920 ms** across four local runs with the compact profile. Each store scan fell from 1,380,336 bytes to **141,296 bytes** per peer. At a simulated 20 Mbit/s, the 145 ms schedule missed read deadlines. A 500 ms interval passed. [Open a blind chat](https://p2party.com/blind-chat/) · [Run the one-tab trial](https://p2party.com/blind-chat/demo/) · [Timing study, earlier research and limits](examples/browser-rendezvous/compact-profile.md)
 
 The web client uses direct WebRTC connections for text, voice and files. STUN helps peers discover a reachable address. If both networks block direct connectivity, a connection cannot be established. SDK applications select this policy with the `directOnly` room option. [ICE connectivity checks](https://www.rfc-editor.org/rfc/rfc8445)
 
@@ -90,6 +90,8 @@ The public `connect()` path still rejects opaque and blind meeting points —
 any `rendezvousMode` other than `legacy-signaling` — because that transport is
 not wired. The private BitTorrent extension remains a research direction, not a
 shipped property.
+
+A private group uses the SDK’s MLKEM768-X25519 hybrid KEM to introduce a guest. Ed25519 authenticates the peer. See the [deployed handshake and native HQC comparison](examples/browser-rendezvous/README.md#which-algorithms-protect-the-introduction).
 
 The separate local two-store prototype offers an experimental append
 schedule for slower reads. Its study includes paired timings and the

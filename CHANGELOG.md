@@ -14,6 +14,8 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## Browser experiments
 
+- Direct connection failures point to peer-to-peer network access. The browser rendezvous guide records which hybrid protects admission and compares native ML-KEM-768 and HQC-3. [Algorithms and timings](examples/browser-rendezvous/README.md#which-algorithms-protect-the-introduction)
+
 - A browser can select an independently known contact inside a shared blind room. In a three-browser Chromium trial, two selected contacts exchanged authenticated messages while a third browser held the same invitation. [Selection, verification and timings](docs/e2e/blind-two-store/README.md#connecting-to-a-selected-contact-in-a-shared-room)
 
 - A client can inspect the other eligible members of a blind room using its existing verified store scan. In a Chromium trial, a third member joined 15 seconds late and all three recognized their two contacts within 782 ms of that final start. [Browser test, scope and raw output format](docs/e2e/blind-two-store/README.md#three-members-discovering-one-another)

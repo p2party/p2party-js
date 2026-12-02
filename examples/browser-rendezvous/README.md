@@ -34,6 +34,34 @@ Build the browser module with the repository’s pinned Bun. Supply the matching
 bash examples/browser-rendezvous/build.sh /tmp/p2party-discovery.mjs
 ```
 
+## Which algorithms protect the introduction?
+
+Suite 1 uses the existing WASM-backed MLKEM768-X25519 module in HPKE pre-shared-key mode to protect the pair bootstrap. Each established room session also combines X25519 with ML-KEM. Ed25519 authenticates peer identities and signs the private group’s membership changes. A wallet spending key authorizes ledger transfers and stays separate from a contact identity. [Pair suite registry](../../src/blindRendezvous/pairBootstrapSuite.ts) · [Bootstrap implementation](../../src/blindRendezvous/pairCrypto.ts) · [CFRG, _Concrete Hybrid PQ/T Key Encapsulation Mechanisms_, draft 04](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-concrete-hybrid-kems-04)
+
+On 2 December 2026 the SDK passed its hybrid and HPKE tests. The native libsodium 1.0.22 X-Wing API independently matched all ten pinned vectors for public key, ciphertext and shared secret. The draft identifier matters when comparing implementations. Two constructions can contain the same primitives and still produce different keys. [SDK vectors](../../tests/cryptography/hybridKem.test.ts) · [HPKE transcript and PSK tests](../../tests/cryptography/hpke.test.ts)
+
+### Native comparison with a code-based KEM
+
+We built liboqs 0.16.0 on an Apple M2 Max using Apple Clang 21, the Release configuration and its default runtime CPU dispatch, with OpenSSL disabled. Both KEMs completed a key-agreement round trip. Each timing below is the mean over a separate three-second interval. The columns count the public key and ciphertext of the KEM alone. Browser authentication, padded store transfers and network latency are separate costs. [Pinned liboqs release](https://github.com/open-quantum-safe/liboqs/tree/5a1a854b0dc9f2141bdc771c555ee60c37950183) · [HQC parameters and implementation](https://openquantumsafe.org/liboqs/algorithms/kem/hqc.html)
+
+| KEM | Public key | Ciphertext | Key generation | Encapsulation | Decapsulation |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ML-KEM-768 | 1,184 B | 1,088 B | 18.2 µs | 16.6 µs | 19.4 µs |
+| HQC-3 | 4,514 B | 8,978 B | 2,237 µs | 4,499 µs | 6,857 µs |
+
+From the tagged liboqs source, run the following commands to repeat the native trial.
+
+```sh
+cmake -S . -B build -GNinja -DCMAKE_BUILD_TYPE=Release -DOQS_USE_OPENSSL=OFF '-DOQS_MINIMAL_BUILD=KEM_hqc_3;KEM_ml_kem_768'
+cmake --build build --target test_kem speed_kem
+build/tests/test_kem ML-KEM-768
+build/tests/test_kem HQC-3
+build/tests/speed_kem -i -d 3 ML-KEM-768
+build/tests/speed_kem -i -d 3 HQC-3
+```
+
+HQC uses structured code decoding and provides an independent assumption for key agreement. To offer it in rooms, a new signed suite must specify its combiner and how its larger messages fit the padded flights. Both browsers must authenticate the same suite and reject downgrade. Contact authentication needs its own migration. RFC 10073 specifies a composite ML-DSA-65/Ed25519 signature for X.509, a candidate for evaluating a new version of contact identity with separate chat keys. [NIST, _HQC Selection_, March 2025](https://csrc.nist.gov/news/2025/hqc-announced-as-a-4th-round-selection) · [NIST SP 800-227, §4.6 (2025)](https://csrc.nist.gov/pubs/sp/800/227/final) · [M. Ounsworth et al., RFC 10073 (2026)](https://www.rfc-editor.org/rfc/rfc10073.html)
+
 ## What the browser spent on discovery
 
 The current compact fast trial completed in 631–706 ms and transferred 3.85–3.93 MB across both in-tab peers. The older schedules below provide the historical comparisons. [Compact profile and real two-peer timings](compact-profile.md)

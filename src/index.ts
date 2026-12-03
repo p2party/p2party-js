@@ -277,6 +277,8 @@ type State = Omit<InternalState, "rooms"> & { rooms: Room[] };
 export interface ConnectRoomOptions {
   /** Use only direct ICE paths and ignore signaling-provided TURN credentials. */
   directOnly?: boolean;
+  /** Try direct ICE before requesting a short-lived relay from the room's issuer. */
+  hostedRelay?: boolean;
   /** Restrict ICE gathering and signaling to TURN relay candidates. */
   relayOnly?: boolean;
   /**
@@ -328,8 +330,10 @@ const activateSignalingRoom = async (
 
     if (
       existing?.signalingActive &&
-      args.directOnly !== undefined &&
-      args.directOnly !== (existing.directOnly ?? false)
+      ((args.directOnly !== undefined &&
+        args.directOnly !== (existing.directOnly ?? false)) ||
+        (args.hostedRelay !== undefined &&
+          args.hostedRelay !== (existing.hostedRelay ?? false)))
     )
       throw new Error(
         "Disconnect the room before changing its direct connection policy.",
@@ -490,6 +494,13 @@ const connect = async (
   roomUrl = normalizeRoomCapability(roomUrl);
   if (options === null || typeof options !== "object" || Array.isArray(options))
     throw new Error("Invalid room connection options");
+  if (
+    options.hostedRelay &&
+    (options.directOnly ||
+      options.relayOnly ||
+      rtcConfig?.iceTransportPolicy === "relay")
+  )
+    throw new Error("Choose one ICE transport policy");
 
   await signalingRoomOperationLifecycle.runJoin(async () => {
     const { rooms, signalingServer } = store.getState();
@@ -535,7 +546,14 @@ const connect = async (
     const callerConfig =
       rtcConfig ?? rooms[roomIndex]?.callerRtcConfig ?? defaultRTCConfig;
     await activateSignalingRoom(roomUrl, {
-      directOnly: options.directOnly,
+      directOnly: options.hostedRelay
+        ? true
+        : (options.directOnly ?? (options.relayOnly ? false : undefined)),
+      hostedRelay:
+        options.hostedRelay ??
+        (options.directOnly !== undefined || options.relayOnly !== undefined
+          ? false
+          : undefined),
       onlyConnectWithKnownPeers: persistedKnownOnly,
       rtcConfig:
         options.relayOnly === undefined

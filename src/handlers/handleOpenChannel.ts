@@ -918,6 +918,7 @@ export const handleOpenChannel = async (
           );
 
           reportRoomStage(roomId, "session-ready");
+          epc.relayPath?.authenticated();
           // The handshake installed epc.pqHealingState; give it its live
           // WebRTC owner. In immediate mode control cells use this main
           // channel; retry exhaustion or a forked control slot fails the

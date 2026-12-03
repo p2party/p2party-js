@@ -107,6 +107,7 @@ export const teardownEdgeGeneration = (
   { dataChannels = [], dispatch }: EdgeTeardownContext = {},
 ): void => {
   const { roomId, withPeerId: peerId } = connection;
+  connection.relayPath?.stop();
   const ownsRoomPeerState =
     connection.ratchetGateLease === undefined ||
     isCurrentRatchetGateLease(roomId, peerId, connection.ratchetGateLease);

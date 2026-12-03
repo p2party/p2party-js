@@ -1,0 +1,491 @@
+import { randomUuidV4, isUuidV4 } from "../../utils/correlationId";
+import {
+  directIceConfiguration,
+  hasRelayCandidate,
+} from "../../utils/directIce";
+import { reportIceStats, selectedIcePair } from "../../utils/iceObservation";
+import { parseFingerprintFromSdp } from "../../utils/sdpFingerprint";
+import {
+  readRelayGrant,
+  RelayRefusal,
+  type RelayIssuer,
+} from "../../utils/relayIssuer";
+import type { TurnCredentials } from "../../utils/interfaces";
+import type { RelayObservation } from "../../utils/roomConnectionObservation";
+import {
+  isBoundedDescription,
+  isBoundedIceCandidate,
+} from "../../utils/signalingBounds";
+
+export const RELAY_CONTROL_CHANNEL = "p2party/ice-restart/v1";
+export const MAX_HOSTED_RELAY_FILE_BYTES = 1024 * 1024;
+type SignalFrame =
+  | { description: RTCSessionDescriptionInit }
+  | { candidate: RTCIceCandidateInit };
+type PathOptions = {
+  issuer: () => RelayIssuer;
+  authenticated: () => boolean;
+  initiator: boolean;
+  incomingSignal: (frame: SignalFrame) => Promise<void>;
+  observe: (stage: RelayObservation["stage"], reason?: string) => void;
+};
+
+/** One direct-first edge. Only its session-bound SCTP channel carries a direct
+ * upgrade offer, its answer, its candidates and its direct-delivery challenge. */
+export class DirectFirstRelay {
+  #stop = new AbortController();
+  #attempted = false;
+  #allowRelay = false;
+  #requesting = false;
+  #applied = false;
+  #appliedServers?: RTCIceServer[];
+  #directTransfers = 0;
+  #retry = 0;
+  #timer?: ReturnType<typeof setTimeout>;
+  #deliveryTimer?: ReturnType<typeof setInterval>;
+  #grant?: TurnCredentials;
+  #grantIssuer?: RelayIssuer;
+  #returnAfter = 0;
+  #sawRelay = false;
+  #testingDirect = false;
+  #repairOverSocket = false;
+  #issuedAt = 0;
+  #returning = false;
+  #probe?: { nonce: string; pair: string };
+  #control?: RTCDataChannel;
+  #direct: RTCConfiguration;
+  #custom: RTCIceServer[];
+  #remoteCustom = false;
+  constructor(
+    private pc: RTCPeerConnection,
+    private options: PathOptions,
+    caller: RTCConfiguration,
+  ) {
+    this.#direct = directIceConfiguration(caller);
+    this.#custom = (caller.iceServers ?? []).flatMap((server) => {
+      const urls = (
+        Array.isArray(server.urls) ? server.urls : [server.urls]
+      ).filter((url) => /^turns?:/i.test(url));
+      return urls.length ? [{ ...server, urls }] : [];
+    });
+    const changed = () => {
+      if (!this.connected) this.#probe = undefined;
+      if (this.connected) {
+        this.#repairOverSocket = false;
+        if (!this.#attempted) {
+          clearTimeout(this.#timer);
+          this.#timer = undefined;
+        }
+      }
+      if (
+        pc.iceConnectionState === "failed" &&
+        this.#testingDirect &&
+        this.#allowRelay
+      ) {
+        this.restoreWorkingRelay();
+        return;
+      }
+      if (pc.iceConnectionState === "failed" && !this.#attempted) {
+        void this.fallback();
+      } else if (
+        pc.iceConnectionState === "checking" ||
+        (pc.localDescription && pc.remoteDescription)
+      ) {
+        this.armDirectAttempt();
+      }
+    };
+    pc.addEventListener("iceconnectionstatechange", changed, {
+      signal: this.#stop.signal,
+    });
+    pc.addEventListener("signalingstatechange", changed, {
+      signal: this.#stop.signal,
+    });
+    globalThis.addEventListener?.("online", () => this.promote(), {
+      signal: this.#stop.signal,
+    });
+    const network = (
+      globalThis.navigator as Navigator & { connection?: EventTarget }
+    )?.connection;
+    network?.addEventListener("change", () => this.promote(), {
+      signal: this.#stop.signal,
+    });
+    changed();
+  }
+  get acceptsRelay() {
+    return this.#allowRelay;
+  }
+  useSignalingForAnswer() {
+    if (this.#control) this.#repairOverSocket = true;
+  }
+  updateDirectConfiguration(config: RTCConfiguration) {
+    this.#direct = directIceConfiguration(config);
+    return [
+      ...(this.#direct.iceServers ?? []),
+      ...(this.#appliedServers ?? []),
+    ];
+  }
+  get requesting() {
+    return this.#requesting;
+  }
+  /** Keep this ICE generation direct through the peer's final delivery receipt.
+   * A lost final receipt leaves the generation direct until teardown. */
+  reservePayload(totalBytes: number) {
+    if (
+      (this.#custom.length && this.#remoteCustom) ||
+      totalBytes <= MAX_HOSTED_RELAY_FILE_BYTES
+    )
+      return;
+    if (this.#allowRelay)
+      throw new Error("This file is waiting for a direct connection");
+    this.#directTransfers++;
+    return () => {
+      this.#directTransfers--;
+    };
+  }
+  reportFailure() {
+    if (this.#applied) this.options.observe("relay-failed");
+  }
+  get controlOpen() {
+    return (
+      !this.#repairOverSocket &&
+      this.#control?.readyState === "open" &&
+      this.options.authenticated()
+    );
+  }
+  get connected() {
+    return (
+      this.pc.iceConnectionState === "connected" ||
+      this.pc.iceConnectionState === "completed"
+    );
+  }
+  get closed() {
+    return this.#stop.signal.aborted || this.pc.signalingState === "closed";
+  }
+
+  private armDirectAttempt() {
+    if (this.closed || this.#attempted || this.#timer || this.connected) return;
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined;
+      void this.fallback(true);
+    }, 8000);
+  }
+  async fallback(directTimedOut = false) {
+    if (
+      this.closed ||
+      this.#attempted ||
+      this.connected ||
+      this.#directTransfers ||
+      (!directTimedOut && this.pc.iceConnectionState !== "failed")
+    )
+      return;
+    this.#attempted = true;
+    this.#allowRelay = true;
+    this.#requesting = true;
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    try {
+      let servers: RTCIceServer[] = this.#custom;
+      if (!servers.length) {
+        this.options.observe("relay-requested");
+        this.#grantIssuer = this.options.issuer();
+        this.#grant = readRelayGrant(
+          await this.#grantIssuer.requestRelay({ signal: this.#stop.signal }),
+        );
+        this.#issuedAt = performance.now();
+        servers = [this.#grant];
+      }
+      if (this.closed) return;
+      this.options.observe("relay-granted");
+      if (!this.#allowRelay) {
+        await this.returnSlot();
+        return;
+      }
+      if (!this.connected) {
+        this.#repairOverSocket = true;
+        this.#appliedServers = servers;
+        this.pc.setConfiguration({
+          ...this.pc.getConfiguration(),
+          iceServers: [...(this.#direct.iceServers ?? []), ...servers],
+        });
+        this.#applied = true;
+        this.pc.restartIce();
+      }
+      this.authenticated();
+    } catch (error) {
+      if (!this.closed)
+        this.options.observe(
+          "relay-refused",
+          error instanceof RelayRefusal ? error.code : "unavailable",
+        );
+    } finally {
+      this.#requesting = false;
+    }
+  }
+  authenticated() {
+    if (!this.options.authenticated() || !this.#allowRelay || this.closed)
+      return;
+    if (this.options.initiator && !this.#control)
+      this.acceptControl(this.pc.createDataChannel(RELAY_CONTROL_CHANNEL));
+    if (this.#custom.length && this.controlOpen)
+      this.#control!.send(JSON.stringify({ customRelayOnly: true }));
+    if (!this.#deliveryTimer) {
+      this.#deliveryTimer = setInterval(() => {
+        void this.proveDelivery();
+      }, 1000);
+      this.schedulePromotion();
+    }
+  }
+  acceptControl(channel: RTCDataChannel) {
+    if (
+      channel.label !== RELAY_CONTROL_CHANNEL ||
+      this.closed ||
+      this.#control
+    ) {
+      channel.close();
+      return;
+    }
+    this.#control = channel;
+    // Applying a description and the following trickled candidate must stay in
+    // wire order. Drop a misbehaving peer's control channel on queue overflow.
+    let tail = Promise.resolve(),
+      pending = 0;
+    channel.addEventListener(
+      "message",
+      (ev) => {
+        if (
+          typeof ev.data !== "string" ||
+          ev.data.length > 64 * 1024 ||
+          ++pending > 64
+        ) {
+          channel.close();
+          return;
+        }
+        const text = ev.data;
+        tail = tail
+          .then(async () => {
+            if (this.#control === channel && this.controlOpen)
+              await this.controlMessage(JSON.parse(text));
+          })
+          .catch(() => channel.close())
+          .finally(() => pending--);
+      },
+      { signal: this.#stop.signal },
+    );
+    channel.addEventListener(
+      "close",
+      () => {
+        if (this.#control === channel) {
+          this.#control = undefined;
+          this.#remoteCustom = false;
+        }
+      },
+      { signal: this.#stop.signal },
+    );
+    channel.addEventListener(
+      "open",
+      () => {
+        this.authenticated();
+        void this.proveDelivery();
+      },
+      { signal: this.#stop.signal },
+    );
+  }
+  sendSignal(frame: SignalFrame) {
+    if (!this.controlOpen) return false;
+    this.#control!.send(JSON.stringify(frame));
+    return true;
+  }
+  private async directPair() {
+    if (!this.connected || !this.controlOpen) return;
+    const stats = await this.pc.getStats();
+    reportIceStats(this.pc, stats);
+    const pair = selectedIcePair(stats);
+    if (pair && (pair.localType === "relay" || pair.remoteType === "relay"))
+      this.#sawRelay = true;
+    if (
+      pair &&
+      pair.localType !== "relay" &&
+      pair.remoteType !== "relay" &&
+      this.controlOpen &&
+      this.connected
+    )
+      return pair.id;
+    return undefined;
+  }
+  private async controlMessage(frame: Record<string, unknown>) {
+    if (!frame || typeof frame !== "object" || Object.keys(frame).length !== 1)
+      return;
+    if (frame.customRelayOnly === true) {
+      // Only a pair whose two endpoints exclusively use caller-operated TURN
+      // may send a large file on a relay. A mixed pair can spend a hosted grant.
+      this.#remoteCustom = true;
+    } else if (typeof frame.ping === "string" && isUuidV4(frame.ping)) {
+      if (await this.directPair())
+        this.#control?.send(JSON.stringify({ ack: frame.ping }));
+    } else if (
+      typeof frame.ack === "string" &&
+      this.#probe?.nonce === frame.ack
+    ) {
+      const probe = this.#probe;
+      const currentPair = await this.directPair();
+      if (this.#probe !== probe) return;
+      this.#probe = undefined;
+      if (probe.pair !== currentPair) return;
+      if (this.#allowRelay) {
+        this.pc.setConfiguration({
+          ...this.pc.getConfiguration(),
+          iceServers: this.#direct.iceServers,
+        });
+        this.#allowRelay = false;
+        this.#testingDirect = false;
+        this.#appliedServers = undefined;
+        if (this.#sawRelay) this.options.observe("path-upgraded");
+      }
+      await this.returnSlot();
+    } else if (
+      frame.description &&
+      isBoundedDescription(frame.description as RTCSessionDescriptionInit)
+    ) {
+      const description = frame.description as RTCSessionDescriptionInit;
+      const bound = this.pc.remoteDescription?.sdp;
+      if (
+        !bound ||
+        !description.sdp ||
+        hasRelayCandidate(description.sdp) ||
+        (description.type !== "offer" && description.type !== "answer")
+      )
+        return;
+      const currentFingerprint = parseFingerprintFromSdp(bound);
+      if (
+        !parseFingerprintFromSdp(description.sdp).every(
+          (byte, i) => byte === currentFingerprint[i],
+        )
+      )
+        return;
+      if (description.type === "offer" && this.#allowRelay) {
+        // The peer's timer may fire before ours. Its ICE restart answer must
+        // gather only direct candidates as well; no second offer is needed.
+        this.pc.setConfiguration({
+          ...this.pc.getConfiguration(),
+          iceServers: this.#direct.iceServers,
+        });
+        this.#appliedServers = undefined;
+        this.#testingDirect = true;
+      }
+      await this.options.incomingSignal({ description });
+    } else if (
+      frame.candidate &&
+      isBoundedIceCandidate(frame.candidate as RTCIceCandidateInit) &&
+      !hasRelayCandidate(
+        (frame.candidate as RTCIceCandidateInit).candidate ?? "",
+      )
+    ) {
+      await this.options.incomingSignal({
+        candidate: frame.candidate as RTCIceCandidateInit,
+      });
+    }
+  }
+  private async proveDelivery() {
+    if (!this.#allowRelay) {
+      await this.returnSlot();
+      return;
+    }
+    try {
+      const pair = await this.directPair();
+      if (!pair) {
+        this.#probe = undefined;
+        return;
+      }
+      if (!this.#probe || this.#probe.pair !== pair)
+        this.#probe = { pair, nonce: randomUuidV4() };
+      this.#control?.send(JSON.stringify({ ping: this.#probe.nonce }));
+    } catch {
+      /* Wait for another authenticated, selected pair. */
+    }
+  }
+  private async returnSlot() {
+    if (
+      this.#returning ||
+      this.closed ||
+      performance.now() < this.#returnAfter ||
+      (this.#requesting && !this.#grant)
+    )
+      return;
+    this.#returning = true;
+    try {
+      if (this.#grant && this.#grantIssuer)
+        await this.#grantIssuer.returnRelay(this.#grant, {
+          signal: this.#stop.signal,
+        });
+      this.#grant = undefined;
+      this.#grantIssuer = undefined;
+      this.#sawRelay = false;
+      this.#applied = false;
+      clearInterval(this.#deliveryTimer);
+      clearTimeout(this.#timer);
+      this.#deliveryTimer = undefined;
+      this.#timer = undefined;
+      this.#attempted = false;
+      this.#retry = 0;
+    } catch {
+      this.#returnAfter = performance.now() + 5000;
+    } finally {
+      this.#returning = false;
+    }
+  }
+  private schedulePromotion() {
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined;
+      this.promote();
+      if (this.#allowRelay && !this.closed) this.schedulePromotion();
+    }, [5000, 30000, 120000][Math.min(this.#retry++, 2)]);
+  }
+  private promote() {
+    if (
+      !this.controlOpen ||
+      !this.#allowRelay ||
+      this.closed ||
+      this.pc.signalingState !== "stable"
+    )
+      return;
+    try {
+      this.pc.setConfiguration({
+        ...this.pc.getConfiguration(),
+        iceServers: this.#direct.iceServers,
+      });
+      this.#appliedServers = undefined;
+      this.#testingDirect = true;
+      this.pc.restartIce();
+    } catch {
+      /* The next scheduled direct attempt keeps the current session. */
+    }
+  }
+  private restoreWorkingRelay() {
+    this.#testingDirect = false;
+    const servers =
+      this.#grant && performance.now() - this.#issuedAt < 900000
+        ? [this.#grant]
+        : this.#custom;
+    if (!servers.length || this.closed) return;
+    try {
+      // Some engines retire the last working pair when the restart fails.
+      // The room's existing introduction socket can recover that same grant.
+      this.#repairOverSocket = true;
+      this.#appliedServers = servers;
+      this.pc.setConfiguration({
+        ...this.pc.getConfiguration(),
+        iceServers: [...(this.#direct.iceServers ?? []), ...servers],
+      });
+      this.pc.restartIce();
+    } catch {
+      /* The ordinary transport failure path handles a closed PC. */
+    }
+  }
+  stop() {
+    this.#stop.abort();
+    clearTimeout(this.#timer);
+    clearInterval(this.#deliveryTimer);
+    this.#control?.close();
+  }
+}

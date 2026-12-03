@@ -51,6 +51,9 @@ import {
   type RequestRoomLeaveOptions,
 } from "../utils/roomLeaveCoordinator";
 import { randomUuidV4 } from "../utils/correlationId";
+import { createSignalingRelayIssuer } from "../utils/signalingRelayIssuer";
+import { hasCurrentSocketProof } from "../utils/signalingAuth";
+import type { RelayIssuer } from "../utils/relayIssuer";
 
 import { generateAccountSigningIdentity } from "../cryptography/contactSignature";
 import { stopOutboxOwners } from "../handlers/outbox";
@@ -102,6 +105,37 @@ export interface WebSocketMessage {
 
 let ws: WebSocket | null = null;
 let wsIngressLease: SignalingSocketIngressLease | null = null;
+export function currentSignalingRelayIssuer(
+  getState: () => unknown,
+): RelayIssuer {
+  const { keyPair, signalingServer } = getState() as State;
+  const socket = ws;
+  const lease = captureSignalingSendLease();
+  if (!socket || !lease || !hasCurrentSocketProof(keyPair, signalingServer))
+    throw new Error("The signaling account is not signed in");
+  const active = createSignalingRelayIssuer(socket, keyPair, () => {
+    const current = getState() as State;
+    return (
+      lease() &&
+      hasCurrentSocketProof(current.keyPair, current.signalingServer) &&
+      current.keyPair.challengeId === keyPair.challengeId &&
+      current.keyPair.publicKey === keyPair.publicKey
+    );
+  });
+  return {
+    requestRelay: active.requestRelay,
+    returnRelay(grant, options) {
+      if (ws === socket) return active.returnRelay(grant, options);
+      if (
+        !ws ||
+        new URL(ws.url).origin !== new URL(socket.url).origin ||
+        (getState() as State).keyPair.publicKey !== keyPair.publicKey
+      )
+        throw new Error("Relay issuing account or service changed");
+      return currentSignalingRelayIssuer(getState).returnRelay(grant, options);
+    },
+  };
+}
 /** A pending offer can only be published through the socket that originated it. */
 export const captureSignalingSendLease = (): (() => boolean) | undefined => {
   const socket = ws;

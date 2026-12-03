@@ -24,34 +24,44 @@ const selectedPairs = new WeakMap<RTCPeerConnection, Set<PairListener>>();
 
 /** An early diagnostic getStats() can leave Chromium's certificate check with a
  * cached pre-DTLS snapshot. Read the report already taken by the handshake. */
-export function reportIceStats(pc: RTCPeerConnection, stats: RTCStatsReport) {
-  const listeners = selectedPairs.get(pc);
-  if (!listeners) return;
+export function selectedIcePair(stats: RTCStatsReport) {
   try {
-    let selectedId: string | undefined;
-    let nominatedId: string | undefined;
+    const selectedIds = new Set<string>();
+    const nominatedIds = new Set<string>();
     stats.forEach((row) => {
       if (row.type === "transport" && row.selectedCandidatePairId)
-        selectedId = row.selectedCandidatePairId;
+        selectedIds.add(row.selectedCandidatePairId);
       if (
         row.type === "candidate-pair" &&
         row.state === "succeeded" &&
         row.nominated
       )
-        nominatedId = row.id;
+        nominatedIds.add(row.id);
     });
-    const id = selectedId ?? nominatedId;
-    const pair = id && stats.get(id);
+    // Both ICE generations may still have nominated pairs during a restart.
+    // Iteration order cannot show which pair carries the data channel.
+    const ids = selectedIds.size ? selectedIds : nominatedIds;
+    if (ids.size !== 1) return;
+    const [id] = ids;
+    const pair = stats.get(id);
     if (!pair) return;
     const localType: unknown = stats.get(pair.localCandidateId)?.candidateType;
     const remoteType: unknown = stats.get(
       pair.remoteCandidateId,
     )?.candidateType;
     if (candidateType(localType) && candidateType(remoteType))
-      for (const listener of listeners) listener({ localType, remoteType });
+      return { id: String(id), localType, remoteType };
   } catch {
     /* Optional observations cannot interrupt certificate verification. */
   }
+  return undefined;
+}
+
+export function reportIceStats(pc: RTCPeerConnection, stats: RTCStatsReport) {
+  const pair = selectedIcePair(stats);
+  if (pair)
+    for (const listener of selectedPairs.get(pc) ?? [])
+      listener({ localType: pair.localType, remoteType: pair.remoteType });
 }
 
 export function observeIceConnection(

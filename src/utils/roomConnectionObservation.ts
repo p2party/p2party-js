@@ -1,7 +1,17 @@
 import { observeIceConnection, type IceObservation } from "./iceObservation";
 
 type RoomStage = "admitted" | "peer-found" | "session-ready" | "first-ack";
-export type RoomConnectionObservation = IceObservation | { stage: RoomStage };
+export interface RelayObservation {
+  stage:
+    | "relay-requested"
+    | "relay-granted"
+    | "relay-refused"
+    | "relay-failed"
+    | "path-upgraded";
+  detail: { peerId: string; reason?: string };
+}
+export type RoomConnectionObservation =
+  IceObservation | { stage: RoomStage } | RelayObservation;
 type Observer = {
   observe: (event: RoomConnectionObservation) => void;
   signal: AbortSignal;
@@ -52,6 +62,16 @@ export function reportRoomStage(roomId: string, stage: RoomStage) {
     subscriber.seen.add(stage);
     try {
       subscriber.observe({ stage });
+    } catch {
+      /* Optional reporting. */
+    }
+  });
+}
+
+export function reportRelayStage(roomId: string, event: RelayObservation) {
+  byId.get(roomId)?.listeners.forEach(({ observe }) => {
+    try {
+      observe(event);
     } catch {
       /* Optional reporting. */
     }

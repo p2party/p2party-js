@@ -1,5 +1,11 @@
 import { debugLog } from "../utils/debug";
-import { observeNewRoomEdge } from "../utils/roomConnectionObservation";
+import {
+  observeNewRoomEdge,
+  reportRelayStage,
+} from "../utils/roomConnectionObservation";
+import { DirectFirstRelay } from "../api/webrtc/pathUpgrade";
+import { directIceConfiguration } from "../utils/directIce";
+import { isRatchetGateOpen } from "./ratchetGate";
 import { isUUID } from "../utils/formatValidation";
 
 import { handleQueuedIceCandidates } from "./handleQueuedIceCandidates";
@@ -9,6 +15,7 @@ import { hasTerminalPeerHandshakeFailure } from "./handshakeFailure";
 import signalingServerApi, {
   sendRoomRequestMessage,
   captureSignalingSendLease,
+  currentSignalingRelayIssuer,
 } from "../api/signalingServerApi";
 import webrtcApi from "../api/webrtc";
 import { teardownEdgeGeneration } from "../api/webrtc/disconnectFromPeerQuery";
@@ -162,7 +169,10 @@ export const handleConnectToPeer = async (
       const currentRoom = requireActiveRoom();
       if (currentRoom.url !== roomUrl)
         throw new Error("Room identity changed during transport creation");
-      const currentRtcConfig = currentRoom.rtcConfig;
+      const coverRequiresDirect = currentRoom.policy?.coverMode === "scheduled";
+      const currentRtcConfig = coverRequiresDirect
+        ? directIceConfiguration(currentRoom.rtcConfig)
+        : currentRoom.rtcConfig;
       const currentKeyPair = (api.getState() as State).keyPair;
       assertTransportIdentityCurrent(
         initialKeyPair.publicKey,
@@ -186,6 +196,7 @@ export const handleConnectToPeer = async (
       const pc = new RTCPeerConnection(currentRtcConfig);
       observeNewRoomEdge(roomUrl, roomId, pc);
       epc = pc as IRTCPeerConnection;
+      epc.coverRequiresDirect = coverRequiresDirect;
       Object.defineProperty(epc, "createdRelayOnly", {
         value: currentRtcConfig.iceTransportPolicy === "relay",
       });
@@ -197,7 +208,68 @@ export const handleConnectToPeer = async (
       epc.iceCandidates = [] as RTCIceCandidateInit[];
       epc.ratchetGateLease = ratchetGateLease;
       epc.remoteTransportRebinds = 0;
+      if (
+        currentRoom.hostedRelay &&
+        currentRoom.policy.coverMode === "immediate"
+      ) {
+        epc.relayPath = new DirectFirstRelay(
+          epc,
+          {
+            issuer: () => currentSignalingRelayIssuer(api.getState),
+            initiator: isIdentityInitiator(
+              currentKeyPair.publicKey,
+              peerPublicKey,
+            ),
+            authenticated: () =>
+              peerConnections.includes(epc) &&
+              isRatchetGateOpen(roomId, peerId, epc.ratchetGateLease),
+            observe: (stage, reason) =>
+              reportRelayStage(roomId, {
+                stage,
+                detail: { peerId, ...(reason && { reason }) },
+              }),
+            incomingSignal: async (frame) => {
+              if (!peerConnections.includes(epc)) return;
+              if ("description" in frame)
+                await api
+                  .dispatch(
+                    webrtcApi.endpoints.setDescription.initiate(
+                      {
+                        roomId,
+                        peerId,
+                        peerPublicKey,
+                        pathControl: true,
+                        description: new RTCSessionDescription(
+                          frame.description,
+                        ),
+                      },
+                      { track: false },
+                    ),
+                  )
+                  .unwrap();
+              else
+                await api
+                  .dispatch(
+                    webrtcApi.endpoints.setCandidate.initiate(
+                      {
+                        roomId,
+                        peerId,
+                        candidate: new RTCIceCandidate(frame.candidate),
+                      },
+                      { track: false },
+                    ),
+                  )
+                  .unwrap();
+            },
+          },
+          currentRoom.callerRtcConfig ?? currentRtcConfig,
+        );
+      }
       epc.ensureFreshIceConfiguration = async (): Promise<boolean> => {
+        if (epc.relayPath) {
+          await epc.relayPath.fallback();
+          return epc.relayPath.acceptsRelay;
+        }
         const state = api.getState() as State;
         // Only the signaling reconnect controller may reopen a dead socket.
         // A transport repair cannot override a terminal server refusal.
@@ -358,14 +430,16 @@ export const handleConnectToPeer = async (
 
     epc.onnegotiationneeded = async () => {
       // Don't start a new negotiation if we're already making an offer or not in stable state
-      const canPublish = captureSignalingSendLease();
+      const canPublish = epc.relayPath?.controlOpen
+        ? () => !!epc.relayPath?.controlOpen
+        : captureSignalingSendLease();
       const { signalingServer } = api.getState() as State;
       if (!peerConnections.includes(epc) || epc.signalingState === "closed")
         return;
       if (
         !canPublish ||
-        !signalingServer.isConnected ||
-        !signalingServer.isVerified
+        (!epc.relayPath?.controlOpen &&
+          (!signalingServer.isConnected || !signalingServer.isVerified))
       ) {
         epc.resumeDeferredNegotiation = () => {
           epc.resumeDeferredNegotiation = undefined;
@@ -392,6 +466,8 @@ export const handleConnectToPeer = async (
         if (!canPublish())
           throw new Error("Signaling socket changed while creating an offer");
         if (epc.localDescription) {
+          if (epc.relayPath?.sendSignal({ description: epc.localDescription }))
+            return;
           const currentKeyPair = (api.getState() as State).keyPair;
           await api
             .dispatch(
@@ -447,6 +523,8 @@ export const handleConnectToPeer = async (
 
     epc.onicecandidate = async ({ candidate }) => {
       if (candidate && candidate.candidate !== "") {
+        if (epc.relayPath?.sendSignal({ candidate: candidate.toJSON() }))
+          return;
         if (
           epc.getConfiguration().iceTransportPolicy === "relay" &&
           candidate.type !== "relay"
@@ -554,6 +632,11 @@ export const handleConnectToPeer = async (
     const retireAfterRepair = (): void => {
       clearDisconnectTimeout();
       if (!stillBroken()) return;
+      if (epc.relayPath?.requesting) {
+        disconnectTimeout = setTimeout(retireAfterRepair, ICE_REPAIR_GRACE_MS);
+        return;
+      }
+      epc.relayPath?.reportFailure();
       void api
         .dispatch(
           webrtcApi.endpoints.disconnectFromPeer.initiate(

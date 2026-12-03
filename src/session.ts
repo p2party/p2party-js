@@ -1,5 +1,14 @@
 import libcrypto from "./cryptography/libcrypto";
 export {
+  solveAdmissionWork,
+  type AdmissionChallenge,
+} from "./utils/admissionWork";
+export {
+  createSeatRelayIssuer,
+  RelayRefusal,
+  type RelayIssuer,
+} from "./utils/relayIssuer";
+export {
   observeIceConnection,
   type IceObservation,
 } from "./utils/iceObservation";

@@ -80,6 +80,7 @@ export interface SetRoomArgs {
   onlyConnectWithKnownPeers?: boolean;
   rtcConfig?: RTCConfiguration;
   directOnly?: boolean;
+  hostedRelay?: boolean;
   /** Public/authenticated room settings only. PIN bytes never enter Redux. */
   policy?: RoomPolicyV1;
 }
@@ -579,6 +580,7 @@ const roomSlice = createSlice({
         id,
         canBeConnectionRelay,
         directOnly,
+        hostedRelay,
         rtcConfig,
         onlyConnectWithKnownPeers,
         policy,
@@ -607,6 +609,7 @@ const roomSlice = createSlice({
             state[roomIndex].canBeConnectionRelay = canBeConnectionRelay;
           const room = state[roomIndex];
           if (directOnly !== undefined) room.directOnly = directOnly;
+          if (hostedRelay !== undefined) room.hostedRelay = hostedRelay;
           if (room.directOnly) room.signalingTurnCredentials = null;
           if (rtcConfig || directOnly !== undefined)
             updateCallerRTCConfig(room, rtcConfig ?? room.callerRtcConfig);
@@ -625,6 +628,7 @@ const roomSlice = createSlice({
             onlyConnectWithKnownAddresses: onlyConnectWithKnownPeers ?? false,
             callerRtcConfig,
             directOnly,
+            hostedRelay,
             signalingTurnCredentials: null,
             rtcConfig: deriveEffectiveRTCConfig(
               callerRtcConfig,
@@ -658,6 +662,7 @@ const roomSlice = createSlice({
             state[roomIndex].canBeConnectionRelay = canBeConnectionRelay;
           const room = state[roomIndex];
           if (directOnly !== undefined) room.directOnly = directOnly;
+          if (hostedRelay !== undefined) room.hostedRelay = hostedRelay;
           if (room.directOnly) room.signalingTurnCredentials = null;
           if (rtcConfig || directOnly !== undefined)
             updateCallerRTCConfig(room, rtcConfig ?? room.callerRtcConfig);
@@ -676,6 +681,7 @@ const roomSlice = createSlice({
             onlyConnectWithKnownAddresses: onlyConnectWithKnownPeers ?? false,
             callerRtcConfig,
             directOnly,
+            hostedRelay,
             signalingTurnCredentials: null,
             rtcConfig: deriveEffectiveRTCConfig(
               callerRtcConfig,

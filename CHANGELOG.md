@@ -4,6 +4,11 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.18.5
+
+- Named rooms can opt into a direct-first relay with `hostedRelay`. A failed direct ICE attempt can request a short grant on the authenticated signaling socket. The browsers try direct ICE again over their session and return the grant after a direct round trip.
+- The standalone session entry exports a native SHA-512 admission puzzle solver and a grant client for the store that issued an introduction seat. Scheduled-cover rooms use direct ICE.
+
 ## 0.18.4
 
 - The ICE observer recognizes global IPv6 candidates when the browser surrounds the address with brackets. Chromium 159 exposed that form on an isolated dual-stack link. The connection report records only the boolean.

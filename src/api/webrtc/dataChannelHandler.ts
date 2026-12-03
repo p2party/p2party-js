@@ -1,4 +1,5 @@
 import { handleOpenChannel } from "../../handlers/handleOpenChannel";
+import { RELAY_CONTROL_CHANNEL } from "./pathUpgrade";
 
 import type { IRTCDataChannel, IRTCPeerConnection } from "./interfaces";
 
@@ -16,6 +17,11 @@ export const attachDataChannelHandler = (
 ): void => {
   epc.ondatachannel = async (event: RTCDataChannelEvent) => {
     try {
+      if (event.channel.label === RELAY_CONTROL_CHANNEL) {
+        if (epc.relayPath) epc.relayPath.acceptControl(event.channel);
+        else event.channel.close();
+        return;
+      }
       const channel = await handleOpenChannel(
         {
           channel: event.channel,

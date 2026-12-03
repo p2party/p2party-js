@@ -72,6 +72,7 @@ import {
 import { findActiveSignalingRoomIndex } from "../utils/signalingRoomLifecycle";
 import { signalingPeerRequestDebouncer } from "../utils/signalingPeerRequestDebouncer";
 import { SIGNALING_PROTOCOL_VERSION } from "../utils/constants";
+import { handleRelayReply } from "../utils/signalingRelayIssuer";
 import {
   areCanonicalConnectionLabels,
   isBoundedDescription,
@@ -144,7 +145,8 @@ const handleWebSocketMessage = async (
       | WebSocketMessageError
       | WebSocketMessagePeerConnectionResponse
       | WebSocketMessagePeerLeft
-      | WebSocketMessageRoomLeftResponse;
+      | WebSocketMessageRoomLeftResponse
+      | Parameters<typeof handleRelayReply>[1];
 
     if (
       (message.type === "authChallenge" || message.type === "challenge") &&
@@ -156,6 +158,11 @@ const handleWebSocketMessage = async (
     }
 
     switch (message.type) {
+      case "relay-challenge":
+      case "relay-grant":
+      case "relay-return":
+        if (isCurrentSocket()) handleRelayReply(ws, message);
+        break;
       case "ping": {
         if (classifySignalingHeartbeat(event.data) !== "json") {
           console.error("Rejecting malformed signaling heartbeat");

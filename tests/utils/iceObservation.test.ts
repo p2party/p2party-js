@@ -112,6 +112,45 @@ test("a browser’s bracketed IPv6 host candidate changes only the reported bool
   controller.abort();
 });
 
+test("overlapping nominated pairs during an ICE restart cannot establish a direct path", () => {
+  const pc = Object.assign(new EventTarget(), {
+    iceConnectionState: "connected",
+  }) as unknown as RTCPeerConnection;
+  const controller = new AbortController();
+  const seen: IceObservation[] = [];
+  observeIceConnection(pc, (event) => seen.push(event), controller.signal);
+  const stats = new Map<string, Record<string, unknown>>();
+  for (const [id, candidateType] of [
+    ["turn", "relay"],
+    ["stun", "srflx"],
+  ]) {
+    stats.set(id, {
+      type: "candidate-pair",
+      id,
+      state: "succeeded",
+      nominated: true,
+      localCandidateId: id + "-local",
+      remoteCandidateId: "peer",
+    });
+    stats.set(id + "-local", { type: "local-candidate", candidateType });
+  }
+  stats.set("peer", { type: "remote-candidate", candidateType: "host" });
+  const report = () => reportIceStats(pc, stats as unknown as RTCStatsReport);
+  report();
+  expect(seen.at(-1)?.detail.localType).toBeUndefined();
+  stats.set("transport", {
+    type: "transport",
+    selectedCandidatePairId: "turn",
+  });
+  report();
+  expect(seen.at(-1)?.detail.localType).toBe("relay");
+  stats.delete("turn");
+  stats.delete("transport");
+  report();
+  expect(seen.at(-1)?.detail.localType).toBe("srflx");
+  controller.abort();
+});
+
 test("a named room only observes its own first validated receipt and stops on abort", () => {
   const controller = new AbortController(),
     seen: string[] = [];

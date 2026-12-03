@@ -39,7 +39,14 @@ const webrtcSetIceCandidateQuery: BaseQueryFn<
     const candidateInit = normalizeIceCandidate(candidate);
     if (
       hasRelayCandidate(candidateInit.candidate ?? "") &&
-      rooms?.some((room) => room.id === roomId && room.directOnly)
+      rooms?.some(
+        (room) =>
+          room.id === roomId &&
+          (room.directOnly || room.policy?.coverMode === "scheduled"),
+      ) &&
+      !peerConnections.find(
+        (pc) => pc.roomId === roomId && pc.withPeerId === peerId,
+      )?.relayPath?.acceptsRelay
     )
       return { data: undefined };
 

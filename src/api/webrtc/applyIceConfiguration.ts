@@ -1,4 +1,5 @@
 import type { IRTCPeerConnection } from "./interfaces";
+import { directIceConfiguration } from "../../utils/directIce";
 
 /**
  * How a transport that cannot hold the room's configuration is abandoned.
@@ -83,7 +84,10 @@ export const applyRoomIceConfiguration = (
     for (const { connection, configuration } of snapshots) {
       connection.setConfiguration({
         ...configuration,
-        iceServers: iceServers.map(cloneIceServer),
+        iceServers: connection.coverRequiresDirect
+          ? directIceConfiguration(rtcConfig).iceServers
+          : (connection.relayPath?.updateDirectConfiguration(rtcConfig) ??
+            iceServers.map(cloneIceServer)),
       });
     }
     if (restartIceAfterApply)

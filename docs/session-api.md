@@ -30,6 +30,12 @@ import {
 } from "p2party/session";
 ```
 
+## Introduction and relay admission
+
+The same entry point exports `solveAdmissionWork(challenge, { signal })`. It returns the signed challenge string and a 16-digit hexadecimal nonce. The solver uses native WebCrypto SHA-512 and accepts an abort signal while searching.
+
+`createSeatRelayIssuer({ storeOrigin, seat })` binds a relay grant to the primary store that issued this introduction. After direct ICE fails, call `requestRelay({ signal })` for TURN URLs and credentials. Keep the grant in memory and call `returnRelay(grant, { signal })` on that issuer once both peers confirm delivery over their direct path. The application supplies the authenticated channel for ICE renegotiation. A scheduled-cover session waits for direct connectivity.
+
 ## Files over an existing group connection
 
 Use `createRoomFileCodec({ wasmBinary })` with an authenticated, ordered carrier. Give each transfer its own receiver. Feed the writes from `codec.encode(file, signal)` to `codec.receiver()` in order. The receiver reports saved bytes and returns a completed `File` only after verifying its SHA-512. The sender and receiver share the named-room implementation of the padded file cells, metadata and chunk geometry. The carrier owns authorization, acknowledgments and duplicate suppression. This API keeps its partial file in the open session. Named rooms additionally have an IndexedDB outbox for recovery.

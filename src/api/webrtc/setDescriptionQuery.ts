@@ -68,6 +68,7 @@ const webrtcSetDescriptionQuery: BaseQueryFn<
     peerPublicKey,
     roomId,
     description,
+    pathControl,
     rtcConfig,
     peerConnections,
     iceCandidates,
@@ -80,7 +81,14 @@ const webrtcSetDescriptionQuery: BaseQueryFn<
     const { keyPair, rooms } = api.getState() as State;
     if (
       hasRelayCandidate(description.sdp) &&
-      rooms?.some((room) => room.id === roomId && room.directOnly)
+      rooms?.some(
+        (room) =>
+          room.id === roomId &&
+          (room.directOnly || room.policy?.coverMode === "scheduled"),
+      ) &&
+      !peerConnections.find(
+        (pc) => pc.roomId === roomId && pc.withPeerId === peerId,
+      )?.relayPath?.acceptsRelay
     )
       return { error: "The peer offered a relay in a direct-only room." };
 
@@ -206,6 +214,8 @@ const webrtcSetDescriptionQuery: BaseQueryFn<
     const isPolite =
       epc.remoteDescription == null || keyPair.peerId < epc.withPeerId;
     const ignoreOffer = !isPolite && offerCollision;
+    if (!ignoreOffer && !pathControl && description.type === "offer")
+      epc.relayPath?.useSignalingForAnswer();
     epc.ignoreOffer = ignoreOffer;
 
     const discardIceForAttempt = (): void => {
@@ -472,7 +482,10 @@ const webrtcSetDescriptionQuery: BaseQueryFn<
           return { data: undefined };
         }
         const answer = epc.localDescription;
-        if (answer) {
+        if (
+          answer &&
+          !(pathControl && epc.relayPath?.sendSignal({ description: answer }))
+        ) {
           await api.dispatch(
             signalingServerApi.endpoints.sendMessage.initiate(
               {

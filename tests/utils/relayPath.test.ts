@@ -1,0 +1,307 @@
+import { describe, expect, test } from "bun:test";
+import {
+  DirectFirstRelay,
+  RELAY_CONTROL_CHANNEL,
+  MAX_HOSTED_RELAY_FILE_BYTES,
+} from "../../src/api/webrtc/pathUpgrade";
+import {
+  createSignalingRelayIssuer,
+  handleRelayReply,
+} from "../../src/utils/signalingRelayIssuer";
+import type { KeyPair } from "../../src/reducers/keyPairSlice";
+
+const grant = {
+  urls: ["turn:localhost:5348?transport=udp"],
+  username: "1900000000:" + "b".repeat(22),
+  credential: "a".repeat(86) + "==",
+  expiresAtUnixSeconds: 1900000000,
+};
+const direct = { iceServers: [{ urls: ["stun:localhost:5348"] }] };
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+class Channel extends EventTarget {
+  label = RELAY_CONTROL_CHANNEL;
+  readyState = "open";
+  sent: string[] = [];
+  close() {
+    this.readyState = "closed";
+  }
+  send(value: string) {
+    this.sent.push(value);
+  }
+  receive(value: object) {
+    this.dispatchEvent(
+      new MessageEvent("message", { data: JSON.stringify(value) }),
+    );
+  }
+}
+class Peer extends EventTarget {
+  remoteDescription?: RTCSessionDescriptionInit;
+  iceConnectionState: RTCIceConnectionState = "new";
+  signalingState = "stable";
+  config: RTCConfiguration = direct;
+  selected = "relay";
+  restarts = 0;
+  channel = new Channel();
+  getConfiguration() {
+    return this.config;
+  }
+  setConfiguration(value: RTCConfiguration) {
+    this.config = value;
+  }
+  restartIce() {
+    this.restarts++;
+  }
+  createDataChannel() {
+    return this.channel;
+  }
+  async getStats() {
+    return new Map<string, object>([
+      ["transport", { type: "transport", selectedCandidatePairId: "pair" }],
+      [
+        "pair",
+        {
+          type: "candidate-pair",
+          id: "pair",
+          localCandidateId: "local",
+          remoteCandidateId: "remote",
+        },
+      ],
+      ["local", { type: "local-candidate", candidateType: this.selected }],
+      ["remote", { type: "remote-candidate", candidateType: "host" }],
+    ]);
+  }
+}
+function fixture(caller: RTCConfiguration = direct) {
+  const pc = new Peer(),
+    events: string[] = [];
+  let requests = 0,
+    returns = 0;
+  const path = new DirectFirstRelay(
+    pc as unknown as RTCPeerConnection,
+    {
+      authenticated: () => pc.iceConnectionState === "connected",
+      initiator: true,
+      incomingSignal: async () => {},
+      observe: (stage) => events.push(stage),
+      issuer: () => ({
+        requestRelay: async () => {
+          requests++;
+          return grant;
+        },
+        returnRelay: async () => {
+          returns++;
+        },
+      }),
+    },
+    caller,
+  );
+  return { pc, path, events, counts: () => [requests, returns] };
+}
+describe("direct-first ICE", () => {
+  test("answers the peer's earlier promotion with direct-only ICE", async () => {
+    const { pc, path } = fixture();
+    try {
+      pc.iceConnectionState = "failed";
+      await path.fallback();
+      pc.iceConnectionState = "connected";
+      pc.dispatchEvent(new Event("iceconnectionstatechange"));
+      path.authenticated();
+      const sdp =
+        "v=0\r\na=fingerprint:sha-256 " +
+        Array(32).fill("12").join(":") +
+        "\r\n";
+      pc.remoteDescription = { type: "answer", sdp };
+      pc.channel.receive({
+        description: { type: "offer", sdp: sdp + "a=ice-ufrag:new\r\n" },
+      });
+      await tick();
+      expect(pc.config.iceServers).toEqual(direct.iceServers);
+      expect(pc.restarts).toBe(1);
+    } finally {
+      path.stop();
+    }
+  });
+  test("a custom relay asks for no grant and a mixed pair still enforces the hosted file limit", async () => {
+    const custom = {
+      urls: "turn:localhost:5348",
+      username: "local",
+      credential: "custom",
+    };
+    const { pc, path, counts } = fixture({
+      iceServers: [...direct.iceServers, custom],
+    });
+    try {
+      pc.iceConnectionState = "failed";
+      await path.fallback();
+      expect(counts()).toEqual([0, 0]);
+      expect(pc.config.iceServers).toContainEqual({
+        ...custom,
+        urls: [custom.urls],
+      });
+      pc.iceConnectionState = "connected";
+      pc.dispatchEvent(new Event("iceconnectionstatechange"));
+      path.authenticated();
+      expect(() =>
+        path.reservePayload(MAX_HOSTED_RELAY_FILE_BYTES + 1),
+      ).toThrow("direct");
+      pc.channel.receive({ customRelayOnly: true });
+      await tick();
+      expect(
+        path.reservePayload(MAX_HOSTED_RELAY_FILE_BYTES + 1),
+      ).toBeUndefined();
+    } finally {
+      path.stop();
+    }
+  });
+  test("a healthy direct connection never requests a relay", async () => {
+    const { pc, path, counts } = fixture();
+    try {
+      pc.iceConnectionState = "connected";
+      await path.fallback();
+      expect(counts()).toEqual([0, 0]);
+      expect(pc.restarts).toBe(0);
+    } finally {
+      path.stop();
+    }
+  });
+  test("files exceeding 1 MiB keep the generation direct until receipt", async () => {
+    const { pc, path, counts } = fixture();
+    try {
+      pc.iceConnectionState = "failed";
+      const release = path.reservePayload(MAX_HOSTED_RELAY_FILE_BYTES + 1)!;
+      await path.fallback();
+      expect(counts()).toEqual([0, 0]);
+      expect(path.acceptsRelay).toBe(false);
+      release();
+      await path.fallback();
+      expect(counts()).toEqual([1, 0]);
+      expect(() =>
+        path.reservePayload(MAX_HOSTED_RELAY_FILE_BYTES + 1),
+      ).toThrow("direct");
+      expect(path.reservePayload(MAX_HOSTED_RELAY_FILE_BYTES)).toBeUndefined();
+    } finally {
+      path.stop();
+    }
+  });
+  test("an ordinary repair during checking waits for the full direct attempt", async () => {
+    const { pc, path, counts } = fixture();
+    try {
+      pc.iceConnectionState = "checking";
+      pc.dispatchEvent(new Event("iceconnectionstatechange"));
+      await path.fallback();
+      expect(counts()).toEqual([0, 0]);
+      expect(path.acceptsRelay).toBe(false);
+      await new Promise((resolve) => setTimeout(resolve, 8100));
+      expect(counts()).toEqual([1, 0]);
+    } finally {
+      path.stop();
+    }
+  }, 10000);
+  test("one fallback and a direct-only restart; return requires a real direct round trip", async () => {
+    const { pc, path, counts, events } = fixture();
+    try {
+      pc.iceConnectionState = "failed";
+      pc.dispatchEvent(new Event("iceconnectionstatechange"));
+      await path.fallback();
+      await tick();
+      expect(counts()).toEqual([1, 0]);
+      expect(pc.config.iceServers).toHaveLength(2);
+      pc.iceConnectionState = "connected";
+      pc.dispatchEvent(new Event("iceconnectionstatechange"));
+      path.authenticated();
+      await new Promise((resolve) => setTimeout(resolve, 5100));
+      expect(pc.restarts).toBe(2);
+      expect(pc.config.iceServers).toEqual(direct.iceServers);
+      expect(pc.channel.sent).toHaveLength(0);
+      pc.selected = "host";
+      pc.channel.dispatchEvent(new Event("open"));
+      await tick();
+      const { ping } = JSON.parse(pc.channel.sent.at(-1)!);
+      expect(ping).toBeString();
+      expect(counts()).toEqual([1, 0]);
+      pc.channel.receive({ ack: "not-the-challenge" });
+      await tick();
+      expect(counts()).toEqual([1, 0]);
+      pc.selected = "relay";
+      pc.channel.receive({ ack: ping });
+      await tick();
+      expect(counts()).toEqual([1, 0]);
+      pc.selected = "host";
+      pc.channel.dispatchEvent(new Event("open"));
+      await tick();
+      const fresh = JSON.parse(pc.channel.sent.at(-1)!).ping;
+      expect(fresh).not.toBe(ping);
+      pc.channel.receive({ ping });
+      await tick();
+      expect(JSON.parse(pc.channel.sent.at(-1)!)).toEqual({ ack: ping });
+      pc.channel.receive({ ack: fresh });
+      await tick();
+      expect(counts()).toEqual([1, 1]);
+      expect(events).toEqual([
+        "relay-requested",
+        "relay-granted",
+        "path-upgraded",
+      ]);
+    } finally {
+      path.stop();
+    }
+  }, 8000);
+});
+test("the named issuer ties the signed grant to the proved socket, account and request", async () => {
+  const frames: Record<string, string>[] = [];
+  const socket = Object.assign(new EventTarget(), {
+    url: "ws://localhost:5349/ws",
+    send(text: string) {
+      const frame = JSON.parse(text);
+      frames.push(frame);
+      const reply = {
+        type: frame.type,
+        protocolVersion: 5 as const,
+        requestId: frame.requestId,
+        result:
+          frame.type === "relay-challenge"
+            ? { challenge: "vector", difficulty: 1, expiresAt: 1 }
+            : frame.type === "relay-return"
+              ? { returned: true }
+              : grant,
+      };
+      handleRelayReply({} as WebSocket, reply);
+      queueMicrotask(() =>
+        handleRelayReply(socket as unknown as WebSocket, reply),
+      );
+    },
+  });
+  const account = {
+    publicKey: "key",
+    peerId: "peer",
+    challengeId: "verified-generation",
+  } as KeyPair;
+  let signatureInput = "";
+  const issuer = createSignalingRelayIssuer(
+    socket as unknown as WebSocket,
+    account,
+    () => true,
+    async (_, msg) => {
+      signatureInput = new TextDecoder().decode(msg);
+      return "signature";
+    },
+  );
+  await issuer.returnRelay(await issuer.requestRelay());
+  expect(frames.map((f) => f.type)).toEqual([
+    "relay-challenge",
+    "relay-grant",
+    "relay-return",
+  ]);
+  const f = frames[1];
+  expect(signatureInput.split("\0")).toEqual([
+    "p2party/signaling/relay-grant/v1",
+    "localhost:5349",
+    "verified-generation",
+    "peer",
+    f.requestId,
+    "vector",
+    f.nonce,
+  ]);
+  expect(f.signature).toBe("signature");
+  expect(frames[2].credential).toBe(grant.credential);
+});

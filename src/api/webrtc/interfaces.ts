@@ -21,6 +21,8 @@ export interface IRTCPeerConnection extends RTCPeerConnection {
   peerSocketGeneration?: string;
   /** Disarm the timers owned by this concrete WebRTC transport. */
   clearTransportTimers?: () => void;
+  relayPath?: import("./pathUpgrade").DirectFirstRelay;
+  coverRequiresDirect?: boolean;
   /** Retry the outstanding browser negotiation once room signaling returns. */
   resumeDeferredNegotiation?: () => void;
   makingOffer: boolean;
@@ -150,6 +152,7 @@ export interface RTCPeerConnectionParams {
 }
 
 export interface RTCSetDescriptionParams {
+  pathControl?: true;
   peerId: string;
   peerPublicKey: string;
   roomId: string;

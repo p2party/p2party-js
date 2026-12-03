@@ -26,6 +26,20 @@ export const handleChallenge = async (
   const message = new Uint8Array(prefix.length + 32);
   message.set(prefix);
   message.set(hexToUint8Array(challenge), prefix.length);
+  return {
+    type: "challenge",
+    publicKey: keyPair.publicKey,
+    challenge,
+    signature: await signSignalingProof(keyPair, message),
+    protocolVersion: SIGNALING_PROTOCOL_VERSION,
+  };
+};
+
+/** Both login and a grant bind a distinct domain to the current account key. */
+export const signSignalingProof = async (
+  keyPair: KeyPair,
+  message: Uint8Array<ArrayBuffer>,
+): Promise<string> => {
   const identity = readSigningIdentityId(keyPair.publicKey);
   if (!identity) throw new Error("Invalid signing identity");
   requireAllowedSigningSuite(identity.credential?.suite ?? "Ed25519");
@@ -39,13 +53,7 @@ export const handleChallenge = async (
           await getContactSignatureProvider(),
         )
       : await sign(message, secretKey);
-    return {
-      type: "challenge",
-      publicKey: keyPair.publicKey,
-      challenge,
-      signature: uint8ArrayToHex(signature),
-      protocolVersion: SIGNALING_PROTOCOL_VERSION,
-    };
+    return uint8ArrayToHex(signature);
   } finally {
     secretKey.fill(0);
   }

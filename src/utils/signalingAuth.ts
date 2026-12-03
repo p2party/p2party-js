@@ -90,7 +90,7 @@ export const isSignalingChallengeSuccess = (
  */
 export const parseTurnCredentials = (
   value: unknown,
-  nowMs = Date.now(),
+  nowMs: number | null = Date.now(),
 ): TurnCredentials | null => {
   if (!isRecord(value)) return null;
   if (
@@ -102,7 +102,7 @@ export const parseTurnCredentials = (
     ])
   )
     return null;
-  const nowUnixSeconds = Math.floor(nowMs / 1_000);
+  const nowUnixSeconds = nowMs === null ? null : Math.floor(nowMs / 1_000);
   if (
     !Array.isArray(value.urls) ||
     value.urls.length === 0 ||
@@ -123,10 +123,11 @@ export const parseTurnCredentials = (
     value.credential.length > MAX_TURN_CREDENTIAL_CHARS ||
     typeof value.expiresAtUnixSeconds !== "number" ||
     !Number.isSafeInteger(value.expiresAtUnixSeconds) ||
-    value.expiresAtUnixSeconds <
-      nowUnixSeconds + MIN_TURN_CREDENTIAL_REMAINING_SECONDS ||
-    value.expiresAtUnixSeconds >
-      nowUnixSeconds + MAX_TURN_CREDENTIAL_LIFETIME_SECONDS
+    (nowUnixSeconds !== null &&
+      (value.expiresAtUnixSeconds <
+        nowUnixSeconds + MIN_TURN_CREDENTIAL_REMAINING_SECONDS ||
+        value.expiresAtUnixSeconds >
+          nowUnixSeconds + MAX_TURN_CREDENTIAL_LIFETIME_SECONDS))
   )
     return null;
 

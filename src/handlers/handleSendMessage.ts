@@ -284,6 +284,8 @@ const stagedChunkStore: OutboundChunkStore = {
 };
 
 export interface OutboundMessageParams {
+  /** Real message length from durable staging, before any shuffled cell is read. */
+  readonly plaintextBytes?: number;
   readonly transferId: string;
   readonly hashHex: string;
   readonly merkleRoot: Uint8Array;
@@ -356,6 +358,7 @@ const CHUNK_KIND_DECOY = 2;
  * `withOutboundMessage` owns that call; after it nothing is rebuilt.
  */
 export class OutboundMessage {
+  readonly plaintextBytes?: number;
   readonly transferId: string;
   readonly hashHex: string;
   readonly merkleRoot: Uint8Array;
@@ -392,6 +395,7 @@ export class OutboundMessage {
     )
       throw new Error("Outbound message leaves do not match its chunk count");
     this.transferId = params.transferId;
+    this.plaintextBytes = params.plaintextBytes;
     this.hashHex = params.hashHex;
     this.merkleRoot = params.merkleRoot;
     this.merkleRootHex = uint8ArrayToHex(params.merkleRoot);
@@ -1731,10 +1735,15 @@ export const sendWithReconcile = async (
 
   let currentChannel = channel;
   let currentEpc = epc;
+  let releaseDirect: (() => void) | undefined;
   // v4: the combined key for this ratchet step, derived once and used for
   // every chunk of every pass. A re-bind that re-steps the ratchet replaces it.
   let chunkSealer = null as MessageChunkSealer | null;
   const runTransfer = async (): Promise<void> => {
+    if (currentEpc.relayPath)
+      releaseDirect = currentEpc.relayPath.reservePayload(
+        message.plaintextBytes ?? Infinity,
+      );
     let sealer = createMessageChunkSealer(
       messageKey,
       header,
@@ -1875,6 +1884,10 @@ export const sendWithReconcile = async (
           continue;
         }
         const restepped = rebound.messageKey !== messageKey;
+        if (currentEpc !== rebound.epc)
+          releaseDirect = rebound.epc.relayPath?.reservePayload(
+            message.plaintextBytes ?? Infinity,
+          );
         currentEpc = rebound.epc;
         transportGateLease = rebound.lease;
         messageKey = rebound.messageKey;
@@ -1941,6 +1954,7 @@ export const sendWithReconcile = async (
       async () => {
         try {
           await runTransfer();
+          releaseDirect?.();
         } finally {
           if (
             signal?.aborted &&
@@ -2775,6 +2789,7 @@ export const handleSendMessage = async (
         hashHex,
         merkleRoot,
         totalChunks,
+        plaintextBytes: manifest.totalSize,
         chunkHashes,
         merkleModule,
       },

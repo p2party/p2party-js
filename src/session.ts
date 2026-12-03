@@ -1,3 +1,10 @@
+export {
+  loadDirectory,
+  pick,
+  readServerDescriptor,
+  type DirectoryRoles,
+  type ServerDescriptor,
+} from "./directory";
 import libcrypto from "./cryptography/libcrypto";
 export {
   solveAdmissionWork,

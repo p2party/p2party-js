@@ -1,3 +1,4 @@
+import { RELAY_GRANT_PATH } from "./constants";
 import { readAdmissionChallenge, solveAdmissionWork } from "./admissionWork";
 import { parseTurnCredentials } from "./signalingAuth";
 import type { TurnCredentials } from "./interfaces";
@@ -90,7 +91,7 @@ export function createSeatRelayIssuer({
     !/^[A-Za-z0-9_-]{43}$/.test(seat)
   )
     throw new Error("Invalid introduction seat or store origin");
-  const endpoint = new URL("/service/relay-grant", issuer);
+  const endpoint = new URL(RELAY_GRANT_PATH, issuer);
   const issued = new WeakMap<
     TurnCredentials,
     { username: string; credential: string }

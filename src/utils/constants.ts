@@ -84,6 +84,7 @@ export const DECRYPTED_LEN = CHUNK_PLAINTEXT_LEN;
 export const PROTOCOL_VERSION = 4;
 /** WebSocket signaling is versioned separately from encrypted peer frames. */
 export const SIGNALING_PROTOCOL_VERSION = 5;
+export const RELAY_GRANT_PATH = "/service/relay-grant";
 export const FRAME_TYPE_LEN = 1;
 export const FRAME_TYPE_HANDSHAKE = 1;
 export const FRAME_TYPE_CHUNK = 2;

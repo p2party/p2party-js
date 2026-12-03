@@ -91,6 +91,27 @@ test("ICE reports contain aggregate candidate types and the selected pair only",
   expect(seen).toHaveLength(count);
 });
 
+test("a browser’s bracketed IPv6 host candidate changes only the reported boolean", () => {
+  const pc = new EventTarget();
+  const seen: IceObservation[] = [];
+  const controller = new AbortController();
+  observeIceConnection(
+    pc as RTCPeerConnection,
+    (event) => seen.push(event),
+    controller.signal,
+  );
+  for (const address of ["peer.local", "[2001:2:0:1::2]"]) {
+    pc.dispatchEvent(
+      Object.assign(new Event("icecandidate"), {
+        candidate: { type: "host", address },
+      }),
+    );
+  }
+  expect(seen.map((event) => event.detail.globalIPv6)).toEqual([false, true]);
+  expect(JSON.stringify(seen)).not.toMatch(/2001:|peer\.local/);
+  controller.abort();
+});
+
 test("a named room only observes its own first validated receipt and stops on abort", () => {
   const controller = new AbortController(),
     seen: string[] = [];

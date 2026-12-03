@@ -105,7 +105,7 @@ export function observeIceConnection(
     ({ candidate }) => {
       if (!candidate || !candidateType(candidate.type)) return;
       counts[candidate.type]++;
-      globalIPv6 ||= /^[23][0-9a-f]{3}:/i.test(candidate.address ?? "");
+      globalIPv6 ||= /^\[?[23][0-9a-f]{3}:/i.test(candidate.address ?? "");
       phase ??= "ice-gathering";
       report();
     },

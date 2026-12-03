@@ -4,6 +4,10 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.18.4
+
+- The ICE observer recognizes global IPv6 candidates when the browser surrounds the address with brackets. Chromium 159 exposed that form on an isolated dual-stack link. The connection report records only the boolean.
+
 ## 0.18.3
 
 - Named rooms and blind introductions now read the selected ICE pair from the handshake’s existing browser statistics. Sampling on the earlier ICE event in 0.18.2 delayed authentication and caused refresh failures in two Chromium profiles on one Mac. The standalone observer returns a function for applications to call once their session is authenticated.

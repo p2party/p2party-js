@@ -25,8 +25,8 @@ const loaderPath = resolve(
 );
 
 const wasmBytes = readFileSync(wasmPath);
-const sha384 = createHash("sha384").update(wasmBytes).digest("base64");
-const newIntegrity = `sha384-${sha384}`;
+const sha512 = createHash("sha512").update(wasmBytes).digest("base64");
+const newIntegrity = `sha512-${sha512}`;
 
 const source = readFileSync(loaderPath, "utf-8");
 
@@ -38,7 +38,7 @@ const source = readFileSync(loaderPath, "utf-8");
 // writes six spaces, format:check demands four, and CI runs release:pack
 // immediately before check. Touching just the literal has no opinion about
 // layout, so Prettier stays the sole authority on formatting.
-const literal = /"sha384-[A-Za-z0-9+/=]+"/g;
+const literal = /"sha512-[A-Za-z0-9+/=]+"/g;
 const matches = source.match(literal) ?? [];
 if (matches.length !== 1) {
   console.error(

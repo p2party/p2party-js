@@ -9,12 +9,11 @@ const expectedBytes = await readFile("lib/libcrypto.wasm");
 const provenance = JSON.parse(
   await readFile("lib/libcrypto.provenance.json", "utf8"),
 );
-const expectedSha256 = createHash("sha256").update(expectedBytes).digest("hex");
-const expectedSri = `sha384-${createHash("sha384")
-  .update(expectedBytes)
-  .digest("base64")}`;
-if (provenance.artifact?.sha256 !== expectedSha256)
-  throw new Error("packaged WASM does not match its provenance SHA-256");
+const digest = createHash("sha512").update(expectedBytes).digest();
+const expectedSha512 = digest.toString("hex");
+const expectedSri = `sha512-${digest.toString("base64")}`;
+if (provenance.artifact?.sha512 !== expectedSha512)
+  throw new Error("packaged WASM does not match its provenance SHA-512");
 if (provenance.artifact?.sri !== expectedSri)
   throw new Error("packaged WASM does not match its provenance SRI");
 
@@ -34,16 +33,8 @@ for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const receivedBytes = Buffer.from(await response.arrayBuffer());
     if (!receivedBytes.equals(expectedBytes))
       throw new Error("CDN returned bytes that differ from the release WASM");
-    const receivedSha256 = createHash("sha256")
-      .update(receivedBytes)
-      .digest("hex");
-    const receivedSri = `sha384-${createHash("sha384")
-      .update(receivedBytes)
-      .digest("base64")}`;
-    if (receivedSha256 !== expectedSha256 || receivedSri !== expectedSri)
-      throw new Error("CDN WASM digest verification failed");
     console.log(
-      `Verified ${assetUrl.href}: ${receivedBytes.byteLength} bytes, SHA-256 ${receivedSha256}, ${receivedSri}`,
+      `Verified ${assetUrl.href}: ${receivedBytes.byteLength} bytes, SHA-512 ${expectedSha512}, ${expectedSri}`,
     );
     process.exit(0);
   } catch (error) {

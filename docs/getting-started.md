@@ -565,7 +565,7 @@ The root bundle embeds the worker source; normal package consumers do not
 construct its URL.
 
 The browser root fetches the exact versioned CDN WASM under a build-pinned
-SHA-384 Subresource Integrity value. JavaScript and WASM are one release unit —
+SHA-512 Subresource Integrity value. JavaScript and WASM are one release unit —
 never pair 0.14 JavaScript with an older WASM.
 
 Self-hosting those bytes, and passing them directly to `p2party/session`, are

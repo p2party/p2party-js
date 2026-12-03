@@ -83,7 +83,7 @@ const onPage = async <T>(
 
 const CAPACITOR_WASM = "capacitor://localhost/vendor/p2party/libcrypto.wasm";
 
-describe("wasmLoader checks the SHA-384 of the bytes it fetches", () => {
+describe("wasmLoader checks the SHA-512 of the bytes it fetches", () => {
   test("rejects a tampered wasm from a pinned URL", async () => {
     const tampered = tamperedWasm();
     expect(WebAssembly.validate(tampered)).toBe(true);
@@ -96,7 +96,7 @@ describe("wasmLoader checks the SHA-384 of the bytes it fetches", () => {
         `http://127.0.0.1:${String(server.port)}/libcrypto.wasm`,
       );
       await expect(wasmLoader(memory())).rejects.toThrow(
-        "failed its SHA-384 integrity check",
+        "failed its SHA-512 integrity check",
       );
       expect(requests()).toBe(1);
     } finally {
@@ -204,7 +204,7 @@ describe("setWasmSourceUrl accepts https: or the page's own origin", () => {
         const { setWasmSourceUrl, wasmLoader } = await freshLoader();
         setWasmSourceUrl(CAPACITOR_WASM);
         await expect(wasmLoader(memory())).rejects.toThrow(
-          "failed its SHA-384 integrity check",
+          "failed its SHA-512 integrity check",
         );
         expect(tampered).toHaveBeenCalledTimes(1);
       } finally {
@@ -297,7 +297,7 @@ describe("plain http: is accepted only from loopback or the page's own origin", 
         `http://127.0.0.1:${String(server.port)}/libcrypto.wasm`,
       );
       await expect(wasmLoader(memory())).rejects.toThrow(
-        "failed its SHA-384 integrity check",
+        "failed its SHA-512 integrity check",
       );
       expect(requests()).toBe(1);
     } finally {

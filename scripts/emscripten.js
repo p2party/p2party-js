@@ -6,13 +6,15 @@ const { execFileSync } = require("child_process");
 
 const { methodsPath, libsodiumRepositoryPath } = require("./paths");
 
-const LIBSODIUM_COMMIT = "05de1ce8088d4281a6264800070baf4ddf17b6a4";
-const LIBSODIUM_TREE = "08eb21829cd70a2bf53acae3f88f435eef0cfd5f";
-const MLKEM_NATIVE_COMMIT = "4d69d6b0358e678e3a694ea1bb8404a41770f68e";
-const MLKEM_NATIVE_SOURCE_TREE_SHA256 =
-  "e4d0469fc4edf1e0773b1043b47b05c182c1febd462c17612481a243c00c73ae";
-const MLKEM_WRAPPER_SHA256 =
-  "3277ce2b16265d4c59d7f0c8c185b94aa232232e748dd5eee810c00d4bb65c39";
+const {
+  LIBSODIUM_COMMIT,
+  LIBSODIUM_TREE,
+  MLKEM_NATIVE_COMMIT,
+  MLKEM_NATIVE_SOURCE_TREE_SHA512,
+  MLKEM_WRAPPER_SHA512,
+  listFiles,
+  digestFiles,
+} = require("./cryptoSourcePins.js");
 
 const buildPath = path.join(process.cwd(), "src", "cryptography");
 const finalJsPath = path.join(buildPath, "libcrypto.js");
@@ -83,31 +85,6 @@ const assertEqual = (actual, expected, description) => {
 
 const sha = (algorithm, bytes, encoding = "hex") =>
   crypto.createHash(algorithm).update(bytes).digest(encoding);
-
-const listFiles = (root, current = root) =>
-  fs
-    .readdirSync(current, { withFileTypes: true })
-    .flatMap((entry) => {
-      const absolutePath = path.join(current, entry.name);
-      return entry.isDirectory()
-        ? listFiles(root, absolutePath)
-        : [path.relative(root, absolutePath).split(path.sep).join("/")];
-    })
-    .sort();
-
-const digestFiles = (root, relativePaths) => {
-  const hash = crypto.createHash("sha256");
-  for (const relativePath of relativePaths) {
-    const bytes = fs.readFileSync(path.join(root, relativePath));
-    const byteLength = Buffer.alloc(8);
-    byteLength.writeBigUInt64BE(BigInt(bytes.byteLength));
-    hash.update(relativePath);
-    hash.update(Buffer.from([0]));
-    hash.update(byteLength);
-    hash.update(bytes);
-  }
-  return hash.digest("hex");
-};
 
 const exportedFunctions = [
   "_malloc",
@@ -260,20 +237,20 @@ const emccArgs = [
 ];
 
 try {
-  const mlkemSourceTreeSha256 = digestFiles(
+  const mlkemSourceTreeSha512 = digestFiles(
     mlkemIncludePath,
     listFiles(mlkemIncludePath),
   );
-  const mlkemWrapperSha256 = digestFiles(buildPath, mlkemWrapperFiles);
+  const mlkemWrapperSha512 = digestFiles(buildPath, mlkemWrapperFiles);
   assertEqual(
-    mlkemSourceTreeSha256,
-    MLKEM_NATIVE_SOURCE_TREE_SHA256,
-    "mlkem-native vendored source tree SHA-256",
+    mlkemSourceTreeSha512,
+    MLKEM_NATIVE_SOURCE_TREE_SHA512,
+    "mlkem-native vendored source tree SHA-512",
   );
   assertEqual(
-    mlkemWrapperSha256,
-    MLKEM_WRAPPER_SHA256,
-    "p2party ML-KEM wrapper SHA-256",
+    mlkemWrapperSha512,
+    MLKEM_WRAPPER_SHA512,
+    "p2party ML-KEM wrapper SHA-512",
   );
 
   const resolvedCommit = capture("git", [
@@ -386,7 +363,7 @@ try {
       `Could not parse an Emscripten version from: ${emscriptenBanner}`,
     );
   const provenance = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     sources: {
       libsodium: {
         releaseLine: "1.0.22-stable",
@@ -398,8 +375,8 @@ try {
       mlkemNative: {
         release: "v2.1.0",
         commit: MLKEM_NATIVE_COMMIT,
-        sourceTreeSha256: mlkemSourceTreeSha256,
-        wrapperSha256: mlkemWrapperSha256,
+        sourceTreeSha512: mlkemSourceTreeSha512,
+        wrapperSha512: mlkemWrapperSha512,
         backend: "portable-c",
         parameterSets: [512, 768, 1024],
         multilevel: {
@@ -419,8 +396,8 @@ try {
     artifact: {
       file: "libcrypto.wasm",
       bytes: wasmBytes.byteLength,
-      sha256: sha("sha256", wasmBytes),
-      sri: `sha384-${sha("sha384", wasmBytes, "base64")}`,
+      sha512: sha("sha512", wasmBytes),
+      sri: `sha512-${sha("sha512", wasmBytes, "base64")}`,
     },
   };
   fs.writeFileSync(

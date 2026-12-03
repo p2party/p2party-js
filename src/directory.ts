@@ -56,6 +56,7 @@ function text(value: unknown, max: number): value is string {
     value.length > 0 &&
     value.length <= max &&
     value.trim() === value &&
+    // eslint-disable-next-line no-control-regex -- The wire format excludes ASCII controls.
     !/[\x00-\x1f\x7f]/.test(value)
   );
 }

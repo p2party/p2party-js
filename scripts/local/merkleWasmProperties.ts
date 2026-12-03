@@ -72,8 +72,8 @@ const wasmBytes = readFileSync(
   new URL("../../src/cryptography/libcrypto.wasm", import.meta.url),
 );
 assert.equal(
-  createHash("sha256").update(wasmBytes).digest("hex"),
-  provenance.artifact.sha256,
+  createHash("sha512").update(wasmBytes).digest("hex"),
+  provenance.artifact.sha512,
   "WASM provenance digest",
 );
 const wasm = await loadTestModule();
@@ -132,5 +132,5 @@ for (const [caseIndex, leafCount] of trees.entries()) {
   }
 }
 console.log(
-  `Verified ${trees.length} Merkle trees with seed ${seedLabel} and WASM ${provenance.artifact.sha256}.`,
+  `Verified ${trees.length} Merkle trees with seed ${seedLabel} and WASM ${provenance.artifact.sha512}.`,
 );

@@ -36,6 +36,12 @@ The same entry point exports `solveAdmissionWork(challenge, { signal })`. It ret
 
 `createSeatRelayIssuer({ storeOrigin, seat })` binds a relay grant to the primary store that issued this introduction. After direct ICE fails, call `requestRelay({ signal })` for TURN URLs and credentials. Keep the grant in memory and call `returnRelay(grant, { signal })` on that issuer once both peers confirm delivery over their direct path. The application supplies the authenticated channel for ICE renegotiation. A scheduled-cover session waits for direct connectivity.
 
+## Server directory
+
+`loadDirectory(origins, signal?)` fetches the signed descriptor from each selected HTTPS origin. It checks the origin, the operator’s Ed25519 signature, the protocol version and the issue time. Requests omit credentials and referrers. Entries with invalid signatures, expired timestamps or failed requests are skipped. The returned `peers` list contains suggestions that the caller can present for selection.
+
+`pick(directory, "introduce")` selects up to two origins offering introductions. It prefers different signing keys and sets `sameOperator` when every selected entry uses one key. An operator can control several keys. Other roles default to one result. Pass `{ distinctOperators, prefer }` to change the requested count and origin preference. `readServerDescriptor(value, origin, now?)` verifies an individual descriptor and returns `undefined` when it fails verification.
+
 ## Files over an existing group connection
 
 Use `createRoomFileCodec({ wasmBinary })` with an authenticated, ordered carrier. Give each transfer its own receiver. Feed the writes from `codec.encode(file, signal)` to `codec.receiver()` in order. The receiver reports saved bytes and returns a completed `File` only after verifying its SHA-512. The sender and receiver share the named-room implementation of the padded file cells, metadata and chunk geometry. The carrier owns authorization, acknowledgments and duplicate suppression. This API keeps its partial file in the open session. Named rooms additionally have an IndexedDB outbox for recovery.
@@ -539,7 +545,7 @@ release.
 
 Omitting `wasmBinary` does not always mean a network call. On Node and Bun the
 loader reads this release's WASM from the installed package — the file next to
-the bundle — and hashes it against the build-pinned SHA-384 before use, so an
+the bundle — and hashes it against the build-pinned SHA-512 before use, so an
 offline or air-gapped install needs no configuration. It falls back to the
 immutable versioned p2party CDN artifact, under the same SRI, only when that
 read fails or the digest does not match. In a browser, where there is no

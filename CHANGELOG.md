@@ -4,6 +4,11 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.18.6
+
+- The session API verifies signed server directories from the HTTPS origins selected for an invitation. Introduction selection prefers distinct operator signing keys.
+- The SDK uses native SHA-512 for WASM integrity, release provenance and CDN metadata. The provenance schema is version 2.
+
 ## 0.18.5
 
 - Named rooms can opt into a direct-first relay with `hostedRelay`. A failed direct ICE attempt can request a short grant on the authenticated signaling socket. When the browsers try direct ICE again, the existing relay remains available for messages and small files. Both browsers confirm delivery on the selected direct path before returning their grants.

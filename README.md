@@ -15,7 +15,7 @@ The SDK uses native typed-array codecs for room hashes and transfer identifiers.
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-This release pairs **SDK 0.18.5** with signaling protocol **5**. The
+This release pairs **SDK 0.18.6** with signaling protocol **5**. The
 protocol between peers remains **4**. Upgrade a self-hosted signaling server
 to 0.2.0 or later before updating its clients. This SDK opens a keyless
 WebSocket URL, signs a challenge bound to the host, and joins with a hash of the
@@ -117,11 +117,11 @@ Capture the people on the selected channel with `p2party.channelRecipients(roomI
 
 ## Install
 
-The tagged GitHub release provides the checked 0.18.5 archive.
-[Archive and SHA-256 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.18.5)
+The tagged GitHub release provides the checked 0.18.6 archive.
+[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.18.6)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.18.5/p2party-0.18.5.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.18.6/p2party-0.18.6.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -129,8 +129,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 256 -c p2party-0.18.5.tgz.sha256
-npm install ./p2party-0.18.5.tgz
+shasum -a 512 -c p2party-0.18.6.tgz.sha512
+npm install ./p2party-0.18.6.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -139,8 +139,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.18.5 dist.integrity
-openssl dgst -sha512 -binary p2party-0.18.5.tgz | openssl base64 -A
+npm view p2party@0.18.6 dist.integrity
+openssl dgst -sha512 -binary p2party-0.18.6.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.
@@ -844,14 +844,14 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <title>p2party in one file</title>
 
 <script
-  src="https://cdn.p2party.com/@0.18.5/p2party.min.js"
-  integrity="sha384-2j18IXoy7h7DFOn9EuziKvY1cFOkRRKRNpYIvlioASg+REMCbbO1A/95THM+qcvx"
+  src="https://cdn.p2party.com/@0.18.6/p2party.min.js"
+  integrity="sha512-lAldMTl9Xjb/89bnECG0HOYxJJ8F3Y7X5Wdb+OVQx5V5qEBylOc2XY4HWprYz1R0YLuZxu7fdaJX1AaBcp22Tg=="
   crossorigin="anonymous"
 ></script>
 
 <script type="module">
   // The bundle embeds its worker and fetches its own WASM from the same
-  // versioned path, under a build-pinned SHA-384 SRI.
+  // versioned path, under a build-pinned SHA-512 SRI.
   const name = prompt("Two-word room name (leave empty to create)");
   if (name === null) throw Error("Cancelled");
   const invitation = name.trim()
@@ -887,7 +887,7 @@ https://cdn.p2party.com/@<version>/libcrypto.wasm  the cryptographic module
 The `integrity` value above is this release's bundle, and the release build
 fails if the README and the built artifact ever disagree — so it is safe to
 copy verbatim. The worker, if you host it yourself, is
-`integrity=sha384-sRM0tdAE85in2kiVgN2zKo63002R6RBXBUm3LHOeYJGOzwi2A5NB0f945u306aqp`.
+`integrity=sha512-mA9DhxvDmtTDcJOxselbXV5vXPIR9qKC5AkS27NiYY8oAUmKbeGb2BRiRL91vDJQlFqAT4VsFEXxT1IMAtf33g==`.
 
 The WASM is integrity-checked whether or not you pin the script: that hash is
 compiled into the bundle and cannot be turned off.
@@ -895,7 +895,7 @@ compiled into the bundle and cannot be turned off.
 ## Local, self-hosted, or release-pinned WASM
 
 The browser root fetches the exact versioned CDN WASM by default. Before it
-instantiates the bytes, the loader computes their SHA-384 and compares it with
+instantiates the bytes, the loader computes their SHA-512 and compares it with
 the build-pinned digest, on every runtime. The request also carries that digest
 as its SRI `integrity` value, which browsers enforce and Bun ignores. A
 self-hosted app can point the loader at the same release bytes before calling
@@ -921,7 +921,7 @@ p2party.setWasmSourceUrl(
 It throws a `TypeError` for anything else, including every `data:`, `blob:`,
 `javascript:` and `file:` URL. Node and Bun have no page origin, so there only
 `https:` and loopback `http:` sources are accepted. Whatever the source, bytes
-whose SHA-384 differs from the pinned digest are refused before instantiation.
+whose SHA-512 differs from the pinned digest are refused before instantiation.
 
 ### Get the WASM and check it
 
@@ -956,26 +956,25 @@ content matches; enabling compression never overwrites a published version.
 Upload preparation compresses the validated artifacts already in `lib/`; it
 does not replace them from a local development crypto build.
 
-Check what you downloaded before you serve it. The SHA-256 and the SRI value
-are both recorded in the provenance file:
+Check what you downloaded before you serve it. The SHA-512 digest and its SRI encoding
+appear in the provenance file.
 
 ```sh
-shasum -a 256 libcrypto.wasm
-openssl dgst -sha384 -binary libcrypto.wasm | openssl base64 -A
+shasum -a 512 libcrypto.wasm
+openssl dgst -sha512 -binary libcrypto.wasm | openssl base64 -A
 ```
 
 Compare them against `libcrypto.provenance.json`, which records the same
-`sha256` and `sri` for the bytes the same release ships. CDN and npm cannot
-diverge for a release the pipeline actually ran: `.github/workflows/release.yml`
-unpacks the validated tarball, uploads the CDN object from it, and runs
-`npm run verify:cdn` before `npm publish`.
+`sha512` and `sri` for the release bytes. The maintainer uploads the CDN
+objects from the checked tarball and runs `npm run verify:cdn` against the
+versioned public WASM.
 
 Serve the file yourself and point the browser root at it with
 `setWasmSourceUrl()` above, or hand the bytes straight to `p2party/session`.
 Self-hosting is the path that works today for every version, published or not.
 
 On Node and Bun, `p2party/session` needs none of this: it reads the WASM from
-the installed package and checks it against the same pinned SHA-384, so an
+the installed package and checks it against the same pinned SHA-512, so an
 offline or air-gapped install works with no configuration and no network call.
 Supply `wasmBinary` only to override that — bytes you host, embed, or verify
 yourself:
@@ -1018,10 +1017,9 @@ validates the cryptographic artifacts in a fresh staging tree, checks the
 vendored source digests and provenance, enforces the tarball allowlist, and
 produces `p2party-<version>.tgz`. Direct source-tree publication is refused.
 
-Tagged releases publish immutable CDN objects first, fetch the public WASM back
-and compare its exact bytes, SHA-256 and SRI to the validated build. The
-maintainer publishes the checked tarball to npm. Setting the repository variable
-`P2PARTY_AUTO_PUBLISH_NPM` to `true` enables tagged npm publication with provenance.
+The maintainer checks the release locally and publishes the tarball and its
+SHA-512 checksum with the matching Git tag. CDN assets come from that tarball.
+The maintainer handles npm publication separately.
 
 ## Built on
 

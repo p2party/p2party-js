@@ -11,7 +11,7 @@ import {
 } from "@aws-sdk/client-s3";
 import pkg from "../package.json" with { type: "json" };
 
-const sha256Hex = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const sha512Hex = (bytes) => createHash("sha512").update(bytes).digest("hex");
 
 const requiredEnvironment = (name) => {
   const value = process.env[name]?.trim();
@@ -106,8 +106,8 @@ const headObject = async (key) => {
  * Fetching and decoding the object costs one GET per asset and answers the
  * question that matters: is the published artifact the one this build made?
  */
-const assertSameObject = async (key, head, compressedSha256, asset) => {
-  if (head?.Metadata?.sha256 === compressedSha256) return "identical bytes";
+const assertSameObject = async (key, head, compressedSha512, asset) => {
+  if (head?.Metadata?.sha512 === compressedSha512) return "identical bytes";
 
   const published = await client.send(
     new GetObjectCommand({ Bucket: bucket, Key: key }),
@@ -129,18 +129,18 @@ const assertSameObject = async (key, head, compressedSha256, asset) => {
   if (!publishedBytes.equals(localBytes))
     throw new Error(
       `refusing to replace immutable CDN object ${key}: published content is ` +
-        `${sha256Hex(publishedBytes)}, this release builds ${sha256Hex(localBytes)}`,
+        `${sha512Hex(publishedBytes)}, this release builds ${sha512Hex(localBytes)}`,
     );
   return "identical content, different compression";
 };
 
 for (const asset of assets) {
   const body = await readFile(asset.source);
-  const sha256 = createHash("sha256").update(body).digest("hex");
+  const sha512 = createHash("sha512").update(body).digest("hex");
   const key = path.posix.join(`@${pkg.version}`, asset.keyName);
   const existing = await headObject(key);
   if (existing) {
-    const how = await assertSameObject(key, existing, sha256, asset);
+    const how = await assertSameObject(key, existing, sha512, asset);
     console.log(`Already published ${key} (${how})`);
     continue;
   }
@@ -156,16 +156,16 @@ for (const asset of assets) {
         ...(asset.contentEncoding
           ? { ContentEncoding: asset.contentEncoding }
           : {}),
-        Metadata: { sha256 },
+        Metadata: { sha512 },
         IfNoneMatch: "*",
       }),
     );
-    console.log(`Published ${asset.source} -> ${key} (${sha256})`);
+    console.log(`Published ${asset.source} -> ${key} (${sha512})`);
   } catch (error) {
     if (error?.$metadata?.httpStatusCode !== 412) throw error;
     const racedObject = await headObject(key);
     if (!racedObject) throw error;
-    const how = await assertSameObject(key, racedObject, sha256, asset);
+    const how = await assertSameObject(key, racedObject, sha512, asset);
     console.log(`Already published concurrently ${key} (${how})`);
   }
 }

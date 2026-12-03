@@ -46,7 +46,7 @@ const runUploader = (existing: "absent" | "raw" | "different" | "race") => {
         "db.worker.js": Buffer.from("self.onmessage = () => {};"),
         "libcrypto.wasm": Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
       };
-      const hash = (body) => createHash("sha256").update(body).digest("hex");
+      const hash = (body) => createHash("sha512").update(body).digest("hex");
       const puts = [];
       let wasmGets = 0;
       let raced = false;
@@ -66,7 +66,8 @@ const runUploader = (existing: "absent" | "raw" | "different" | "race") => {
           const wasm = name === "libcrypto.wasm";
           if (command instanceof HeadObjectCommand) {
             if (!wasm || existing === "absent" || (existing === "race" && !raced)) throw notFound();
-            return { Metadata: { sha256: hash(remote) }, ContentType: "application/wasm" };
+            const metadata = existing === "raw" ? {} : { sha512: hash(remote) };
+            return { Metadata: metadata, ContentType: "application/wasm" };
           }
           if (command instanceof GetObjectCommand) {
             if (!wasm) throw new Error("unexpected fixture GET");
@@ -79,7 +80,7 @@ const runUploader = (existing: "absent" | "raw" | "different" | "race") => {
             contentType: input.ContentType,
             contentEncoding: input.ContentEncoding,
             decodedMatches: gunzipSync(input.Body).equals(raw[name]),
-            storedHashMatches: input.Metadata.sha256 === hash(input.Body),
+            storedHashMatches: input.Metadata.sha512 === hash(input.Body),
             ifNoneMatch: input.IfNoneMatch,
           });
           if (wasm && existing === "race") {

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "sources": {
     "libsodium": {
       "releaseLine": "1.0.22-stable",
@@ -11,8 +11,8 @@
     "mlkemNative": {
       "release": "v2.1.0",
       "commit": "4d69d6b0358e678e3a694ea1bb8404a41770f68e",
-      "sourceTreeSha256": "e4d0469fc4edf1e0773b1043b47b05c182c1febd462c17612481a243c00c73ae",
-      "wrapperSha256": "3277ce2b16265d4c59d7f0c8c185b94aa232232e748dd5eee810c00d4bb65c39",
+      "sourceTreeSha512": "df70593dba385182236c4a60bf9a4f27faf32bb1906f777e1f59d8c2e49aefea038fc428b2d4df4fac22ff1cb9d54a44f44a3c057c23823517d360f2efe034cd",
+      "wrapperSha512": "4a94c0bc1d6e4b9dd3967bba66b39e2e7048ddc6add17cf7b1df27252563ba3824d91ad909d098ee40cf98b279ef2930af133ef0909ea0ec4195145e970c46a0",
       "backend": "portable-c",
       "parameterSets": [
         512,
@@ -39,7 +39,7 @@
   "artifact": {
     "file": "libcrypto.wasm",
     "bytes": 232181,
-    "sha256": "34a866df90d13b43292a0b1eaa3182b01d1994e03fc533c799ce01bdf11691a2",
-    "sri": "sha384-vDjnb66aoxATbFGr+3bH1k6zuofJfgPMrEBXnVIPO9iRUIVoIoeyGpT7ZrXtaHis"
+    "sha512": "d4f293caaeb0877031f95d9dc363aec3dcd5f1c85401cf43dcf99dbe7452bdaf62f40f25a749b3f3f8fcb9009c8643fb21659e4dd27d9ca5c06bb504660cde8e",
+    "sri": "sha512-1PKTyq6wh3Ax+V2dw2Ouw9zV8chUAc9D3PmdvnRSva9i9A8lp0mz8/j8uQCchkP7IWWeTdJ9nKXAa7UEZgzejg=="
   }
 }

@@ -5,12 +5,12 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import cryptoSourcePins from "./cryptoSourcePins.js";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -31,15 +31,17 @@ const bun = process.platform === "win32" ? "bun.exe" : "bun";
 const sourceDateEpoch = process.env.SOURCE_DATE_EPOCH ?? "0";
 const expectedNodeMajor = 26;
 const expectedEmscriptenVersion = "7.0.1";
-const expectedLibsodiumCommit = "05de1ce8088d4281a6264800070baf4ddf17b6a4";
-const expectedLibsodiumTree = "08eb21829cd70a2bf53acae3f88f435eef0cfd5f";
-const expectedMlkemNativeCommit = "4d69d6b0358e678e3a694ea1bb8404a41770f68e";
-const expectedMlkemNativeSourceTreeSha256 =
-  "e4d0469fc4edf1e0773b1043b47b05c182c1febd462c17612481a243c00c73ae";
-const expectedMlkemWrapperSha256 =
-  "3277ce2b16265d4c59d7f0c8c185b94aa232232e748dd5eee810c00d4bb65c39";
-const expectedRoomWordlistSha256 =
-  "531238ede7be78f5fd444b3a4452b023f408f0146aa82bd9fe03aad902b3ff8e";
+const {
+  LIBSODIUM_COMMIT: expectedLibsodiumCommit,
+  LIBSODIUM_TREE: expectedLibsodiumTree,
+  MLKEM_NATIVE_COMMIT: expectedMlkemNativeCommit,
+  MLKEM_NATIVE_SOURCE_TREE_SHA512: expectedMlkemNativeSourceTreeSha512,
+  MLKEM_WRAPPER_SHA512: expectedMlkemWrapperSha512,
+  digestFiles,
+  listFiles,
+} = cryptoSourcePins;
+const expectedRoomWordlistSha512 =
+  "c0143ee33fc59956e5de5049a1c95e953d4b1d57ce963c51dc6ed0f1f998cb3350ff21243f90e6ecc3ec8eab89d2281cd9e508eb471950b17a66510c5c67b4eb";
 const releaseRoot = mkdtempSync(
   path.join(realpathSync(tmpdir()), "p2party-release-"),
 );
@@ -70,31 +72,7 @@ const sha = (algorithm, bytes) =>
   createHash(algorithm).update(bytes).digest("hex");
 
 const sri = (bytes) =>
-  `sha384-${createHash("sha384").update(bytes).digest("base64")}`;
-
-const listFiles = (root, current = root) =>
-  readdirSync(current, { withFileTypes: true })
-    .flatMap((entry) => {
-      const absolutePath = path.join(current, entry.name);
-      return entry.isDirectory()
-        ? listFiles(root, absolutePath)
-        : [path.relative(root, absolutePath).split(path.sep).join("/")];
-    })
-    .sort();
-
-const digestFiles = (root, relativePaths) => {
-  const hash = createHash("sha256");
-  for (const relativePath of relativePaths) {
-    const bytes = readFileSync(path.join(root, relativePath));
-    const byteLength = Buffer.alloc(8);
-    byteLength.writeBigUInt64BE(BigInt(bytes.byteLength));
-    hash.update(relativePath);
-    hash.update(Buffer.from([0]));
-    hash.update(byteLength);
-    hash.update(bytes);
-  }
-  return hash.digest("hex");
-};
+  `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
 
 const fail = (message) => {
   throw new Error(`release validation failed: ${message}`);
@@ -169,7 +147,7 @@ const validateWasmGlue = async (wasmBytes) => {
 };
 
 const validateCryptoProvenance = (provenance, wasmBytes) => {
-  if (provenance.schemaVersion !== 1)
+  if (provenance.schemaVersion !== 2)
     fail("crypto provenance has an unsupported schema version");
   if (provenance.sources?.libsodium?.commit !== expectedLibsodiumCommit)
     fail("crypto provenance has an unexpected libsodium commit");
@@ -180,13 +158,13 @@ const validateCryptoProvenance = (provenance, wasmBytes) => {
   if (provenance.sources?.mlkemNative?.commit !== expectedMlkemNativeCommit)
     fail("crypto provenance has an unexpected mlkem-native commit");
   if (
-    provenance.sources?.mlkemNative?.sourceTreeSha256 !==
-    expectedMlkemNativeSourceTreeSha256
+    provenance.sources?.mlkemNative?.sourceTreeSha512 !==
+    expectedMlkemNativeSourceTreeSha512
   )
     fail("crypto provenance has an unexpected mlkem-native source-tree digest");
   if (
-    provenance.sources?.mlkemNative?.wrapperSha256 !==
-    expectedMlkemWrapperSha256
+    provenance.sources?.mlkemNative?.wrapperSha512 !==
+    expectedMlkemWrapperSha512
   )
     fail("crypto provenance has an unexpected ML-KEM wrapper digest");
   if (
@@ -217,8 +195,8 @@ const validateCryptoProvenance = (provenance, wasmBytes) => {
     );
   if (provenance.artifact?.bytes !== wasmBytes.byteLength)
     fail("crypto provenance has an incorrect WASM byte length");
-  if (provenance.artifact?.sha256 !== sha("sha256", wasmBytes))
-    fail("crypto provenance has an incorrect WASM SHA-256");
+  if (provenance.artifact?.sha512 !== sha("sha512", wasmBytes))
+    fail("crypto provenance has an incorrect WASM SHA-512");
   if (provenance.artifact?.sri !== sri(wasmBytes))
     fail("crypto provenance has an incorrect WASM SRI");
 };
@@ -346,7 +324,7 @@ const syncDocumentedIntegrity = () => {
   // manual copy-paste on every bundle change, which is the kind of step that
   // eventually gets skipped.
   readme = readme.replace(
-    /integrity="sha384-[A-Za-z0-9+/=]+"/u,
+    /integrity="sha512-[A-Za-z0-9+/=]+"/u,
     `integrity="${bundleSri}"`,
   );
   // The src and the integrity are only correct as a pair: a pinned hash names
@@ -356,11 +334,11 @@ const syncDocumentedIntegrity = () => {
     /src="https:\/\/cdn\.p2party\.com\/@[^"/]+\/p2party\.min\.js"/u,
     `src="https://cdn.p2party.com/@${packageJson.version}/p2party.min.js"`,
   );
-  // Anchored on the integrity= prefix rather than "first backticked sha384
+  // Anchored on the integrity= prefix rather than "first backticked sha512
   // followed by a period", which silently rewrote whichever such line came
   // first in the document.
   readme = readme.replace(
-    /`integrity=sha384-[A-Za-z0-9+/=]+`/u,
+    /`integrity=sha512-[A-Za-z0-9+/=]+`/u,
     `\`integrity=${workerSri}\``,
   );
 
@@ -461,7 +439,7 @@ const validateSessionSurface = async () => {
 
   // The zero-config path the README promises: no wasmBinary, no network. It
   // must resolve the packaged WASM next to the bundle and verify it against
-  // the pinned SHA-384. Tested separately from the explicit-bytes calls above,
+  // the pinned SHA-512. Tested separately from the explicit-bytes calls above,
   // because those would mask a broken local resolver by never exercising it.
   //
   // fetch is stubbed to throw so a silent CDN fallback fails the release
@@ -554,7 +532,7 @@ try {
   );
   if (
     digestFiles(mlkemSourceRoot, listFiles(mlkemSourceRoot)) !==
-    expectedMlkemNativeSourceTreeSha256
+    expectedMlkemNativeSourceTreeSha512
   )
     fail("the vendored mlkem-native source tree does not match its pin");
   const mlkemBuildRoot = path.join(projectRoot, "src", "cryptography");
@@ -566,14 +544,14 @@ try {
     .sort();
   if (
     digestFiles(mlkemBuildRoot, mlkemWrapperFiles) !==
-    expectedMlkemWrapperSha256
+    expectedMlkemWrapperSha512
   )
     fail("the p2party ML-KEM wrappers do not match their pin");
   if (
     sha(
-      "sha256",
+      "sha512",
       readFileSync(path.join(projectRoot, "src", "utils", "wordlist.json")),
-    ) !== expectedRoomWordlistSha256
+    ) !== expectedRoomWordlistSha512
   )
     fail("the BIP39 English room wordlist does not match its pin");
 
@@ -792,11 +770,10 @@ try {
   console.log(`Release package: ${finalTarball}`);
   console.log(`Package files: ${packResult.entryCount}`);
   console.log(`WASM bytes: ${sourceWasm.byteLength}`);
-  console.log(`WASM SHA-256: ${sha("sha256", sourceWasm)}`);
+  console.log(`WASM SHA-512: ${sha("sha512", sourceWasm)}`);
   console.log(`WASM SRI: ${expectedIntegrity}`);
   console.log(`libsodium commit: ${expectedLibsodiumCommit}`);
   console.log(`libsodium tree: ${expectedLibsodiumTree}`);
-  console.log(`Tarball SHA-256: ${sha("sha256", tarballBytes)}`);
   console.log(`Tarball SHA-512: ${sha("sha512", tarballBytes)}`);
 } finally {
   rmSync(releaseRoot, { recursive: true, force: true });

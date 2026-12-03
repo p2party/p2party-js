@@ -22,20 +22,20 @@ let wasmSourcePinned = false;
  */
 const cdnRequest = {
   integrity:
-    "sha384-vDjnb66aoxATbFGr+3bH1k6zuofJfgPMrEBXnVIPO9iRUIVoIoeyGpT7ZrXtaHis",
+    "sha512-1PKTyq6wh3Ax+V2dw2Ouw9zV8chUAc9D3PmdvnRSva9i9A8lp0mz8/j8uQCchkP7IWWeTdJ9nKXAa7UEZgzejg==",
 };
 
-/** `sha384-<base64>` of `bytes`, by this runtime's WebCrypto. */
-const sha384Integrity = async (bytes: BufferSource): Promise<string> => {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-384", bytes));
+/** `sha512-<base64>` of `bytes`, by this runtime's WebCrypto. */
+const sha512Integrity = async (bytes: BufferSource): Promise<string> => {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-512", bytes));
   let binary = "";
   for (const byte of digest) binary += String.fromCharCode(byte);
-  return `sha384-${btoa(binary)}`;
+  return `sha512-${btoa(binary)}`;
 };
 
-/** True iff `bytes` are this release's WASM: their SHA-384 is the pinned one. */
+/** True iff `bytes` are this release's WASM: their SHA-512 is the pinned one. */
 const isPinnedWasm = async (bytes: BufferSource): Promise<boolean> =>
-  (await sha384Integrity(bytes)) === cdnRequest.integrity;
+  (await sha512Integrity(bytes)) === cdnRequest.integrity;
 
 // Never a WASM source, even on a page served under the same scheme: these
 // name inline or locally fabricated bytes, or a local file, not a server.
@@ -77,7 +77,7 @@ const isLoopbackHostname = (hostname: string): boolean =>
  * Capacitor iOS shell serves its page from capacitor://localhost); plain
  * http: otherwise only from a loopback host, so local stacks and tests work
  * where there is no page origin. The scheme does not protect integrity:
- * every source is fetched and its SHA-384 checked against the pinned digest.
+ * every source is fetched and its SHA-512 checked against the pinned digest.
  * Plain http: elsewhere is refused because the fetch itself would be readable
  * on the network, and an https: page cannot load it anyway.
  */
@@ -100,7 +100,7 @@ const isAcceptedWasmSource = (candidate: URL): boolean => {
  * Point the browser root at a self-hosted copy of this release's exact WASM:
  * an https: URL, a URL on the page's own origin whatever its scheme, or a
  * plain http: URL on a loopback host. data:, blob:, javascript: and file:
- * URLs are refused. The build-pinned SHA-384 is still enforced. Configure
+ * URLs are refused. The build-pinned SHA-512 is still enforced. Configure
  * once, before connect() or any other operation first loads cryptography.
  */
 export const setWasmSourceUrl = (source: string | URL): void => {
@@ -137,7 +137,7 @@ const isNodeLike = (): boolean =>
  * offline build. The browser has no filesystem and keeps using fetch + SRI.
  *
  * A file read has no `fetch` integrity option, so this hashes the bytes
- * against the same pinned SHA-384. A local copy is a convenience, never a
+ * against the same pinned SHA-512. A local copy is a convenience, never a
  * reason to accept unverified cryptography: a mismatch returns null and the
  * caller falls back to the integrity-checked CDN.
  *
@@ -164,7 +164,7 @@ const readLocalWasm = async (): Promise<ArrayBuffer | null> => {
 };
 
 /**
- * Fetch the WASM and check its SHA-384 here, before instantiation, on every
+ * Fetch the WASM and check its SHA-512 here, before instantiation, on every
  * runtime. The `integrity` option is passed too, but it is not the check:
  * browsers enforce it, Bun ignores it.
  */
@@ -177,7 +177,7 @@ const fetchWasm = async (): Promise<ArrayBuffer> => {
   const bytes = await resp.arrayBuffer();
   if (!(await isPinnedWasm(bytes)))
     throw new Error(
-      `p2party ${wasmVersion} WASM from ${wasmUrl.href} failed its SHA-384 integrity check`,
+      `p2party ${wasmVersion} WASM from ${wasmUrl.href} failed its SHA-512 integrity check`,
     );
   return bytes;
 };

@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## 0.18.5
 
-- Named rooms can opt into a direct-first relay with `hostedRelay`. A failed direct ICE attempt can request a short grant on the authenticated signaling socket. The browsers try direct ICE again over their session and return the grant after a direct round trip.
+- Named rooms can opt into a direct-first relay with `hostedRelay`. A failed direct ICE attempt can request a short grant on the authenticated signaling socket. When the browsers try direct ICE again, the existing relay remains available for messages and small files. Both browsers confirm delivery on the selected direct path before returning their grants.
 - The standalone session entry exports a native SHA-512 admission puzzle solver and a grant client for the store that issued an introduction seat. Scheduled-cover rooms use direct ICE.
 
 ## 0.18.4

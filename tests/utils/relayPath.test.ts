@@ -73,7 +73,8 @@ class Peer extends EventTarget {
 }
 function fixture(caller: RTCConfiguration = direct) {
   const pc = new Peer(),
-    events: string[] = [];
+    events: string[] = [],
+    incoming: object[] = [];
   let requests = 0,
     returns = 0;
   const path = new DirectFirstRelay(
@@ -81,7 +82,9 @@ function fixture(caller: RTCConfiguration = direct) {
     {
       authenticated: () => pc.iceConnectionState === "connected",
       initiator: true,
-      incomingSignal: async () => {},
+      incomingSignal: async (frame) => {
+        incoming.push(frame);
+      },
       observe: (stage) => events.push(stage),
       issuer: () => ({
         requestRelay: async () => {
@@ -95,11 +98,11 @@ function fixture(caller: RTCConfiguration = direct) {
     },
     caller,
   );
-  return { pc, path, events, counts: () => [requests, returns] };
+  return { pc, path, events, incoming, counts: () => [requests, returns] };
 }
 describe("direct-first ICE", () => {
-  test("answers the peer's earlier promotion with direct-only ICE", async () => {
-    const { pc, path } = fixture();
+  test("keeps the existing relay in the answer to an authenticated direct-path retry", async () => {
+    const { pc, path, incoming, counts } = fixture();
     try {
       pc.iceConnectionState = "failed";
       await path.fallback();
@@ -111,11 +114,20 @@ describe("direct-first ICE", () => {
         Array(32).fill("12").join(":") +
         "\r\n";
       pc.remoteDescription = { type: "answer", sdp };
-      pc.channel.receive({
-        description: { type: "offer", sdp: sdp + "a=ice-ufrag:new\r\n" },
-      });
+      const candidate = "candidate:1 1 UDP 42 203.0.113.1 58478 typ relay";
+      const offer = {
+        description: {
+          type: "offer",
+          sdp: sdp + "a=ice-ufrag:new\r\na=" + candidate + "\r\n",
+        },
+      };
+      const trickled = { candidate: { candidate, sdpMid: "0" } };
+      pc.channel.receive(offer);
+      pc.channel.receive(trickled);
       await tick();
-      expect(pc.config.iceServers).toEqual(direct.iceServers);
+      expect(incoming).toEqual([offer, trickled]);
+      expect(counts()).toEqual([1, 0]);
+      expect(pc.config.iceServers).toEqual([...direct.iceServers, grant]);
       expect(pc.restarts).toBe(1);
     } finally {
       path.stop();
@@ -197,7 +209,7 @@ describe("direct-first ICE", () => {
       path.stop();
     }
   }, 10000);
-  test("one fallback and a direct-only restart; return requires a real direct round trip", async () => {
+  test("one fallback and a retry with the same grant until direct delivery is proved", async () => {
     const { pc, path, counts, events } = fixture();
     try {
       pc.iceConnectionState = "failed";
@@ -211,7 +223,7 @@ describe("direct-first ICE", () => {
       path.authenticated();
       await new Promise((resolve) => setTimeout(resolve, 5100));
       expect(pc.restarts).toBe(2);
-      expect(pc.config.iceServers).toEqual(direct.iceServers);
+      expect(pc.config.iceServers).toEqual([...direct.iceServers, grant]);
       expect(pc.channel.sent).toHaveLength(0);
       pc.selected = "host";
       pc.channel.dispatchEvent(new Event("open"));
@@ -237,6 +249,7 @@ describe("direct-first ICE", () => {
       pc.channel.receive({ ack: fresh });
       await tick();
       expect(counts()).toEqual([1, 1]);
+      expect(pc.config.iceServers).toEqual(direct.iceServers);
       expect(events).toEqual([
         "relay-requested",
         "relay-granted",

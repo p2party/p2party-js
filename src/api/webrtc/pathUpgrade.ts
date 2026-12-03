@@ -351,7 +351,7 @@ export class DirectFirstRelay {
       if (
         !bound ||
         !description.sdp ||
-        hasRelayCandidate(description.sdp) ||
+        (!this.#allowRelay && hasRelayCandidate(description.sdp)) ||
         (description.type !== "offer" && description.type !== "answer")
       )
         return;
@@ -363,22 +363,16 @@ export class DirectFirstRelay {
       )
         return;
       if (description.type === "offer" && this.#allowRelay) {
-        // The peer's timer may fire before ours. Its ICE restart answer must
-        // gather only direct candidates as well; no second offer is needed.
-        this.pc.setConfiguration({
-          ...this.pc.getConfiguration(),
-          iceServers: this.#direct.iceServers,
-        });
-        this.#appliedServers = undefined;
-        this.#testingDirect = true;
+        this.prepareRetry();
       }
       await this.options.incomingSignal({ description });
     } else if (
       frame.candidate &&
       isBoundedIceCandidate(frame.candidate as RTCIceCandidateInit) &&
-      !hasRelayCandidate(
-        (frame.candidate as RTCIceCandidateInit).candidate ?? "",
-      )
+      (this.#allowRelay ||
+        !hasRelayCandidate(
+          (frame.candidate as RTCIceCandidateInit).candidate ?? "",
+        ))
     ) {
       await this.options.incomingSignal({
         candidate: frame.candidate as RTCIceCandidateInit,
@@ -450,23 +444,31 @@ export class DirectFirstRelay {
     )
       return;
     try {
-      this.pc.setConfiguration({
-        ...this.pc.getConfiguration(),
-        iceServers: this.#direct.iceServers,
-      });
-      this.#appliedServers = undefined;
-      this.#testingDirect = true;
+      this.prepareRetry();
       this.pc.restartIce();
     } catch {
       /* The next scheduled direct attempt keeps the current session. */
     }
   }
+  private availableRelays() {
+    return this.#grant && performance.now() - this.#issuedAt < 900000
+      ? [this.#grant]
+      : this.#custom;
+  }
+  private prepareRetry() {
+    // Firefox drops the live SCTP path when a STUN-only restart fails. Gather
+    // direct candidates again with the same grant available to this generation.
+    // Both endpoints remove TURN after the selected direct pair delivers data.
+    this.#appliedServers = this.availableRelays();
+    this.pc.setConfiguration({
+      ...this.pc.getConfiguration(),
+      iceServers: [...(this.#direct.iceServers ?? []), ...this.#appliedServers],
+    });
+    this.#testingDirect = true;
+  }
   private restoreWorkingRelay() {
     this.#testingDirect = false;
-    const servers =
-      this.#grant && performance.now() - this.#issuedAt < 900000
-        ? [this.#grant]
-        : this.#custom;
+    const servers = this.availableRelays();
     if (!servers.length || this.closed) return;
     try {
       // Some engines retire the last working pair when the restart fails.

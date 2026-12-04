@@ -13,6 +13,10 @@ import { outboxRequest } from "./db/api";
 import { pendingMessageView, discardPendingSelection } from "./handlers/outbox";
 import { createExpiredReceiveMaintenance } from "./handlers/expiredReceiveProjection";
 import type { PendingMessage } from "./handlers/outbox";
+import {
+  observePendingMessageResults,
+  reportPendingMessageResult,
+} from "./handlers/pendingMessageResults";
 import { registerOutboxResume } from "./handlers/outboxCoordinator";
 export type { PendingMessage } from "./handlers/outbox";
 import { isUUID } from "./utils/formatValidation";
@@ -1355,8 +1359,13 @@ const resumePendingRecipients = (
             { track: false },
           ),
         ).unwrap();
-        if (result) results.push(result);
+        if (result) {
+          results.push(result);
+          reportPendingMessageResult(roomId, result);
+        }
       } catch (error) {
+        if (error instanceof MessageDeliveryError)
+          reportPendingMessageResult(roomId, error.result);
         failures.push(error);
       }
     }
@@ -2358,6 +2367,7 @@ export const p2party = {
   sendMessage,
   channelRecipients,
   listPendingMessages,
+  observePendingMessageResults,
   resumePendingMessages,
   cancelPendingMessage,
   readMessage,

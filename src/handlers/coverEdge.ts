@@ -1,7 +1,10 @@
+import { getDBMessageData } from "../db/api";
+import { receivedFromPeer, hasVerifiedReceive } from "./handleReadReceipt";
 import { CoverRuntime, type CoverLaneChannel } from "./coverRuntime";
 import {
   buildScheduledSendJob,
   queueScheduledCancel,
+  queueScheduledReceipt,
   releaseScheduledReceipts,
 } from "./coverTransfer";
 import {
@@ -294,6 +297,18 @@ export const installCoverEdge = (options: InstallCoverEdgeOptions): void => {
   scheduledReceiptQueues.set(epc, receiptQueue);
   const processReceipt = async (packed: Uint8Array): Promise<void> => {
     const merkleRootHex = uint8ArrayToHex(packed.subarray(1, 65));
+    if (packed[0] === 3) {
+      const row = await getDBMessageData(merkleRootHex);
+      if (
+        epc.coverRuntime === runtime &&
+        receivedFromPeer(row, roomId, epc.withPeerPublicKey, merkleRootHex) &&
+        hasVerifiedReceive(row)
+      ) {
+        const root = packed.subarray(1, 65);
+        queueScheduledReceipt(epc, root, root);
+      }
+      return;
+    }
     const owner = transferIdByRoot.get(epc)?.get(merkleRootHex);
     if (!owner) return;
     const isCurrent = (): boolean =>
@@ -330,7 +345,7 @@ export const installCoverEdge = (options: InstallCoverEdgeOptions): void => {
   const queueReceipt = (
     root: string,
     token: Uint8Array,
-    kind: 0 | 1 | 2,
+    kind: 0 | 1 | 2 | 3,
   ): void => {
     if (token.length !== 64 || !/^[0-9a-f]{128}$/.test(root)) return;
     const packed = new Uint8Array(129);
@@ -398,6 +413,7 @@ export const installCoverEdge = (options: InstallCoverEdgeOptions): void => {
         options.inboundSweepDeps,
       );
     },
+    onReceiptRequest: (root) => queueReceipt(uint8ArrayToHex(root), root, 3),
     onScheduledReceipt: (root, token) => queueReceipt(root, token, 0),
     onScheduledChunkReceipts: (root, tokens) => {
       for (const token of tokens) queueReceipt(root, token, 1);

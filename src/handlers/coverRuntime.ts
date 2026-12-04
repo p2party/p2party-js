@@ -96,6 +96,7 @@ export interface CoverRuntimeOptions {
   /** Authenticated remote CANCEL for one transfer root (lowercase hex). */
   readonly onRemoteCancel?: (merkleRootHex: string) => void;
   /** Authenticated scheduled receipt token scoped to its transfer root. */
+  readonly onReceiptRequest?: (root: Uint8Array) => void;
   readonly onScheduledReceipt?: (
     merkleRootHex: string,
     token: Uint8Array,
@@ -393,6 +394,8 @@ export class CoverRuntime {
         this.#options.onRemoteCancel?.(
           uint8ArrayToHex(opened.content.merkleRoot),
         );
+      else if (opened.content.subtype === "receipt-request")
+        this.#options.onReceiptRequest?.(opened.content.merkleRoot);
       else if (opened.content.subtype === "receipt")
         this.#options.onScheduledReceipt?.(
           uint8ArrayToHex(opened.content.merkleRoot),

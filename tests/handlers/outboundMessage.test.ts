@@ -354,6 +354,92 @@ const messageFor = (
   });
 
 describe("one OutboundMessage builds the proof levels once for every peer and pass", () => {
+  test("the data path replays only the missing index and replaces its ciphertext on a fresh generation", async () => {
+    const { createMessageChunkSealer } =
+      await import("../../src/handlers/messageChunkCrypto");
+    const staged = await stageMessage(3, 1);
+    const msg = messageFor(staged, new CountingStore(staged.rows), module);
+    const makeEdge = (epoch: bigint) => {
+      const sealed = new Map<number, Uint8Array>();
+      const crypto = createMessageChunkSealer(
+        rand(32),
+        { dhPub: rand(32), N: 0, PN: 0 },
+        {
+          binding: rand(32),
+          rootKey: rand(32),
+          rootSuite: RATCHET_ROOT_SUITE_MLKEM512,
+          epoch,
+        },
+        module,
+        msg.cellBindings,
+      );
+      return {
+        sealed,
+        wipe: crypto.wipe,
+        async seal(cell: Uint8Array, root: Uint8Array, index: number) {
+          const frame = await crypto.seal(cell, root, index);
+          sealed.set(index, frame);
+          return frame;
+        },
+      };
+    };
+    const previous = makeEdge(1n),
+      fresh = makeEdge(2n);
+    const channel = await openChannel(staged),
+      next = await openChannel(staged);
+    try {
+      await sendChunks(channel as unknown as IRTCDataChannel, previous, msg);
+      const old = Uint8Array.from(previous.sealed.get(1)!);
+      const acked = new Set([0, 2]);
+      await sendChunks(
+        channel as unknown as IRTCDataChannel,
+        previous,
+        msg,
+        undefined,
+        acked,
+      );
+      expect(channel.sent.length).toBe(5);
+      expect(Buffer.from(channel.sent.at(-1)!).equals(Buffer.from(old))).toBe(
+        true,
+      );
+      previous.wipe();
+      await sendChunks(
+        next as unknown as IRTCDataChannel,
+        fresh,
+        msg,
+        undefined,
+        acked,
+      );
+      expect([...fresh.sealed.keys()]).toEqual([1]);
+      expect(Buffer.from(next.sent[0]).equals(Buffer.from(old))).toBe(false);
+      expect(next.label).toBe(channel.label);
+      expect(msg.transferId).toBe(TRANSFER_ID);
+    } finally {
+      previous.wipe();
+      fresh.wipe();
+      msg.close();
+    }
+  });
+
+  test("two live recipients and a delayed reader seal the same immutable padded proof", async () => {
+    const staged = await stageMessage(2, 0);
+    const msg = messageFor(staged, new CountingStore(staged.rows), module);
+    try {
+      const first = await msg.read(0),
+        second = await msg.read(0),
+        delayed = await msg.read(0);
+      const [a, b] = await Promise.all([
+        msg.cellPlaintext(first!),
+        msg.cellPlaintext(second!),
+      ]);
+      const c = await msg.cellPlaintext(delayed!);
+      expect(Buffer.from(a).equals(Buffer.from(b))).toBe(true);
+      expect(Buffer.from(a).equals(Buffer.from(c))).toBe(true);
+    } finally {
+      msg.close();
+    }
+  });
+
   test("tree is built once per message", async () => {
     const staged = await stageMessage(7, 2);
     const store = new CountingStore(staged.rows);

@@ -77,6 +77,7 @@ export type CoverCellDirection =
 
 export type CoverCellContent =
   | { readonly subtype: "dummy" }
+  | { readonly subtype: "receipt-request"; readonly merkleRoot: Uint8Array }
   | {
       /** Explicit encrypted CANCEL for exactly one admitted transfer. */
       readonly subtype: "cancel";
@@ -165,6 +166,7 @@ const subtypeTag = (subtype: CoverCellContent["subtype"]): number => {
   if (subtype === "cancel") return 2;
   if (subtype === "receipt") return 3;
   if (subtype === "chunk-receipts") return 4;
+  if (subtype === "receipt-request") return 5;
   return fail("invalid-cell", "cover-cell subtype is unknown");
 };
 
@@ -209,7 +211,7 @@ const deriveCellKey = (
 
 const encodeContent = (content: CoverCellContent): Uint8Array => {
   if (content.subtype === "dummy") return new Uint8Array(0);
-  if (content.subtype === "cancel")
+  if (content.subtype === "cancel" || content.subtype === "receipt-request")
     return Uint8Array.from(
       requireBytes(
         content.merkleRoot,
@@ -261,10 +263,13 @@ const decodeContent = (
       fail("invalid-cell", "dummy cover cells carry no payload");
     return { subtype: "dummy" };
   }
-  if (subtype === 2) {
+  if (subtype === 2 || subtype === 5) {
     if (payload.length !== COVER_CELL_TOKEN_BYTES)
-      fail("invalid-cell", "CANCEL payload must be one 64-byte transfer root");
-    return { subtype: "cancel", merkleRoot: Uint8Array.from(payload) };
+      fail("invalid-cell", "Root control must carry one 64-byte transfer root");
+    return {
+      subtype: subtype === 2 ? "cancel" : "receipt-request",
+      merkleRoot: Uint8Array.from(payload),
+    };
   }
   if (subtype === 3) {
     if (payload.length !== COVER_CELL_TOKEN_BYTES * 2)

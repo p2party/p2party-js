@@ -13,10 +13,37 @@ import {
 import { persistOutboundReceipt } from "./outbox";
 
 import type { BaseQueryApi } from "@reduxjs/toolkit/query";
+import type { MessageData } from "../db/types";
 import type { State } from "../store";
 import type { ScheduledReceiptDependencies } from "./scheduledReceiptAcceptance";
 
+/** Only the authenticated sender can ask this room for its stored receipts. */
+export function receivedFromPeer(
+  row: MessageData | undefined,
+  roomId: string,
+  publicKey: string,
+  root: string,
+): row is MessageData {
+  return (
+    !!row &&
+    !row.transferId &&
+    row.roomId === roomId &&
+    row.fromPeerPublicKey === publicKey &&
+    row.merkleRoot === root
+  );
+}
+export function hasVerifiedReceive(row: MessageData): boolean {
+  return (
+    !row.integrityFailed &&
+    !row.receiveVerification &&
+    row.totalSize > 0 &&
+    row.savedSize === row.totalSize &&
+    /^[0-9a-f]{128}$/.test(row.hash)
+  );
+}
+
 export interface ReadReceiptDependencies {
+  readonly isAuthenticated?: () => boolean;
   readonly persist?: typeof persistOutboundReceipt;
   readonly getChunk?: ScheduledReceiptDependencies["getChunk"];
 }
@@ -84,6 +111,7 @@ export const handleReadReceipt = async (
         (candidate) => candidate.id === roomId,
       );
       return (
+        (dependencies.isAuthenticated?.() ?? true) &&
         !isTransferCancelled(roomId, peerId, transferId) &&
         current?.peers.some(
           (peer) =>
@@ -114,7 +142,7 @@ export const handleReadReceipt = async (
           transferId,
           newlyAccepted: false,
         };
-      if (!(await persist()) || !isCurrent())
+      if (!isCurrent() || !(await persist()) || !isCurrent())
         return { kind: "ignored", peerId };
       // Completion is an edge fact, not a room-global fact. Marking one peer
       // complete must not set the shared message to "all peers complete".

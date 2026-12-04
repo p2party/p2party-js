@@ -34,6 +34,7 @@ import type { IRTCPeerConnection } from "../api/webrtc/interfaces";
  * scheduled cells, so they share one queue and one drain job.
  */
 interface PendingScheduledControlCell {
+  readonly requestReceipt?: boolean;
   readonly merkleRoot: Uint8Array;
   readonly token?: Uint8Array;
   readonly tokens?: Uint8Array[];
@@ -219,6 +220,11 @@ const ensureReceiptDrainJob = (
           merkleRoot: next.merkleRoot,
           tokens: next.tokens,
         });
+      if (next.requestReceipt)
+        return runtime.sealCoverContent({
+          subtype: "receipt-request",
+          merkleRoot: next.merkleRoot,
+        });
       return next.token
         ? runtime.sealCoverContent({
             subtype: "receipt",
@@ -305,21 +311,29 @@ export const scheduledTransferRootFromLabel = (
  * This is the same substitution a receipt uses, so it costs no extra cells and
  * changes nothing observable about the schedule.
  */
-export const queueScheduledCancel = (
+const queueScheduledRootControl = (
   epc: IRTCPeerConnection,
   channelMessageLabel: string,
+  requestReceipt: boolean,
 ): boolean => {
   const runtime = epc.coverRuntime;
   if (!runtime) return false;
   const merkleRoot = scheduledTransferRootFromLabel(channelMessageLabel);
   if (!merkleRoot) return false;
   const state = receiptState(epc);
-  state.pending.push({ merkleRoot });
+  state.pending.push({ merkleRoot, requestReceipt });
   state.queuedTokens++;
   boundScheduledControls(state);
   ensureReceiptDrainJob(epc, runtime, state);
   return true;
 };
+
+export const queueScheduledCancel = (epc: IRTCPeerConnection, label: string) =>
+  queueScheduledRootControl(epc, label, false);
+export const queueScheduledReceiptRequest = (
+  epc: IRTCPeerConnection,
+  label: string,
+) => queueScheduledRootControl(epc, label, true);
 
 export interface ScheduledDeliveryScheduleShape {
   readonly coverCadenceMs: number;

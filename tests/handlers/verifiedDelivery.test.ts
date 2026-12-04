@@ -1107,7 +1107,10 @@ describe("scheduled mode: a replaced edge ends the verification wait at once", (
     ]);
     // Re-derived and re-offered on the new edge, settled with the clock never
     // advanced, and the wait left no timer.
-    expect(replacement.jobs).toHaveLength(1);
+    expect(replacement.jobs.map((job) => job.kind)).toEqual([
+      "real",
+      "control",
+    ]);
     expect(deliveryWaits()).toBe(2);
     expect(clock.armed).toBe(0);
   });
@@ -1137,7 +1140,10 @@ describe("scheduled mode: a replaced edge ends the verification wait at once", (
     expect(settled.value?.outcomes).toEqual([
       { peerId: PEER, status: "delivered" },
     ]);
-    expect(replacement!.jobs).toHaveLength(1);
+    expect(replacement!.jobs.map((job) => job.kind)).toEqual([
+      "real",
+      "control",
+    ]);
     // The verification wait was never entered: it made no subscription and
     // armed no timer (its first check inside would have subscribed first).
     expect(started.activitySubscriptions()).toBe(0);
@@ -1574,7 +1580,10 @@ describe("a replacement that arrives before the old edge is torn down", () => {
     expect(settled.value?.outcomes).toEqual([
       { peerId: PEER, status: "delivered" },
     ]);
-    expect(replacement.jobs).toHaveLength(1);
+    expect(replacement.jobs.map((job) => job.kind)).toEqual([
+      "real",
+      "control",
+    ]);
     expect(deliveryWaits()).toBe(2);
     expect(clock.armed).toBe(0);
   });
@@ -1609,28 +1618,17 @@ describe("immediate mode: completion and the receiver's CANCEL around a close", 
       () => "delivered",
       (error: Error) => error.message,
     );
-    // The peer's connection is gone, and the final receipt is recorded while
-    // the resume looks for its replacement: the first time the connection is
-    // read after the resume has reset the transfer's have-set. The resume
-    // still finds no transport and gives up.
-    let recorded = false;
+    // A verified terminal receipt can arrive during the fresh-transport wait.
     Object.defineProperty(epc, "connectionState", {
       configurable: true,
-      get: () => {
-        if (
-          !recorded &&
-          !hasChunkAcked(ROOM, PEER, TRANSFER_ID, realIndexes[0])
-        ) {
-          recorded = true;
-          markTransferComplete(ROOM, PEER, TRANSFER_ID);
-        }
-        return "disconnected";
-      },
+      value: "disconnected",
     });
     closeFromTheFarSide(channel);
-    expect(await endResumeWatch(resumeClock, sending)).toBe(true);
+    await resumeClock.whenArmed();
+    expect(hasChunkAcked(ROOM, PEER, TRANSFER_ID, realIndexes[0])).toBe(true);
+    markTransferComplete(ROOM, PEER, TRANSFER_ID);
+    resumeClock.advanceTo(RESUME_BUDGET_MS);
     const settled = await outcomeOf(outcome);
-    expect(recorded).toBe(true);
     expect(settled).toEqual({ settled: true, value: "delivered" });
   });
 
@@ -1652,10 +1650,12 @@ describe("immediate mode: completion and the receiver's CANCEL around a close", 
     });
     Object.defineProperty(epc, "connectionState", {
       configurable: true,
-      get: () =>
-        hasChunkAcked(ROOM, PEER, TRANSFER_ID, realIndexes[0])
-          ? "disconnected"
-          : "connected",
+      get: () => {
+        expect(hasChunkAcked(ROOM, PEER, TRANSFER_ID, realIndexes[0])).toBe(
+          true,
+        );
+        return "connected";
+      },
     });
     closeFromTheFarSide(channel);
     // Its one open attempt fails; it waits a poll on its clock before trying
@@ -1699,14 +1699,15 @@ describe("immediate mode: completion and the receiver's CANCEL around a close", 
       logged.mockRestore();
     });
     // "failing": the transport is back by the time the resume looks (it has
-    // reset the have-set), and each attempt on it fails at the queue delete.
+    // kept its verified receipts), and each attempt on it fails at the queue delete.
     Object.defineProperty(epc, "connectionState", {
       configurable: true,
-      get: () =>
-        transport === "none" ||
-        hasChunkAcked(ROOM, PEER, TRANSFER_ID, realIndexes[0])
-          ? "disconnected"
-          : "connected",
+      get: () => {
+        expect(hasChunkAcked(ROOM, PEER, TRANSFER_ID, realIndexes[0])).toBe(
+          true,
+        );
+        return transport === "none" ? "disconnected" : "connected";
+      },
     });
     closeFromTheFarSide(channel);
     await resumeClock.whenArmed();

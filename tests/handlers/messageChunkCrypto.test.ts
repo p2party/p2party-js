@@ -17,6 +17,7 @@ import { handleReceiveMessage } from "../../src/handlers/handleReceiveMessage";
 import { sendReceiveFrameReceipt } from "../../src/handlers/handleMessageQueueing";
 import {
   createMessageChunkSealer,
+  TransferCellBindings,
   sealChunk,
   sealChunkClassicalOnlyForTests,
   decryptMessageChunk,
@@ -750,7 +751,7 @@ describe("messageChunkCrypto (single-call C receive)", () => {
     expect(cache.size).toBe(1); // key cached so the message's other chunks can arrive
   });
 
-  test("reconcile re-seal: same key/header, fresh nonce → a distinct frame that rides the cached per-message key", async () => {
+  test("the raw classical primitive uses a fresh nonce in separate calls", async () => {
     const { module, alice, bob } = await pair();
     const { root, datas, plaintexts } = await buildMessage(module, 1);
     const { messageKey, header } = ratchetEncrypt(alice, module);
@@ -992,13 +993,7 @@ describe("messageChunkCrypto (single-call C receive)", () => {
         key: string,
       ): Promise<void> => {
         forgetCalls += 1;
-        await forgetReceiveMessageKey(
-          target,
-          roomId,
-          cache,
-          key,
-          persist,
-        );
+        await forgetReceiveMessageKey(target, roomId, cache, key, persist);
       };
       expect(
         await forgetCompletedReceiveMessageKey(
@@ -1103,7 +1098,8 @@ describe("v4 durable PQ-combined receive/send paths", () => {
   };
 
   type EdgeCapture = Uint8Array | null;
-  const capturingPersist = (captures: EdgeCapture[]) =>
+  const capturingPersist =
+    (captures: EdgeCapture[]) =>
     async (
       _state: RatchetState,
       _roomId: string,
@@ -1111,9 +1107,7 @@ describe("v4 durable PQ-combined receive/send paths", () => {
       _peerId: string,
       edgeCryptoState?: Uint8Array | null,
     ): Promise<void> => {
-      captures.push(
-        edgeCryptoState ? Uint8Array.from(edgeCryptoState) : null,
-      );
+      captures.push(edgeCryptoState ? Uint8Array.from(edgeCryptoState) : null);
     };
 
   test("combined key matches the 0.14.10 known answer", async () => {
@@ -1220,15 +1214,37 @@ describe("v4 durable PQ-combined receive/send paths", () => {
       stepped.header,
       stepped.pqContext,
       counted.module,
+      new TransferCellBindings(plaintexts.length, root),
     );
-    const frames = plaintexts.map((plaintext) => sealer.seal(plaintext, root));
-    sealer.wipe();
+    const frames = await Promise.all(
+      plaintexts.map((plaintext, index) => sealer.seal(plaintext, root, index)),
+    );
     expect(counted.calls).toEqual({
       _hkdf_sha512_extract: 1,
       _hkdf_sha512_expand: 1,
       _encrypt_chachapoly_symmetric: 50,
     });
-    expect(() => sealer.seal(plaintexts[0], root)).toThrow("wiped");
+    // An evicted cell can be reproduced without retaining the file for this peer.
+    const replay = await sealer.seal(plaintexts[0], root, 0);
+    expect(Buffer.from(replay).equals(Buffer.from(frames[0]))).toBe(true);
+    const calls = counted.calls._encrypt_chachapoly_symmetric;
+    // The hot cell comes straight from its owned cache, including on concurrent retries.
+    const [duplicate, mutable] = await Promise.all([
+      sealer.seal(plaintexts[0], root, 0),
+      sealer.seal(plaintexts[0], root, 0),
+    ]);
+    mutable.fill(0);
+    expect(Buffer.from(duplicate).equals(Buffer.from(frames[0]))).toBe(true);
+    expect(counted.calls._encrypt_chachapoly_symmetric).toBe(calls);
+    const changed = Uint8Array.from(plaintexts[0]);
+    changed[0] ^= 1;
+    await expect(sealer.seal(changed, root, 0)).rejects.toThrow("changed");
+    await expect(
+      sealer.seal(plaintexts[0], new Uint8Array(64), 0),
+    ).rejects.toThrow("binding");
+    expect(counted.calls._encrypt_chachapoly_symmetric).toBe(calls);
+    sealer.wipe();
+    await expect(sealer.seal(plaintexts[0], root, 0)).rejects.toThrow("wiped");
 
     // Every chunk opens at the peer: one ratchet step, then the cached key.
     for (let i = 0; i < frames.length; i++) {
@@ -1247,6 +1263,17 @@ describe("v4 durable PQ-combined receive/send paths", () => {
         Buffer.from(datas[i]),
       );
     }
+    const receivedAgain = await decryptChunkWithLiveRatchet(
+      epcB,
+      "room-1",
+      replay,
+      epcB.messageKeyCache!,
+      root,
+      module,
+      persistNoop,
+    );
+    expect(receivedAgain.ok).toBe(true);
+    expect(receivedAgain.stateAdvanced).toBe(false);
     expect(bob.Nr).toBe(1);
     stepped.messageKey.fill(0);
     stepped.pqContext?.rootKey.fill(0);

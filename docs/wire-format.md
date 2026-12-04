@@ -26,7 +26,7 @@ Tags 2, 4, and 5 have equal payload lengths. The frame tags travel inside
 WebRTC's DTLS transport; packetization, timing and total traffic remain
 observable. Scheduled real data uses tag 2 in a scheduled lane slot.
 
-A named room commits to the confirmed suite in policy version 2. After pair authentication, one receiver-originated offer, one advance and one confirmation prepare a single outgoing message in one direction. Each encrypted exchange control is 16,412 bytes before the named carrier adds its tag. Scheduled rooms put these records in existing full-size cover slots. The per-recipient key contributes to the Double Ratchet message key. File chunks and authenticated retransmissions reuse the same transfer context. [Confirmed message API](session-api.md#confirmed-messages-and-room-controls)
+A named room commits to the confirmed suite in policy version 2. After pair authentication, one receiver-originated offer, one advance and one confirmation prepare a single outgoing message in one direction. Each encrypted exchange control is 16,412 bytes before the named carrier adds its tag. Scheduled rooms put these records in existing full-size cover slots. The per-recipient key contributes to the Double Ratchet message key. Every retry on the same authenticated session reproduces the original application cell byte for byte. After fresh authentication with the same recipient, a sender keeps the logical transfer and verified receipts and seals only the missing chunks under the new keys. [Confirmed message API](session-api.md#confirmed-messages-and-room-controls)
 
 ## Chunk frame — 65,490 bytes
 
@@ -84,6 +84,7 @@ the plaintext is `subtype(1) || payload length(4, BE) || payload || zero pad`:
 | 2       | CANCEL           | Transfer Merkle root (64 B)                                            |
 | 3       | Terminal receipt | Transfer Merkle root (64 B), followed by the same root as token (64 B) |
 | 4       | Chunk receipts   | Transfer Merkle root (64 B), followed by 1–64 chunk tokens (64 B each) |
+| 5       | Receipt request  | Transfer Merkle root (64 B)                                            |
 
 Subtype 4's authenticated payload length determines the token count; partial
 tokens, empty batches and batches over 64 tokens are rejected. Only tokens for
@@ -100,9 +101,7 @@ supersedes unsent chunk acknowledgements for the same root, preserving the
 first available reverse slot for completion even at long cadences. Other roots
 and queued CANCEL controls retain their order. Live have-set
 membership uses an O(1) `Set` lookup without copying the set per slot. A resumed
-producer scans original indices once and emits missing chunks. It also selects
-index zero once per attempt to recover a lost terminal receipt: if that index
-was already acknowledged, this costs one extra completion probe. Index scanning
+producer scans original indices once and emits missing chunks. A resumed sender requests the terminal receipt in a scheduled control slot. The receiver replies only for a verified file received from that signing identity in that room. Index scanning
 and durable token lookups do not imply globally sublinear processing, and fewer
 real chunks do not reduce the fixed scheduled cell count.
 

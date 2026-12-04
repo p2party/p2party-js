@@ -10,7 +10,11 @@ import {
   acceptImmediateDisposition,
   sendImmediateResumeCapability,
 } from "./immediateDisposition";
-import { handleReadReceipt } from "./handleReadReceipt";
+import {
+  handleReadReceipt,
+  receivedFromPeer,
+  hasVerifiedReceive,
+} from "./handleReadReceipt";
 import {
   createReceiptProcessingQueue,
   enqueue,
@@ -688,6 +692,10 @@ export const handleOpenChannel = async (
             extChannel.withPeerId,
             roomId,
             api,
+            {
+              isAuthenticated: () =>
+                isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease),
+            },
           );
         },
       );
@@ -1265,8 +1273,18 @@ export const handleOpenChannel = async (
       void (async () => {
         try {
           if (!(await awaitAuthenticatedTransport())) return;
+          const row = await getDBMessageData(merkleRootHex);
+          if (
+            !receivedFromPeer(
+              row,
+              roomId,
+              epc.withPeerPublicKey,
+              merkleRootHex,
+            ) ||
+            !isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease)
+          )
+            return;
           const stored = await getDBAllChunkLeafHashes(merkleRootHex);
-          if (stored.length === 0) return;
 
           let receiptBatch: Uint8Array[] = [];
           for (const { chunkIndex, leafHash } of stored) {
@@ -1279,14 +1297,22 @@ export const handleOpenChannel = async (
               ),
             );
             if (receiptBatch.length === RECEIPT_REPLAY_BATCH_SIZE) {
-              if (!(await sendReceiptFramesPaced(extChannel, receiptBatch)))
+              if (
+                !isRatchetGateOpen(
+                  roomId,
+                  epc.withPeerId,
+                  transportGateLease,
+                ) ||
+                !(await sendReceiptFramesPaced(extChannel, receiptBatch))
+              )
                 return;
               receiptBatch = [];
             }
           }
           if (
             receiptBatch.length > 0 &&
-            !(await sendReceiptFramesPaced(extChannel, receiptBatch))
+            (!isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease) ||
+              !(await sendReceiptFramesPaced(extChannel, receiptBatch)))
           )
             return;
 
@@ -1294,10 +1320,14 @@ export const handleOpenChannel = async (
           // receipt too, so the sender reaches completion and closes cleanly.
           const md = await getDBMessageData(merkleRootHex);
           if (
-            md &&
-            md.totalSize > 0 &&
-            md.savedSize === md.totalSize &&
-            md.hash.length === crypto_hash_sha512_BYTES * 2
+            receivedFromPeer(
+              md,
+              roomId,
+              epc.withPeerPublicKey,
+              merkleRootHex,
+            ) &&
+            isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease) &&
+            hasVerifiedReceive(md)
           ) {
             sendReceiptFrame(extChannel, hexToUint8Array(md.hash));
           }

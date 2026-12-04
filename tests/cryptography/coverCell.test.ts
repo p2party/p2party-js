@@ -133,6 +133,7 @@ describe("authenticated cover cells", () => {
     const contents: CoverCellContent[] = [
       { subtype: "dummy" },
       { subtype: "cancel", merkleRoot },
+      { subtype: "receipt-request", merkleRoot },
       { subtype: "receipt", merkleRoot, token },
     ];
     for (const [index, content] of contents.entries()) {
@@ -144,7 +145,10 @@ describe("authenticated cover cells", () => {
       const opened = openCoverCell(openDefaults(frame));
       expect(opened.counter).toBe(BigInt(index));
       expect(opened.content.subtype).toBe(content.subtype);
-      if (opened.content.subtype === "cancel")
+      if (
+        opened.content.subtype === "cancel" ||
+        opened.content.subtype === "receipt-request"
+      )
         expect(Buffer.from(opened.content.merkleRoot)).toEqual(
           Buffer.from(merkleRoot),
         );

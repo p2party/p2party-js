@@ -65,7 +65,10 @@ import {
 } from "./reconcile";
 import type { TransferWaitClock } from "./reconcile";
 import { MAX_QUEUED_FRAMES_PER_CHANNEL } from "./handleMessageQueueing";
-import { createMessageChunkSealer } from "./messageChunkCrypto";
+import {
+  createMessageChunkSealer,
+  TransferCellBindings,
+} from "./messageChunkCrypto";
 import {
   isRatchetGateWaitTimeout,
   waitForRatchetGate,
@@ -91,6 +94,7 @@ import {
 import {
   scheduledCoverIsSuspended,
   queueScheduledCancel,
+  queueScheduledReceiptRequest,
   scheduledDeliveryTimeoutMs,
   scheduledSendProgress,
   waitForScheduledDelivery,
@@ -136,7 +140,7 @@ import type {
   MerkleProofLevelsBuildOptions,
 } from "../cryptography/merkle";
 import type { PqMessageKeyContext } from "../cryptography/pqMessageKey";
-import type { MessageChunkSealer } from "./messageChunkCrypto";
+import type { TransferChunkSealer } from "./messageChunkCrypto";
 import type { NewChunk } from "../db/types";
 import type { Metadata } from "../utils/metadata";
 import type { RatchetHeader } from "../cryptography/ratchet";
@@ -254,6 +258,7 @@ export const waitForReceiptWindow = async (
 /** One edge's receipt count, and a way to be woken when it changes. */
 export interface ReceiptProgress {
   readonly count: () => number;
+  readonly has?: (index: number) => boolean;
   readonly subscribe: (wake: () => void) => () => void;
 }
 
@@ -264,6 +269,7 @@ export const edgeReceiptProgress = (
   transferId: string,
 ): ReceiptProgress => ({
   count: () => getAckedChunkCount(roomId, peerId, transferId),
+  has: (index) => hasChunkAcked(roomId, peerId, transferId, index),
   subscribe: (wake) => onTransferProgress(roomId, peerId, transferId, wake),
 });
 
@@ -360,6 +366,7 @@ const CHUNK_KIND_DECOY = 2;
  * `withOutboundMessage` owns that call; after it nothing is rebuilt.
  */
 export class OutboundMessage {
+  readonly cellBindings: TransferCellBindings;
   readonly plaintextBytes?: number;
   readonly transferId: string;
   readonly hashHex: string;
@@ -384,6 +391,7 @@ export class OutboundMessage {
   readonly #stopBuild = new AbortController();
   // Proofs being taken from the levels: they are not released under one.
   #proofsPending = 0;
+  readonly #pendingProofs = new Map<number, Promise<Uint8Array>>();
   #closed = false;
 
   constructor(params: OutboundMessageParams) {
@@ -400,6 +408,10 @@ export class OutboundMessage {
     this.plaintextBytes = params.plaintextBytes;
     this.hashHex = params.hashHex;
     this.merkleRoot = params.merkleRoot;
+    this.cellBindings = new TransferCellBindings(
+      params.totalChunks,
+      params.merkleRoot,
+    );
     this.merkleRootHex = uint8ArrayToHex(params.merkleRoot);
     this.totalChunks = params.totalChunks;
     this.#chunkHashes = params.chunkHashes;
@@ -426,6 +438,12 @@ export class OutboundMessage {
   /** True once a read of this cell showed it is padding. */
   isKnownDecoy(index: number): boolean {
     return this.#kinds[index] === CHUNK_KIND_DECOY;
+  }
+
+  noteVerifiedReceipt(index: number) {
+    // A resumed attempt may skip reading a cell already held by this peer.
+    // Other recipients still read its actual kind before sending it.
+    if (!this.#kinds[index]) this.#kinds[index] = CHUNK_KIND_REAL;
   }
 
   /** The message's size in bytes, as its cells' metadata states it; 0 before any read. */
@@ -502,11 +520,29 @@ export class OutboundMessage {
       try {
         // A cancelled peer stops waiting at once; the build goes on for the
         // delivery's other peers and cells.
-        const levels = await waitWithTransferAbort(this.#proofLevels(), signal);
+        if (this.#proven[index]) {
+          // A different recipient committed the padded proof after this
+          // caller read its copy of the row.
+          const committed = await this.#store.get(this.transferId, index);
+          if (!committed) throw new Error("Missing committed outbound proof");
+          try {
+            if (committed.merkleProof.byteLength !== PROOF_LEN)
+              throw new Error("Invalid committed outbound proof");
+            merkleProof.set(new Uint8Array(committed.merkleProof));
+          } finally {
+            wipeRowPlaintext(committed);
+          }
+        } else {
+          let pending = this.#pendingProofs.get(index);
+          if (!pending) {
+            pending = this.#proofLevels().then((levels) =>
+              levels.proof(index, hexToUint8Array(row.leafHash), PROOF_LEN),
+            );
+            this.#pendingProofs.set(index, pending);
+          }
+          merkleProof.set(await waitWithTransferAbort(pending, signal));
+        }
         this.#assertOpen();
-        merkleProof.set(
-          levels.proof(index, hexToUint8Array(row.leafHash), PROOF_LEN),
-        );
       } finally {
         this.#proofsPending--;
         this.#releaseLevelsOnceAllProven();
@@ -576,6 +612,8 @@ export class OutboundMessage {
    */
   close(): void {
     this.#closed = true;
+    this.cellBindings.clear();
+    this.#pendingProofs.clear();
     this.#stopBuild.abort(
       new Error("Outbound message delivery has already ended"),
     );
@@ -588,6 +626,7 @@ export class OutboundMessage {
   // the levels (about N × 64 bytes) are released while the delivery goes on.
   #noteProven(index: number): void {
     if (this.#closed || this.#proven[index] === 1) return;
+    this.#pendingProofs.delete(index);
     this.#proven[index] = 1;
     this.#provenCount++;
     this.#releaseLevelsOnceAllProven();
@@ -935,9 +974,8 @@ export const sendChunks = async (
   // v4: the sealer holds the combined key derived ONCE for the whole message
   // from the caller's ratchet step (`advanceSendingRatchet`). Every chunk of
   // the message — across the initial pass AND every selective-retransmit
-  // round — is sealed under this same key with a FRESH random nonce
-  // (streaming-safe; no per-message frame cache needed).
-  sealer: MessageChunkSealer,
+  // round — uses its original authenticated cell on this generation.
+  sealer: TransferChunkSealer,
   message: OutboundMessage,
   signal?: AbortSignal,
   // When set (reconcile: selective retransmit / resume), resend ONLY the un-acked
@@ -969,10 +1007,13 @@ export const sendChunks = async (
     // resent; acked reals are skipped. What is already known is skipped
     // before the read, so a retransmit round reads only what it may send.
     if (
-      reconcileAcked !== undefined &&
-      (reconcileAcked.has(iRandom) || message.isKnownDecoy(iRandom))
-    )
+      reconcileAcked &&
+      (reconcileAcked.has(iRandom) || receipts?.has?.(iRandom))
+    ) {
+      message.noteVerifiedReceipt(iRandom);
       continue;
+    }
+    if (reconcileAcked && message.isKnownDecoy(iRandom)) continue;
 
     const staged = await message.read(iRandom, signal);
     if (!staged)
@@ -1008,17 +1049,8 @@ export const sendChunks = async (
 
       chunk = await message.cellPlaintext(staged, outboxLease, signal);
 
-      // protocol-v3: seal the DECRYPTED_LEN plaintext (metadata ‖ proof ‖ chunk)
-      // under the per-message ratchet key with a fresh random nonce, framed as
-      // FRAME_TYPE_CHUNK ‖ dhPub ‖ N ‖ PN ‖ PQ_EPOCH ‖ nonce ‖ ciphertext‖tag.
-      // Replaces the box scheme's per-chunk ephemeral keypair + signature + asymmetric
-      // encrypt. A retransmit re-seals the same plaintext (fresh nonce) — the receiver
-      // reuses its cached per-(dhPub,N) key, so no frame cache is required.
-      // Backpressure stays inside this logical send. Persisting ciphertext here is
-      // unsafe: a replacement RTCPeerConnection performs a fresh handshake, so
-      // ciphertext sealed under the dead transport's ratchet can never be replayed
-      // on the replacement. The durable resend source is the plaintext newChunks
-      // store; after reconnect those chunks are resealed under a fresh message key.
+      // Real cells use their original authenticated bytes throughout a single
+      // cryptographic generation. The durable source survives a fresh handshake.
       if (!(await waitForSendBuffer(channel, signal))) {
         debugLog(
           "Cannot send message because channel is " +
@@ -1031,7 +1063,7 @@ export const sendChunks = async (
       }
 
       try {
-        frame = sealer.seal(chunk, message.merkleRoot);
+        frame = await sealer.seal(chunk, message.merkleRoot, iRandom);
       } catch (error) {
         throw new Error("Could not seal outbound message chunk", {
           cause: error,
@@ -1046,6 +1078,7 @@ export const sendChunks = async (
 
     throwIfTransferAborted(signal);
     try {
+      if (reconcileAcked && receipts?.has?.(iRandom)) continue;
       channel.send(frame.buffer as ArrayBuffer);
       if (staged.real) sentRealThisPass++;
     } catch (error) {
@@ -1162,6 +1195,7 @@ const resumeChannel = async (
   api: BaseQueryApi,
   roomId: string,
   peerId: string,
+  peerPublicKey: string,
   channelMessageLabel: string,
   peerConnections: IRTCPeerConnection[],
   dataChannels: IRTCDataChannel[],
@@ -1184,8 +1218,10 @@ const resumeChannel = async (
     Math.max(0, Math.min(RECONNECT_RESUME_POLL_MS, deadline - clock.now()));
   while (clock.now() < deadline) {
     throwIfTransferAborted(signal);
-    const epc = peerConnections.find((p) =>
-      isResumableAuthenticatedTransport(p, roomId, peerId),
+    const epc = peerConnections.find(
+      (p) =>
+        p.withPeerPublicKey === peerPublicKey &&
+        isResumableAuthenticatedTransport(p, roomId, peerId),
     );
     if (!epc) {
       await sleepUnlessAborted(pollWithinBudget(), signal, clock);
@@ -1688,7 +1724,6 @@ export const sendWithReconcile = async (
     dependencies.persistCancellation ?? persistOutboundCancellation;
   const { transferId, hashHex } = message;
   throwIfTransferAborted(signal);
-  clearTransfer(roomId, peerId, transferId);
 
   // The ratchet generation this transfer's channel was opened on — the same
   // token handleOpenChannel captured for it. Everything derived below belongs
@@ -1763,13 +1798,14 @@ export const sendWithReconcile = async (
   let currentEpc = epc;
   // v4: the combined key for this ratchet step, derived once and used for
   // every chunk of every pass. A re-bind that re-steps the ratchet replaces it.
-  let chunkSealer = null as MessageChunkSealer | null;
+  let chunkSealer = null as TransferChunkSealer | null;
   const runTransfer = async (): Promise<void> => {
     let sealer = createMessageChunkSealer(
       messageKey,
       header,
       pqContext,
       encryptionModule,
+      message.cellBindings,
     );
     chunkSealer = sealer;
     // The per-message channel label is a pure function of the message, so the dead
@@ -1801,6 +1837,7 @@ export const sendWithReconcile = async (
         api,
         roomId,
         peerId,
+        epc.withPeerPublicKey,
         channelMessageLabel,
         [epc],
         dataChannels,
@@ -1823,14 +1860,16 @@ export const sendWithReconcile = async (
     }
     throwIfTransferAborted(signal);
 
-    // Initial pass: all chunks (real + decoy), real frames held inside the
+    const priorReceipts = getAckedChunks(roomId, peerId, transferId);
+    // Initial pass: fresh sends include decoys; recovered sends skip confirmed chunks.
+    // Real frames are held inside the
     // receipt window so the receiver's drain sets the pace on fast links.
     await sendChunks(
       currentChannel,
       sealer,
       message,
       signal,
-      undefined,
+      priorReceipts.size ? priorReceipts : undefined,
       edgeReceiptProgress(roomId, peerId, transferId),
       outboxLease,
     );
@@ -1892,13 +1931,13 @@ export const sendWithReconcile = async (
 
         if (resumeAttempts >= MAX_RESUME_ATTEMPTS) break;
         resumeAttempts++;
-        // A legacy receiver deletes partial data on channel close. Rebuild its
-        // have-set from the reopened channel instead of trusting prior receipts.
-        clearTransfer(roomId, peerId, transferId);
+        // A receipt confirms a durable chunk for this signing identity and
+        // transfer. Keep it through a fresh authenticated generation.
         const resumed = await resumeChannel(
           api,
           roomId,
           peerId,
+          epc.withPeerPublicKey,
           channelMessageLabel,
           peerConnections,
           dataChannels,
@@ -1969,10 +2008,20 @@ export const sendWithReconcile = async (
             header,
             pqContext,
             encryptionModule,
+            message.cellBindings,
           );
           chunkSealer = sealer;
         }
         retries = 0; // fresh retransmit budget for the resumed transfer
+        await sendChunks(
+          currentChannel,
+          sealer,
+          message,
+          signal,
+          getAckedChunks(roomId, peerId, transferId),
+          edgeReceiptProgress(roomId, peerId, transferId),
+          outboxLease,
+        );
 
         // Telemetry: surface the reconnect recovery to the UI as a reliability
         // event (the user validates the transfer survived a dropped connection).
@@ -1991,9 +2040,7 @@ export const sendWithReconcile = async (
       if (confirmation.verifying) break;
 
       // Reconcile: resend only the reals the receiver hasn't acked yet. Same
-      // message key + header + PQ context (the ratchet is NOT re-stepped); a
-      // fresh nonce per re-seal keeps it safe and the receiver's cached key
-      // still opens it.
+      // message key, header and authenticated ciphertext on this generation.
       await sendChunks(
         currentChannel,
         sealer,
@@ -2054,7 +2101,7 @@ export const sendWithReconcile = async (
 export const makeScheduledSlotSealer =
   (
     message: OutboundMessage,
-    chunkSealer: MessageChunkSealer,
+    chunkSealer: TransferChunkSealer,
     jobRetired: () => boolean,
     outboxLease?: OutboxLease,
     signal?: AbortSignal,
@@ -2066,7 +2113,9 @@ export const makeScheduledSlotSealer =
       staged = await message.read(chunkIndex, signal);
       if (!staged) return null;
       chunk = await message.cellPlaintext(staged, outboxLease, signal);
-      return chunkSealer.seal(chunk, message.merkleRoot);
+      const cell = chunkSealer.seal(chunk, message.merkleRoot, chunkIndex);
+      const sealed = cell instanceof Uint8Array ? cell : await cell;
+      return signal?.aborted || message.closed || jobRetired() ? null : sealed;
     } catch (error) {
       // Nothing is left to send once the delivery this job served has ended
       // (confirmed, cancelled, timed out) or the job has settled and its key
@@ -2293,13 +2342,14 @@ export const sendScheduled = async (
         const pqEpoch = currentEpc.pqHealingState?.epoch;
         // v4: derive the combined key once for the message; every cell the
         // scheduler asks for is sealed under it.
-        let chunkSealer: MessageChunkSealer;
+        let chunkSealer: TransferChunkSealer;
         try {
           chunkSealer = createMessageChunkSealer(
             stepped.messageKey,
             stepped.header,
             stepped.pqContext,
             encryptionModule,
+            message.cellBindings,
           );
         } catch (error) {
           stepped.messageKey.fill(0);
@@ -2345,11 +2395,12 @@ export const sendScheduled = async (
             merkleRoot,
             sealSlotCell: sealer,
             isChunkAcked: (index) =>
-              index !== 0 &&
               hasChunkAcked(roomId, target.peerId, transferId, index),
           });
           if (!enqueued)
             throw new Error("v4 scheduled send: edge has no cover runtime");
+          if (getAckedChunkCount(roomId, target.peerId, transferId) > 0)
+            queueScheduledReceiptRequest(currentEpc, channelMessageLabel);
           // Registered synchronously with the enqueue, so the job cannot settle
           // in between and leave the message key alive for the page's lifetime.
           runtime?.onJobSettled(channelMessageLabel, wipeMessageSecrets);
@@ -2426,8 +2477,14 @@ export const sendScheduled = async (
             !coverRuntimeIsLive(runtime)
           )
             return true;
-          const current = peerConnections.find((candidate) =>
-            isResumableAuthenticatedTransport(candidate, roomId, target.peerId),
+          const current = peerConnections.find(
+            (candidate) =>
+              candidate.withPeerPublicKey === epc.withPeerPublicKey &&
+              isResumableAuthenticatedTransport(
+                candidate,
+                roomId,
+                target.peerId,
+              ),
           );
           return current !== undefined && current.coverRuntime !== runtime;
         };
@@ -2523,8 +2580,10 @@ export const sendScheduled = async (
         // An evicted idle entry can read as zero. Only a strictly newer
         // publication authorizes a resume, never an unknown or older value.
         if (nextGeneration <= generation) break;
-        const nextEpc = peerConnections.find((candidate) =>
-          isResumableAuthenticatedTransport(candidate, roomId, target.peerId),
+        const nextEpc = peerConnections.find(
+          (candidate) =>
+            candidate.withPeerPublicKey === epc.withPeerPublicKey &&
+            isResumableAuthenticatedTransport(candidate, roomId, target.peerId),
         );
         if (
           !nextEpc ||
@@ -2866,9 +2925,9 @@ export const handleSendMessage = async (
       });
     for (const target of targets) {
       clearTransfer(roomId, target.peerId, transferId);
-      for (const index of room.policy.coverMode === "scheduled"
-        ? (ackedByPublicKey.get(target.epc?.withPeerPublicKey ?? "") ?? [])
-        : [])
+      for (const index of ackedByPublicKey.get(
+        target.epc?.withPeerPublicKey ?? "",
+      ) ?? [])
         markChunkAcked(roomId, target.peerId, transferId, index);
     }
     const channelMessageLabel = await compileChannelMessageLabel(

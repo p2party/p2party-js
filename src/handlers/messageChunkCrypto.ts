@@ -238,10 +238,10 @@ const sealUnderKey = (
   chunk: Uint8Array,
   merkleRoot: Uint8Array,
   module: LibCrypto,
+  nonce = randomNonce(),
 ): Uint8Array => {
   if (merkleRoot.length !== crypto_hash_sha512_BYTES)
     throw new Error("messageChunkCrypto: merkleRoot must be 64 bytes");
-  const nonce = randomNonce(); // fresh + random per chunk
   const frameHeader = packChunkFrameHeader(header, nonce, pqEpoch);
   const aad = buildAad(merkleRoot, frameHeader);
   const ciphertext = aeadSeal(module, aeadKey, nonce, chunk, aad);
@@ -263,6 +263,54 @@ export interface MessageChunkSealer {
   readonly wipe: () => void;
 }
 
+/** Immutable replay source shared by every recipient of one staged message.
+ * The full SHA-512 covers metadata, proof, padding and data. A changed row
+ * can never be encrypted with a previously allocated ChaCha20 nonce. */
+export class TransferCellBindings {
+  readonly #root: Uint8Array;
+  #marks: Uint8Array;
+  constructor(
+    readonly count: number,
+    root: Uint8Array,
+  ) {
+    this.#root = Uint8Array.from(root);
+    this.#marks = new Uint8Array(count * (1 + crypto_hash_sha512_BYTES));
+  }
+  async check(index: number, chunk: Uint8Array<ArrayBuffer>, root: Uint8Array) {
+    if (
+      !Number.isSafeInteger(index) ||
+      index < 0 ||
+      index >= this.count ||
+      root.length !== this.#root.length ||
+      !root.every((b, i) => b === this.#root[i])
+    )
+      throw new Error("Invalid outbound message cell binding");
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-512", chunk));
+    const start = index * (1 + digest.length);
+    if (!this.#marks.length) throw new Error("Outbound message was closed");
+    if (
+      this.#marks[start] &&
+      !digest.every((b, i) => b === this.#marks[start + 1 + i])
+    )
+      throw new Error("Outbound staged cell changed during retransmission");
+    this.#marks.set(digest, start + 1);
+    this.#marks[start] = 1;
+  }
+  clear() {
+    this.#marks.fill(0);
+    this.#marks = new Uint8Array(0);
+  }
+}
+
+export interface TransferChunkSealer {
+  readonly seal: (
+    chunk: Uint8Array,
+    root: Uint8Array,
+    index: number,
+  ) => Uint8Array | Promise<Uint8Array>;
+  readonly wipe: () => void;
+}
+
 /**
  * Derive the combined key for one message: the send paths call this once per
  * ratchet step and seal every chunk, retransmit round included, through it.
@@ -273,12 +321,26 @@ export interface MessageChunkSealer {
  * An owned copy of `messageKey` is consumed, so the caller's classical key
  * stays live; the caller keeps owning and wiping it and the context.
  */
-export const createMessageChunkSealer = (
+export function createMessageChunkSealer(
   messageKey: Uint8Array,
   header: RatchetHeader,
   pqContext: PqMessageKeyContext | null,
   module: LibCrypto,
-): MessageChunkSealer => {
+): MessageChunkSealer;
+export function createMessageChunkSealer(
+  messageKey: Uint8Array,
+  header: RatchetHeader,
+  pqContext: PqMessageKeyContext | null,
+  module: LibCrypto,
+  bindings: TransferCellBindings,
+): TransferChunkSealer;
+export function createMessageChunkSealer(
+  messageKey: Uint8Array,
+  header: RatchetHeader,
+  pqContext: PqMessageKeyContext | null,
+  module: LibCrypto,
+  bindings?: TransferCellBindings,
+): MessageChunkSealer | TransferChunkSealer {
   // Typed callers cannot pass undefined; this also covers untyped callers.
   if (!pqContext)
     throw new Error(
@@ -297,25 +359,66 @@ export const createMessageChunkSealer = (
     module,
   );
   let wiped = false;
+  const seal = (
+    chunk: Uint8Array,
+    merkleRoot: Uint8Array,
+    nonce?: Uint8Array<ArrayBuffer>,
+  ) => {
+    if (wiped) throw new Error("messageChunkCrypto: message sealer was wiped");
+    return sealUnderKey(
+      combinedKey,
+      frameHeader,
+      pqEpoch,
+      chunk,
+      merkleRoot,
+      module,
+      nonce,
+    );
+  };
+  const wipe = () => {
+    wiped = true;
+    combinedKey.fill(0);
+  };
+  if (!bindings)
+    return {
+      seal: (chunk: Uint8Array, root: Uint8Array) => seal(chunk, root),
+      wipe,
+    };
+  // Keep the latest full frame, plus one occupancy byte and a random nonce
+  // per cell. Rebuild evicted frames from verified immutable staging. This
+  // avoids a second copy of a multi-gigabyte file for each recipient.
+  let nonces = new Uint8Array(bindings.count * (1 + AEAD_NONCE_LEN));
+  let last: { index: number; frame: Uint8Array } | undefined;
   return {
-    seal: (chunk, merkleRoot) => {
-      if (wiped)
-        throw new Error("messageChunkCrypto: message sealer was wiped");
-      return sealUnderKey(
-        combinedKey,
-        frameHeader,
-        pqEpoch,
-        chunk,
-        merkleRoot,
-        module,
-      );
+    seal: async (chunk: Uint8Array, root: Uint8Array, index: number) => {
+      const owned = Uint8Array.from(chunk);
+      const boundRoot = Uint8Array.from(root);
+      try {
+        await bindings.check(index, owned, boundRoot);
+        if (wiped)
+          throw new Error("messageChunkCrypto: message sealer was wiped");
+        if (last?.index === index) return Uint8Array.from(last.frame);
+        const start = index * (1 + AEAD_NONCE_LEN);
+        const nonce = nonces.subarray(start + 1, start + 1 + AEAD_NONCE_LEN);
+        if (!nonces[start]) {
+          crypto.getRandomValues(nonce);
+          nonces[start] = 1;
+        }
+        const frame = seal(owned, boundRoot, nonce);
+        last = { index, frame: Uint8Array.from(frame) };
+        return frame;
+      } finally {
+        owned.fill(0);
+      }
     },
-    wipe: () => {
-      wiped = true;
-      combinedKey.fill(0);
+    wipe() {
+      wipe();
+      nonces.fill(0);
+      nonces = new Uint8Array(0);
+      last = undefined;
     },
   };
-};
+}
 
 /**
  * Seal ONE chunk under an already-derived classical `messageKey` + `header`

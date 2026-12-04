@@ -34,6 +34,28 @@ beforeAll(async () => {
 });
 
 describe("terminal receipt edge semantics", () => {
+  test("receipt replay requires a verified incoming file from this room and signing identity", async () => {
+    const { receivedFromPeer, hasVerifiedReceive } =
+      await import("../../src/handlers/handleReadReceipt");
+    const row = {
+      roomId: "a",
+      fromPeerPublicKey: "key",
+      merkleRoot: "root",
+      hash: "11".repeat(64),
+      savedSize: 14,
+      totalSize: 14,
+    } as import("../../src/db/types").MessageData;
+    expect(receivedFromPeer(row, "a", "key", "root")).toBe(true);
+    expect(receivedFromPeer(row, "b", "key", "root")).toBe(false);
+    expect(receivedFromPeer(row, "a", "other", "root")).toBe(false);
+    expect(
+      receivedFromPeer({ ...row, transferId: "outgoing" }, "a", "key", "root"),
+    ).toBe(false);
+    expect(hasVerifiedReceive(row)).toBe(true);
+    expect(hasVerifiedReceive({ ...row, savedSize: 13 })).toBe(false);
+    expect(hasVerifiedReceive({ ...row, integrityFailed: true })).toBe(false);
+  });
+
   test("durable chunk ACKs stay invisible until commit and cannot cross an identity change", async () => {
     const roomId = "durable-receipts",
       peerId = "peer",
@@ -58,11 +80,13 @@ describe("terminal receipt edge semantics", () => {
     };
     const getChunk = async () => chunk;
     try {
-      for (const changeIdentity of [false, true]) {
+      for (const change of ["none", "identity", "generation"]) {
+        let current = true;
         clearTransfer(roomId, peerId, transferId);
         let finish!: (accepted: boolean) => void;
         const pending = handleReadReceipt(token, channel, peerId, roomId, api, {
           getChunk,
+          isAuthenticated: () => current,
           persist: () =>
             new Promise<boolean>((resolve) => {
               finish = resolve;
@@ -71,13 +95,15 @@ describe("terminal receipt edge semantics", () => {
         for (let i = 0; i < 20 && !finish; i++) await Promise.resolve();
         expect(finish).toBeDefined();
         expect(hasChunkAcked(roomId, peerId, transferId, 2)).toBe(false);
-        if (changeIdentity) room.peers[0].peerPublicKey = "99".repeat(32);
+        if (change === "identity")
+          room.peers[0].peerPublicKey = "99".repeat(32);
+        if (change === "generation") current = false;
         finish(true);
         expect((await pending).kind).toBe(
-          changeIdentity ? "ignored" : "chunk-acked",
+          change !== "none" ? "ignored" : "chunk-acked",
         );
         expect(hasChunkAcked(roomId, peerId, transferId, 2)).toBe(
-          !changeIdentity,
+          change === "none",
         );
       }
     } finally {

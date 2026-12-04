@@ -4,6 +4,14 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.22.0
+
+- **Wire break: update every member of a named room.** A named message no longer waits for a confirmed offer, advance and confirmation with each recipient. Each member advertises a small pool of single-use ML-KEM-1024 + HQC-5 v5.1.0 prekeys to each authenticated peer: two on a path through a TURN relay, seven on a direct path, refilled at half. The sender encapsulates to an unused prekey and carries both ciphertexts in the message's first cell, frame type 8, where the staged plaintext had zero padding. A message waits only when the pool is empty. The receiver erases a prekey once the first cell under it authenticates and verifies. Adverts, abandons and recovery starts use frame type 9; type 7 is retired. Named-room handshake flights use tags 0x11–0x13 and bind the mechanism into the transcript, so a 0.21 peer fails with the policy-mismatch status. Room invitations and their signed message suite are unchanged. [Wire format](docs/wire-format.md#named-per-message-prekeys)
+- A short message costs one 65,490-byte cell plus about 8.8 KB of advert instead of three 16,413-byte exchange controls. The first cell of a named message holds 41,306 useful bytes at 90% fill; later cells keep 55,721.
+- After fresh authentication, a message whose first cell the recipient already acknowledged resumes under a new prekey with a recovery start and only its missing cells. It keeps its message ID and receipts.
+- The WASM receive path restores the first cell's capsule padding before proving its Merkle leaf. The rebuilt `libcrypto.wasm` has SRI `sha512-CVeUFFEcE5ojVcrAXVmleRvoROUqRVpuGWzs9Dro6fFBzze24Qx+A7dpdzIqAVzzlKyv/GAyjwzdGLV9cMQuXw==`.
+- Store-free sessions keep the confirmed message channel and its file envelopes.
+
 ## 0.21.1
 
 - A browser retiring a hosted relay grant retries temporary operator or network failures through the remaining grant lifetime. Replacing the peer connection or closing the room leaves the return bound to the original operator.

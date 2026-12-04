@@ -406,7 +406,7 @@ export function encodeRoomPolicyV2(policy: RoomPolicyV2): Uint8Array {
     throw Error(
       "Named rooms require ML-KEM-1024 and confirmed ML-KEM-1024 + HQC-5 message exchanges",
     );
-  const { messageSuite, ...common } = policy;
+  const { messageSuite: _messageSuite, ...common } = policy;
   const bytes = encodeRoomPolicyV1({ ...common, version: 1 });
   bytes[4] = 2;
   bytes[24] = 1;

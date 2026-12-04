@@ -1,3 +1,5 @@
+import { selectMessageMlKem } from "./nativeMessageMlKem";
+import { acquireMessageHqc } from "./messageKemWorker";
 import { waitWithTransferAbort } from "../handlers/transferAbort";
 import type { PqMessageKeyContext } from "./pqMessageKey";
 import { RATCHET_ROOT_SUITE_MLKEM1024 } from "../utils/constants";
@@ -5,12 +7,7 @@ import { MAX_ROOM_FILE_WRITE } from "../sessionRoomFiles";
 import { AsyncMutex } from "../utils/mutex";
 import { snapshotByteInput } from "./byteInput";
 import type { LibCrypto } from "./libcrypto";
-import {
-  createHqc5Backend,
-  createMlKemBackend,
-  ML_KEM_1024_SUITE,
-  type MlKemKeyPair,
-} from "./mlkem";
+import type { MlKemKeyPair } from "./mlkem";
 import { fillRandomBytesInto } from "./random";
 import {
   concatBytes,
@@ -188,6 +185,7 @@ const namedTransport = Symbol("named-room-transport");
 class MessageChannel implements ConfirmedMessageChannel {
   readonly #mutex = new AsyncMutex();
   readonly #kems;
+  readonly #releaseWorker: () => void;
   #receive: ReceiveSlot | null = null;
   #send: SendSlot | null = null;
   #nextSend = 1n;
@@ -220,6 +218,7 @@ class MessageChannel implements ConfirmedMessageChannel {
     outgoing: Uint8Array,
     incoming: Uint8Array,
     module: LibCrypto,
+    hqc: Awaited<ReturnType<typeof acquireMessageHqc>>,
   ) {
     this.#controlOut = controlOut;
     this.#controlIn = controlIn;
@@ -227,10 +226,8 @@ class MessageChannel implements ConfirmedMessageChannel {
     this.#roomControlIn = roomControlIn;
     this.#outgoing = outgoing;
     this.#incoming = incoming;
-    this.#kems = [
-      createMlKemBackend(module, ML_KEM_1024_SUITE),
-      createHqc5Backend(module),
-    ];
+    this.#releaseWorker = hqc.release;
+    this.#kems = [selectMessageMlKem(module), hqc.backend];
   }
   requireOpen() {
     if (this.#closed)
@@ -595,6 +592,7 @@ class MessageChannel implements ConfirmedMessageChannel {
   }
   async destroy() {
     this.#closed = true;
+    this.#releaseWorker();
     this.#notify();
     await this.#mutex.runExclusive(async () => {
       for (const pair of this.#receive?.pairs ?? []) pair.destroy();
@@ -654,6 +652,7 @@ export const openConfirmedMessageChannel = async (
       out,
       inc,
       module,
+      await acquireMessageHqc(module),
     );
   } finally {
     keys.fill(0);

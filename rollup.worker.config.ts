@@ -1,16 +1,17 @@
 import path from "path";
 import typescript from "@rollup/plugin-typescript";
 import { nodeResolve } from "@rollup/plugin-node-resolve";
+import commonjs from "@rollup/plugin-commonjs";
 import terser from "@rollup/plugin-terser";
 
 const isDist = process.env.NODE_ENV === "production";
 const dir = process.env.P2PARTY_OUTPUT_DIR ?? "lib";
 
-export default {
-  input: "src/db/db.worker.ts",
+const workerConfig = (input, output) => ({
+  input,
   output: {
-    file: path.join(dir, "db.worker.js"),
-    format: "es",
+    file: path.join(dir, output),
+    format: output === "db.worker.js" ? "es" : "iife",
     sourcemap: !isDist,
   },
   plugins: [
@@ -18,6 +19,7 @@ export default {
       browser: true, // Ensures browser-compatible imports
     }),
 
+    output !== "db.worker.js" && commonjs(),
     typescript({
       sourceMap: !isDist,
       inlineSources: false,
@@ -33,4 +35,11 @@ export default {
       }),
   ],
   external: [],
-};
+});
+export default [
+  workerConfig("src/db/db.worker.ts", "db.worker.js"),
+  workerConfig(
+    "src/cryptography/messageKem.worker.ts",
+    "message-kem.worker.js",
+  ),
+];

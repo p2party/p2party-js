@@ -19,6 +19,9 @@ const shouldAnalyze = process.env.P2PARTY_ANALYZE !== "false";
 
 const createPlugins = (includeIndexedDbWorker) => {
   const values = {
+    "process.env.P2PARTY_KEM_WORKER_JS": JSON.stringify(
+      fs.readFileSync(path.resolve(dir, "message-kem.worker.js"), "utf8"),
+    ),
     ...(includeIndexedDbWorker
       ? {
           "process.env.INDEXEDDB_WORKER_JS": JSON.stringify(

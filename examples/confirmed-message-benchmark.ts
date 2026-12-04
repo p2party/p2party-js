@@ -1,5 +1,6 @@
 /** Local browser fixture. Place its JS bundle beside this SDK's libcrypto.wasm.
  * Records computation and bytes on an in-memory pair, excluding socket RTT. */
+import { messageKemWorkerBytes } from "../src/cryptography/messageKemWorkerBytes";
 import libcrypto from "../src/cryptography/libcrypto";
 import {
   openConfirmedMessageChannel,
@@ -11,6 +12,7 @@ export async function measureConfirmedMessages(wasmBinary: ArrayBuffer) {
     wasmBinary,
     wasmMemory: new WebAssembly.Memory({ initial: 32, maximum: 16384 }),
   });
+  messageKemWorkerBytes.set(module, wasmBinary);
   const digest = (n: number) => new Uint8Array(64).fill(n);
   const measurements = [];
   for (const suite of [
@@ -32,6 +34,13 @@ export async function measureConfirmedMessages(wasmBinary: ArrayBuffer) {
       localMember: digest(5),
       remoteMember: digest(4),
     });
+    const timerDelays: number[] = [];
+    let last = performance.now();
+    const timer = setInterval(() => {
+      const now = performance.now();
+      timerDelays.push(now - last);
+      last = now;
+    }, 16);
     const samples: number[] = [];
     const phases: Array<number[]> = [[], [], [], []];
     let controlBytes = 0;
@@ -57,6 +66,8 @@ export async function measureConfirmedMessages(wasmBinary: ArrayBuffer) {
           phases[stage].push(times[stage + 1] - times[stage]);
       }
     }
+    await new Promise((resolve) => setTimeout(resolve, 17));
+    clearInterval(timer);
     const percentile = (ns: number[], p: number) =>
       Number(
         [...ns].sort((a, b) => a - b)[Math.ceil(p * ns.length) - 1].toFixed(2),
@@ -64,6 +75,8 @@ export async function measureConfirmedMessages(wasmBinary: ArrayBuffer) {
     measurements.push({
       suite,
       samples: samples.length,
+      maximumIntervalMs: Number(Math.max(...timerDelays).toFixed(2)),
+      timerSamples: timerDelays.length,
       medianMs: percentile(samples, 0.5),
       p95Ms: percentile(samples, 0.95),
       medianPhaseMs: phases.map((ns) => percentile(ns, 0.5)),

@@ -1,3 +1,4 @@
+import { messageKemWorkerBytes } from "./messageKemWorkerBytes";
 import { version as packageVersion } from "../../package.json";
 import libcrypto from "./libcrypto";
 import { secureRandomUint32 } from "./random";
@@ -191,9 +192,11 @@ export const wasmLoader = async (wasmMemory: WebAssembly.Memory) => {
       ? await readLocalWasm()
       : null) ?? (await fetchWasm());
 
-  return await libcrypto({
+  const module = await libcrypto({
     wasmBinary: bytes,
     wasmMemory,
     getRandomValue: secureRandomUint32,
   });
+  messageKemWorkerBytes.set(module, bytes);
+  return module;
 };

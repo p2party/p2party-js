@@ -293,7 +293,7 @@ export type MlKem768Backend = MlKemBackend<768>;
 
 /* HQC-5 v5.1.0 uses the same fixed-buffer ABI, with different sizes and
  * coin inputs. Only the buffer management is shared with the ML-KEM backends. */
-const HQC_5_SUITE = Object.freeze({
+export const HQC_5_SUITE = Object.freeze({
   standardName: "HQC-5-v5.1.0",
   publicKeyBytes: 7237,
   secretKeyBytes: 32,
@@ -340,7 +340,7 @@ const secretFree = (
     zeroFree(module, heapView(module, pointer, length));
 };
 
-const makeKeyPair = (
+export const makeKeyPair = (
   publicKey: Uint8Array,
   secretKey: Uint8Array,
 ): MlKemKeyPair => {
@@ -359,7 +359,7 @@ const makeKeyPair = (
   };
 };
 
-const makeEncapsulation = (
+export const makeEncapsulation = (
   ciphertext: Uint8Array,
   sharedSecret: Uint8Array,
 ): MlKemEncapsulation => {
@@ -378,7 +378,9 @@ const makeEncapsulation = (
   };
 };
 
-const makeDecapsulation = (sharedSecret: Uint8Array): MlKemDecapsulation => {
+export const makeDecapsulation = (
+  sharedSecret: Uint8Array,
+): MlKemDecapsulation => {
   let destroyed = false;
   return {
     sharedSecret,

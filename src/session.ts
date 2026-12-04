@@ -1,3 +1,4 @@
+import { messageKemWorkerBytes } from "./cryptography/messageKemWorkerBytes";
 export {
   loadDirectory,
   pick,
@@ -391,11 +392,14 @@ const loadSessionCrypto = async (
     maximum: SESSION_WASM_PAGES,
   });
   if (options?.wasmBinary) {
-    return (await libcrypto({
-      wasmBinary: exactArrayBuffer(options.wasmBinary),
+    const bytes = exactArrayBuffer(options.wasmBinary);
+    const module = (await libcrypto({
+      wasmBinary: bytes,
       wasmMemory,
       getRandomValue: secureRandomUint32,
     })) as LibCrypto;
+    messageKemWorkerBytes.set(module, bytes);
+    return module;
   }
   return (await wasmLoader(wasmMemory)) as LibCrypto;
 };

@@ -46,7 +46,7 @@
  *   setting, or start a new chain with a new `P2PARTY_STORE_DB` and a new
  *   `P2PARTY_STORE_KEY_FILE`.
  *
- * Status: PROTOTYPE. This is the `prototype-v1` route family, not a frozen
+ * Status: PROTOTYPE. This is the `prototype-v2` route family, not a frozen
  * registry.
  */
 

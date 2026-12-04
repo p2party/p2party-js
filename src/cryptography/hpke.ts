@@ -11,7 +11,7 @@ import {
 import {
   HPKE_CHACHA20POLY1305_AEAD_ID,
   HPKE_HASH_BYTES,
-  HPKE_HKDF_SHA256_KDF_ID,
+  HPKE_HKDF_SHA512_KDF_ID,
   HPKE_KEY_BYTES,
   HPKE_MAX_APPLICATION_CONTEXT_BYTES,
   HPKE_MAX_EXPORT_BYTES,
@@ -22,7 +22,7 @@ import {
   HPKE_PAIR_PSK_BYTES,
   HPKE_PAIR_PSK_ID_BYTES,
 } from "./hpkeSuite";
-import { hkdfSha256Expand, hkdfSha256Extract } from "./webCryptoSha256";
+import { hkdfSha512Expand, hkdfSha512Extract } from "./webCryptoSha512";
 
 import type {
   MlKem768X25519Backend,
@@ -35,7 +35,7 @@ import type { LibCrypto } from "./libcrypto";
 export {
   HPKE_CHACHA20POLY1305_AEAD_ID,
   HPKE_HASH_BYTES,
-  HPKE_HKDF_SHA256_KDF_ID,
+  HPKE_HKDF_SHA512_KDF_ID,
   HPKE_KEY_BYTES,
   HPKE_MAX_APPLICATION_CONTEXT_BYTES,
   HPKE_MAX_EXPORT_BYTES,
@@ -112,7 +112,7 @@ const KEM_SUITE_ID = concatenate(
 const HPKE_SUITE_ID = concatenate(
   textEncoder.encode("HPKE"),
   i2osp16(HPKE_MLKEM768_X25519_KEM_ID),
-  i2osp16(HPKE_HKDF_SHA256_KDF_ID),
+  i2osp16(HPKE_HKDF_SHA512_KDF_ID),
   i2osp16(HPKE_CHACHA20POLY1305_AEAD_ID),
 );
 
@@ -147,7 +147,7 @@ const labeledExtract = async (
 ): Promise<Uint8Array> => {
   const labeledIkm = concatenate(HPKE_VERSION_LABEL, HPKE_SUITE_ID, label, ikm);
   try {
-    return await hkdfSha256Extract(salt, labeledIkm);
+    return await hkdfSha512Extract(salt, labeledIkm);
   } finally {
     labeledIkm.fill(0);
   }
@@ -167,7 +167,7 @@ const labeledExpand = async (
     info,
   );
   try {
-    return await hkdfSha256Expand(pseudorandomKey, labeledInfo, length);
+    return await hkdfSha512Expand(pseudorandomKey, labeledInfo, length);
   } finally {
     labeledInfo.fill(0);
   }

@@ -4,11 +4,11 @@
   "operator": {
     "name": "Example operator",
     "contact": "https://alpha.example/contact",
-    "key": "ed25519.jMnm5KcWeqbZhvC0P2xiiKTVNo4gr72zDJc98Vz_oMA"
+    "key": "ed25519.YvBCI7xDysPT9MR6nUpgesILFEqtzTJ6ErxFsxbQTIQ"
   },
   "software": {
-    "protocol": 5,
-    "version": "0.9.0"
+    "protocol": 6,
+    "version": "0.11.0"
   },
   "roles": {
     "signal": {
@@ -21,5 +21,5 @@
   },
   "peers": ["https://beta.example"],
   "issuedAt": 1796299200000,
-  "signature": "LfuUf3UsDizDPGJo0bHKFkeccIVqa28dn3tJOtxvh6dfJQWOf3HxLRoRnC7NPZ4BkVowkwXUIhHisEYxcvlgBA"
+  "signature": "w47jnEMZkGOuV5uf9AUFEJJaCmXicQ-2cqxVDFNvev3RMcgXw01AvXxiRMZqmuD7-QHZcIuLXH1rX5Cbi796Dg"
 }

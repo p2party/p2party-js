@@ -4,6 +4,14 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.20.0
+
+- Named rooms use signaling protocol 6. Blind room links use `v4.`; their room crypto and pair-bootstrap suite IDs are both 2. A new blind store advertises `prototype-v2` and signs checkpoint version 2. Existing profiles, invitation policy and protocol-5 rooms require replacement.
+- Blind store commitments, pair routing tags and other 32-byte protocol fields use the first 32 bytes of native SHA-512 or HMAC-SHA-512. Blind key derivation and HPKE KDF 0x0003 use HKDF-SHA-512 with a full-width 64-byte pseudorandom key. The operator’s epoch transition commits to the full 64-byte SHA-512 digest of its previously signed public checkpoint.
+
+- Re-entering the same name and four words on two upgraded devices opens the same new room. The optional fifth check word also changes. Supplying the same raw SDK capability addresses a new signaling room.
+- Existing browser rooms, message history and received files stay outside the new room stores. Old pending sends expire at upgrade. Global contact records and the account wrapping key stay available. The SDK's full local-data wipe includes both epochs.
+
 ## 0.19.0
 
 - Compact room links and 24-word room invitations carry the `v3.` marker. The invitation checksum and the room policy digest use native SHA-512. Replace retired v1 links and unmarked words with a fresh room invitation. Use `hashRoomPolicyV2` for the 64-byte policy digest.

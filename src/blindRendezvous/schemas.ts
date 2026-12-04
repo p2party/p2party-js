@@ -35,7 +35,7 @@ import {
 } from "./canonicalSchema";
 import { MAX_HANDSHAKE_PAYLOAD_LENGTH } from "../handlers/handshakeFrame";
 import { WIRE_CHUNK_FRAME_LEN } from "../utils/constants";
-import { PAIR_BOOTSTRAP_SUITE_V1 } from "./pairBootstrapSuite";
+import { PAIR_BOOTSTRAP_SUITE_V2 } from "./pairBootstrapSuite";
 
 import type { FieldDescriptor, TypeDescriptor } from "./canonicalSchema";
 
@@ -54,11 +54,11 @@ export const MAX_CARRIED_ROOM_OPERATION_BYTES_V1 = 1 << 20;
 
 /** Section 4.11 suite-1 bootstrap KEM ciphertext width. */
 export const PAIR_BOOTSTRAP_KEM_CIPHERTEXT_BYTES_V1 =
-  PAIR_BOOTSTRAP_SUITE_V1.hybridKem.ciphertextBytes;
+  PAIR_BOOTSTRAP_SUITE_V2.hybridKem.ciphertextBytes;
 
 /** Sections 4.9/4.11 suite-1 ML-KEM-768 + X25519 public-key width. */
 export const RENDEZVOUS_HYBRID_KEM_PUBLIC_KEY_BYTES_V1 =
-  PAIR_BOOTSTRAP_SUITE_V1.hybridKem.publicKeyBytes;
+  PAIR_BOOTSTRAP_SUITE_V2.hybridKem.publicKeyBytes;
 
 /** Section 4.11: every currently defined pair step has zero or one dependency. */
 export const MAX_PAIR_DEPENDENCIES_V1 = 1;
@@ -848,7 +848,7 @@ export const storeRouteV1Schema = record("StoreRouteV1", [
 ]);
 
 /* ------------------------------------------------------------------ *
- * ---- prototype-v1 store wire (not a release registry) ----
+ * ---- prototype-v2 store wire (not a release registry) ----
  *
  * The specification writes these store request/response types in Sections
  * 4.3 and 4.6 as TypeScript, but never gave them canonical descriptors. The
@@ -857,7 +857,7 @@ export const storeRouteV1Schema = record("StoreRouteV1", [
  * because a second authority for a wire field is exactly the drift this file
  * exists to prevent.
  *
- * These belong to the `prototype-v1` route family. They are not part of any
+ * These belong to the `prototype-v2` route family. They are not part of any
  * frozen registry and no hash over them is a v0.4 release artifact.
  * ------------------------------------------------------------------ */
 

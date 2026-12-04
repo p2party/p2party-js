@@ -34,12 +34,12 @@ import {
 } from "../../src/blindRendezvous/operation";
 import { encodePresenceV1 } from "../../src/blindRendezvous/operationPayload";
 import {
-  encodeBlindRoomInviteV2Default,
+  encodeBlindRoomInviteV4Default,
   parseRoomInvite,
   resolveInviteRoomPolicy,
-} from "../../src/blindRendezvous/roomInviteV2";
+} from "../../src/blindRendezvous/roomInviteV4";
 
-import type { BlindRoomInviteV2 } from "../../src/blindRendezvous/roomInviteV2";
+import type { BlindRoomInviteV4 } from "../../src/blindRendezvous/roomInviteV4";
 import type { OuterValidatedIdentifiedOperationV1 as ValidatedIdentifiedOperationV1 } from "../../src/blindRendezvous/coreReduce";
 import type { LibCrypto } from "../../src/cryptography/libcrypto";
 
@@ -129,8 +129,8 @@ describe("a room operation survives the full carrier round trip", () => {
   test("invite to sealed object to reduced state, with real AEAD", async () => {
     // 1. One capability, one link — the same user action as today.
     const capability = new Uint8Array(32).fill(0x42);
-    const fragment = encodeBlindRoomInviteV2Default(capability);
-    const invite = parseRoomInvite(`#${fragment}`) as BlindRoomInviteV2;
+    const fragment = encodeBlindRoomInviteV4Default(capability);
+    const invite = parseRoomInvite(`#${fragment}`) as BlindRoomInviteV4;
     const roomPolicy = resolveInviteRoomPolicy(invite);
 
     // 2. Room identity is derived locally; none of it crosses a carrier.
@@ -241,8 +241,8 @@ describe("a room operation survives the full carrier round trip", () => {
 
     const roomPolicy = resolveInviteRoomPolicy(
       parseRoomInvite(
-        encodeBlindRoomInviteV2Default(ours),
-      ) as BlindRoomInviteV2,
+        encodeBlindRoomInviteV4Default(ours),
+      ) as BlindRoomInviteV4,
     );
     const policyDigest = await policyHash(roomPolicy);
     const ourRoot = await roomRoot(ours, policyDigest);
@@ -305,8 +305,8 @@ describe("a room operation survives the full carrier round trip", () => {
     const capability = new Uint8Array(32).fill(0x42);
     const roomPolicy = resolveInviteRoomPolicy(
       parseRoomInvite(
-        encodeBlindRoomInviteV2Default(capability),
-      ) as BlindRoomInviteV2,
+        encodeBlindRoomInviteV4Default(capability),
+      ) as BlindRoomInviteV4,
     );
     const policyDigest = await policyHash(roomPolicy);
     const root = await roomRoot(capability, policyDigest);

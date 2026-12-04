@@ -269,7 +269,7 @@ test("the named issuer ties the signed grant to the proved socket, account and r
       frames.push(frame);
       const reply = {
         type: frame.type,
-        protocolVersion: 5 as const,
+        protocolVersion: 6 as const,
         requestId: frame.requestId,
         result:
           frame.type === "relay-challenge"

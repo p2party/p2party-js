@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { sha256 } from "../../src/blindRendezvous/derivations";
+import { sha512Prefix32 } from "../../src/blindRendezvous/derivations";
 import {
   ZERO32,
   appendSlotCoordinates,
@@ -58,11 +58,12 @@ const referenceMth = async (
     }
     return output;
   };
-  if (entries.length === 1) return sha256(cat(Uint8Array.of(0), entries[0]));
+  if (entries.length === 1)
+    return sha512Prefix32(cat(Uint8Array.of(0), entries[0]));
   // k = largest power of two strictly less than n
   let k = 1;
   while (k * 2 < entries.length) k *= 2;
-  return sha256(
+  return sha512Prefix32(
     cat(
       Uint8Array.of(1),
       await referenceMth(entries.slice(0, k)),
@@ -170,11 +171,11 @@ describe("RFC 9162 tree matches an independent implementation", () => {
   test("leaf and node hashes carry the specified prefixes", async () => {
     const entry = Uint8Array.of(1, 2, 3);
     expect(hex(await rfc9162LeafHash(entry))).toBe(
-      hex(await sha256(Uint8Array.of(0, 1, 2, 3))),
+      hex(await sha512Prefix32(Uint8Array.of(0, 1, 2, 3))),
     );
     // The prefixes are what stop a leaf from colliding with an interior node.
     expect(hex(await rfc9162LeafHash(entry))).not.toBe(
-      hex(await sha256(entry)),
+      hex(await sha512Prefix32(entry)),
     );
   });
 
@@ -267,7 +268,7 @@ describe("checkpoint inclusion verification", () => {
 
     const leaves = await checkpointLeafEntries(geometry, hashes);
     const checkpoint: PublicStoreCheckpointV1 = {
-      version: 1,
+      version: 2,
       storeId: bytes(0xb2),
       descriptorHash: bytes(0xb3),
       deliveryProfileHash: bytes(0xa1),
@@ -457,7 +458,7 @@ describe("checkpoint inclusion verification", () => {
 
 describe("checkpoint chain and conflict", () => {
   const base: PublicStoreCheckpointV1 = {
-    version: 1,
+    version: 2,
     storeId: bytes(0xb2),
     descriptorHash: bytes(0xb3),
     deliveryProfileHash: bytes(0xa1),

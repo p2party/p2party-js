@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 
 import {
   getPairBootstrapSuite,
-  PAIR_BOOTSTRAP_SUITE_ID_V1,
+  PAIR_BOOTSTRAP_SUITE_ID_V2,
   PAIR_BOOTSTRAP_SUITES_BY_ID,
-  PAIR_BOOTSTRAP_SUITE_V1,
+  PAIR_BOOTSTRAP_SUITE_V2,
 } from "../../src/blindRendezvous/pairBootstrapSuite";
 import { PAIR_AEAD_TAG_BYTES_V1 } from "../../src/blindRendezvous/pairStepEnvelope";
 import {
@@ -13,12 +13,12 @@ import {
 } from "../../src/blindRendezvous/schemas";
 
 describe("pair bootstrap suite registry", () => {
-  test("maps suite ID 1 to the complete frozen cryptographic profile", () => {
-    expect(PAIR_BOOTSTRAP_SUITE_ID_V1).toBe(1);
-    expect(PAIR_BOOTSTRAP_SUITES_BY_ID[1]).toBe(PAIR_BOOTSTRAP_SUITE_V1);
-    expect(getPairBootstrapSuite(1)).toBe(PAIR_BOOTSTRAP_SUITE_V1);
-    expect(PAIR_BOOTSTRAP_SUITE_V1).toEqual({
-      id: 1,
+  test("maps suite ID 2 to the complete frozen cryptographic profile", () => {
+    expect(PAIR_BOOTSTRAP_SUITE_ID_V2).toBe(2);
+    expect(PAIR_BOOTSTRAP_SUITES_BY_ID[2]).toBe(PAIR_BOOTSTRAP_SUITE_V2);
+    expect(getPairBootstrapSuite(2)).toBe(PAIR_BOOTSTRAP_SUITE_V2);
+    expect(PAIR_BOOTSTRAP_SUITE_V2).toEqual({
+      id: 2,
       hybridKem: {
         standardName: "MLKEM768-X25519",
         specification: "draft-irtf-cfrg-concrete-hybrid-kems-04",
@@ -36,7 +36,7 @@ describe("pair bootstrap suite registry", () => {
           keySchedule: "RFC 9180",
         },
         kemId: 0x647a,
-        kdfId: 0x0001,
+        kdfId: 0x0003,
         aeadId: 0x0003,
         publicKeyBytes: 1_216,
         secretKeyBytes: 32,
@@ -50,31 +50,31 @@ describe("pair bootstrap suite registry", () => {
       },
       establishedPairAead: {
         standardName: "XChaCha20-Poly1305-IETF",
-        kdfId: 0x0001,
+        kdfId: 0x0003,
         keyBytes: 32,
         nonceBytes: 24,
         tagBytes: 16,
       },
       routingTagBytes: 32,
     });
-    expect(Object.isFrozen(PAIR_BOOTSTRAP_SUITE_V1)).toBe(true);
-    expect(Object.isFrozen(PAIR_BOOTSTRAP_SUITE_V1.establishedPairAead)).toBe(
+    expect(Object.isFrozen(PAIR_BOOTSTRAP_SUITE_V2)).toBe(true);
+    expect(Object.isFrozen(PAIR_BOOTSTRAP_SUITE_V2.establishedPairAead)).toBe(
       true,
     );
   });
 
   test("is the geometry source used by schemas and envelope framing", () => {
     expect(PAIR_BOOTSTRAP_KEM_CIPHERTEXT_BYTES_V1).toBe(
-      PAIR_BOOTSTRAP_SUITE_V1.hybridKem.ciphertextBytes,
+      PAIR_BOOTSTRAP_SUITE_V2.hybridKem.ciphertextBytes,
     );
     expect(RENDEZVOUS_HYBRID_KEM_PUBLIC_KEY_BYTES_V1).toBe(
-      PAIR_BOOTSTRAP_SUITE_V1.hybridKem.publicKeyBytes,
+      PAIR_BOOTSTRAP_SUITE_V2.hybridKem.publicKeyBytes,
     );
     expect(PAIR_AEAD_TAG_BYTES_V1).toBe(
-      PAIR_BOOTSTRAP_SUITE_V1.establishedPairAead.tagBytes,
+      PAIR_BOOTSTRAP_SUITE_V2.establishedPairAead.tagBytes,
     );
-    expect(() => getPairBootstrapSuite(2)).toThrow(
-      "unsupported pair bootstrap suite: 2",
+    expect(() => getPairBootstrapSuite(1)).toThrow(
+      "unsupported pair bootstrap suite: 1",
     );
   });
 });

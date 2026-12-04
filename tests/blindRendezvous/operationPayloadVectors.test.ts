@@ -11,7 +11,7 @@ import {
   presenceOwnershipSignedMessage,
   presencePermitSignedMessage,
   presenceProofTranscriptHash,
-  sha256,
+  sha512Prefix32,
   storeHintSemanticSlot,
 } from "../../src/blindRendezvous/derivations";
 import {
@@ -54,7 +54,7 @@ import type {
  * The expected constants were generated once with a standalone Python
  * standard-library reference encoder. It knew only the specified primitive
  * encodings (U8/U16BE/U32BE/U64BE, fixed/variable bytes, optional and sequence
- * framing), declaration order, ASCII domains, and SHA-256. It did not import
+ * framing), declaration order, ASCII domains, and the 32-byte SHA-512 prefix. It did not import
  * SDK schemas, codecs, derivations, or fixtures. Keeping the expected bytes
  * hardcoded makes this file an independent alarm for protocol-visible drift.
  */
@@ -79,7 +79,7 @@ const AUTHOR_EPOCH_KEY = filled(0xbb);
 const STABLE_IDENTITY_COMMITMENT = filled(0x33);
 
 const PRESENCE_PROOF_HASH =
-  "f134200adf07bb821ea26a6a45233f70afeea226f17d7c5607eae043557e9ce1";
+  "19b0afb972d6446e7832c01560c9f10aa4077b709fe998a2910b31e3b56e8ff9";
 
 const presenceCore: PresenceCoreV1 = {
   version: 1,
@@ -253,8 +253,8 @@ describe("blind-rendezvous Phase-0 operation-payload known-answer vectors", () =
   test("PresenceProofTranscript, proof hash, and ownership message", async () => {
     const coreBytes = encodeCanonical(presenceCoreV1Schema, presenceCore);
     expect(coreBytes).toHaveLength(1297);
-    expect(hex(await sha256(coreBytes))).toBe(
-      "8fef116e5a40cb5565c071cb3af3602a761242cc4a8d11dc35f02a8cf40943a9",
+    expect(hex(await sha512Prefix32(coreBytes))).toBe(
+      "e64bd3f989ba8cb17cf9dcd67cd2125b8c2f914890719897b8644709a65fac6e",
     );
 
     const transcriptBytes = encodeCanonical(
@@ -262,8 +262,8 @@ describe("blind-rendezvous Phase-0 operation-payload known-answer vectors", () =
       presenceProofTranscript,
     );
     expect(transcriptBytes).toHaveLength(1401);
-    expect(hex(await sha256(transcriptBytes))).toBe(
-      "b9bef33415a9fc166a39d74cbf119df72c1671f57ba81703f47c20ba800b8400",
+    expect(hex(await sha512Prefix32(transcriptBytes))).toBe(
+      "e16f2fb5b449271c093f8aab5c6ab87a827b0a8858b31875a08de7510447e78b",
     );
     expect(
       hex(await presenceProofTranscriptHash(presenceProofTranscript)),
@@ -275,24 +275,24 @@ describe("blind-rendezvous Phase-0 operation-payload known-answer vectors", () =
         ),
       ),
     ).toBe(
-      "703270617274792f70726573656e63652d6f776e6572736869702d7369676e61747572652f7631f134200adf07bb821ea26a6a45233f70afeea226f17d7c5607eae043557e9ce1",
+      "703270617274792f70726573656e63652d6f776e6572736869702d7369676e61747572652f763119b0afb972d6446e7832c01560c9f10aa4077b709fe998a2910b31e3b56e8ff9",
     );
   });
 
   test("PresencePermit and its authority-signed message", async () => {
     expect(hex(encodeCanonical(presencePermitV1Schema, presencePermit))).toBe(
-      "011111111111111111111111111111111111111111111111111111111111111111f134200adf07bb821ea26a6a45233f70afeea226f17d7c5607eae043557e9ce17777777777777777777777777777777777777777777777777777777777777777313233343536373801020304050607080102030405060708212223242526272888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888",
+      "01111111111111111111111111111111111111111111111111111111111111111119b0afb972d6446e7832c01560c9f10aa4077b709fe998a2910b31e3b56e8ff97777777777777777777777777777777777777777777777777777777777777777313233343536373801020304050607080102030405060708212223242526272888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888888",
     );
     expect(hex(await presencePermitSignedMessage(unsignedPresencePermit))).toBe(
-      "703270617274792f70726573656e63652d7065726d69742d7369676e61747572652f76313b7bfd3fb9d5ffe75960ddfa6d94e10f7a079aa78987d2797fd5f320d883ede7",
+      "703270617274792f70726573656e63652d7065726d69742d7369676e61747572652f763137cb344392a66e6b630f6632c69e6fe1b11600a4199e43f8509ade83f1becdd8",
     );
   });
 
   test("Presence operation payload", async () => {
     const encoded = encodePresenceV1(presence);
     expect(encoded).toHaveLength(1555);
-    expect(hex(await sha256(encoded))).toBe(
-      "8c165ba7200f1f836e75d843ea6d07b731179a3eabb8c52cc5e4643ad7aa6412",
+    expect(hex(await sha512Prefix32(encoded))).toBe(
+      "56b785d89cc784d30afdc670dc15cbd477e7b35419e6d04e694481b013ea1e18",
     );
   });
 
@@ -301,10 +301,10 @@ describe("blind-rendezvous Phase-0 operation-payload known-answer vectors", () =
       "011111111111111111111111111111111111111111111111111111111111111111cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc4142434445464748515253545556575861626364656667687172737475767778dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     );
     expect(hex(await admissionGrantId(admissionGrant))).toBe(
-      "bd09bd3af40f23403b1977cc1ca69ac34e7221efc2d6097592e220564992d112",
+      "aba8c7f1f55728c5f73134e4f3d8af0210a742574bcb883067a3268dca3f56e8",
     );
     expect(hex(await admissionGrantSignedMessage(unsignedAdmissionGrant))).toBe(
-      "703270617274792f61646d697373696f6e2d6772616e742d7369676e61747572652f7631554accc5912144150592acf85b55f4917fb5d5c7cea2278b0e001e9175c0a218",
+      "703270617274792f61646d697373696f6e2d6772616e742d7369676e61747572652f763127801b20b38cb448c50eb3053a00606e25acaa8232ab21713cffab042875e1f6",
     );
   });
 
@@ -315,7 +315,7 @@ describe("blind-rendezvous Phase-0 operation-payload known-answer vectors", () =
     expect(
       hex(await admissionRevokeSignedMessage(unsignedAdmissionRevoke)),
     ).toBe(
-      "703270617274792f61646d697373696f6e2d7265766f6b652d7369676e61747572652f763115235caf1ae7f03d6c9916a782daf9c52ba487d006ff5137e829900db8e90870",
+      "703270617274792f61646d697373696f6e2d7265766f6b652d7369676e61747572652f7631a8c8cc349f1f63b02f9fcf72de22f91afb6d04f9121c80c8fe2f455a0de90457",
     );
   });
 
@@ -328,8 +328,8 @@ describe("blind-rendezvous Phase-0 operation-payload known-answer vectors", () =
   test("StoreHint operation payload", async () => {
     const encoded = encodeStoreHintOperationV1(storeHint);
     expect(encoded).toHaveLength(433);
-    expect(hex(await sha256(encoded))).toBe(
-      "5e73a9b1d55b169b38b501eb0dd48c96dc9bfd886ff780725393d2e2c72bca5b",
+    expect(hex(await sha512Prefix32(encoded))).toBe(
+      "b3efc82010ac7457e2f09de4859a30a48dd6d7af27c85b180d6ad84fcabab86a",
     );
     expect(hex(encoded)).toBe(
       "0101d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d10000000530030102030102030405060708d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d20001d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d30001d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d311121314151617180000010021222324252627283132333435363738d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4000101e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e212340000001568747470733a2f2f6b61742e6578616d706c652f72000000040102030421222324252627283132333435363738e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e34142434445464748",
@@ -345,7 +345,7 @@ describe("blind-rendezvous Phase-0 operation-payload known-answer vectors", () =
           presenceCore.presenceNonce,
         ),
       ),
-    ).toBe("dd3cd1148bcd4cb57da4713a0766d02238d74587bdf6ffb72dbcb880e250df1b");
+    ).toBe("467d5d11ea5cab560a80116d6e407498926447b03fc6e03a2250aa4487f90570");
     expect(
       hex(
         await leaveSemanticSlot(
@@ -353,7 +353,7 @@ describe("blind-rendezvous Phase-0 operation-payload known-answer vectors", () =
           leave.effectiveLogicalWindow,
         ),
       ),
-    ).toBe("3ab47dc90033c211118c4d72cefe6d2676cde1f2e34180ef85b3ba6e824e6c4f");
+    ).toBe("a9c412fec927fceda783a3eef71cdd0114df6ada927f5c8f9d80949badb8404c");
     expect(
       hex(
         await storeHintSemanticSlot(
@@ -361,7 +361,7 @@ describe("blind-rendezvous Phase-0 operation-payload known-answer vectors", () =
           storeDescriptor.descriptorGeneration,
         ),
       ),
-    ).toBe("737b061a818979e6b7d3622451d91ca5bfc41f9943c1da424485ac7b6cc214ed");
+    ).toBe("277d55d34c550aeb357cec0fe4e0c6a87b96c09d19635cf6fee6e45a6da8aa82");
     expect(
       hex(
         await admissionRevokeSemanticSlot(
@@ -371,17 +371,17 @@ describe("blind-rendezvous Phase-0 operation-payload known-answer vectors", () =
           admissionRevoke.expiresAfterLogicalWindow,
         ),
       ),
-    ).toBe("d4d56e970ed39d0ec1d3f20fbb5b9fd84d1941522c828c80d49ea301d6884084");
+    ).toBe("506034fd06ffb1a818157f239761607c44f6da7598b3e7655fae0c9149383069");
   });
 
   test("nonempty CoreRoomState and RouteId ordering", async () => {
     const encoded = await encodeCoreRoomStateV1(coreRoomState);
     expect(encoded).toHaveLength(592);
-    expect(hex(await sha256(encoded))).toBe(
-      "3d14bccd39d8439f6a79fb5f713a243bf35a2ddc1343024dccece431d8b0cb02",
+    expect(hex(await sha512Prefix32(encoded))).toBe(
+      "681de79e75c45ceadd8d5267a2183be7e01a1f87984c1b5376064579331e20a3",
     );
     expect(hex(await routeId(storeRoute))).toBe(
-      "0532dcd473db53227e1f13b039972be942eec383df89910d1cf664cef2d7dfa8",
+      "c06d94e6c40d6617e5d1985540efef443fa9149c6c6a75ef4e80546c99e60294",
     );
     expect(
       await encodeCoreRoomStateV1(await decodeCoreRoomStateV1(encoded)),
@@ -391,8 +391,8 @@ describe("blind-rendezvous Phase-0 operation-payload known-answer vectors", () =
   test("CoreRoomState encodes every fault variant in canonical order", async () => {
     const encoded = await encodeCoreRoomStateV1(faultedCoreRoomState);
     expect(encoded).toHaveLength(372);
-    expect(hex(await sha256(encoded))).toBe(
-      "828acc888c8214e5d4ad042e1288b6d44e7a50e04e67f8e138697f9289266849",
+    expect(hex(await sha512Prefix32(encoded))).toBe(
+      "27662ab8eda953fef788a54ef6c8b5c3e8eccf610036477f480db9ca5f8fcf7d",
     );
     expect(
       await encodeCoreRoomStateV1(await decodeCoreRoomStateV1(encoded)),

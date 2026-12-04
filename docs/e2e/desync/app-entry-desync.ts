@@ -126,13 +126,13 @@ let unsubscribe: (() => void) | undefined;
 
 // ------------------------------------------------------------------ big transfers
 // A multi-MiB sendMessage(File, ...) started right before the fault: the payload
-// is generated + SHA-256'd ahead of time (prepareTransfer) so that startTransfer
+// is generated + SHA-512'd ahead of time (prepareTransfer) so that startTransfer
 // costs only a File copy, and handle.done is kept, never awaited, so the driver
 // can SIGSTOP the page with the transfer still in flight.
 interface TransferRec {
   id: string;
   bytes: number;
-  sha256: string;
+  sha512: string;
   filename: string;
   startedAt: number | null;
   settledAt: number | null;
@@ -148,8 +148,8 @@ const toHex = (b: ArrayBuffer): string =>
   Array.from(new Uint8Array(b))
     .map((x) => x.toString(16).padStart(2, "0"))
     .join("");
-const sha256Hex = async (data: ArrayBuffer | Uint8Array): Promise<string> =>
-  toHex(await crypto.subtle.digest("SHA-256", data as ArrayBuffer));
+const sha512Hex = async (data: ArrayBuffer | Uint8Array): Promise<string> =>
+  toHex(await crypto.subtle.digest("SHA-512", data as ArrayBuffer));
 const shapeOutcomes = (
   outcomes: Array<Record<string, unknown>> | undefined,
 ): Array<Record<string, unknown>> =>
@@ -743,13 +743,13 @@ const api = {
     const buf = new Uint8Array(bytes);
     for (let off = 0; off < bytes; off += 65536)
       crypto.getRandomValues(buf.subarray(off, Math.min(off + 65536, bytes)));
-    const sha256 = await sha256Hex(buf);
+    const sha512 = await sha512Hex(buf);
     const filename = `xfer-${id}.bin`;
     preparedPayloads[id] = buf;
     transfers[id] = {
       id,
       bytes,
-      sha256,
+      sha512,
       filename,
       startedAt: null,
       settledAt: null,
@@ -757,8 +757,8 @@ const api = {
       merkleRootHex: "",
       outcomes: [],
     };
-    log({ event: "prepareTransfer", id, bytes, sha256: sha256.slice(0, 16) });
-    return { id, bytes, sha256, filename };
+    log({ event: "prepareTransfer", id, bytes, sha512: sha512.slice(0, 16) });
+    return { id, bytes, sha512, filename };
   },
 
   /**
@@ -832,7 +832,7 @@ const api = {
       known: true,
       id: rec.id,
       bytes: rec.bytes,
-      sha256: rec.sha256,
+      sha512: rec.sha512,
       filename: rec.filename,
       startedAt: rec.startedAt,
       settledAt: rec.settledAt,
@@ -910,24 +910,24 @@ const api = {
   ): Promise<Record<string, unknown>> {
     const res = await p2party.readMessage(merkleRootHex);
     const body = res.message;
-    let sha256 = "";
+    let sha512 = "";
     let size = 0;
     let kind = "";
     if (typeof body === "string") {
       kind = "string";
       const bytes = new TextEncoder().encode(body);
       size = bytes.length;
-      sha256 = await sha256Hex(bytes);
+      sha512 = await sha512Hex(bytes);
     } else {
       kind = "blob";
       const ab = await body.arrayBuffer();
       size = ab.byteLength;
-      sha256 = await sha256Hex(ab);
+      sha512 = await sha512Hex(ab);
     }
     return {
       kind,
       size,
-      sha256,
+      sha512,
       filename: res.filename,
       percentage: res.percentage,
       reportedSize: res.size,

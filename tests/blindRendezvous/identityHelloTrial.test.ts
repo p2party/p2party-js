@@ -46,7 +46,7 @@ import {
   encodePairStepEnvelopeV1,
   pairCiphertextAndTagTargetBytesV1,
 } from "../../src/blindRendezvous/pairStepEnvelope";
-import { PAIR_BOOTSTRAP_SUITE_V1 } from "../../src/blindRendezvous/pairBootstrapSuite";
+import { PAIR_BOOTSTRAP_SUITE_V2 } from "../../src/blindRendezvous/pairBootstrapSuite";
 import { createPairOpenReservationServiceV1 } from "../../src/blindRendezvous/pairOpenReservation";
 import { DEFAULT_BLIND_POLICY_V4_0 } from "../../src/blindRendezvous/roomPolicyV4";
 import {
@@ -236,7 +236,7 @@ const buildPairCandidate = async (
     bootstrapHeader: bootstrap
       ? {
           version: 1 as const,
-          suiteId: 1 as const,
+          suiteId: 2 as const,
           hybridKemCiphertext: new Uint8Array(1_120).fill(0x73),
         }
       : null,
@@ -470,7 +470,7 @@ const buildFixture = async (
         remoteEvidenceFromDifferentCore,
       ],
     });
-  const roomRoot = new Uint8Array(PAIR_BOOTSTRAP_SUITE_V1.hpke.pskBytes).fill(
+  const roomRoot = new Uint8Array(PAIR_BOOTSTRAP_SUITE_V2.hpke.pskBytes).fill(
     0x61,
   );
   const custody = await createLocalHelloReceiverCustodyV1({
@@ -1051,7 +1051,7 @@ describe("identity HELLO receiver custody and expected trial", () => {
     const selectedRemote = await buildPresence(context, 0x32, false);
     const excessRemote = await buildPresence(context, 0x33, false);
     const pair = await buildPairCandidate(context, true);
-    const roomRoot = new Uint8Array(PAIR_BOOTSTRAP_SUITE_V1.hpke.pskBytes).fill(
+    const roomRoot = new Uint8Array(PAIR_BOOTSTRAP_SUITE_V2.hpke.pskBytes).fill(
       0x62,
     );
     let trial: ExpectedIdentityHelloTrialV1 | undefined;
@@ -1229,7 +1229,7 @@ describe("identity HELLO receiver custody and expected trial", () => {
         module,
         localPresenceEvidence: fixture.localEvidence,
         recipientHybridKemSecretSeed: fixture.local.receiverSecretSeed,
-        roomRoot: new Uint8Array(PAIR_BOOTSTRAP_SUITE_V1.hpke.pskBytes - 1),
+        roomRoot: new Uint8Array(PAIR_BOOTSTRAP_SUITE_V2.hpke.pskBytes - 1),
         localStableIdentityCustody: localStableCustody,
         receiverKeyRecordRevision: 10n,
       }),

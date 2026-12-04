@@ -250,7 +250,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const summary = JSON.parse(readFileSync(summaryPath, "utf8"));
   summary.results = summariseProofLevels(data);
   // Rewritten from the raw recording by this file, named by its hash.
-  summary.resummarisedBy = createHash("sha256")
+  summary.resummarisedBy = createHash("sha512")
     .update(readFileSync(fileURLToPath(import.meta.url)))
     .digest("hex");
   writeProofLevelSummary(summaryPath, summary);

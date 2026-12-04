@@ -25,7 +25,7 @@ import type {
 } from "../types";
 
 export const dbName = "p2party";
-export const dbVersion = 24;
+export const dbVersion = 25;
 
 export interface RepoSchema extends DBSchema {
   outbox: {
@@ -148,6 +148,26 @@ export async function getDB(): Promise<IDBPDatabase<RepoSchema>> {
       (event.target as IDBDatabase).close();
     },
     upgrade(db, oldVersion, _newVersion, tx) {
+      if (oldVersion > 0 && oldVersion < 25) {
+        // Keep local history under its original epoch. No live reader or queue
+        // can attach it to a new room, even if a caller reuses the same raw key.
+        const database = unwrap(db);
+        const transaction = unwrap(tx);
+        for (const name of ["uniqueRoom", "messageData", "chunks"])
+          if (database.objectStoreNames.contains(name))
+            transaction.objectStore(name).name = `retiredV24_${name}`;
+        // Unsent work cannot be delivered under the replacement room protocol.
+        for (const name of [
+          "outbox",
+          "outboxTrees",
+          "outboxAcks",
+          "receiveActivity",
+          "newChunks",
+          "sendQueue",
+        ])
+          if (database.objectStoreNames.contains(name))
+            database.deleteObjectStore(name);
+      }
       if (!db.objectStoreNames.contains("outbox")) {
         const outbox = db.createObjectStore("outbox", {
           keyPath: "transferId",

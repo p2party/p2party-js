@@ -12,18 +12,18 @@ import {
   BlindStoreAliasResolutionError,
   LegacySignalingAdapterUnavailableError,
   MAX_INVITE_POLICY_BYTES,
-  encodeBlindRoomInviteV2Default,
-  encodeBlindRoomInviteV2WithPolicy,
+  encodeBlindRoomInviteV4Default,
+  encodeBlindRoomInviteV4WithPolicy,
   parseRoomInvite,
   resolveInviteRoomPolicy,
-} from "../../src/blindRendezvous/roomInviteV2";
+} from "../../src/blindRendezvous/roomInviteV4";
 import {
   DEFAULT_BLIND_POLICY_V4_0,
   encodeRoomPolicyV4,
   roomPoliciesEqualV4,
 } from "../../src/blindRendezvous/roomPolicyV4";
 
-import type { BlindRoomInviteV2 } from "../../src/blindRendezvous/roomInviteV2";
+import type { BlindRoomInviteV4 } from "../../src/blindRendezvous/roomInviteV4";
 
 const capability = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
 const capabilityBase64Url = encodeRoomCapabilityBase64Url(capability);
@@ -62,11 +62,11 @@ describe("current signaling invitations", () => {
 
 describe("v2 fragment grammar", () => {
   test("the capability-only form resolves to the frozen blind default", () => {
-    const fragment = encodeBlindRoomInviteV2Default(capability);
-    expect(fragment).toBe(`v2.${capabilityBase64Url}`);
+    const fragment = encodeBlindRoomInviteV4Default(capability);
+    expect(fragment).toBe(`v4.${capabilityBase64Url}`);
 
-    const parsed = parseRoomInvite(fragment) as BlindRoomInviteV2;
-    expect(parsed.version).toBe(2);
+    const parsed = parseRoomInvite(fragment) as BlindRoomInviteV4;
+    expect(parsed.version).toBe(4);
     expect(parsed.form).toBe("default");
     expect(hex(parsed.capability)).toBe(hex(capability));
     expect(
@@ -79,8 +79,8 @@ describe("v2 fragment grammar", () => {
 
   test("resolving a bare invite hands out a copy, not the frozen default", () => {
     const parsed = parseRoomInvite(
-      encodeBlindRoomInviteV2Default(capability),
-    ) as BlindRoomInviteV2;
+      encodeBlindRoomInviteV4Default(capability),
+    ) as BlindRoomInviteV4;
     const first = resolveInviteRoomPolicy(parsed);
     const second = resolveInviteRoomPolicy(parsed);
 
@@ -106,8 +106,8 @@ describe("v2 fragment grammar", () => {
   });
 
   test("a leading hash is accepted only by the fragment parser", () => {
-    const fragment = encodeBlindRoomInviteV2Default(capability);
-    const withHash = parseRoomInvite(`#${fragment}`) as BlindRoomInviteV2;
+    const fragment = encodeBlindRoomInviteV4Default(capability);
+    const withHash = parseRoomInvite(`#${fragment}`) as BlindRoomInviteV4;
     expect(withHash.form).toBe("default");
   });
 
@@ -116,8 +116,8 @@ describe("v2 fragment grammar", () => {
       ...DEFAULT_BLIND_POLICY_V4_0,
       maxRoomMembers: 8,
     };
-    const fragment = encodeBlindRoomInviteV2WithPolicy(capability, policy);
-    const parsed = parseRoomInvite(fragment) as BlindRoomInviteV2;
+    const fragment = encodeBlindRoomInviteV4WithPolicy(capability, policy);
+    const parsed = parseRoomInvite(fragment) as BlindRoomInviteV4;
 
     expect(parsed.form).toBe("room-policy");
     if (parsed.form !== "room-policy") throw new Error("unreachable");
@@ -157,8 +157,8 @@ describe("v2 fragment grammar", () => {
 });
 
 describe("cross-version safety", () => {
-  test("an old capability-only helper rejects v2 instead of downgrading it", () => {
-    const fragment = encodeBlindRoomInviteV2Default(capability);
+  test("an old capability-only helper rejects v4 instead of downgrading it", () => {
+    const fragment = encodeBlindRoomInviteV4Default(capability);
     // The deployed helpers must never strip the version and hand back bare
     // bytes: that would silently reinterpret a blind invite as a legacy one.
     expect(() => decodeRoomCapability(fragment)).toThrow();
@@ -175,12 +175,12 @@ describe("cross-version safety", () => {
   });
 
   test("noncanonical v2 forms fail closed", () => {
-    const good = `v2.${capabilityBase64Url}`;
-    expect(() => parseRoomInvite(`v2.${capabilityBase64Url}=`)).toThrow(
+    const good = `v4.${capabilityBase64Url}`;
+    expect(() => parseRoomInvite(`v4.${capabilityBase64Url}=`)).toThrow(
       "43 unpadded base64url characters",
     );
     expect(() =>
-      parseRoomInvite(`v2.${capabilityBase64Url.slice(0, 42)}`),
+      parseRoomInvite(`v4.${capabilityBase64Url.slice(0, 42)}`),
     ).toThrow("43 unpadded base64url characters");
     expect(() => parseRoomInvite(`${good}.`)).toThrow("must not be empty");
     expect(() => parseRoomInvite(`${good}.AQ.AQ`)).toThrow(
@@ -192,7 +192,7 @@ describe("cross-version safety", () => {
     const alternate = `${capabilityBase64Url.slice(0, 42)}${
       capabilityBase64Url.at(-1) === "A" ? "B" : "B"
     }`;
-    expect(() => parseRoomInvite(`v2.${alternate}`)).toThrow();
+    expect(() => parseRoomInvite(`v4.${alternate}`)).toThrow();
   });
 
   test("a policy suffix that is not blind-meeting-point is rejected", () => {
@@ -201,7 +201,7 @@ describe("cross-version safety", () => {
     );
     legacySessionPolicy[8] = 0; // legacy-signaling
     expect(() =>
-      encodeBlindRoomInviteV2WithPolicy(capability, {
+      encodeBlindRoomInviteV4WithPolicy(capability, {
         ...DEFAULT_BLIND_POLICY_V4_0,
         sessionPolicyV1: legacySessionPolicy,
       }),
@@ -213,7 +213,7 @@ describe("cross-version safety", () => {
     const extended = new Uint8Array(policyBytes.length + 1);
     extended.set(policyBytes);
     expect(() =>
-      parseRoomInvite(`v2.${capabilityBase64Url}.${base64urlNoPad(extended)}`),
+      parseRoomInvite(`v4.${capabilityBase64Url}.${base64urlNoPad(extended)}`),
     ).toThrow("trailing bytes");
   });
 });

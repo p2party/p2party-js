@@ -52,7 +52,7 @@
 //             queued for A to read at thaw. Without it, loopback delivers B's
 //             close into the frozen A and A's stale PC closes at thaw.
 //   --transfer=<A2B|B2A>:<MiB>: a REAL multi-MiB file transfer across the fault.
-//             The payload (random bytes, SHA-256 recorded) is generated on the
+//             The payload (random bytes, SHA-512 recorded) is generated on the
 //             sender page while the link is healthy; the actual
 //             p2party.sendMessage(File, "main", roomId) is fired in the last
 //             instant BEFORE the fault (for proc-freeze: immediately before the
@@ -61,7 +61,7 @@
 //             from the FAULTED page A, B2A from the untouched page B. After the
 //             thaw + focus emulation the receiver is polled every second until
 //             its message is complete; it is then materialized with
-//             p2party.readMessage and SHA-256 compared against the sender's
+//             p2party.readMessage and SHA-512 compared against the sender's
 //             payload. Recorded in results.transfer: when handle.done settled
 //             and with what per-peer outcomes, receiver progress over time,
 //             chunksReceivedReal/Total + retransmits on both sides, and the
@@ -615,17 +615,17 @@ try {
     const id = `${TRANSFER.dir.toLowerCase()}${n}`;
     const t0prep = Date.now();
     const prep = await sender.eval(([i, mib]) => window.__app.prepareTransfer(i, mib), [id, TRANSFER.mib], 180000);
-    XF = { id, sender, receiver, bytes: prep.bytes, sha256: prep.sha256, filename: prep.filename, minBytes: Math.floor(prep.bytes * 0.5), verified: null, firstSeen: null, completeAt: null, senderSettled: null, progress: [], chunkSeries: [] };
+    XF = { id, sender, receiver, bytes: prep.bytes, sha512: prep.sha512, filename: prep.filename, minBytes: Math.floor(prep.bytes * 0.5), verified: null, firstSeen: null, completeAt: null, senderSettled: null, progress: [], chunkSeries: [] };
     results.transfer = {
       spec: TRANSFER.spec, dir: TRANSFER.dir, mib: TRANSFER.mib, id,
       sender: sender.name, senderRole: sender.role, senderIsFaulted: sender === A,
       receiver: receiver.name, receiverRole: receiver.role,
-      bytes: prep.bytes, sha256: prep.sha256, filename: prep.filename,
+      bytes: prep.bytes, sha512: prep.sha512, filename: prep.filename,
       prepMs: Date.now() - t0prep,
       deadlineS: TRANSFER_DEADLINE_S,
       progress: XF.progress, chunkCountSeries: XF.chunkSeries, problems: [],
     };
-    say(`--- transfer: prepared ${prep.bytes} B (${TRANSFER.mib} MiB) on ${sender.name}=${sender === A ? "A(faulted)" : "B(untouched)"} ${sender.role} -> ${receiver.name} ${receiver.role}; sha256=${String(prep.sha256).slice(0, 16)}… file=${prep.filename} (prep ${Date.now() - t0prep}ms)`);
+    say(`--- transfer: prepared ${prep.bytes} B (${TRANSFER.mib} MiB) on ${sender.name}=${sender === A ? "A(faulted)" : "B(untouched)"} ${sender.role} -> ${receiver.name} ${receiver.role}; sha512=${String(prep.sha512).slice(0, 16)}… file=${prep.filename} (prep ${Date.now() - t0prep}ms)`);
   }
   // One transfer sample from whichever side is not frozen.
   const xfSample = async (label) => {
@@ -1019,13 +1019,13 @@ try {
         XF.completeAt = sample.sinceClear;
         const v = await XF.receiver.eval((root) => window.__app.verifyReceived(root), s.receiver.merkleRootHex, 180000).catch((e) => ({ error: e.message }));
         XF.verified = v;
-        const hashMatch = v.sha256 === XF.sha256 && v.size === XF.bytes;
+        const hashMatch = /^[a-f0-9]{128}$/u.test(v.sha512) && v.sha512 === XF.sha512 && v.size === XF.bytes;
         XF.hashMatch = hashMatch;
         results.transfer.receiverCompleteSinceClear = sample.sinceClear;
-        results.transfer.verify = { ...v, expectedSha256: XF.sha256, expectedBytes: XF.bytes, hashMatch };
+        results.transfer.verify = { ...v, expectedSha512: XF.sha512, expectedBytes: XF.bytes, hashMatch };
         results.transfer.receiverTelemetry = { chunksReceivedReal: s.receiver.chunksReceivedReal, chunksReceivedTotal: s.receiver.chunksReceivedTotal, retransmits: s.receiver.retransmits, totalChunks: s.receiver.totalChunks, chunksCreated: s.receiver.chunksCreated, savedSize: s.receiver.savedSize, totalSize: s.receiver.totalSize };
-        say(`  [${sample.sinceClear}s] TRANSFER receiver COMPLETE: ${v.size} B sha256=${String(v.sha256).slice(0, 16)}… expected=${XF.sha256.slice(0, 16)}… -> ${hashMatch ? "BYTE-EXACT" : "MISMATCH"} | telemetry real=${v.chunksReceivedReal}/${v.chunksReceivedTotal} retransmits=${v.retransmits}`);
-        if (!hashMatch) results.transfer.problems.push(`receiver payload not byte-exact: got ${v.size}B/${String(v.sha256).slice(0, 16)} want ${XF.bytes}B/${XF.sha256.slice(0, 16)}${v.error ? " readMessage error: " + v.error : ""}`);
+        say(`  [${sample.sinceClear}s] TRANSFER receiver COMPLETE: ${v.size} B sha512=${String(v.sha512).slice(0, 16)}… expected=${XF.sha512.slice(0, 16)}… -> ${hashMatch ? "BYTE-EXACT" : "MISMATCH"} | telemetry real=${v.chunksReceivedReal}/${v.chunksReceivedTotal} retransmits=${v.retransmits}`);
+        if (!hashMatch) results.transfer.problems.push(`receiver payload not byte-exact: got ${v.size}B/${String(v.sha512).slice(0, 16)} want ${XF.bytes}B/${XF.sha512.slice(0, 16)}${v.error ? " readMessage error: " + v.error : ""}`);
       }
       if (!xfDone && XF.verified && XF.senderSettled) { xfDone = true; say(`  [${sample.sinceClear}s] TRANSFER finished (receiver verified + sender settled); I4/probe sends released`); }
       if (!xfDone && sample.sinceClear >= TRANSFER_DEADLINE_S) {

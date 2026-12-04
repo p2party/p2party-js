@@ -1,5 +1,7 @@
 # The blind rendezvous two-store prototype
 
+The measurements and wire examples below describe the historical prototype. SDK 0.20.0 uses blind invitations with a `v4.` fragment, crypto suite 2 and `prototype-v2` store routes. Its fixed-width commitments are the first 32 bytes of SHA-512. The release changelog records the cutover. [SDK changelog](../CHANGELOG.md#0200)
+
 Date: 2026-09-08. Status: **flagged internal prototype**, outside the package
 surface, on the branch `feat/blind-two-store-prototype`.
 

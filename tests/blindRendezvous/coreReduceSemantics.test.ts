@@ -259,11 +259,11 @@ describe("CoreReduce presence and leave semantics", () => {
     );
     const state = await coreReduce([], context);
 
-    // Generated independently with Python stdlib SHA-256 plus the normative
+    // Generated independently with Python stdlib SHA-512 truncated to 32 bytes plus the normative
     // fixed-width/u16-empty encodings, not by this codec implementation.
     expect(hex(await encodeCoreRoomStateV1(state))).toBe(
       "010000000000000064000000000000000000000000000000" +
-        "96d28799bbe76f1a15dcab8cbb117ca954d9b16fc8f9115da9f43b8e5b2b1bfb",
+        "120281f56cfbbc2de2c3ef44683e11b8cbd799b140e75178726b287123d7f110",
     );
   });
 

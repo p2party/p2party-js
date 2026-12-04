@@ -28,7 +28,7 @@ const LIMITS: PlannerStateValidationLimitsV1 = {
 const bytes32 = (value: number): Uint8Array => new Uint8Array(32).fill(value);
 
 const localPeerId = (value: number): string =>
-  `peer.v1.${base64urlNoPad(bytes32(value))}`;
+  `peer.v2.${base64urlNoPad(bytes32(value))}`;
 
 const POLICY: ConnectionPlannerPolicyV1 = {
   version: 1,
@@ -146,10 +146,10 @@ describe("canonical planner and topology state", () => {
 
     expect(() =>
       validateAndCopyPlannerAndExplicitStateV1(
-        state({ requestedExplicitPeerIds: ["peer.v1.invalid"] }),
+        state({ requestedExplicitPeerIds: ["peer.v2.invalid"] }),
         LIMITS,
       ),
-    ).toThrow("canonical peer.v1");
+    ).toThrow("canonical peer.v2");
 
     expect(() =>
       validateAndCopyPlannerAndExplicitStateV1(

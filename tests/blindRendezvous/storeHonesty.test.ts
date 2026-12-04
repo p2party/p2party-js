@@ -127,7 +127,7 @@ const DESCRIPTOR_HASH = await descriptorHash(descriptor);
 const body = (
   overrides: Partial<PublicStoreCheckpointBodyV1> = {},
 ): PublicStoreCheckpointBodyV1 => ({
-  version: 1,
+  version: 2,
   storeId: STORE_ID,
   descriptorHash: DESCRIPTOR_HASH,
   deliveryProfileHash: PROFILE,
@@ -1067,19 +1067,10 @@ describe("what these checks do not decide", () => {
     ).toBe("chain-verified");
   });
 
-  test("a checkpoint's version byte is not checked, though a descriptor's is", async () => {
-    // The specification's condition list for StructurallyValidCheckpoint does
-    // not name a version check; StoreDescriptorAuthentic does name one
-    // ("descriptor.version == 1"), and validateStoreDescriptor implements it.
-    // Each function follows its own list, so a store can sign a checkpoint
-    // body whose version byte is not 1 and have it accepted, including through
-    // the chain entry point that a future store client would call on
-    // store-supplied bytes. Whether the version byte belongs to structural
-    // validity is a question for the specification, not something to decide by
-    // changing the predicate under a test; see the TODO in publicWindow.ts.
+  test("signed checkpoints from another epoch cannot start the current chain", async () => {
     const unknownVersion = await signCheckpoint({
       ...body(),
-      version: 2,
+      version: 1,
     } as unknown as PublicStoreCheckpointBodyV1);
     expect(
       (
@@ -1090,11 +1081,11 @@ describe("what these checks do not decide", () => {
           NOW,
         )
       ).valid,
-    ).toBe(true);
+    ).toBe(false);
     expect(
       (await verifyStoreCheckpointChain([observe(unknownVersion)], geometry))
         .outcome,
-    ).toBe("chain-verified");
+    ).not.toBe("chain-verified");
 
     const unknownDescriptorVersion = await signDescriptor({
       ...descriptorFields,

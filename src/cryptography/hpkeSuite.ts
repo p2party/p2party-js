@@ -13,11 +13,11 @@ import {
  * importing WASM-backed cryptographic code.
  */
 export const HPKE_MLKEM768_X25519_KEM_ID = 0x647a;
-export const HPKE_HKDF_SHA256_KDF_ID = 0x0001;
+export const HPKE_HKDF_SHA512_KDF_ID = 0x0003;
 export const HPKE_CHACHA20POLY1305_AEAD_ID = 0x0003;
 export const HPKE_MODE_BASE = 0x00;
 export const HPKE_MODE_PSK = 0x01;
-export const HPKE_HASH_BYTES = 32;
+export const HPKE_HASH_BYTES = 64;
 export const HPKE_KEY_BYTES = 32;
 export const HPKE_NONCE_BYTES = 12;
 export const HPKE_TAG_BYTES = 16;
@@ -33,7 +33,7 @@ export const HPKE_MLKEM768_X25519_SUITE = Object.freeze({
     keySchedule: "RFC 9180",
   }),
   kemId: HPKE_MLKEM768_X25519_KEM_ID,
-  kdfId: HPKE_HKDF_SHA256_KDF_ID,
+  kdfId: HPKE_HKDF_SHA512_KDF_ID,
   aeadId: HPKE_CHACHA20POLY1305_AEAD_ID,
   publicKeyBytes: MLKEM768_X25519_PUBLIC_KEY_BYTES,
   secretKeyBytes: MLKEM768_X25519_SECRET_KEY_BYTES,

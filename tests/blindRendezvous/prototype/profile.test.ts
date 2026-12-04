@@ -35,11 +35,11 @@ describe("prototype delivery profile", () => {
       ["state-replication", "safety-control"],
     ]);
     expect(Buffer.from(await deliveryProfileHash(pinned)).toString("hex")).toBe(
-      "83a2261ee4c0f345977e94416591372007578db22619b80afa583d2082c68a38",
+      "9a0eb4e147f29b4908f24bb55a123e447a4ba6dbb1cc420f342a0dab113a7827",
     );
     expect(
       Buffer.from(await deliveryProfileHash(candidate)).toString("hex"),
-    ).toBe("9728493b6acbc77e9a819a64011fce9f72b12e73b3d3c0951fca275ed3cbef3c");
+    ).toBe("8a4bb94aad35febad32fefe26bf988cead81834a1b64ce2f074f809233cfb3a0");
     expect(
       selectPrototypeDeliveryProfile("experimental-critical-later-v1", 2000n),
     ).toEqual(withDeliveryWindowMs(candidate, 2000n));

@@ -22,7 +22,7 @@
 
 import { verify } from "../cryptography/ed25519";
 import { encodeCanonical } from "./canonicalSchema";
-import { concatBytes, domain, sha256 } from "./derivations";
+import { concatBytes, domain, sha512Prefix32 } from "./derivations";
 import {
   chainStartConflict,
   descriptorChainStart,
@@ -60,7 +60,7 @@ export interface PublicChunkBodyV1 {
 export type PublicChunkV1 = PublicChunkBodyV1 & { storeSignature: Uint8Array };
 
 export interface PublicStoreCheckpointBodyV1 {
-  version: 1;
+  version: 2;
   storeId: Uint8Array;
   descriptorHash: Uint8Array;
   deliveryProfileHash: Uint8Array;
@@ -200,7 +200,7 @@ export const bucketIsReadable = (
 export const publicBucketId = async (
   bucket: PublicBucketV1,
 ): Promise<Uint8Array> =>
-  sha256(
+  sha512Prefix32(
     concatBytes(
       domain("p2party/public-bucket/v1"),
       encodeCanonical(publicBucketV1Schema, bucket),
@@ -211,7 +211,7 @@ export const publicBucketId = async (
 export const publicChunkSigningHash = async (
   body: PublicChunkBodyV1,
 ): Promise<Uint8Array> =>
-  sha256(
+  sha512Prefix32(
     concatBytes(
       domain("p2party/public-chunk/signing/v1"),
       encodeCanonical(publicChunkBodyV1Schema, body),
@@ -222,7 +222,7 @@ export const publicChunkSigningHash = async (
 export const publicChunkHash = async (
   chunk: PublicChunkV1,
 ): Promise<Uint8Array> =>
-  sha256(
+  sha512Prefix32(
     concatBytes(
       domain("p2party/public-chunk/signed/v1"),
       encodeCanonical(publicChunkV1Schema, chunk),
@@ -232,7 +232,7 @@ export const publicChunkHash = async (
 export const publicStoreCheckpointSigningHash = async (
   body: PublicStoreCheckpointBodyV1,
 ): Promise<Uint8Array> =>
-  sha256(
+  sha512Prefix32(
     concatBytes(
       domain("p2party/public-store-checkpoint/signing/v1"),
       encodeCanonical(publicStoreCheckpointBodyV1Schema, body),
@@ -242,7 +242,7 @@ export const publicStoreCheckpointSigningHash = async (
 export const publicStoreCheckpointHash = async (
   checkpoint: PublicStoreCheckpointV1,
 ): Promise<Uint8Array> =>
-  sha256(
+  sha512Prefix32(
     concatBytes(
       domain("p2party/public-store-checkpoint/signed/v1"),
       encodeCanonical(publicStoreCheckpointV1Schema, checkpoint),
@@ -373,13 +373,14 @@ export const profileFinalizedChunkCount = (
  * unprefixed Merkle trees.
  */
 export const rfc9162LeafHash = async (entry: Uint8Array): Promise<Uint8Array> =>
-  sha256(concatBytes(Uint8Array.of(0x00), entry));
+  sha512Prefix32(concatBytes(Uint8Array.of(0x00), entry));
 
 /** RFC 9162 Section 2.1.1 interior node: `HASH(0x01 || left || right)`. */
 export const rfc9162NodeHash = async (
   left: Uint8Array,
   right: Uint8Array,
-): Promise<Uint8Array> => sha256(concatBytes(Uint8Array.of(0x01), left, right));
+): Promise<Uint8Array> =>
+  sha512Prefix32(concatBytes(Uint8Array.of(0x01), left, right));
 
 /** The largest power of two strictly less than `n`, as RFC 9162 defines. */
 const largestPowerOfTwoBelow = (n: number): number => {
@@ -711,12 +712,7 @@ export const isChainStart = (checkpoint: PublicStoreCheckpointV1): boolean =>
  * call asserts both halves. A checkpoint accepted here may still carry a root
  * no chunk sequence produces.
  *
- * TODO(spec): the condition list in Section 4.3 does not name a version check,
- * so `checkpoint.version` is not checked here, while `StoreDescriptorAuthentic`
- * does name one and `validateStoreDescriptor` enforces it. Whether the version
- * byte belongs to structural validity is a question for the specification, not
- * one to settle by tightening this predicate; the current behaviour is pinned
- * in tests/blindRendezvous/storeHonesty.test.ts.
+ * The signed version byte identifies the active SHA-512 checkpoint epoch.
  */
 export const structurallyValidCheckpoint = async (
   descriptor: StoreDescriptorV1,
@@ -725,6 +721,8 @@ export const structurallyValidCheckpoint = async (
   finalizationInstantUnixMs: bigint,
   module?: LibCrypto,
 ): Promise<InclusionVerdict> => {
+  if (checkpoint.version !== 2)
+    return invalid("unsupported checkpoint version");
   const descriptorValid = await validateStoreDescriptor(
     descriptor,
     finalizationInstantUnixMs,

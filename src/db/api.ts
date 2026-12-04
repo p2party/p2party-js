@@ -362,22 +362,16 @@ export const setDBPeerInBlacklist = (peerId: string, peerPublicKey: string) =>
 export const deleteDBPeerFromBlacklist = (peerPublicKey: string) =>
   callWorker("deleteDBPeerFromBlacklist", checkedPeerKey(peerPublicKey));
 
-export const getAllDBUniqueRooms = async () => {
-  const legacy: Record<string, boolean> = {};
-  const suffix = "-onlyConnectWithKnownPeers";
+export const getAllDBUniqueRooms = () => {
+  // Retired localStorage preferences include the old raw room capability in
+  // their key. Discard them without applying them to newly created rooms.
   const storage = globalThis.localStorage;
-  for (let i = 0; storage && i < storage.length; i++) {
+  for (let i = (storage?.length ?? 0) - 1; i >= 0; i--) {
     const key = storage.key(i);
-    if (!key?.endsWith(suffix)) continue;
-    const roomUrl = key.slice(0, -suffix.length);
-    if (/^[0-9a-f]{64}$/.test(roomUrl))
-      legacy[roomUrl] = storage.getItem(key) === "true";
+    if (key && /^[0-9a-f]{64}-onlyConnectWithKnownPeers$/.test(key))
+      storage.removeItem(key);
   }
-  const keys = Object.keys(legacy);
-  if (!keys.length) return callWorker("getAllDBUniqueRooms");
-  const rooms = await callWorker("getAllDBUniqueRooms", legacy);
-  for (const roomUrl of keys) storage.removeItem(roomUrl + suffix);
-  return rooms;
+  return callWorker("getAllDBUniqueRooms");
 };
 
 export const setDBRoomKnownOnly = (roomUrl: string, knownOnly: boolean) =>

@@ -289,7 +289,7 @@ const peerLeft = (
   peerId: PEER_ID,
   reason,
   socketGeneration,
-  protocolVersion: 5,
+  protocolVersion: 6,
   ...overrides,
 });
 
@@ -298,7 +298,7 @@ const delta = (socketGeneration: string, roomId = ROOM_ID) => ({
   type: "peers",
   rosterKind: "delta",
   roomId,
-  protocolVersion: 5,
+  protocolVersion: 6,
   peers: [{ id: PEER_ID, publicKey: PEER_PUBLIC_KEY, socketGeneration }],
 });
 
@@ -307,7 +307,7 @@ const introduction = (socketGeneration: string) => ({
   type: "peerConnection",
   roomId: ROOM_ID,
   peer: { id: PEER_ID, publicKey: PEER_PUBLIC_KEY, socketGeneration },
-  protocolVersion: 5,
+  protocolVersion: 6,
 });
 
 const edge = (connectionState: RTCPeerConnectionState): FakeEdge => {
@@ -464,7 +464,7 @@ describe("peerLeft: reason offline", () => {
       rosterKind: "snapshot",
       rosterRequestId,
       roomId: ROOM_ID,
-      protocolVersion: 5,
+      protocolVersion: 6,
       peers: [{ id: PEER_ID, publicKey: PEER_PUBLIC_KEY }],
     });
     expect(room(store).peerPresence?.[PEER_ID]?.departure).toBe("offline");
@@ -488,7 +488,7 @@ describe("peerLeft: reason offline", () => {
       rosterKind: "snapshot",
       rosterRequestId: debouncer.beginRosterRequest(ROOM_ID),
       roomId: ROOM_ID,
-      protocolVersion: 5,
+      protocolVersion: 6,
       peers: [{ id: PEER_ID, publicKey: PEER_PUBLIC_KEY, socketGeneration }],
     });
 

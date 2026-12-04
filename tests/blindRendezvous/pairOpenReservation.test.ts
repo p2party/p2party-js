@@ -213,7 +213,7 @@ const buildPairCandidate = async (
       pairRoutingTag: routingTag,
       bootstrapHeader: {
         version: 1,
-        suiteId: 1,
+        suiteId: 2,
         hybridKemCiphertext: bytes(0x73, 1_120),
       },
       nonce: null,

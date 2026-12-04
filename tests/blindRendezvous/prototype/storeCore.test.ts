@@ -2040,7 +2040,7 @@ const syntheticFinalized = (window: bigint): StoreWindowState => ({
       ],
     ]),
     checkpoint: {
-      version: 1,
+      version: 2,
       storeId: new Uint8Array(32).fill(0x11),
       descriptorHash: new Uint8Array(32).fill(0x12),
       deliveryProfileHash: PROFILE_HASH,

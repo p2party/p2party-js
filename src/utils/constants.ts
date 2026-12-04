@@ -83,7 +83,7 @@ export const DECRYPTED_LEN = CHUNK_PLAINTEXT_LEN;
 // are asserted equal to the C #defines by src/utils/constants.test.ts.
 export const PROTOCOL_VERSION = 4;
 /** WebSocket signaling is versioned separately from encrypted peer frames. */
-export const SIGNALING_PROTOCOL_VERSION = 5;
+export const SIGNALING_PROTOCOL_VERSION = 6;
 export const RELAY_GRANT_PATH = "/service/relay-grant";
 export const FRAME_TYPE_LEN = 1;
 export const FRAME_TYPE_HANDSHAKE = 1;
@@ -456,7 +456,7 @@ export const HASH_WASM_CHUNK_BYTES = 64 * 1024; // 64 KiB WASM update buffer
 //     it arrives (receive-time write); IndexedDB keeps only the leaf-hash.
 //   - SEND: a sent copy's IndexedDB chunks are streamed here on read.
 // Falls back to an in-memory Blob where OPFS is unavailable.
-export const OPFS_REASSEMBLE_DIR = "p2party-reassembled";
+export const OPFS_REASSEMBLE_DIR = "p2party-reassembled-v25";
 
 // Bounded reconciliation of a room that has nobody in it (roomRosterReconciler,
 // wired in roomListenerMiddleware). Every other roster request in the SDK is

@@ -74,12 +74,12 @@ export interface DeliveryProfileV1 {
  * checked: the client with `StoreVersionError`, the store with a 426 to any
  * other version's paths. There is no second accepted version.
  */
-export const PROTOTYPE_STORE_PROTOCOL = "prototype-v1";
-export const PROTOTYPE_ROUTE_PREFIX = "/p2party/prototype-v1";
+export const PROTOTYPE_STORE_PROTOCOL = "prototype-v2";
+export const PROTOTYPE_ROUTE_PREFIX = "/p2party/prototype-v2";
 export const PROTOTYPE_DESCRIPTOR_PATH =
-  "/.well-known/p2party-store/prototype-v1";
+  "/.well-known/p2party-store/prototype-v2";
 export const PROTOTYPE_MEDIA_TYPE = (name: string): string =>
-  `application/p2party-${name}-prototype-v1`;
+  `application/p2party-${name}-prototype-v2`;
 
 /**
  * A path of some version of this family, ours or not: the descriptor path or

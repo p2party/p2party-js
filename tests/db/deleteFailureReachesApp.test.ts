@@ -254,7 +254,7 @@ beforeEach(async () => {
         }>;
       }
     ).getDirectory()
-  ).getDirectoryHandle("p2party-reassembled")) as FakeDirectory;
+  ).getDirectoryHandle("p2party-reassembled-v25")) as FakeDirectory;
   const clock = spyOn(Date, "now").mockImplementation(
     () => clockBase + clockOffset,
   );
@@ -2528,7 +2528,7 @@ describe("membership receipts from the public purge methods", () => {
   }
 });
 
-test("reading saved rooms migrates a legacy strict preference and removes only its old capability key", async () => {
+test("reading saved rooms ignores retired capability preferences", async () => {
   const connection = await getDB();
   try {
     const room = (await connection.getFromIndex(
@@ -2577,12 +2577,13 @@ test("reading saved rooms migrates a legacy strict preference and removes only i
     expect(
       (await db.getAllDBUniqueRooms()).find((r) => r.roomUrl === ROOM_URL)
         ?.onlyConnectWithKnownPeers,
-    ).toBe(true);
-    expect([...data]).toEqual([["ui-theme", "dark"]]);
+    ).toBeUndefined();
+    expect(data.has(key)).toBe(false);
+    expect(data.get("ui-theme")).toBe("dark");
     expect(
       (await db.getAllDBUniqueRooms()).find((r) => r.roomUrl === ROOM_URL)
         ?.onlyConnectWithKnownPeers,
-    ).toBe(true);
+    ).toBeUndefined();
   } finally {
     if (original) Object.defineProperty(globalThis, "localStorage", original);
     else Reflect.deleteProperty(globalThis, "localStorage");

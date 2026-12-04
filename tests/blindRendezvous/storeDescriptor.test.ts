@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
+import { createHash } from "node:crypto";
+import { prototypeStoreCompatibilityHash } from "../../src/blindRendezvous/derivations";
+import {
+  signStoreEpochTransition,
+  verifyStoreEpochTransition,
+} from "../../src/blindRendezvous/storeEpoch";
 import { newKeyPair, sign } from "../../src/cryptography/ed25519";
 import {
   chainStartConflict,
@@ -582,4 +588,80 @@ describe("chain-start equivocation is permanent for a store and profile", () => 
         .conflicting,
     ).toBe(false);
   });
+});
+
+test("an epoch transition binds the retained signed packet to the same operator and new chain", async () => {
+  const priorPacket = bytes(0x35, 245);
+  priorPacket[0] = 1;
+  const previous = { checkpoint: priorPacket, storePublicKey: store.publicKey };
+  const next = await signDescriptor({
+    ...unsignedDescriptor,
+    compatibilityHash: await prototypeStoreCompatibilityHash(firstProfile),
+  });
+  const packet = await signStoreEpochTransition(
+    previous,
+    next,
+    firstProfile,
+    store.secretKey,
+  );
+  expect(packet.length).toBe(233);
+  expect(Buffer.from(packet.subarray(1, 65))).toEqual(
+    createHash("sha512").update(priorPacket).digest(),
+  );
+  expect(
+    await verifyStoreEpochTransition(packet, previous, next, firstProfile),
+  ).toBe(true);
+  for (const offset of [0, 1, 65, 97, 129, 161, 169, 232]) {
+    const changed = packet.slice();
+    changed[offset] ^= 1;
+    expect(
+      await verifyStoreEpochTransition(changed, previous, next, firstProfile),
+    ).toBe(false);
+  }
+  const differentPacket = priorPacket.slice();
+  differentPacket[244] ^= 1;
+  expect(
+    await verifyStoreEpochTransition(
+      packet,
+      { ...previous, checkpoint: differentPacket },
+      next,
+      firstProfile,
+    ),
+  ).toBe(false);
+  expect(
+    await verifyStoreEpochTransition(
+      packet,
+      { ...previous, storePublicKey: otherStore.publicKey },
+      next,
+      firstProfile,
+    ),
+  ).toBe(false);
+  expect(
+    await verifyStoreEpochTransition(packet, previous, next, secondProfile),
+  ).toBe(false);
+  const later = await signDescriptor({
+    ...unsignedDescriptor,
+    descriptorGeneration: 8n,
+    compatibilityHash: next.compatibilityHash,
+  });
+  expect(
+    await verifyStoreEpochTransition(packet, previous, later, firstProfile),
+  ).toBe(false);
+  await expect(
+    signStoreEpochTransition(
+      previous,
+      next,
+      firstProfile,
+      otherStore.secretKey,
+    ),
+  ).rejects.toThrow("does not own");
+  const inFlight = verifyStoreEpochTransition(
+    packet,
+    previous,
+    next,
+    firstProfile,
+  );
+  priorPacket.fill(0);
+  packet.fill(0);
+  expect(await inFlight).toBe(true);
 });

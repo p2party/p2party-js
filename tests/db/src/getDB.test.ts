@@ -1,6 +1,7 @@
 // IndexedDB migrations exercised against fake-indexeddb so they run under
 // `bun test` without a real browser.
 import "fake-indexeddb/auto";
+import { unwrap } from "idb";
 import { IDBFactory } from "fake-indexeddb";
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -69,11 +70,11 @@ function putLegacyNewChunk(db: IDBDatabase, chunk: unknown): Promise<void> {
 }
 
 describe("getDB — v17 -> v20 protocol-v4/outbox migration", () => {
-  test("dbVersion is bumped to exactly 24", () => {
-    expect(dbVersion).toBe(24);
+  test("dbVersion records the SHA-512 room epoch", () => {
+    expect(dbVersion).toBe(25);
   });
 
-  test("upgrade preserves received data but recreates only outbound newChunks", async () => {
+  test("upgrade isolates retired received data and recreates outbound staging", async () => {
     const legacyChunk = {
       merkleRoot: "deadbeef",
       hash: "cafebabe",
@@ -101,10 +102,21 @@ describe("getDB — v17 -> v20 protocol-v4/outbox migration", () => {
     expect(Array.from(db.objectStoreNames)).not.toContain("ratchetSessions");
     expect(db.objectStoreNames.contains("meta")).toBe(true);
 
-    // Received data survives the migration completely untouched.
+    // Old history remains outside the active room stores.
     expect(db.objectStoreNames.contains("chunks")).toBe(true);
     const stored = await db.get("chunks", ["deadbeef", 0]);
-    expect(stored).toEqual(legacyChunk);
+    expect(stored).toBeUndefined();
+    const archived = unwrap(db) as IDBDatabase;
+    expect(
+      await new Promise((resolve, reject) => {
+        const req = archived
+          .transaction("retiredV24_chunks")
+          .objectStore("retiredV24_chunks")
+          .get(["deadbeef", 0]);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      }),
+    ).toEqual(legacyChunk);
 
     // Outbound staging is transient and recreated: v17 rows cannot be assigned
     // an unambiguous random transfer identity. V19 additionally clears legacy
@@ -118,6 +130,55 @@ describe("getDB — v17 -> v20 protocol-v4/outbox migration", () => {
     );
     expect(outbound.index("receiptScope").unique).toBe(false);
     await outboundTx.done;
+  });
+
+  test("an actual v24 room key, message and pending transfer are invisible to live v25 readers", async () => {
+    const roomUrl = "ab".repeat(32);
+    const roomId = "room-at-v24";
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open(dbName, 24);
+      open.onupgradeneeded = () => {
+        const db = open.result;
+        db.createObjectStore("uniqueRoom", { keyPath: ["roomId"] }).put({
+          roomId,
+          roomUrl,
+        });
+        db.createObjectStore("messageData", {
+          keyPath: ["timestamp", "roomId", "merkleRoot"],
+        }).put({ timestamp: 1, roomId, merkleRoot: "cd".repeat(64) });
+        db.createObjectStore("outbox", { keyPath: "transferId" }).put({
+          transferId: "01".repeat(32),
+          roomId,
+          roomUrl,
+        });
+        db.createObjectStore("meta").put(
+          { version: 1, lastRevision: 7n },
+          "identityEd25519Revision",
+        );
+      };
+      open.onsuccess = () => {
+        open.result.close();
+        resolve();
+      };
+      open.onerror = () => reject(open.error);
+    });
+    const upgraded = await getDB();
+    try {
+      expect(await upgraded.getAll("uniqueRoom")).toEqual([]);
+      expect(await upgraded.getAll("messageData")).toEqual([]);
+      expect(await upgraded.getAll("outbox")).toEqual([]);
+      expect(await upgraded.get("meta", "identityEd25519Revision")).toEqual({
+        version: 1,
+        lastRevision: 7n,
+      });
+      expect(
+        (unwrap(upgraded) as IDBDatabase).objectStoreNames.contains(
+          "retiredV24_uniqueRoom",
+        ),
+      ).toBe(true);
+    } finally {
+      upgraded.close();
+    }
   });
 
   test("meta store is an out-of-line (keyPath-less) store that round-trips by explicit key", async () => {
@@ -283,7 +344,7 @@ function openLegacyWithRatchets(
 }
 
 describe("getDB removes legacy browser ratchet checkpoints", () => {
-  test("upgrading the database removes ratchet rows in an older envelope form", async () => {
+  test("upgrading the database removes old ratchets and isolates old messages", async () => {
     const rows = releaseRatchetRows();
     expect(rows.length).toBeGreaterThan(0);
     // Envelope version byte of each row's root key: 2, the 0.14.10 form.
@@ -295,13 +356,13 @@ describe("getDB removes legacy browser ratchet checkpoints", () => {
     openDbs.push(db as unknown as IDBDatabase);
     expect(db.version).toBe(dbVersion);
     expect(Array.from(db.objectStoreNames)).not.toContain("ratchetSessions");
-    // Other stores are untouched; the schema is complete.
-    expect(await db.count("messageData")).toBe(1);
+    // The new room schema starts empty.
+    expect(await db.count("messageData")).toBe(0);
     expect(db.objectStoreNames.contains("receiveActivity")).toBe(true);
     expect(db.objectStoreNames.contains("meta")).toBe(true);
   });
 
-  test("upgrade from the last released schema drops every checkpoint, including dormant peers, and keeps messages", async () => {
+  test("upgrade isolates old rooms and history while preserving the original identity keys", async () => {
     const savedRoom = {
       roomId: "room-v20",
       roomUrl: "ab".repeat(32),
@@ -338,17 +399,17 @@ describe("getDB removes legacy browser ratchet checkpoints", () => {
     expect(Array.from(upgraded.objectStoreNames)).not.toContain(
       "ratchetSessions",
     );
-    expect(await upgraded.count("messageData")).toBe(1);
+    expect(await upgraded.count("messageData")).toBe(0);
     upgraded.close();
     const reopened = await getDB();
     openDbs.push(reopened as unknown as IDBDatabase);
     expect(Array.from(reopened.objectStoreNames)).not.toContain(
       "ratchetSessions",
     );
-    expect(await reopened.count("messageData")).toBe(1);
-    expect(await reopened.get("uniqueRoom", [savedRoom.roomId])).toEqual(
-      savedRoom,
-    );
+    expect(await reopened.count("messageData")).toBe(0);
+    expect(
+      await reopened.get("uniqueRoom", [savedRoom.roomId]),
+    ).toBeUndefined();
     expect(await reopened.get("meta", "identityEd25519Revision")).toEqual({
       version: 1,
       lastRevision: 7n,

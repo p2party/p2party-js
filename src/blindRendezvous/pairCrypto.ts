@@ -27,8 +27,8 @@ import {
   validatedPairRootExporterContext,
 } from "./derivations";
 import {
-  PAIR_BOOTSTRAP_SUITE_ID_V1,
-  PAIR_BOOTSTRAP_SUITE_V1,
+  PAIR_BOOTSTRAP_SUITE_ID_V2,
+  PAIR_BOOTSTRAP_SUITE_V2,
 } from "./pairBootstrapSuite";
 import {
   decodePairPlaintextV1,
@@ -77,7 +77,7 @@ import type {
 
 const ZERO32 = new Uint8Array(32);
 
-const BOOTSTRAP_TAG_EXPORTER_BYTES = PAIR_BOOTSTRAP_SUITE_V1.routingTagBytes;
+const BOOTSTRAP_TAG_EXPORTER_BYTES = PAIR_BOOTSTRAP_SUITE_V2.routingTagBytes;
 const BOOTSTRAP_ROOT_EXPORTER_BYTES = 32;
 
 export class PairCryptoError extends Error {
@@ -285,7 +285,7 @@ const bootstrapHeader = (
   hybridKemCiphertext: Uint8Array,
 ): PairBootstrapHeaderV1 => ({
   version: PAIR_BOOTSTRAP_HEADER_VERSION_V1,
-  suiteId: PAIR_BOOTSTRAP_SUITE_ID_V1,
+  suiteId: PAIR_BOOTSTRAP_SUITE_ID_V2,
   hybridKemCiphertext: Uint8Array.from(hybridKemCiphertext),
 });
 
@@ -328,14 +328,14 @@ export const sealPairBootstrapV1 = async (
   const recipientPublicKey = snapshotExactBytes(
     options.recipientHybridKemPublicKey,
     "recipient hybrid KEM public key",
-    PAIR_BOOTSTRAP_SUITE_V1.hybridKem.publicKeyBytes,
+    PAIR_BOOTSTRAP_SUITE_V2.hybridKem.publicKeyBytes,
   );
   const info = snapshotBootstrapInfo(options.bootstrapInfo);
   const outer = snapshotBootstrapOuterFields(options.outerFields);
   const psk = snapshotExactBytes(
     options.psk,
     "bootstrap PSK",
-    PAIR_BOOTSTRAP_SUITE_V1.hpke.pskBytes,
+    PAIR_BOOTSTRAP_SUITE_V2.hpke.pskBytes,
   );
 
   let pskId: Uint8Array | undefined;
@@ -479,12 +479,12 @@ export const openPairBootstrapV1 = async (
     recipientSecretKey = snapshotExactBytes(
       options.recipientHybridKemSecretKey,
       "recipient hybrid KEM secret key",
-      PAIR_BOOTSTRAP_SUITE_V1.hybridKem.secretKeyBytes,
+      PAIR_BOOTSTRAP_SUITE_V2.hybridKem.secretKeyBytes,
     );
     psk = snapshotExactBytes(
       options.psk,
       "bootstrap PSK",
-      PAIR_BOOTSTRAP_SUITE_V1.hpke.pskBytes,
+      PAIR_BOOTSTRAP_SUITE_V2.hpke.pskBytes,
     );
   } catch (error) {
     recipientSecretKey?.fill(0);

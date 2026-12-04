@@ -138,7 +138,7 @@ const asBody = (bytes: Uint8Array): ArrayBuffer => {
 };
 
 const headersOf = (mediaType: string): Record<string, string> => ({
-  "x-p2party-store": "prototype-v1",
+  "x-p2party-store": "prototype-v2",
   "content-type": mediaType,
 });
 
@@ -1877,7 +1877,7 @@ describe("store descriptor lifetime", () => {
         Array.from({ length: answers.length }, () => "descriptor expired"),
       );
       for (const response of answers)
-        expect(response.headers.get("x-p2party-store")).toBe("prototype-v1");
+        expect(response.headers.get("x-p2party-store")).toBe("prototype-v2");
       // And one sentence for the operator, however many requests were refused.
       clock.now = notAfter + 40n * L;
       expect((await get(checkpointPath)).status).toBe(410);

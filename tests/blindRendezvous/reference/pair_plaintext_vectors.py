@@ -59,7 +59,7 @@ def var_bytes(value: bytes) -> bytes:
 
 
 def hash_with_domain(domain: str, *parts: bytes) -> bytes:
-    return hashlib.sha256(domain.encode("ascii") + b"".join(parts)).digest()
+    return hashlib.sha512(domain.encode("ascii") + b"".join(parts)).digest()[:32]
 
 
 def stable_identity(ed: int, x: int, cross: int) -> bytes:
@@ -284,9 +284,9 @@ def ancillary_vectors() -> dict[str, object]:
         },
         "smallPairPlaintext": {
             "hex": small.hex(),
-            "sha256": hashlib.sha256(small).hexdigest(),
+            "sha512Prefix32": hashlib.sha512(small).hexdigest()[:64],
             "paddingLength": len(small_padding),
-            "paddedSha256": hashlib.sha256(padded_small).hexdigest(),
+            "paddedSha512Prefix32": hashlib.sha512(padded_small).hexdigest()[:64],
         },
         "operationCarrier": {
             "hex": carrier.hex(),
@@ -312,11 +312,11 @@ def ancillary_vectors() -> dict[str, object]:
         ).hex(),
         "stableEdgeClaimSignedMessage": (
             b"p2party/stable-edge-attempt-claim-signature/v1"
-            + hashlib.sha256(unsigned_claim).digest()
+            + hashlib.sha512(unsigned_claim).digest()[:32]
         ).hex(),
         "identityAcceptProjection": {
             "length": len(projection),
-            "sha256": hashlib.sha256(projection).hexdigest(),
+            "sha512Prefix32": hashlib.sha512(projection).hexdigest()[:64],
             "prefixHex": projection[:96].hex(),
             "suffixHex": projection[-96:].hex(),
             "paddingLength": len(identity_padding),
@@ -324,9 +324,9 @@ def ancillary_vectors() -> dict[str, object]:
         "pairSemanticSlot": semantic_slot.hex(),
         "pairAad": {
             "length": len(b"p2party/pair-aad/v1" + binding),
-            "sha256": hashlib.sha256(
+            "sha512Prefix32": hashlib.sha512(
                 b"p2party/pair-aad/v1" + binding
-            ).hexdigest(),
+            ).hexdigest()[:64],
         },
         "identityTranscriptHash": transcript_hash.hex(),
         "identitySignedMessage": (
@@ -350,11 +350,11 @@ def vector(kind: int) -> dict[str, object]:
         "bootstrap": bootstrap,
         "operationClass": operation_class,
         "unpaddedLength": len(unpadded),
-        "unpaddedSha256": hashlib.sha256(unpadded).hexdigest(),
+        "unpaddedSha512Prefix32": hashlib.sha512(unpadded).hexdigest()[:64],
         "unpaddedPrefixHex": unpadded[:96].hex(),
         "unpaddedSuffixHex": unpadded[-96:].hex(),
         "paddingLength": padding_length,
-        "paddedSha256": hashlib.sha256(padded).hexdigest(),
+        "paddedSha512Prefix32": hashlib.sha512(padded).hexdigest()[:64],
     }
 
 
@@ -366,7 +366,7 @@ def pair_step_envelope(operation_class: int, bootstrap: bool) -> bytes:
     if bootstrap:
         encoded += (
             fill(0xA0)
-            + optional(u8(1) + u8(1) + fill(0xA1, 1120))
+            + optional(u8(1) + u8(2) + fill(0xA1, 1120))
             + optional(None)
             + var_bytes(fill(0xA2, ciphertext_length))
         )
@@ -386,7 +386,7 @@ def envelope_vector(operation_class: int, bootstrap: bool) -> dict[str, object]:
         "operationClass": operation_class,
         "bootstrap": bootstrap,
         "length": len(encoded),
-        "sha256": hashlib.sha256(encoded).hexdigest(),
+        "sha512Prefix32": hashlib.sha512(encoded).hexdigest()[:64],
         "prefixHex": encoded[:96].hex(),
         "suffixHex": encoded[-96:].hex(),
     }

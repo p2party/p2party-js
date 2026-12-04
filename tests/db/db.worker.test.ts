@@ -757,7 +757,7 @@ describe("db.worker atomic receive progress", () => {
 });
 
 describe("db.worker room policy persistence", () => {
-  test("moves a legacy known-contacts preference once and preserves later choices", async () => {
+  test("reads the active room preference without consulting retired capabilities", async () => {
     const roomUrl = "fa".repeat(32);
     const db = await getDB();
     await db.put("uniqueRoom", {
@@ -769,11 +769,10 @@ describe("db.worker room policy persistence", () => {
       updatedAt: 1,
     });
     db.close();
-    const legacy = { [roomUrl]: true };
-    const first = await callWorker("getAllDBUniqueRooms", [legacy]);
-    expect(first.result).toMatchObject([{ onlyConnectWithKnownPeers: true }]);
+    const first = await callWorker("getAllDBUniqueRooms", []);
+    expect(first.result).toMatchObject([{ roomUrl }]);
     await callWorker("setDBRoomKnownOnly", [roomUrl, false]);
-    const second = await callWorker("getAllDBUniqueRooms", [legacy]);
+    const second = await callWorker("getAllDBUniqueRooms", []);
     expect(second.result).toMatchObject([{ onlyConnectWithKnownPeers: false }]);
     await callWorker("setDBRoomKnownOnly", ["11".repeat(32), true]);
     expect((await callWorker("getAllDBUniqueRooms", [])).result).toHaveLength(

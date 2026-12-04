@@ -76,7 +76,7 @@ import {
   sealCarrierEnvelope,
 } from "../carrierEnvelope";
 import { validateAndIdentifyOperationCandidate } from "../coreReduce";
-import { sha256 } from "../derivations";
+import { sha512Prefix32 } from "../derivations";
 import { decodeOperation, encodeOperation } from "../operation";
 import {
   ingressWindow,
@@ -1315,7 +1315,7 @@ export class CarrierRuntime {
       sizeClass: sizeClass.id,
       lease: held.lease,
       objectOrdinal,
-      objectHash: await sha256(object),
+      objectHash: await sha512Prefix32(object),
       result,
     });
   }

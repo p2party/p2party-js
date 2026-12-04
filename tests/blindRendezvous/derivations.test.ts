@@ -10,8 +10,7 @@ import {
   domain,
   emptySchedulerWorkloadDigest,
   establishedPairRoot,
-  hkdfSha256Expand,
-  hkdfSha256Extract,
+  extractRoomKey,
   identityHelloPskId,
   localPeerId,
   localPeerIdDigest,
@@ -25,7 +24,7 @@ import {
   roomContextConfirmation,
   roomContextId,
   roomRoot,
-  sha256,
+  sha512Prefix32,
   stableIdentityCommitment,
   u16be,
   u32be,
@@ -39,9 +38,6 @@ import {
 
 const hex = (value: Uint8Array): string =>
   [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-
-const fromHex = (value: string): Uint8Array =>
-  Uint8Array.from(value.match(/../gu) ?? [], (pair) => parseInt(pair, 16));
 
 const filled = (value: number, length = 32): Uint8Array =>
   new Uint8Array(length).fill(value);
@@ -92,49 +88,6 @@ describe("Section 3.3 primitive encodings", () => {
       "unpadded base64url",
     );
     expect(() => base64urlNoPadDecode("AQID+A")).toThrow("unpadded base64url");
-  });
-});
-
-describe("HKDF-SHA-256 matches RFC 5869 test vectors", () => {
-  // RFC 5869 Appendix A.1: basic test case with SHA-256.
-  const ikm = fromHex("0b".repeat(22));
-  const salt = fromHex("000102030405060708090a0b0c");
-  const info = fromHex("f0f1f2f3f4f5f6f7f8f9");
-
-  test("A.1 extract produces the specified PRK", async () => {
-    expect(hex(await hkdfSha256Extract(salt, ikm))).toBe(
-      "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5",
-    );
-  });
-
-  test("A.1 expand produces the specified 42-byte OKM", async () => {
-    const prk = await hkdfSha256Extract(salt, ikm);
-    expect(hex(await hkdfSha256Expand(prk, info, 42))).toBe(
-      "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf" +
-        "34007208d5b887185865",
-    );
-  });
-
-  test("A.3 zero-length salt and info produce the specified OKM", async () => {
-    // RFC 5869 Appendix A.3: test with zero-length salt/info.
-    const prk = await hkdfSha256Extract(new Uint8Array(0), ikm);
-    expect(hex(prk)).toBe(
-      "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04",
-    );
-    expect(hex(await hkdfSha256Expand(prk, new Uint8Array(0), 42))).toBe(
-      "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d" +
-        "9d201395faa4b61a96c8",
-    );
-  });
-
-  test("rejects an out-of-range expand length", async () => {
-    const prk = await hkdfSha256Extract(salt, ikm);
-    await expect(hkdfSha256Expand(prk, info, 0)).rejects.toThrow(
-      "output length is out of range",
-    );
-    await expect(hkdfSha256Expand(prk, info, 255 * 32 + 1)).rejects.toThrow(
-      "output length is out of range",
-    );
   });
 });
 
@@ -190,10 +143,10 @@ describe("room identity derivations", () => {
     );
   });
 
-  test("room root is HKDF-Extract over the policy hash and capability", async () => {
+  test("room root uses native HKDF-SHA-512 over the policy hash and capability", async () => {
     const hashOfPolicy = await policyHash(DEFAULT_BLIND_POLICY_V4_0);
     expect(hex(await roomRoot(capability, hashOfPolicy))).toBe(
-      hex(await hkdfSha256Extract(hashOfPolicy, capability)),
+      hex(await extractRoomKey(hashOfPolicy, capability)),
     );
     await expect(roomRoot(new Uint8Array(31), hashOfPolicy)).rejects.toThrow(
       "exactly 32 bytes",
@@ -234,7 +187,7 @@ describe("room identity derivations", () => {
     );
     expect(hex(await roomContextConfirmation(contextId))).toBe(
       hex(
-        await sha256(
+        await sha512Prefix32(
           Uint8Array.from([
             ...domain("p2party/room-confirmation/v1"),
             ...contextId,
@@ -256,7 +209,7 @@ describe("room identity derivations", () => {
     const commitment = await stableIdentityCommitment(contextId, stableKey);
     expect(hex(commitment)).toBe(
       hex(
-        await sha256(
+        await sha512Prefix32(
           Uint8Array.from([
             ...domain("p2party/stable-identity-commitment/v1"),
             ...contextId,
@@ -271,8 +224,8 @@ describe("room identity derivations", () => {
 
     const digest = await localPeerIdDigest(contextId, commitment);
     const peerId = await localPeerId(contextId, commitment);
-    expect(peerId).toBe(`peer.v1.${base64urlNoPad(digest)}`);
-    expect(base64urlNoPadDecode(peerId.slice("peer.v1.".length))).toHaveLength(
+    expect(peerId).toBe(`peer.v2.${base64urlNoPad(digest)}`);
+    expect(base64urlNoPadDecode(peerId.slice("peer.v2.".length))).toHaveLength(
       32,
     );
   });
@@ -304,7 +257,7 @@ describe("local admissible projection derivations", () => {
   test("presence ranks pin each eligibility class and exact argument order", async () => {
     expect(hex(await authorityPresenceRank(room, permitSerial, 7n))).toBe(
       hex(
-        await sha256(
+        await sha512Prefix32(
           Uint8Array.from([
             ...domain("p2party/presence-rank/authority/v1"),
             ...room,
@@ -316,7 +269,7 @@ describe("local admissible projection derivations", () => {
     );
     expect(hex(await addressBookPresenceRank(room, commitment))).toBe(
       hex(
-        await sha256(
+        await sha512Prefix32(
           Uint8Array.from([
             ...domain("p2party/presence-rank/address-book/v1"),
             ...room,
@@ -327,7 +280,7 @@ describe("local admissible projection derivations", () => {
     );
     expect(hex(await openPresenceRank(room, presenceOperationId))).toBe(
       hex(
-        await sha256(
+        await sha512Prefix32(
           Uint8Array.from([
             ...domain("p2party/presence-rank/open/v1"),
             ...room,
@@ -344,7 +297,7 @@ describe("local admissible projection derivations", () => {
     const canonicalSet = Uint8Array.from([0, 2, ...first, ...second]);
     expect(hex(await observedRosterHash(9n, [first, second]))).toBe(
       hex(
-        await sha256(
+        await sha512Prefix32(
           Uint8Array.from([
             ...domain("p2party/observed-roster/v1"),
             ...u64be(9n),
@@ -366,7 +319,7 @@ describe("closed sentinels", () => {
   test("the empty scheduler workload digest is a fixed constant", async () => {
     const digest = await emptySchedulerWorkloadDigest();
     expect(hex(digest)).toBe(
-      hex(await sha256(domain("p2party/scheduler-workload/v1/none"))),
+      hex(await sha512Prefix32(domain("p2party/scheduler-workload/v1/none"))),
     );
     expect(digest.length).toBe(32);
   });

@@ -43,7 +43,7 @@
  *
  * Configuration lives in `storeServer.ts`; this file reads no environment.
  *
- * Status: PROTOTYPE. This is the `prototype-v1` route family, not a frozen
+ * Status: PROTOTYPE. This is the `prototype-v2` route family, not a frozen
  * registry.
  */
 
@@ -216,7 +216,7 @@ const headersFor = (
 /**
  * The preflight every POST in this family triggers.
  *
- * The request media types are `application/p2party-*-prototype-v1`, which is
+ * The request media types are `application/p2party-*-prototype-v2`, which is
  * not a CORS-safelisted `content-type`, so a browser sends `OPTIONS` first and
  * never sends the POST at all if it is refused. It answers with no body and
  * says nothing about whether the path it names exists: a preflight that

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * Independent suite-1 pair-crypto vector generator.
+ * Independent suite-2 pair-crypto vector generator.
  *
  * It intentionally imports no p2party source. Canonical bytes are assembled
  * directly from the specification. Bootstrap uses the exact published
@@ -33,8 +33,9 @@ const u64 = (value) => {
   return output;
 };
 const concat = (...parts) => Buffer.concat(parts);
-const sha256 = (value) => createHash("sha256").update(value).digest();
-const hmac = (key, value) => createHmac("sha256", key).update(value).digest();
+const sha512Prefix32 = (value) =>
+  createHash("sha512").update(value).digest().subarray(0, 32);
+const hmac = (key, value) => createHmac("sha512", key).update(value).digest();
 
 const hkdfExpand = (pseudorandomKey, info, length) => {
   const blocks = [];
@@ -47,7 +48,7 @@ const hkdfExpand = (pseudorandomKey, info, length) => {
 };
 
 const hkdfExtract = (salt, inputKeyMaterial) =>
-  hmac(salt.length === 0 ? Buffer.alloc(32) : salt, inputKeyMaterial);
+  hmac(salt.length === 0 ? Buffer.alloc(64) : salt, inputKeyMaterial);
 
 const rotateLeft = (value, count) =>
   ((value << count) | (value >>> (32 - count))) >>> 0;
@@ -117,8 +118,8 @@ const chacha20Poly1305Seal = (key, nonce, plaintext, aad) => {
  * draft-ietf-hpke-pq-05 test-vectors.json at:
  * 6433c8fce0b8b749dfc86c1095081a88698ccfab
  *
- * Upstream file SHA-256:
- * 35c59f4a0132e5631e50ac039d8ca3a72e99f5e92dfd94d45338d6ae243f613c
+ * Upstream file SHA-512:
+ * caaa6181b4f7c52469b722f841b2fb71db8a2d04d7f75ed279493e8893ccf40bf5fff5bf473c20d3aba5e9605e6c26aa65645b2b31fe55e1d87e7f484810f98d
  *
  * This is the one KEM=0x647a, KDF=1, AEAD=3 transcript. The KEM output is
  * independent of HPKE mode and application info, so the published
@@ -152,8 +153,8 @@ const OFFICIAL_HYBRID_KEM = Object.freeze({
     "v5vdOu3TvmkmpSkxs0d0JgQ8Om/+mndjJTSJtCyl3sRo1OCiIlhAEpExg/WAun/Q" +
     "nEofpJAupYUZRW5252mA3Wu6v6sHut2T666zRl98ngXw1/kxcgC5DNJ17yVyLQMA" +
     "BRJ0yUcHZL/bVw7CMSyfA==",
-  encapsulatedKeySha256:
-    "1797094252fe99a0326cf71b3a61448803efc34eef46ebec36d8ceeeb386c614",
+  encapsulatedKeySha512Prefix32:
+    "bf7a99e9ce88dc3688a355042c69bf0f7677f103b1ec786c2c6cd95d7f103db8",
   sharedSecret:
     "e059d39125d1f09a7232413a13ec5cb18a37417675442c962700d59da46d105a",
 });
@@ -162,7 +163,7 @@ const HPKE_VERSION_LABEL = ascii("HPKE-v1");
 const HPKE_SUITE_ID = concat(
   ascii("HPKE"),
   u16(0x647a),
-  u16(0x0001),
+  u16(0x0003),
   u16(0x0003),
 );
 
@@ -195,7 +196,7 @@ const hpkePskContext = (sharedSecret, info, psk, pskId) => {
     secret,
     "exp",
     keyScheduleContext,
-    32,
+    64,
   );
   return {
     key,
@@ -218,18 +219,18 @@ const BOOTSTRAP_SHARED_SECRET = Buffer.from(
 if (BOOTSTRAP_ENCAPSULATED_KEY.length !== 1_120)
   throw new Error("pinned hybrid KEM encapsulated key has the wrong length");
 if (
-  sha256(BOOTSTRAP_ENCAPSULATED_KEY).toString("hex") !==
-  OFFICIAL_HYBRID_KEM.encapsulatedKeySha256
+  sha512Prefix32(BOOTSTRAP_ENCAPSULATED_KEY).toString("hex") !==
+  OFFICIAL_HYBRID_KEM.encapsulatedKeySha512Prefix32
 )
   throw new Error("pinned hybrid KEM encapsulated key hash disagrees");
 
-const bootstrapHeader = concat(u8(1), u8(1), BOOTSTRAP_ENCAPSULATED_KEY);
-const bootstrapHeaderHash = sha256(bootstrapHeader);
+const bootstrapHeader = concat(u8(1), u8(2), BOOTSTRAP_ENCAPSULATED_KEY);
+const bootstrapHeaderHash = sha512Prefix32(bootstrapHeader);
 
 const bootstrapInfo = (accept) =>
   concat(
     u8(1),
-    u8(1),
+    u8(2),
     filled(0x10),
     filled(0x11),
     u8(accept ? 1 : 0),
@@ -319,7 +320,7 @@ const bootstrapPlaintext = (accept) => {
 };
 
 const bootstrapPskId = (accept) =>
-  sha256(
+  sha512Prefix32(
     concat(
       ascii(
         accept
@@ -342,7 +343,7 @@ const bootstrapFixture = (accept) => {
     prebinding,
   );
   const routingTag = hpke.exportSecret(tagExporterContext);
-  const semanticSlot = sha256(
+  const semanticSlot = sha512Prefix32(
     concat(ascii("p2party/pair-slot/v1"), routingTag),
   );
   const binding = concat(prebinding, routingTag, semanticSlot);
@@ -360,7 +361,7 @@ const bootstrapFixture = (accept) => {
         ? "p2party/validated-accept-root/v1"
         : "p2party/validated-hello-root/v1",
     ),
-    sha256(plaintext.bytes),
+    sha512Prefix32(plaintext.bytes),
   );
   const bootstrapRoot = hpke.exportSecret(rootExporterContext);
 
@@ -415,20 +416,31 @@ const prebinding = concat(
 
 const pairSlot = concat(u8(9), u8(0), u64(2n));
 const baseSecret = filled(0x70);
-const flightRoot = hkdfExpand(
+const roomKey = (ikm, info, length) =>
+  hkdfExpand(
+    hkdfExtract(ascii("p2party/blind-key-schedule/v2"), ikm),
+    info,
+    length,
+  );
+const flightRoot = roomKey(
   baseSecret,
   concat(ascii("p2party/pair-flight-root/v1"), pairSlot),
   32,
 );
-const flightSecret = hkdfExpand(
+const flightSecret = roomKey(
   flightRoot,
   concat(ascii("p2party/pair-flight/v1"), u8(9), prebinding),
   32,
 );
-const routingTag = hmac(flightSecret, ascii("p2party/pair-flight-tag/v1"));
-const semanticSlot = sha256(concat(ascii("p2party/pair-slot/v1"), routingTag));
+const routingTag = hmac(
+  flightSecret,
+  ascii("p2party/pair-flight-tag/v1"),
+).subarray(0, 32);
+const semanticSlot = sha512Prefix32(
+  concat(ascii("p2party/pair-slot/v1"), routingTag),
+);
 const binding = concat(prebinding, routingTag, semanticSlot);
-const aeadKey = hkdfExpand(
+const aeadKey = roomKey(
   flightSecret,
   concat(ascii("p2party/pair-flight-key/v1"), binding),
   32,
@@ -468,7 +480,7 @@ const ciphertextAndTag = xchacha20Poly1305Seal(
 
 const summarize = (value) => ({
   length: value.length,
-  sha256: sha256(value).toString("hex"),
+  sha512Prefix32: sha512Prefix32(value).toString("hex"),
   prefixHex: value.subarray(0, 32).toString("hex"),
   suffixHex: value.subarray(-32).toString("hex"),
 });
@@ -492,11 +504,12 @@ console.log(
         source: {
           specification: "draft-ietf-hpke-pq-05",
           pinnedCommit: "6433c8fce0b8b749dfc86c1095081a88698ccfab",
-          upstreamFileSha256:
-            "35c59f4a0132e5631e50ac039d8ca3a72e99f5e92dfd94d45338d6ae243f613c",
+          upstreamFileSha512:
+            "caaa6181b4f7c52469b722f841b2fb71db8a2d04d7f75ed279493e8893ccf40bf5fff5bf473c20d3aba5e9605e6c26aa65645b2b31fe55e1d87e7f484810f98d",
           recipientSecretKey: OFFICIAL_HYBRID_KEM.recipientSecretKey,
           encapsulatedKeyBase64: OFFICIAL_HYBRID_KEM.encapsulatedKeyBase64,
-          encapsulatedKeySha256: OFFICIAL_HYBRID_KEM.encapsulatedKeySha256,
+          encapsulatedKeySha512Prefix32:
+            OFFICIAL_HYBRID_KEM.encapsulatedKeySha512Prefix32,
           sharedSecret: OFFICIAL_HYBRID_KEM.sharedSecret,
         },
         hello: bootstrapFixture(false),

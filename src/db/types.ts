@@ -461,7 +461,7 @@ export type WorkerMessages =
   | {
       id: number;
       method: "getAllDBUniqueRooms";
-      args: [legacyPreferences?: Record<string, boolean>];
+      args: [];
     }
   | {
       id: number;

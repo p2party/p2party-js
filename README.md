@@ -15,7 +15,7 @@ The SDK uses native typed-array codecs for room hashes and transfer identifiers.
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-This release pairs **SDK 0.19.0** with signaling protocol **5**. The
+This release pairs **SDK 0.20.0** with signaling protocol **6**. The
 protocol between peers remains **4**. Upgrade a self-hosted signaling server
 to 0.2.0 or later before updating its clients. This SDK opens a keyless
 WebSocket URL, signs a challenge bound to the host, and joins with a hash of the
@@ -117,11 +117,11 @@ Capture the people on the selected channel with `p2party.channelRecipients(roomI
 
 ## Install
 
-The tagged GitHub release provides the checked 0.19.0 archive.
-[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.19.0)
+The tagged GitHub release provides the checked 0.20.0 archive.
+[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.20.0)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.19.0/p2party-0.19.0.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.20.0/p2party-0.20.0.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -129,8 +129,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 512 -c p2party-0.19.0.tgz.sha512
-npm install ./p2party-0.19.0.tgz
+shasum -a 512 -c p2party-0.20.0.tgz.sha512
+npm install ./p2party-0.20.0.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -139,8 +139,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.19.0 dist.integrity
-openssl dgst -sha512 -binary p2party-0.19.0.tgz | openssl base64 -A
+npm view p2party@0.20.0 dist.integrity
+openssl dgst -sha512 -binary p2party-0.20.0.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.
@@ -844,8 +844,8 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <title>p2party in one file</title>
 
 <script
-  src="https://cdn.p2party.com/@0.19.0/p2party.min.js"
-  integrity="sha512-yHmFK9aUhTj6r5l5Cg2SXMiEpTerjNfnkg10tRMbENTBX44xNKJmKXXhiP3R6Aug6bx9TsfEGtstRQxFpLqu8A=="
+  src="https://cdn.p2party.com/@0.20.0/p2party.min.js"
+  integrity="sha512-QWoq1sJigHXfpS9X085InFAauuMNDP+3vv4r7a6Oj3/2/ASxXgvu9rfHB9rjop+4Qz/aSyqZxfpA4b2jq1J8Sw=="
   crossorigin="anonymous"
 ></script>
 
@@ -887,7 +887,7 @@ https://cdn.p2party.com/@<version>/libcrypto.wasm  the cryptographic module
 The `integrity` value above is this release's bundle, and the release build
 fails if the README and the built artifact ever disagree — so it is safe to
 copy verbatim. The worker, if you host it yourself, is
-`integrity=sha512-G6R0jra8pZ0VwJsDXFBcCC2PQstxfz1VsHnifxtNTfwBt2UvsDrx48OTa8d4eoyX8BjIIWJDJYMn5szCVl3LKw==`.
+`integrity=sha512-HC8UclRFFdBLTtxTb8trwbBfgWf8HbFp6khU+g3wjldlGdI3pBsMiRI0FbiAm4uhsLyVxHd3yUVESh5BfU/SUw==`.
 
 The WASM is integrity-checked whether or not you pin the script: that hash is
 compiled into the bundle and cannot be turned off.

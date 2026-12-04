@@ -210,7 +210,8 @@ try {
     "verifyReceived",
     delivered.value.merkleRootHex,
   );
-  assert.equal(received.sha256, payload.sha256);
+  assert.match(received.sha512, /^[a-f0-9]{128}$/u);
+  assert.equal(received.sha512, payload.sha512);
   assert.equal(received.size, payload.bytes);
   f.report.received = received;
   f.report.recoveryMs = Date.now() - recoveryStarted;
@@ -227,7 +228,7 @@ try {
   f.report.passed = true;
   f.event("original-transfer-delivered", {
     recoveryMs: f.report.recoveryMs,
-    sha256: received.sha256,
+    sha512: received.sha512,
   });
   await f.close();
 } catch (error) {

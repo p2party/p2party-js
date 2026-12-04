@@ -59,7 +59,7 @@ import {
   encodePresenceV1,
 } from "../../src/blindRendezvous/operationPayload";
 import { sealPairBootstrapV1 } from "../../src/blindRendezvous/pairCrypto";
-import { PAIR_BOOTSTRAP_SUITE_V1 } from "../../src/blindRendezvous/pairBootstrapSuite";
+import { PAIR_BOOTSTRAP_SUITE_V2 } from "../../src/blindRendezvous/pairBootstrapSuite";
 import { createPairOpenReservationServiceV1 } from "../../src/blindRendezvous/pairOpenReservation";
 import {
   padPairPlaintextV1,
@@ -691,7 +691,7 @@ const buildHelloFixture = async (
     },
   };
   const roomRoot = trackSecret(
-    new Uint8Array(PAIR_BOOTSTRAP_SUITE_V1.hpke.pskBytes).fill(
+    new Uint8Array(PAIR_BOOTSTRAP_SUITE_V2.hpke.pskBytes).fill(
       0x60 + (fixtureOrdinal % 16),
     ),
   );

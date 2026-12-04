@@ -229,26 +229,10 @@ async function fnRecordAuthenticatedPeer(
   }
 }
 
-async function fnGetAllDBUniqueRooms(
-  legacyPreferences?: Record<string, boolean>,
-): Promise<UniqueRoom[]> {
+async function fnGetAllDBUniqueRooms(): Promise<UniqueRoom[]> {
   const db = await getDB();
   try {
-    if (!legacyPreferences) return await db.getAll("uniqueRoom");
-    const tx = db.transaction("uniqueRoom", "readwrite");
-    const rooms = await tx.store.getAll();
-    for (const room of rooms) {
-      const legacy = legacyPreferences[room.roomUrl];
-      if (
-        room.onlyConnectWithKnownPeers === undefined &&
-        typeof legacy === "boolean"
-      ) {
-        room.onlyConnectWithKnownPeers = legacy;
-        await tx.store.put(room);
-      }
-    }
-    await tx.done;
-    return rooms;
+    return await db.getAll("uniqueRoom");
   } finally {
     db.close();
   }
@@ -978,14 +962,14 @@ async function hasChunkRecord(merkleRootHex: string): Promise<boolean> {
 
 // The directory this SDK owns in the origin private file system, or undefined
 // when it does not exist (or there is no OPFS).
-async function receivedFilesDirectory(): Promise<
-  FileSystemDirectoryHandle | undefined
-> {
+async function receivedFilesDirectory(
+  name = OPFS_REASSEMBLE_DIR,
+): Promise<FileSystemDirectoryHandle | undefined> {
   const storage = opfsStorage();
   if (!storage || typeof storage.getDirectory !== "function") return undefined;
   const root = await storage.getDirectory();
   try {
-    return await root.getDirectoryHandle(OPFS_REASSEMBLE_DIR);
+    return await root.getDirectoryHandle(name);
   } catch (error) {
     if (isNotFound(error)) return undefined;
     throw error;
@@ -2847,7 +2831,7 @@ async function fnSetDBSendQueue(item: SendQueue): Promise<void> {
   db.close();
 }
 
-const PIN_ATTEMPT_META_PREFIX = "pinAttempts:v2:";
+const PIN_ATTEMPT_META_PREFIX = "pinAttempts:v3:";
 
 const assertPinAttemptScope = (
   roomId: string,
@@ -4459,13 +4443,15 @@ async function fnDeleteReceiveTransferLocked(
 // nothing, while a handle on any file inside is open
 // (docs/e2e/opfs-remove/); then every file that can be removed is removed
 // one by one, and the ones that cannot are returned.
-async function removeAllStoredFiles(): Promise<FileRemovalFailure[]> {
+async function removeAllStoredFiles(
+  directoryName: string,
+): Promise<FileRemovalFailure[]> {
   const storage = opfsStorage();
   if (!storage || typeof storage.getDirectory !== "function") return [];
   const root = await storage.getDirectory();
   const removeDirectory = async (): Promise<boolean> => {
     try {
-      await root.removeEntry(OPFS_REASSEMBLE_DIR, { recursive: true });
+      await root.removeEntry(directoryName, { recursive: true });
     } catch (error) {
       // Not there is fine: nothing was left.
       if (!isNotFound(error)) return false;
@@ -4473,7 +4459,7 @@ async function removeAllStoredFiles(): Promise<FileRemovalFailure[]> {
     return true;
   };
   if (await removeDirectory()) return [];
-  const dir = await receivedFilesDirectory();
+  const dir = await receivedFilesDirectory(directoryName);
   if (!dir) return [];
   const failures: FileRemovalFailure[] = [];
   for (const { name } of await listStoredFiles(dir))
@@ -4507,7 +4493,10 @@ async function fnDeleteDB(): Promise<void> {
       await stopVerification(merkleRoot);
     await settleAssemblies();
     await closeAllReceiveFiles();
-    leftBehind = await removeAllStoredFiles();
+    leftBehind = [
+      ...(await removeAllStoredFiles(OPFS_REASSEMBLE_DIR)),
+      ...(await removeAllStoredFiles("p2party-reassembled")),
+    ];
   } catch (error) {
     // The directory could not be reached at all: no file can be named.
     leftBehind = [{ merkleRootHex: "", error: thrownError(error) }];

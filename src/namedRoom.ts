@@ -3,7 +3,7 @@ import { argon2 } from "./cryptography/mnemonic";
 
 const words = new Set(wordlist);
 const utf8 = new TextEncoder();
-const domain = "p2party/named-room/v1";
+const domain = "p2party/named-room/v2";
 const normalized = (value: string) =>
   value.normalize("NFKC").toLowerCase().normalize("NFKC");
 
@@ -47,7 +47,7 @@ export async function deriveNamedRoom(roomName: string, roomPin: string) {
     throw Error("Check the spelling of the four PIN words.");
   const four = list.slice(0, 4).join("-");
   const checkInput = utf8.encode(
-    "p2party/named-room/check-word/v1\0" + name + "\0" + four,
+    "p2party/named-room/check-word/v2\0" + name + "\0" + four,
   );
   let secret: Uint8Array | undefined;
   try {

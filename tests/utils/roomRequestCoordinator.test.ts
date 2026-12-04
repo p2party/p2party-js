@@ -48,11 +48,11 @@ describe("wire-correlated room requests", () => {
     expect(sent?.type).toBe("room");
     expect(sent?.fromPeerId).toBe(PEER_ID);
     expect(sent?.roomLocator).toBe(
-      "99d606e763d446b3009e635dd74b32340c9b8bd8eaf580ad481af7c9b154d5521630c569a8d055bceac34296504ec852b4eca15384774b9bca1f10cd7d047f94",
+      "e2773f3586bfc1e1052cbbbff3b005c012d7e2b722eb3390db69177a0786e8fb80c1af6f1343bd1231ea3435ef3b07ea1c234479e5318c11795336ff4005676a",
     );
     expect(sent).not.toHaveProperty("roomUrl");
     expect(JSON.stringify(sent)).not.toContain(ROOM_URL);
-    expect(sent?.protocolVersion).toBe(5);
+    expect(sent?.protocolVersion).toBe(6);
     const requestId = sent?.roomRequestId;
     if (!requestId) throw new Error("expected mandatory request correlation");
     expect(

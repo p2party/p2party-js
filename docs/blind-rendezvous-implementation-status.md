@@ -1,5 +1,7 @@
 # Blind rendezvous: implementation status and blockers
 
+The measurements and wire examples below describe the historical prototype. SDK 0.20.0 uses blind invitations with a `v4.` fragment, crypto suite 2 and `prototype-v2` store routes. Its fixed-width commitments are the first 32 bytes of SHA-512. The release changelog records the cutover. [SDK changelog](../CHANGELOG.md#0200)
+
 Status of the implementation of
 [`spec/spec-architecture-l2-blind-rendezvous.md`](../spec/spec-architecture-l2-blind-rendezvous.md)
 (v0.4-proposed) across the three repositories, as of 2026-07-28, with the

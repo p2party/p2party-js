@@ -98,7 +98,7 @@ if (
 )
   throw new Error("arms must be distinct indices in 1..23");
 const digest = (name) =>
-  createHash("sha256")
+  createHash("sha512")
     .update(readFileSync(path.join(dir, name)))
     .digest("hex");
 const inputs = [

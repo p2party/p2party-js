@@ -1,5 +1,7 @@
 # Handoff: blind rendezvous + live fixes
 
+The measurements and wire examples below describe the historical prototype. SDK 0.20.0 uses blind invitations with a `v4.` fragment, crypto suite 2 and `prototype-v2` store routes. Its fixed-width commitments are the first 32 bytes of SHA-512. The release changelog records the cutover. [SDK changelog](../CHANGELOG.md#0200)
+
 Written 2026-07-28 for the next agent and updated after local branch
 reconciliation. The production-correctness baseline is on each repository's
 local `master`; the pair-plaintext/admission-semantics increment described

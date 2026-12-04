@@ -137,17 +137,17 @@ const validateLocalPeerId = (value: string, label: string): void => {
   if (
     typeof value !== "string" ||
     value.length !== 51 ||
-    !value.startsWith("peer.v1.")
+    !value.startsWith("peer.v2.")
   )
-    return fail(`${label} must be a canonical peer.v1 local peer ID`);
+    return fail(`${label} must be a canonical peer.v2 local peer ID`);
   let digest: Uint8Array;
   try {
     digest = base64urlNoPadDecode(value.slice(8));
   } catch {
-    return fail(`${label} must be a canonical peer.v1 local peer ID`);
+    return fail(`${label} must be a canonical peer.v2 local peer ID`);
   }
-  if (digest.length !== 32 || `peer.v1.${base64urlNoPad(digest)}` !== value)
-    fail(`${label} must be a canonical peer.v1 local peer ID`);
+  if (digest.length !== 32 || `peer.v2.${base64urlNoPad(digest)}` !== value)
+    fail(`${label} must be a canonical peer.v2 local peer ID`);
 };
 
 const canonicalState = (value: unknown): PlannerAndExplicitStateV1 => {

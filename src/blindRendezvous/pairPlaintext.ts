@@ -13,7 +13,7 @@
 
 import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
 import { transportOfferCandidateId } from "./derivations";
-import { PAIR_BOOTSTRAP_SUITE_ID_V1 } from "./pairBootstrapSuite";
+import { PAIR_BOOTSTRAP_SUITE_ID_V2 } from "./pairBootstrapSuite";
 import { pairPlaintextTargetBytesV1 } from "./pairStepEnvelope";
 import {
   MAX_PAIR_TRANSPORT_CANDIDATES_V1,
@@ -229,7 +229,7 @@ export type PairBootstrapRecipientBindingV1 =
 
 export interface PairBootstrapInfoV1 {
   readonly version: 1;
-  readonly pairBootstrapSuite: typeof PAIR_BOOTSTRAP_SUITE_ID_V1;
+  readonly pairBootstrapSuite: typeof PAIR_BOOTSTRAP_SUITE_ID_V2;
   readonly roomContextConfirmation: Uint8Array;
   readonly policyHash: Uint8Array;
   readonly stepKind: "IDENTITY_HELLO" | "IDENTITY_ACCEPT";
@@ -273,7 +273,7 @@ const validatedPairBootstrapInfoBytesV1 = (
     encoded,
   ) as PairBootstrapInfoV1;
   if (snapshot.version !== 1) fail("unsupported PairBootstrapInfoV1 version");
-  if (snapshot.pairBootstrapSuite !== PAIR_BOOTSTRAP_SUITE_ID_V1)
+  if (snapshot.pairBootstrapSuite !== PAIR_BOOTSTRAP_SUITE_ID_V2)
     fail("unsupported pair bootstrap suite");
   if (
     snapshot.stepKind !== "IDENTITY_HELLO" &&

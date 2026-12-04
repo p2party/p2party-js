@@ -405,7 +405,7 @@ describe("PairPlaintextV1 rejects alternate inner meanings", () => {
 
     const bootstrapInfo: PairBootstrapInfoV1 = {
       version: 1,
-      pairBootstrapSuite: 1,
+      pairBootstrapSuite: 2,
       roomContextConfirmation: bytes(0xa1),
       policyHash: bytes(0xa2),
       stepKind: "IDENTITY_HELLO",

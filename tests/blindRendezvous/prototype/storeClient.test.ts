@@ -8,7 +8,7 @@ import {
   newKeyPair,
   sign,
 } from "../../../src/cryptography/ed25519";
-import { sha256 } from "../../../src/cryptography/webCryptoSha256";
+import { sha512Prefix32 } from "../../../src/blindRendezvous/wireCrypto";
 import {
   deliveryProfileHash,
   publicAllocationLeaseSignedMessage,
@@ -229,12 +229,12 @@ const connect = async (
   });
 
 const chunkHeaders = {
-  "x-p2party-store": "prototype-v1",
+  "x-p2party-store": "prototype-v2",
   "content-type": PROTOTYPE_STORE_MEDIA_TYPES.chunk,
 };
 
 const headersOf = (mediaType: string): Record<string, string> => ({
-  "x-p2party-store": "prototype-v1",
+  "x-p2party-store": "prototype-v2",
   "content-type": mediaType,
 });
 
@@ -299,7 +299,7 @@ const appendObject = async (
     sizeClass: 0,
     lease,
     objectOrdinal: 0,
-    objectHash: await sha256(object),
+    objectHash: await sha512Prefix32(object),
     result,
   });
   return object;
@@ -419,7 +419,7 @@ describe("prototype store client", () => {
         expect(refusal).toMatchObject({
           name: "StoreVersionError",
           storeProtocol: "prototype-v0",
-          clientProtocol: "prototype-v1",
+          clientProtocol: "prototype-v2",
         });
       }
 
@@ -437,7 +437,7 @@ describe("prototype store client", () => {
           return Promise.resolve(
             new Response("not found", {
               status: 404,
-              headers: { "x-p2party-store": "prototype-v2" },
+              headers: { "x-p2party-store": "prototype-v1" },
             }),
           );
         }) as typeof fetch,
@@ -451,7 +451,7 @@ describe("prototype store client", () => {
         changed.faults.every(
           (fault) =>
             fault.kind === "unreachable" &&
-            fault.detail.includes("a prototype-v2 store"),
+            fault.detail.includes("a prototype-v1 store"),
         ),
       ).toBe(true);
     });
@@ -484,7 +484,7 @@ describe("prototype store client", () => {
           {
             status: 200,
             headers: {
-              "x-p2party-store": "prototype-v1",
+              "x-p2party-store": "prototype-v2",
               "content-type": PROTOTYPE_STORE_MEDIA_TYPES.descriptor,
             },
           },
@@ -1246,7 +1246,7 @@ describe("prototype store client", () => {
             new Response(asBody(Uint8Array.of(1, 2, 3)), {
               status: 200,
               headers: {
-                "x-p2party-store": "prototype-v1",
+                "x-p2party-store": "prototype-v2",
                 "content-type": PROTOTYPE_STORE_MEDIA_TYPES.tokenResult,
               },
             }),
@@ -1643,7 +1643,7 @@ describe("prototype store client admission tokens", () => {
               status: 307,
               headers: {
                 location: `${sink.url.origin}${new URL(request.url).pathname}`,
-                "x-p2party-store": "prototype-v1",
+                "x-p2party-store": "prototype-v2",
               },
             })
           : handler(request),
@@ -1749,7 +1749,7 @@ describe("prototype store client late acknowledgements", () => {
         sizeClass: 0,
         lease,
         objectOrdinal: 0,
-        objectHash: await sha256(object),
+        objectHash: await sha512Prefix32(object),
         result,
       },
     };
@@ -4064,7 +4064,7 @@ describe("prototype store client signed refusals", () => {
  *
  * What a scan costs this client, counted rather than timed: Ed25519
  * verifications through a module that counts every `_verify` call, and the
- * SHA-256 of carrier objects through WebCrypto. Both are the real module;
+ * the 32-byte SHA-512 prefix of carrier objects through WebCrypto. Both are the real module;
  * nothing of the client is replaced.
  * ------------------------------------------------------------------ */
 
@@ -4113,7 +4113,7 @@ describe("prototype store client verified run", () => {
   };
 
   /** One scan, with the verifications it made and the carrier objects it
-   * hashed (a SHA-256 over exactly one object's wire length). */
+   * hashed (a the 32-byte SHA-512 prefix over exactly one object's wire length). */
   const countedScan = async (
     client: PrototypeStoreClient,
     counting: ReturnType<typeof countingModule>,
@@ -4402,7 +4402,7 @@ describe("prototype store client verified run", () => {
     const spy = spyOn(crypto.subtle, "digest").mockImplementation(
       async (algorithm, data) => {
         const output = await digest(algorithm, data);
-        const outputHex = hex(new Uint8Array(output));
+        const outputHex = hex(new Uint8Array(output).subarray(0, 32));
         const holding = armed.find((entry) => entry.target === outputHex);
         if (holding !== undefined) {
           holding.seen += 1;

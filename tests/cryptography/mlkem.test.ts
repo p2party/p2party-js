@@ -17,9 +17,9 @@ import type { LibCrypto } from "../../src/cryptography/libcrypto";
 const hexToBytes = (hex: string): Uint8Array =>
   Uint8Array.from(Buffer.from(hex, "hex"));
 
-const sha256Hex = async (bytes: Uint8Array): Promise<string> =>
+const sha512Hex = async (bytes: Uint8Array): Promise<string> =>
   Buffer.from(
-    await globalThis.crypto.subtle.digest("SHA-256", bytes.slice().buffer),
+    await globalThis.crypto.subtle.digest("SHA-512", bytes.slice().buffer),
   ).toString("hex");
 
 const expectBytesEqual = (actual: Uint8Array, expected: Uint8Array): void => {
@@ -52,8 +52,8 @@ interface SuiteCase<P extends MlKemParameterSet = MlKemParameterSet> {
     readonly tcId: number;
     readonly d: string;
     readonly z: string;
-    readonly publicKeySha256: string;
-    readonly secretKeySha256: string;
+    readonly publicKeySha512: string;
+    readonly secretKeySha512: string;
   };
 }
 
@@ -78,10 +78,10 @@ const SUITE_CASES: readonly SuiteCase[] = [
       tcId: 1,
       d: "47B893474672BA92E4B12EE44FB32953AF8E8503B5FB471D1614FB8A021A660A",
       z: "1F8CB39E9E30BC458A0DC5408884B1187FB217018DF760FA57317703B844A0A9",
-      publicKeySha256:
-        "7e4a2b716a684c1ad33c43c808782da9e1a72f14ccda82723f712d49f53a9f28",
-      secretKeySha256:
-        "c725c25ca8636d75653a07e7a9ccf0b3c2b927617e8f99f0f05ab1f9cb7e046d",
+      publicKeySha512:
+        "90bc5fc9f48123d07cc76b00249a8fea2c26b52887f675254392fa4396938a3854a21dd3be15b340e3e7b92d53bee3404f84ac6e1fc51b68a23bbd1d247135e2",
+      secretKeySha512:
+        "af0cb1a3b8a4351b8517c0c3cb1843f60843e75bde9d821ddb2a624a80222c735b17e40418cb6df651b3c3f20fc80d13c08f2793fc017de41d56a65f4cd8b527",
     },
   },
   {
@@ -96,10 +96,10 @@ const SUITE_CASES: readonly SuiteCase[] = [
       tcId: 26,
       d: "E582B7D75E6C80B05AE392A1FC9F7153B12390FD99930368CC67A768BAEBC8A0",
       z: "1CDACB8740C0B87C4A379575F187B367CBFA3B300BF591B109F79816E9CBE8F0",
-      publicKeySha256:
-        "4158f6afb5e516c99f1da07da8c651348422b17c1f4e9a08ad73fb1f91249b3e",
-      secretKeySha256:
-        "7aab35839207f72b310abe36e2daa1cc7ff6f7fa8941e439967cd47d9b437079",
+      publicKeySha512:
+        "f7bb7ce141c2d5914c76517fcb65471da0e56bbac4dbffb375083a65a732af2aa1a273e5cc6e5597ebb8848785590a4aa5d8710afa592fffa2bd3a30fb50234e",
+      secretKeySha512:
+        "fa511e9d33b71205147a7eec943432af8299195c1fb52e7c805d5575923f7058a8a57799d93a5f0b0c62508f78081000b78a7d5686e12175913053292fb65080",
     },
   },
   {
@@ -114,10 +114,10 @@ const SUITE_CASES: readonly SuiteCase[] = [
       tcId: 51,
       d: "F3A706FAF090C03DB506863AB0B20BD8A1627956318E88C67EB875E8E7266009",
       z: "35D2BC43DD1CC879F765BF2A0C5E297889DDE910E57E2BB0EAE417B90AB7A275",
-      publicKeySha256:
-        "b78619e4fceeeb86dee3fedb945eca6da61dae312771ef8fa871951d391bd7b6",
-      secretKeySha256:
-        "925ed6f1cf0379ede29d8209432d6e08c73ed0423883febf85416343f4fa1f86",
+      publicKeySha512:
+        "32532dbd4370f8681c7850cd2de26d80fcce54306c2d61761701117cd9adfa6cd5458e2b2f7ee4984e4feb4307ed572ba601e6ae7e92c0211a69e4560ae957ae",
+      secretKeySha512:
+        "fe0778d0f9e0e1d760913d0b312ee25b1093d177e5440f824cd943c69d2e234600846883da55156991b8a157201e465e0d3cd3be0c07a727e44efdb665495887",
     },
   },
 ];
@@ -377,11 +377,11 @@ for (const { suite, expected, acvp } of SUITE_CASES) {
         coinsHeap.set(z, d.length);
         const keypair = getRawWasmFunction(module, suite.wasmExports.keypair);
         expect(keypair(publicKeyPtr, secretKeyPtr, coinsPtr)).toBe(0);
-        expect(await sha256Hex(Uint8Array.from(publicKeyHeap))).toBe(
-          acvp.publicKeySha256,
+        expect(await sha512Hex(Uint8Array.from(publicKeyHeap))).toBe(
+          acvp.publicKeySha512,
         );
-        expect(await sha256Hex(Uint8Array.from(secretKeyHeap))).toBe(
-          acvp.secretKeySha256,
+        expect(await sha512Hex(Uint8Array.from(secretKeyHeap))).toBe(
+          acvp.secretKeySha512,
         );
       } finally {
         secretKeyHeap.fill(0);
@@ -414,8 +414,8 @@ for (const { suite, expected, acvp } of SUITE_CASES) {
         keyPair.secretKey,
       );
 
-      expect(await sha256Hex(keyPair.publicKey)).toBe(acvp.publicKeySha256);
-      expect(await sha256Hex(keyPair.secretKey)).toBe(acvp.secretKeySha256);
+      expect(await sha512Hex(keyPair.publicKey)).toBe(acvp.publicKeySha512);
+      expect(await sha512Hex(keyPair.secretKey)).toBe(acvp.secretKeySha512);
       expectBytesEqual(first.ciphertext, second.ciphertext);
       expectBytesEqual(first.sharedSecret, second.sharedSecret);
       expectBytesEqual(decapsulated.sharedSecret, first.sharedSecret);

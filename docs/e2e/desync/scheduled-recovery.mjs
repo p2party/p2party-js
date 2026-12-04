@@ -54,7 +54,8 @@ async function verify(sender, receiver, transfer) {
     "verifyReceived",
     delivered.value.merkleRootHex,
   );
-  assert.equal(received.sha256, transfer.payload.sha256);
+  assert.match(received.sha512, /^[a-f0-9]{128}$/u);
+  assert.equal(received.sha512, transfer.payload.sha512);
   assert.equal(received.size, transfer.payload.bytes);
   const finished = await eventually(
     `${transfer.id} sender confirms delivery`,

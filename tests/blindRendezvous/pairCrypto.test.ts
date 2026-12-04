@@ -56,11 +56,11 @@ const fromHex = (value: string): Uint8Array =>
 const fromBase64 = (value: string): Uint8Array =>
   Uint8Array.from(Buffer.from(value, "base64"));
 
-const sha256Hex = async (value: Uint8Array): Promise<string> =>
+const sha512Prefix32Hex = async (value: Uint8Array): Promise<string> =>
   hex(
     new Uint8Array(
-      await globalThis.crypto.subtle.digest("SHA-256", value.slice().buffer),
-    ),
+      await globalThis.crypto.subtle.digest("SHA-512", value.slice().buffer),
+    ).subarray(0, 32),
   );
 
 /**
@@ -70,18 +70,19 @@ const sha256Hex = async (value: Uint8Array): Promise<string> =>
  */
 const ESTABLISHED_KAT = Object.freeze({
   routingTag:
-    "c36cb71f0af9e1ad0256063922feadfe066669c2c157112fba51198d9b911852",
+    "801736880115f6628c8ff0d59ed23baf4b16159f12e037ccf48d7148d489fa57",
   semanticSlot:
-    "0e7d8de7eeb77d67f480d44c6e97dd0d383f93410acfbcf86663081f84bda5d3",
-  aadSha256: "3c1d851210c343104fc2380ae2b418e14fc23e0e305552428d377ace8c618dc5",
-  plaintextSha256:
-    "4988e986ad5052cd7101aa65c49fad2b23360838dfc6ece3aaf2c4572ae78502",
-  ciphertextSha256:
-    "beba6617db2ff30fa99b0b6f586a8842eeb745a971285d22a182c9a0d4f40ed8",
+    "3d0285f69f6ff43bbbcd5e893547f9b99d9349548df7765bcb211ce796265cd6",
+  aadSha512Prefix32:
+    "c01de9a30b96ca1270720581008538c9ed683dd47728a5dc8bd0b42139339e6b",
+  plaintextSha512Prefix32:
+    "f4f722dc7feb33dab526be6ac3d242af3dee355c62fde97cc70c7f05806cc03c",
+  ciphertextSha512Prefix32:
+    "8e8c81b9fb601c60e5860bdd34667fa95a4adc121c904e76058313b7b6e00b02",
   ciphertextPrefix:
-    "91d76a2e79bb63bb7c0d4d1e959bbb4a1b7535ad0730e5a0ac678091358969ae",
+    "63b32f2e85735aa0f49b5d7e279e100de13a464a53d79dad679c52b76bdbfe23",
   ciphertextSuffix:
-    "8192af9318623713263adf9a4c5f8fc6086da62e13cc794dc0618a2e3bf49762",
+    "c66f523b60e4c6fe1928ae83e389052ff7c2fd21d1b2bd0e0b3fae1fa78069a4",
 });
 
 /**
@@ -91,253 +92,220 @@ const ESTABLISHED_KAT = Object.freeze({
  * 6433c8fce0b8b749dfc86c1095081a88698ccfab. The script independently
  * assembles every canonical PairCrypto context and applies RFC 9180 PSK mode.
  */
-const BOOTSTRAP_KAT = Object.freeze({
-  source: Object.freeze({
+const BOOTSTRAP_KAT = {
+  source: {
     recipientSecretKey:
       "b6bfa0299b955e85224df2e468f29eeab377ff3b96d4462b39447a22d32b91be",
     encapsulatedKeyBase64:
-      "qzVN1Yn3TuDqt3GKYwy+xd8dCQWOF3zW3RQdiDRQ3dcMBQ2IvtPQfM4jQVyrQREI" +
-      "zDCQZIKnGtyxNKVul4phUqjgY7JKzRU08mTxBFgVKp7U8fMrPUgMTyRTt/3qdyAU" +
-      "az7pLPihOkhAB29oyRHGX6PbUFP7Cqv3nmTNXnqnGyuWQecT7H31UuF9UCD4ch7k" +
-      "SbQsiI4qP4fP2W46mMPnxM2PZH+JlXD1lr8X0rb6LK0ZcG2cw88JST4cf/oOsqRV" +
-      "muHZQP2++XvtOD5sz9tEjZ8agYBRZrMsKvLhaHjG3EarQzI+2cE2uSUjl4LjwynDG" +
-      "lzyqA+vAlqAdm4kRgXCev5LYk2djKmbbvVDntGtBEtRjENDhazUnxNp3tZiSigypX" +
-      "HM3XDQizwEyxzTE2Fm+aSF9Tb2nsZvApPoQAJcyqxC+OX3ycuBgHbCcnlwR/XlDB" +
-      "6fHauBz7SP5MSZiyQn8AlwKxRfNK2NvD561OQCMFe6Mc0CxMBUXr9x6wJTPo6qKy" +
-      "8mkO4UB78fZtxfTYNsRbgvELcg33LSN0iKmvG237R0H9YTN5wuIR539/rms3NK2B" +
-      "3i1FIAUzSFfEo8vIKvx0KP5RBJWWmyltJOGnQx9VfUhXjPkq6GwDkvC6c3VanlRl" +
-      "yONJXkzSqC1GMkQ0HjlBTibJskLzHSzw5Gsq6xHdXlbsRINDUNFRNEIp5BD6/ysq" +
-      "zlybP6ElcdsdKNoscTNJJ4HaxBt6fiusImD9EvVpOQM1h4JMnfsX1Bs7zupTdjGT" +
-      "q+DHwYTV3hYe9TEvMfq0JHjJoZO4aOTSmyt2JPPr50Dzk9A9hDzVMnKGpXn9Km43" +
-      "rKW2T5MWEV1hLHeB5wTqfRgnAcUBmXXK0U+/SrOQTUo1rK8L4y1xah711xiPxBiu" +
-      "nmB0QyWj6AAWVbdW35TCQDHDzjK9kMDs2sUsoUD9rX9E0EvQp+KnJsVM+Xk/h4S" +
-      "iMpb2XaP9HLwYMA1QPFsnvpm5sOMtILNhTcipmfMMJ3ndeIbP1IbcHJPrz1F7UhC" +
-      "kNZ2foYBTgfDyJh/0feAd5VXZi8GjDdpVeoMAe2Fjarr5BB+WiQ8PVl7vxFhZ+80" +
-      "y2RsgMhVUEiek/MPZW+LdsHAoeMqiDy2mLE/5/jOvWRuh7CQfviII4EgPixzKFnn" +
-      "Alvj1oCoz6d9EWzJ0rBErQ9UVEBNc0/UyozeekLt/DLQ3F+kFVbsagJJMxpV3RVa" +
-      "HzOubFhDAWDlUHoetg9ee8/8krOGTTPvpiWkZWdk6xIxxa2crNw3UwUTKHjJQhwe" +
-      "m74qim1V1mz0FTFa+4bqm9BuEufw/1oGhoVKOrFeBQVKYNqKd2hUBpJuiRVNnJW0" +
-      "v5vdOu3TvmkmpSkxs0d0JgQ8Om/+mndjJTSJtCyl3sRo1OCiIlhAEpExg/WAun/Q" +
-      "nEofpJAupYUZRW5252mA3Wu6v6sHut2T666zRl98ngXw1/kxcgC5DNJ17yVyLQMA" +
-      "BRJ0yUcHZL/bVw7CMSyfA==",
-    encapsulatedKeySha256:
-      "1797094252fe99a0326cf71b3a61448803efc34eef46ebec36d8ceeeb386c614",
+      "qzVN1Yn3TuDqt3GKYwy+xd8dCQWOF3zW3RQdiDRQ3dcMBQ2IvtPQfM4jQVyrQREIzDCQZIKn" +
+      "GtyxNKVul4phUqjgY7JKzRU08mTxBFgVKp7U8fMrPUgMTyRTt/3qdyAUaz7pLPihOkhAB29o" +
+      "yRHGX6PbUFP7Cqv3nmTNXnqnGyuWQecT7H31UuF9UCD4ch7kSbQsiI4qP4fP2W46mMPnxM2P" +
+      "ZH+JlXD1lr8X0rb6LK0ZcG2cw88JST4cf/oOsqRVmuHZQP2++XvtOD5sz9tEjZ8agYBRZrMs" +
+      "KvLhaHjG3EarQzI+2cE2uSUjl4LjwynDGlzyqA+vAlqAdm4kRgXCev5LYk2djKmbbvVDntGt" +
+      "BEtRjENDhazUnxNp3tZiSigypXHM3XDQizwEyxzTE2Fm+aSF9Tb2nsZvApPoQAJcyqxC+OX3" +
+      "ycuBgHbCcnlwR/XlDB6fHauBz7SP5MSZiyQn8AlwKxRfNK2NvD561OQCMFe6Mc0CxMBUXr9x" +
+      "6wJTPo6qKy8mkO4UB78fZtxfTYNsRbgvELcg33LSN0iKmvG237R0H9YTN5wuIR539/rms3NK" +
+      "2B3i1FIAUzSFfEo8vIKvx0KP5RBJWWmyltJOGnQx9VfUhXjPkq6GwDkvC6c3VanlRlyONJXk" +
+      "zSqC1GMkQ0HjlBTibJskLzHSzw5Gsq6xHdXlbsRINDUNFRNEIp5BD6/ysqzlybP6ElcdsdKN" +
+      "oscTNJJ4HaxBt6fiusImD9EvVpOQM1h4JMnfsX1Bs7zupTdjGTq+DHwYTV3hYe9TEvMfq0JH" +
+      "jJoZO4aOTSmyt2JPPr50Dzk9A9hDzVMnKGpXn9Km43rKW2T5MWEV1hLHeB5wTqfRgnAcUBmX" +
+      "XK0U+/SrOQTUo1rK8L4y1xah711xiPxBiunmB0QyWj6AAWVbdW35TCQDHDzjK9kMDs2sUsoU" +
+      "D9rX9E0EvQp+KnJsVM+Xk/h4SiMpb2XaP9HLwYMA1QPFsnvpm5sOMtILNhTcipmfMMJ3ndeI" +
+      "bP1IbcHJPrz1F7UhCkNZ2foYBTgfDyJh/0feAd5VXZi8GjDdpVeoMAe2Fjarr5BB+WiQ8PVl" +
+      "7vxFhZ+80y2RsgMhVUEiek/MPZW+LdsHAoeMqiDy2mLE/5/jOvWRuh7CQfviII4EgPixzKFn" +
+      "nAlvj1oCoz6d9EWzJ0rBErQ9UVEBNc0/UyozeekLt/DLQ3F+kFVbsagJJMxpV3RVaHzOubFh" +
+      "DAWDlUHoetg9ee8/8krOGTTPvpiWkZWdk6xIxxa2crNw3UwUTKHjJQhwem74qim1V1mz0FTF" +
+      "a+4bqm9BuEufw/1oGhoVKOrFeBQVKYNqKd2hUBpJuiRVNnJW0v5vdOu3TvmkmpSkxs0d0JgQ" +
+      "8Om/+mndjJTSJtCyl3sRo1OCiIlhAEpExg/WAun/QnEofpJAupYUZRW5252mA3Wu6v6sHut2" +
+      "T666zRl98ngXw1/kxcgC5DNJ17yVyLQMABRJ0yUcHZL/bVw7CMSyfA==",
+    encapsulatedKeySha512Prefix32:
+      "bf7a99e9ce88dc3688a355042c69bf0f7677f103b1ec786c2c6cd95d7f103db8",
     bootstrapHeaderHash:
-      "df0d08df74e8f022da6592b0ffe53904197964ac65bc9ad3cac9cb7abf3784b8",
-  }),
-  hello: Object.freeze({
+      "1b49d7214a9f75813bcffdbd97228c418297ad409be20e8bb36386fc4bb48c16",
+  },
+  hello: {
     infoHex:
-      "0101101010101010101010101010101010101010101010101010101010101010" +
-      "101011111111111111111111111111111111111111111111111111111111111111" +
-      "11000000000000000007000000000000000f121212121212121212121212121212" +
-      "121212121212121212121212121212121200000000000000000000000030303030" +
-      "30303030303030303030303030303030303030303030303030303030",
-    infoSha256:
-      "bef74c1da039d7191ce59724df87fcf26bd04bc2fc217e2fe71986eba11582da",
+      "010210101010101010101010101010101010101010101010101010101010101010101111111111111111111111111111111111111111111111111111111111111111000000000000000007000000000000000f12121212121212121212121212121212121212121212121212121212121212120000000000000000000000003030303030303030303030303030303030303030303030303030303030303030",
     psk: "6060606060606060606060606060606060606060606060606060606060606060",
-    pskId: "6029f19b2333d463e9447fbc33d89712274eb1a89b79265ef49310c340b00bb7",
+    pskId: "23193aacc2da350933ffc6290210b7c42ec9a828518db9895867651227b115da",
     prebindingHex:
-      "0110101010101010101010101010101010101010101010101010101010101010" +
-      "101111111111111111111111111111111111111111111111111111111111111111" +
-      "0000000000000007000000000000000f0212121212121212121212121212121212" +
-      "1212121212121212121212121212121200000000000000000002000000df0d08df" +
-      "74e8f022da6592b0ffe53904197964ac65bc9ad3cac9cb7abf3784b800",
-    prebindingSha256:
-      "0113d6f7afedac5d25e94e3ed9e77a203a1f49a08a6b1005e4bba336d37ffb63",
-    tagExporterContextSha256:
-      "ab616f1bb6fc5a566cf0fab92b8f505719c221ce157bb06b6b1c70fa8d5acc24",
+      "01101010101010101010101010101010101010101010101010101010101010101011111111111111111111111111111111111111111111111111111111111111110000000000000007000000000000000f021212121212121212121212121212121212121212121212121212121212121212000000000000000000020000001b49d7214a9f75813bcffdbd97228c418297ad409be20e8bb36386fc4bb48c1600",
     routingTag:
-      "a8f7dcb357ffea58ae9da9d29c1043cc48838a75f7ba9645b5acea0e73b25ecb",
+      "6b22872bbc82d761a321dd1e35994c41fb438bc5cb68f6a8ecb478937759e3ff",
     semanticSlot:
-      "3beea32bdfbf3f0348e7cae4a5f42235c3400588564520a21b1d28995a7cfcd9",
-    aadSha256:
-      "3e48cf55d0636bc95f13fa6a50403a7c2b5f5794363ce5f8f1a4572627bd3108",
-    plaintextSha256:
-      "c9a9ef7a145f00d9beb7df6448a1fc51459a95443899e2fe2ddb9307c421369e",
-    paddingLength: 1_358,
-    ciphertextSha256:
-      "ae8935943670b35d804fca6df76883b6f4b52469d2010b141fa8e4ef39ea97bf",
-    ciphertextPrefix:
-      "2fe6be4fff6442fd9145570aa949a3d2c1081a5cbafce8cd758e418a19f4116e",
-    ciphertextSuffix:
-      "dbcd3cec56b6d711d6fdd6c9ae9cf00b48a9f9850c9de7af2ccd03335d3e6f00",
-    ciphertextBase64:
-      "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" +
-      "zQMzXT5vAA==",
-    rootExporterContextSha256:
-      "af6ed195bc1680d8b948a2346a99fdcd54df5f6c8ad5e4abacef0e75554b2aa2",
+      "6a3b43280f79a521c6e9b1288f54953f02d82394b0b2c01147a3a8253b47ddc1",
     bootstrapRoot:
-      "ddbe24699c98dbb8df0df14ada8293affdbc471e8f15ccf2aa946cf36bffd6af",
-  }),
-  accept: Object.freeze({
+      "a82ab85c2d15acf28130d74e9991afd5b7b9af7509cf531040723fac86300b87",
+    infoSha512Prefix32:
+      "2d7014b487fa40a3a2934b05135447d375eef54dbdcff2615ac091d44103e248",
+    prebindingSha512Prefix32:
+      "f96e79bc7766afd62221506cedd156dd456e974fceb6e08ad6f1130b58e34318",
+    tagExporterContextSha512Prefix32:
+      "3af9a8fdd31e8cea087d37a7bc5d5f3a742ec19aab4cbffe5eb6a2c6c88a7c4c",
+    aadSha512Prefix32:
+      "42ebb6c44f755970ac961f6777f76f15d1c5a6bc4dd5034d1681f71dd89d57d6",
+    plaintextSha512Prefix32:
+      "c4e291592d749cc0f89f55d6c8258ba22a866b686658b513a340d1eac152ad22",
+    rootExporterContextSha512Prefix32:
+      "a096ed64dc976f00fa25ae31fb88389cfd65b87a3c02129cd53fcde9cc3ab6c7",
+    paddingLength: 1358,
+    ciphertextSha512Prefix32:
+      "d5ae3da053ff6f827c057215f5ed1ea7e6b5dcbacbfcf351e643175c3650cd97",
+    ciphertextPrefix:
+      "2f920802708c83cd6fb6e7851e0afc2ff9de256bcc400a97a097a8482fafaf1d",
+    ciphertextSuffix:
+      "fc9c54e924ddae40c93f716e9436afa41ee20b66882f3217a0136033063554e1",
+    ciphertextBase64:
+      "L5IIAnCMg81vtueFHgr8L/neJWvMQAqXoJeoSC+vrx2587jOsuDomTrC95NgBkk6WaQFPEib" +
+      "MTL8QOf9D3+KbikU63iqAzlAuvPZHyUfL0kogSx1C17Zi9VMhT3nYdEjOa8ngLRob2s2sPp+" +
+      "xT/P+mt4L0c5E94nasCrhfjf36iYco0T2A4ugzVDqqaiXr6G1DIBXjZ/EufsDOuJLjVrS9Y7" +
+      "zMxg9BmmuDeftF9LWV+UtXZPH+6R3R8LVy2WFjDgBbrb1dr1VUHrqZxad7HnABfsESsMHrwt" +
+      "VLkIx0+Kuted5h0QFmcLPWl92T3s/IgGbVAI1ETQsxNe00/HN9YTKgYbm4sr5EyAoI30BZMR" +
+      "P296QICp7dHM/b+7nsbTcAzw2XcKp4mLQPv0f2bUcwK6+xETNS3aO5bEZ2ZAlSZ4K5uXVJLu" +
+      "DyFFMNVbxyp/ne7qzeXUtPv0dXCyV4xXZct0LNOVT4zK64Bygl/B/CYrJg75MSYjzskydgo2" +
+      "CLkT1AkAzPToppUxGQaNCzhMnsHnd3Ml7Wz1KhsXd2M82XHun32wPwDTvCKVtzpeUH7a5iim" +
+      "zsfYy8SoXIk6rgsyUqzMo4lPz59ls6Ph6EFLjB1urgtcYKDkJ7wzunXCRO1+V99Z+zhGb6sM" +
+      "3PqtD6aYYz846qC1+/8LxzlE3AR3NA53eoczRDLfyaJRvQgHQQvRSsJcrsWdNhvTQC9NhzT9" +
+      "JMfgzKrNOwdmQvk6Jj8vvn1An0wXrY0vjcKjkyecLd1iaSfep1nodrGdsZtAnAafmXwHf3AY" +
+      "iucOv1+TUeRNAUSz8yMnCjzmcHfgkh8VXUpRlbmS9zT6/w4RLGwv5ZloaHPjUPHhJa596t/X" +
+      "9QBF7aPZg6Q/pzgm8piOCrl2104Knch4mrfwR7JdZXhfecMJKiHpkS5rxfZIkHilvnQaYfAC" +
+      "EPzhjZJ8USguznBEvbR92uahVQPI/1LNV3ULFppwXVTdrdyOBdpwFv/0l5Dn7tbbpSyhL1bG" +
+      "SOeZlc+3KuqA6tdVY9MEqyEEH/B5RIdsUAqEOVaB9SHZ/JtfAyRZQutih77UoVwIO82pTgIc" +
+      "frPKERLOAl6uW3vLdLBMABUppGG9vLlxaCYdIDuWAveXnFV/cMy2e5d3bAK8ymGj0v0JR0Sq" +
+      "cfGiibicsER3m8N9v7IOj2digoAFZrPSCAzQy5fPN6Eab76buJbu+SJNjBTqCnCOrHvDwEG8" +
+      "LIwIzuGcZmwPWyBS6yTXAb9NhQObTDCR4zdGlL9EP5qs+3Wh3+5hMsnpEdeoQQfCYW5KGL8V" +
+      "u7BXNLbMGS3jYGjvqGr47y3IC1Bla2U6AZhg+x+RKBc38a0e00Bfuq4G3yTTzQkLnC8w4p6W" +
+      "MAN6xF2k/LuPQeared6jrfOTP23yk0PKhay0qqRwEwScbCvvAE95Z1jimjnYnea/MNbQGuVc" +
+      "vBQEHfcAJ+grfQJQbNAU/gwY8A+l4vbhwo6A/RNoZr3Sl/N6BbB+H46HkdzqmG8ccJepYX21" +
+      "Dy3zwI0p0MqeFoC/a+FNyYaTpBMYbaAsD+1QC6qx8elaFzSfMlYV4sQUhreYy9Bco1nsi3zn" +
+      "WwkZ040ZxLgbYh4pW5y0xROxw5fZxSHOaYZ5u0jsM836HABGZxWTG2BBYsYXTBGhSEPTaH8r" +
+      "fDTA/rQZG+TzrdaHAvf9PAM7wgJ3BjirK7jXyzdbVWx8ZQ3jzVTFM9S9u8Mt5fBFB910sle6" +
+      "YfLTlurChBNrXGXMbxkcAV0AMrmsUPlFvXJ0NgkXr2MS51qNS5QPp76oO87CGHJb+u65f5e1" +
+      "CwFg55nzTyxgxVwZS70CndDd/i//QFSyRUA4V4F1ozHVLyeAJmNTeOVPxFTsFZSoDV+hufZR" +
+      "qQybR3Fy4W3Xffd8c6dIdBaw8nHyzOG3f6c2oXBuZkC+1TFqHHRmH2AY+PbvgOxucOuLC9vi" +
+      "dSD9kWRrYDPp86gRmUdvDKWpcqwrM3BFSSODOAs1v4KLYf6t+lOBgS+pkgieap4qrlpw4atL" +
+      "1Bmm4xfoizQ51kFktA7tMGHBxtxKecDRD3+R5pPGvQjIgj/SKC6HuKgQHkFz5Nb73Wvy0kXc" +
+      "9K/vEjLKA69nFUinoRLeEEZQKqI39GovqVMPSm51Zi/ZTh6jRl0hXfWa3LqZU8V2EVNTQAin" +
+      "MfG2llABrYYqje5OvQlcLmU6vKGInPhyJYqWvxhyt3u9eKAcPR42Vg3XJ9xDSAb9dny3MNPv" +
+      "DwCYcVC8S9l/Aer9AyFPIqdLjQYgG8XQQd65l8FsTZLMV0qxE0fCiQ5qXubBH33rOBi1bt2w" +
+      "MgX6NoxrZJxhk1gP8CG4TFDRlG4q8M0gUCb6ymuvfisX0ZoTkMtvMxGXyEHSni0DePuteNRY" +
+      "4EzLRFtB+Y1/hZ4cX7XDAqBRwOYWtJ0JV+ndEYaGoJSbKxmWycfRYutx2UKdbZTI7R47MHVq" +
+      "RdIC7iWKKKSjEJVeCPStHFkIN/OsfQz2assDtHcEG95IJMl/E+FZD4T7T5yjkItTmJrOj1z/" +
+      "y5lFanbGwQsgjcuDqV6e/L7eyi0LLKppTJIOj0OpVYiZLy4zrnx3FMomnTTnvkOblXCBy0nM" +
+      "QNN7sdEqge/VNPgg6tBWKL0faSEAwyFGUGGtFbamhvxgv10a2Qc/Hb/NaoSeHHrUWaXKmhRT" +
+      "r8dA6sQrLe06ZUcNNabTOcTpf4BHmauvfhC83d1CmVqXqOEByLS5htiH3QLwUWpyvTGIcgvN" +
+      "clWjmWRpvv9iBMuzYtHciST1tWrSYzgmLoitP2kD5WdmPuH3//0vTS91GFW8sB3q2pDP6R4w" +
+      "zh+kMb+fU3ui9tYl3yFLQD+APbpZ2XsZhBgutZtItBwTOmk+8YB7Gh957EYRaiowQenkyek0" +
+      "i8tO/e0HN+fupbxIlC2bTD1AWZ6Se/uDbPEqggs/cfg2waPeiCkfKMy7XRl2hrPjfTlosRc0" +
+      "7B7C2QkS9xcS66sL+iTR7BmBKyPhQAk4DxS4w8WuJowGu6I4BJrIYZsvMYd4NkoMvu6Oo4Fy" +
+      "0oXswm9+MC+qaWPnfI6BsEYDkpTvgPVoL/43CeD9yrIa3qNEfXDD5pNt02kD9pWx0dPWnkPK" +
+      "vLofIw35S+hwaNMj8FBQJ3FWQd1iZXcUvFkKlVuDRrF+M46zGguCRCXJnnb2orb39bmvH++/" +
+      "gGYSDaVSlyXRuwON4f3710SQsOPbmCU3lylR4vB1Pn8xqF7fJtiJAYlkj/9DYIXIV0kEhuea" +
+      "mBBgWTCd9TM9W+53R1gIxJganHX88Eigpnaa5bcXAKDI6rlCIW4w/isidGqA2BJ0KHhwdcnH" +
+      "83Jl1XbLj5syI94vRXQetVS74NNehiRJZBmPKyHN5AYlsH7Hu6L8sT7ku5RJoPZJ4NERKwwG" +
+      "M+I+m5szobZW0mSpU+syPiHGymMBKrF91xUnuRODAXW8MCRpgP92ROmnqkb3w92SMwREXX73" +
+      "wMOQZnHRWDNqY4TzOhotCS0AkwIp9JM3grVx9xx/VGcRHQmqCYlX+eexpvtgwej9EgJ+iqox" +
+      "gDljozBa6ea2ZF+2L8SRfYfHSVbko6DimPwA89Khfn+ZCGYofdszxRcX3KN+uqZLn1FK9sta" +
+      "hcXshqE3oLWrjXXwCjw6hDJ/JUMkkG/ToZic/2XTeRXXxA1QUiAodYCpBDTSS5Tsw+l4WjoB" +
+      "UHMDFuT9VBCIHQFIdFHi4UBLxgrKH5pkuU1M8k50STT/a6aqKLi8asNv/7HrzgqJrDA5noUP" +
+      "e434c3CcQT7MiIeAc9Y7/AFq6RxS5QZ9oWk92ItwDXyLh2PM4irs+hhDnxEQqekRVy0/e4ip" +
+      "sjPdWTQKhwJxQXehlqeAjM68ITguGuDKarj0fGIDVJLne03G1noUkv78nFTpJN2uQMk/cW6U" +
+      "Nq+kHuILZogvMhegE2AzBjVU4Q==",
+  },
+  accept: {
     infoHex:
-      "0101101010101010101010101010101010101010101010101010101010101010" +
-      "101011111111111111111111111111111111111111111111111111111111111111" +
-      "11010000000000000008000000000000000f131313131313131313131313131313" +
-      "131313131313131313131313131313131300000000000000000000010180808080" +
-      "80808080808080808080808080808080808080808080808080808080",
-    infoSha256:
-      "945dcaf5e5bfe7908fcd77ade4b32647fc751fd545b8a5303898e2c2f7f2b554",
+      "010210101010101010101010101010101010101010101010101010101010101010101111111111111111111111111111111111111111111111111111111111111111010000000000000008000000000000000f13131313131313131313131313131313131313131313131313131313131313130000000000000000000001018080808080808080808080808080808080808080808080808080808080808080",
     psk: "6161616161616161616161616161616161616161616161616161616161616161",
-    pskId: "969e080e26ad25f763bf863b2c5556c4bd3873106c8b5105238af397e84a3cc0",
+    pskId: "4803d37db416d67b9ba1508198e5bb375876d428a25a0aebedc9ead8ed6826ca",
     prebindingHex:
-      "0110101010101010101010101010101010101010101010101010101010101010" +
-      "1011111111111111111111111111111111111111111111111111111111111111" +
-      "110000000000000008000000000000000f021313131313131313131313131313" +
-      "13131313131313131313131313131313131300000000000000000002000000df" +
-      "0d08df74e8f022da6592b0ffe53904197964ac65bc9ad3cac9cb7abf3784b800",
-    prebindingSha256:
-      "02bd7af13c5d0d357623b6e7707c28d5afe792cc8fa918d61ef2577cc9dd68f8",
-    tagExporterContextSha256:
-      "d7b4a0c8f2a129f7b570af103f4c1a19770bf4660f27e7dc703fd1a525488a32",
+      "01101010101010101010101010101010101010101010101010101010101010101011111111111111111111111111111111111111111111111111111111111111110000000000000008000000000000000f021313131313131313131313131313131313131313131313131313131313131313000000000000000000020000001b49d7214a9f75813bcffdbd97228c418297ad409be20e8bb36386fc4bb48c1600",
     routingTag:
-      "797ef6b73e13d0dcd3245ac8f55ae7ecb059fb5d3991387a2153adf05d907c27",
+      "abd959d1855d1bdb937777a0022a7e05770cae9a7fcd959fa39573761c3a2fa7",
     semanticSlot:
-      "db41277029a4e35febcaec0b40e039fa733743eb970b67379ebae655ff57c589",
-    aadSha256:
-      "81f7470154b2be783c99d4b52cb241f6b14b0334fed6dd308044d86ed2faa60a",
-    plaintextSha256:
-      "8dc5a9859026e12642ffd250ed69b2cb1fc75711aa58e0771991ef457c83855d",
-    paddingLength: 2_543,
-    ciphertextSha256:
-      "f755e065199a534d7322add388ed772caa0431e5b32f94cccf17f4b4e51ae35f",
-    ciphertextPrefix:
-      "ae0cc8751d599147159b6282970daa4cf38532b605a68e90e790b13d6c8e7469",
-    ciphertextSuffix:
-      "a294c8583b155be32e656d821f877999e969f4193fc81a4d3f60530dc8d48b8b",
-    ciphertextBase64:
-      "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" +
-      "YFMNyNSLiw==",
-    rootExporterContextSha256:
-      "78cb9b39813e785152dce4602c03599c9cb3f1a01e62b5ee7fa88d0c8aba98c4",
+      "ccc0e9d89698b89a6e8f5278f9bb3985d739eb1216e084ba3baca0c832b8ab6d",
     bootstrapRoot:
-      "b208eac7100361d422fa81ca8afcc77b0abf5b8a041d243f6bed62a0a33b152b",
-  }),
-});
+      "15a8d326e71eb2445d0ac472d4991f6961a95841752bb3a168d3f0079153c476",
+    infoSha512Prefix32:
+      "33486d8caa1354f1a3ed513ccb65939bd5e94cbb3057f3bbe626487fe0f68458",
+    prebindingSha512Prefix32:
+      "2a54b870e4a4c99402b3efcb6bc0a65469935efeee4e50e69259b6fab8961e5e",
+    tagExporterContextSha512Prefix32:
+      "d645f7a30a20155191a3976568e217299f138b8c8e80ac8851aa39c438b5780e",
+    aadSha512Prefix32:
+      "b9b6d3b62a9e4f38fa5b7e112356765dcac78d4965cc93d327222b047db3edd7",
+    plaintextSha512Prefix32:
+      "32d84f8553fa2bb0f5c1e4c53b7266f06150595e6a1984aaba3e6f9526529d6b",
+    rootExporterContextSha512Prefix32:
+      "cb4beff3dd3237d8937b6568ef922287380c2c71c27b951edc85bef9deff9d9a",
+    paddingLength: 2543,
+    ciphertextSha512Prefix32:
+      "63266b2cb884ddc4d37eb69439c067da919d0f1a286c2ab95e1937cfd9f47893",
+    ciphertextPrefix:
+      "26dec09fd2e07bb814179d5ff0edd64e3aa26e1830393531b482dd878a3e852e",
+    ciphertextSuffix:
+      "86f237ed8cf84c8cbd0a91db062ad54a449514c074a9b2f2719abb0f3898262d",
+    ciphertextBase64:
+      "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" +
+      "KtVKRJUUwHSpsvJxmrsPOJgmLQ==",
+  },
+};
 
 const bootstrapInfo = (): PairBootstrapInfoV1 => ({
   version: 1,
-  pairBootstrapSuite: 1,
+  pairBootstrapSuite: 2,
   roomContextConfirmation: filled(0x10),
   policyHash: filled(0x11),
   stepKind: "IDENTITY_HELLO",
@@ -545,8 +513,8 @@ describe("pair bootstrap HPKE", () => {
       BOOTSTRAP_KAT.source.encapsulatedKeyBase64,
     );
     expect(encapsulatedKey).toHaveLength(1_120);
-    expect(await sha256Hex(encapsulatedKey)).toBe(
-      BOOTSTRAP_KAT.source.encapsulatedKeySha256,
+    expect(await sha512Prefix32Hex(encapsulatedKey)).toBe(
+      BOOTSTRAP_KAT.source.encapsulatedKeySha512Prefix32,
     );
 
     const cases = [
@@ -574,9 +542,10 @@ describe("pair bootstrap HPKE", () => {
       expect(hex(encodedInfo), `${katCase.kind} info bytes`).toBe(
         katCase.fixture.infoHex,
       );
-      expect(await sha256Hex(encodedInfo), `${katCase.kind} info hash`).toBe(
-        katCase.fixture.infoSha256,
-      );
+      expect(
+        await sha512Prefix32Hex(encodedInfo),
+        `${katCase.kind} info hash`,
+      ).toBe(katCase.fixture.infoSha512Prefix32);
 
       const psk = fromHex(katCase.fixture.psk);
       const expectedPskId = fromHex(katCase.fixture.pskId);
@@ -608,22 +577,22 @@ describe("pair bootstrap HPKE", () => {
         katCase.fixture.prebindingHex,
       );
       expect(
-        await sha256Hex(encodedPrebinding),
+        await sha512Prefix32Hex(encodedPrebinding),
         `${katCase.kind} prebinding hash`,
-      ).toBe(katCase.fixture.prebindingSha256);
+      ).toBe(katCase.fixture.prebindingSha512Prefix32);
 
       const tagExporterContext = pairBootstrapTagExporterContext(prebinding);
       expect(
-        await sha256Hex(tagExporterContext),
+        await sha512Prefix32Hex(tagExporterContext),
         `${katCase.kind} tag exporter context`,
-      ).toBe(katCase.fixture.tagExporterContextSha256);
+      ).toBe(katCase.fixture.tagExporterContextSha512Prefix32);
 
       const pairRoutingTag = fromHex(katCase.fixture.routingTag);
       const semanticSlot = fromHex(katCase.fixture.semanticSlot);
       const binding = { prebinding, pairRoutingTag, semanticSlot };
       const aad = await pairAad(binding);
-      expect(await sha256Hex(aad), `${katCase.kind} AAD`).toBe(
-        katCase.fixture.aadSha256,
+      expect(await sha512Prefix32Hex(aad), `${katCase.kind} AAD`).toBe(
+        katCase.fixture.aadSha512Prefix32,
       );
 
       const plaintext = await katCase.plaintext();
@@ -635,25 +604,25 @@ describe("pair bootstrap HPKE", () => {
         ROOM_PQ_MODE,
       );
       expect(
-        await sha256Hex(encodedPlaintext),
+        await sha512Prefix32Hex(encodedPlaintext),
         `${katCase.kind} plaintext`,
-      ).toBe(katCase.fixture.plaintextSha256);
+      ).toBe(katCase.fixture.plaintextSha512Prefix32);
 
       const rootExporterContext = await validatedPairRootExporterContext(
         katCase.kind,
         encodedPlaintext,
       );
       expect(
-        await sha256Hex(rootExporterContext),
+        await sha512Prefix32Hex(rootExporterContext),
         `${katCase.kind} root exporter context`,
-      ).toBe(katCase.fixture.rootExporterContextSha256);
+      ).toBe(katCase.fixture.rootExporterContextSha512Prefix32);
 
       const ciphertextAndTag = fromBase64(katCase.fixture.ciphertextBase64);
       expect(ciphertextAndTag).toHaveLength(2_935);
       expect(
-        await sha256Hex(ciphertextAndTag),
+        await sha512Prefix32Hex(ciphertextAndTag),
         `${katCase.kind} ciphertext`,
-      ).toBe(katCase.fixture.ciphertextSha256);
+      ).toBe(katCase.fixture.ciphertextSha512Prefix32);
       expect(hex(ciphertextAndTag.slice(0, 32))).toBe(
         katCase.fixture.ciphertextPrefix,
       );
@@ -676,7 +645,7 @@ describe("pair bootstrap HPKE", () => {
           pairRoutingTag,
           bootstrapHeader: {
             version: 1,
-            suiteId: 1,
+            suiteId: 2,
             hybridKemCiphertext: encapsulatedKey,
           },
           nonce: null,
@@ -942,16 +911,16 @@ describe("established pair-flight AEAD", () => {
     expect(sealed.envelope.pairCiphertextAndTag.length).toBe(4_033);
     expect(hex(sealed.binding.pairRoutingTag)).toBe(ESTABLISHED_KAT.routingTag);
     expect(hex(sealed.binding.semanticSlot)).toBe(ESTABLISHED_KAT.semanticSlot);
-    expect(await sha256Hex(await pairAad(sealed.binding))).toBe(
-      ESTABLISHED_KAT.aadSha256,
+    expect(await sha512Prefix32Hex(await pairAad(sealed.binding))).toBe(
+      ESTABLISHED_KAT.aadSha512Prefix32,
     );
     expect(
-      await sha256Hex(
+      await sha512Prefix32Hex(
         await encodePairPlaintextV1(plaintext, 0, false, ROOM_PQ_MODE),
       ),
-    ).toBe(ESTABLISHED_KAT.plaintextSha256);
-    expect(await sha256Hex(sealed.envelope.pairCiphertextAndTag)).toBe(
-      ESTABLISHED_KAT.ciphertextSha256,
+    ).toBe(ESTABLISHED_KAT.plaintextSha512Prefix32);
+    expect(await sha512Prefix32Hex(sealed.envelope.pairCiphertextAndTag)).toBe(
+      ESTABLISHED_KAT.ciphertextSha512Prefix32,
     );
     expect(hex(sealed.envelope.pairCiphertextAndTag.slice(0, 32))).toBe(
       ESTABLISHED_KAT.ciphertextPrefix,

@@ -70,7 +70,7 @@
  * Transport lives in `storeHttp.ts`; durable rows live behind
  * `StorePersistencePort`. This file knows about neither.
  *
- * Status: PROTOTYPE. This is the `prototype-v1` route family, not a frozen
+ * Status: PROTOTYPE. This is the `prototype-v2` route family, not a frozen
  * registry, and nothing here is a v0.4 release artifact.
  */
 
@@ -97,7 +97,7 @@ import {
   publicAppendResultSignedMessage,
   publicCheckpointStatusSigningHash,
   publicChunkStatusSigningHash,
-  sha256,
+  sha512Prefix32,
 } from "../../derivations";
 import {
   ZERO32,
@@ -1359,7 +1359,7 @@ export class PrototypeStoreCore {
       coordinates.chunkIndex,
       coordinates.objectIndexWithinChunk,
     );
-    const objectHash = await sha256(exactFixedObject);
+    const objectHash = await sha512Prefix32(exactFixedObject);
 
     // A replay of a bound slot is answered from this process's record of the
     // open window: it binds nothing, so it neither loads nor queues.
@@ -1581,7 +1581,7 @@ export class PrototypeStoreCore {
     }
 
     const body: PublicStoreCheckpointBodyV1 = {
-      version: 1,
+      version: 2,
       storeId: copyBytes(this.#storeId),
       descriptorHash: copyBytes(this.#descriptorHash),
       deliveryProfileHash: copyBytes(this.#profileHash),

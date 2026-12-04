@@ -201,10 +201,13 @@ export const fakeOpfs = (
         stats.directoryOpens += 1;
         return {
           getDirectoryHandle: async (
-            _name: string,
+            name: string,
             options: { create?: boolean } = {},
           ) => {
-            if (!present && !options.create)
+            if (
+              name !== "p2party-reassembled-v25" ||
+              (!present && !options.create)
+            )
               throw new DOMException("no such directory", "NotFoundError");
             present = true;
             return directory;
@@ -214,7 +217,7 @@ export const fakeOpfs = (
             name: string,
             { recursive = false }: { recursive?: boolean } = {},
           ) => {
-            if (!present)
+            if (name !== "p2party-reassembled-v25" || !present)
               throw new DOMException("no such entry", "NotFoundError");
             if (files.size > 0 && !recursive)
               throw new DOMException(

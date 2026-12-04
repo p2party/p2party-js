@@ -21,7 +21,7 @@ import {
   MAX_OPERATIONS_PER_AUTHOR_WINDOW_V1,
   roomPolicyV4Schema,
 } from "./schemas";
-import { PAIR_BOOTSTRAP_SUITE_ID_V1 } from "./pairBootstrapSuite";
+import { PAIR_BOOTSTRAP_SUITE_ID_V2 } from "./pairBootstrapSuite";
 
 import type { RoomPolicyV1 } from "../roomPolicy";
 
@@ -48,9 +48,9 @@ export interface RoomPolicyV4 {
   version: 4;
   /** Exact `encodeRoomPolicyV1(...)` bytes. */
   sessionPolicyV1: Uint8Array;
-  roomCryptoSuite: 1;
+  roomCryptoSuite: 2;
   operationCodec: 1;
-  pairBootstrapSuite: typeof PAIR_BOOTSTRAP_SUITE_ID_V1;
+  pairBootstrapSuite: typeof PAIR_BOOTSTRAP_SUITE_ID_V2;
   protocolLimits: RoomProtocolLimitsV1;
   admissionFloor: AdmissionFloorV4;
   maxRoomMembers: number;
@@ -87,9 +87,9 @@ export const validateRoomPolicyV4 = (policy: RoomPolicyV4): void => {
   encodeCanonical(roomPolicyV4Schema, policy);
 
   if (policy.version !== 4) fail("unsupported policy version");
-  if (policy.roomCryptoSuite !== 1) fail("unsupported room crypto suite");
+  if (policy.roomCryptoSuite !== 2) fail("unsupported room crypto suite");
   if (policy.operationCodec !== 1) fail("unsupported operation codec");
-  if (policy.pairBootstrapSuite !== PAIR_BOOTSTRAP_SUITE_ID_V1)
+  if (policy.pairBootstrapSuite !== PAIR_BOOTSTRAP_SUITE_ID_V2)
     fail("unsupported pair bootstrap suite");
 
   const limits = policy.protocolLimits;
@@ -171,7 +171,7 @@ export const DEFAULT_BLIND_SESSION_POLICY_V1: Readonly<RoomPolicyV1> =
   } as const);
 
 /**
- * The room policy a capability-only `v2.` invitation resolves to.
+ * The room policy a capability-only `v4.` invitation resolves to.
  *
  * Fixing this here rather than reading a mutable application default is the
  * point: a later default change must not reinterpret an already shared bare v2
@@ -184,9 +184,9 @@ export const DEFAULT_BLIND_SESSION_POLICY_V1: Readonly<RoomPolicyV1> =
 export const DEFAULT_BLIND_POLICY_V4_0: Readonly<RoomPolicyV4> = Object.freeze({
   version: 4,
   sessionPolicyV1: encodeRoomPolicyV1(DEFAULT_BLIND_SESSION_POLICY_V1),
-  roomCryptoSuite: 1,
+  roomCryptoSuite: 2,
   operationCodec: 1,
-  pairBootstrapSuite: PAIR_BOOTSTRAP_SUITE_ID_V1,
+  pairBootstrapSuite: PAIR_BOOTSTRAP_SUITE_ID_V2,
   protocolLimits: Object.freeze({
     logicalWindowMs: 60_000n,
     maxClockSkewWindows: 5,

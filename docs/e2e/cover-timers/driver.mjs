@@ -75,7 +75,7 @@ const SEALED = MODE === "sealed" || PROOF_LEVELS;
 const QUERY = arg("query", CADENCE_MS ? `cadence=${CADENCE_MS}` : "");
 const WASM = arg("wasm", "src/cryptography/libcrypto.wasm");
 // The code the bundle was built from (a commit, or a commit plus a working
-// tree), recorded with the SHA-256 of the bundle and of the entry file.
+// tree), recorded with the SHA-512 of the bundle and of the entry file.
 const CODE = arg("code", "unrecorded");
 const ENTRY = arg(
   "entry",
@@ -364,9 +364,9 @@ async function runCoverTimers(evaluate, version, cdp, page) {
   const summary = {
     measuredAt: new Date(hiddenAt).toISOString(),
     code: CODE,
-    sha256: {
-      bundle: createHash("sha256").update(bundle).digest("hex"),
-      [ENTRY]: createHash("sha256").update(readFileSync(ENTRY)).digest("hex"),
+    sha512: {
+      bundle: createHash("sha512").update(bundle).digest("hex"),
+      [ENTRY]: createHash("sha512").update(readFileSync(ENTRY)).digest("hex"),
     },
     browser: version.Browser,
     userAgent: data.userAgent,
@@ -474,11 +474,11 @@ async function runProofLevels(evaluate, version) {
   const summary = {
     measuredAt: new Date(data.startedAt).toISOString(),
     code: CODE,
-    sha256: {
-      bundle: createHash("sha256").update(bundle).digest("hex"),
-      [ENTRY]: createHash("sha256").update(readFileSync(ENTRY)).digest("hex"),
+    sha512: {
+      bundle: createHash("sha512").update(bundle).digest("hex"),
+      [ENTRY]: createHash("sha512").update(readFileSync(ENTRY)).digest("hex"),
       // Untracked (built); the same file for every run, as constraint 10 holds.
-      "libcrypto.wasm": createHash("sha256").update(wasm).digest("hex"),
+      "libcrypto.wasm": createHash("sha512").update(wasm).digest("hex"),
     },
     browser: version.Browser,
     userAgent: data.userAgent,

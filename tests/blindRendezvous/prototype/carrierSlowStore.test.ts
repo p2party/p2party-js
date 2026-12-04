@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, hkdfSync } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
@@ -33,7 +33,7 @@ import type {
  * `requestDeadlineMs` does, counting time spent queued in the browser.
  *
  * Determinism: WebCrypto resolves on a worker thread, so for this file only
- * `crypto.subtle`'s three methods the code under test uses are replaced by
+ * `crypto.subtle`'s methods the code under test uses are replaced by
  * node:crypto's synchronous equivalents. Every piece of work a timer starts
  * then settles within one turn of the event loop or waits on a later fake
  * timer, and `SimLoop` runs the timers strictly in fake-time order.
@@ -83,25 +83,27 @@ beforeAll(() => {
     });
   };
   define("digest", (algorithm: unknown, data: ArrayBuffer | ArrayBufferView) =>
-    algorithm === "SHA-256"
+    algorithm === "SHA-512"
       ? Promise.resolve(
-          asArrayBuffer(createHash("sha256").update(asBytes(data)).digest()),
+          asArrayBuffer(createHash("sha512").update(asBytes(data)).digest()),
         )
-      : Promise.reject(new Error("only SHA-256 is simulated")),
+      : Promise.reject(new Error("only SHA-512 is simulated")),
   );
   define(
     "importKey",
     (
       format: unknown,
       keyData: ArrayBuffer | ArrayBufferView,
-      algorithm: { readonly name?: unknown; readonly hash?: unknown },
+      algorithm: string | { readonly name?: unknown; readonly hash?: unknown },
     ) => {
       if (
         format !== "raw" ||
-        algorithm.name !== "HMAC" ||
-        algorithm.hash !== "SHA-256"
+        (algorithm !== "HKDF" &&
+          (typeof algorithm === "string" ||
+            algorithm.name !== "HMAC" ||
+            algorithm.hash !== "SHA-512"))
       )
-        return Promise.reject(new Error("only raw HMAC-SHA-256 is simulated"));
+        return Promise.reject(new Error("only raw HMAC-SHA-512 is simulated"));
       const key = {};
       keys.set(key, Uint8Array.from(asBytes(keyData)));
       return Promise.resolve(key);
@@ -114,12 +116,27 @@ beforeAll(() => {
       if (algorithm !== "HMAC" || raw === undefined)
         return Promise.reject(new Error("only simulated HMAC keys sign"));
       return Promise.resolve(
-        asArrayBuffer(createHmac("sha256", raw).update(asBytes(data)).digest()),
+        asArrayBuffer(createHmac("sha512", raw).update(asBytes(data)).digest()),
       );
     },
   );
+  define("deriveBits", (algorithm: HkdfParams, key: object, bits: number) => {
+    const raw = keys.get(key);
+    if (!raw || algorithm.name !== "HKDF" || algorithm.hash !== "SHA-512")
+      throw new Error("expected the simulated HKDF key");
+    return Promise.resolve(
+      hkdfSync(
+        "sha512",
+        raw,
+        asBytes(algorithm.salt),
+        asBytes(algorithm.info),
+        bits / 8,
+      ),
+    );
+  });
   restoreSubtle = (): void => {
-    for (const name of ["digest", "importKey", "sign"]) delete subtle[name];
+    for (const name of ["digest", "importKey", "sign", "deriveBits"])
+      delete subtle[name];
   };
 });
 

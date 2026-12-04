@@ -23,7 +23,7 @@ import {
 import { consumeReservedIdentityHelloOpenV1 } from "./pairOpenReservation";
 import { validatePresenceOwnershipV1 } from "./operationPayload";
 import { decodeRoomPolicyV4, encodeRoomPolicyV4 } from "./roomPolicyV4";
-import { PAIR_BOOTSTRAP_SUITE_V1 } from "./pairBootstrapSuite";
+import { PAIR_BOOTSTRAP_SUITE_V2 } from "./pairBootstrapSuite";
 import { snapshotLocalStableIdentityCustodyV1 } from "./localStableIdentityCustody";
 import { snapshotByteInput } from "../cryptography/byteInput";
 import { createMlKem768X25519Backend } from "../cryptography/hybridKem";
@@ -660,13 +660,13 @@ export const createLocalHelloReceiverCustodyV1 = async (
       options.recipientHybridKemSecretSeed,
       "identityHelloTrial: recipient hybrid KEM secret seed",
       {
-        exactLength: PAIR_BOOTSTRAP_SUITE_V1.hybridKem.secretKeyBytes,
+        exactLength: PAIR_BOOTSTRAP_SUITE_V2.hybridKem.secretKeyBytes,
       },
     );
     privateRoomRoot = snapshotByteInput(
       options.roomRoot,
       "identityHelloTrial: RoomRoot",
-      { exactLength: PAIR_BOOTSTRAP_SUITE_V1.hpke.pskBytes },
+      { exactLength: PAIR_BOOTSTRAP_SUITE_V2.hpke.pskBytes },
     );
     const localStableIdentityCustody = options.localStableIdentityCustody;
     const stableCustody = snapshotLocalStableIdentityCustodyV1(

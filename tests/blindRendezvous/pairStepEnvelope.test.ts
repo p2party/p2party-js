@@ -35,7 +35,7 @@ const routingTag = new Uint8Array(32).fill(0x42);
 
 const bootstrapHeader = (): PairBootstrapHeaderV1 => ({
   version: 1,
-  suiteId: 1,
+  suiteId: 2,
   hybridKemCiphertext: new Uint8Array(
     PAIR_BOOTSTRAP_KEM_CIPHERTEXT_BYTES_V1,
   ).fill(0x31),
@@ -175,7 +175,7 @@ describe("PairStepEnvelopeV1 rejects alternate framing", () => {
           ...bootstrap,
           bootstrapHeader: {
             ...bootstrapHeader(),
-            suiteId: 2,
+            suiteId: 255,
           },
         } as unknown as PairStepEnvelopeV1,
         0,

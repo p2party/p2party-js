@@ -84,7 +84,7 @@ const chunkOf = (
 });
 
 const checkpointOf = (ingressWindow: bigint): PublicStoreCheckpointV1 => ({
-  version: 1,
+  version: 2,
   storeId: filled(32, 0x11),
   descriptorHash: filled(32, 0x12),
   deliveryProfileHash: filled(32, 0x22),

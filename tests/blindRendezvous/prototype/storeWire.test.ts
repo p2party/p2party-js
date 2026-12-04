@@ -17,7 +17,7 @@ import {
   publicAppendResultSignedMessage,
   publicCheckpointStatusSigningHash,
   publicChunkStatusSigningHash,
-  sha256,
+  sha512Prefix32,
 } from "../../../src/blindRendezvous/derivations";
 import {
   publicAllocationResultV1Schema,
@@ -248,7 +248,7 @@ const route: StoreRouteV1 = {
 };
 
 const checkpoint: PublicStoreCheckpointV1 = {
-  version: 1,
+  version: 2,
   storeId: fill(32, 1),
   descriptorHash: fill(32, 19),
   deliveryProfileHash: fill(32, 2),
@@ -459,7 +459,7 @@ describe("prototype store wire codecs", () => {
       checkpointFinalized,
     );
     expect(hex(finalized)).toBe(
-      "0000010f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f00000008101010101010101000000000000000031111111111111111111111111111111111111111111111111111111111111111000102020202020202020202020202020202020202020202020202020202020202020001020202020202020202020202020202020202020202020202020202020202020200000000000000040000010000000000000003e800000000000007d0121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212120101010101010101010101010101010101010101010101010101010101010101011313131313131313131313131313131313131313131313131313131313131313020202020202020202020202020202020202020202020202020202020202020200000000000000070000000000000004171717171717171717171717171717171717171717171717171717171717171700000003181818181818181818181818181818181818181818181818181818181818181819191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919",
+      "0000010f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f00000008101010101010101000000000000000031111111111111111111111111111111111111111111111111111111111111111000102020202020202020202020202020202020202020202020202020202020202020001020202020202020202020202020202020202020202020202020202020202020200000000000000040000010000000000000003e800000000000007d0121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212121212120201010101010101010101010101010101010101010101010101010101010101011313131313131313131313131313131313131313131313131313131313131313020202020202020202020202020202020202020202020202020202020202020200000000000000070000000000000004171717171717171717171717171717171717171717171717171717171717171700000003181818181818181818181818181818181818181818181818181818181818181819191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919191919",
     );
 
     const status = encodePublicStoreCheckpointReadV1(checkpointStatus);
@@ -560,14 +560,14 @@ describe("prototype store wire transcripts", () => {
     expect(message.length).toBe(prefix.length + 32 + 1 + 4 + 32);
     expect(hex(message.subarray(0, prefix.length))).toBe(hex(prefix));
     expect(hex(message.subarray(prefix.length, prefix.length + 32))).toBe(
-      hex(await sha256(encodePublicAllocationLeaseBodyV1(leaseBody))),
+      hex(await sha512Prefix32(encodePublicAllocationLeaseBodyV1(leaseBody))),
     );
     expect(message[prefix.length + 32]).toBe(0);
     expect(hex(message.subarray(prefix.length + 33, prefix.length + 37))).toBe(
       "00000002",
     );
     expect(hex(message.subarray(prefix.length + 37))).toBe(
-      hex(await sha256(fill(16, 9))),
+      hex(await sha512Prefix32(fill(16, 9))),
     );
   });
 
@@ -595,7 +595,7 @@ describe("prototype store wire transcripts", () => {
 
   test("the append request hash is domain-separated over the canonical request", async () => {
     expect(hex(await publicAppendRequestHash(appendRequest))).toBe(
-      "543f23058f09368f8ab9c8679ba9945e1f014a5b75758887a253ad8f5a7faf9d",
+      "2568f9cb04b28f8f01cbc6ea1487e800da9114fbbe8f2452affca3a78c64436a",
     );
   });
 
@@ -604,13 +604,15 @@ describe("prototype store wire transcripts", () => {
     const prefix = domain("p2party/public-append-result/v1");
     expect(message.length).toBe(prefix.length + 32);
     expect(hex(message.subarray(prefix.length))).toBe(
-      hex(await sha256(encodePublicAppendResultBodyV1(appendResultBody))),
+      hex(
+        await sha512Prefix32(encodePublicAppendResultBodyV1(appendResultBody)),
+      ),
     );
   });
 
   test("the allocation request hash is pinned", async () => {
     expect(hex(await publicAllocationRequestHash(allocationRequest))).toBe(
-      "b3c779763a323d78cb07c04f00a34316238ab78552582cbc37fd1bc85e139a6e",
+      "5f164a7cfaed45091f6100fa8fc11d35d9732a9e67d21733f711b2bc247112c7",
     );
   });
 
@@ -619,7 +621,7 @@ describe("prototype store wire transcripts", () => {
     const prefix = domain("p2party/public-allocation-lease-signature/v1");
     expect(message.length).toBe(prefix.length + 32);
     expect(hex(message.subarray(prefix.length))).toBe(
-      hex(await sha256(encodePublicAllocationLeaseBodyV1(leaseBody))),
+      hex(await sha512Prefix32(encodePublicAllocationLeaseBodyV1(leaseBody))),
     );
   });
 
@@ -630,14 +632,16 @@ describe("prototype store wire transcripts", () => {
     expect(message.length).toBe(prefix.length + 32);
     expect(hex(message.subarray(prefix.length))).toBe(
       hex(
-        await sha256(encodePublicAllocationStatusBodyV1(allocationStatusBody)),
+        await sha512Prefix32(
+          encodePublicAllocationStatusBodyV1(allocationStatusBody),
+        ),
       ),
     );
   });
 
   test("the token issue request hash is pinned", async () => {
     expect(hex(await allocationTokenIssueRequestHash(tokenIssueRequest))).toBe(
-      "b113f4e3d2c18e28de4de9c52d7ea0de3bd3be81c8329c365cdc169dbf491753",
+      "bcc929e03bbe4201be1c8890a396bfb76e5ae290ca1a84f6bb06ab588f783689",
     );
   });
 
@@ -648,7 +652,7 @@ describe("prototype store wire transcripts", () => {
     expect(message.length).toBe(prefix.length + 32);
     expect(hex(message.subarray(prefix.length))).toBe(
       hex(
-        await sha256(
+        await sha512Prefix32(
           encodeAllocationTokenIssueResultBodyV1(tokenIssueIssuedBody),
         ),
       ),
@@ -661,19 +665,19 @@ describe("prototype store wire transcripts", () => {
 
   test("the chunk and checkpoint status signing hashes are pinned", async () => {
     expect(hex(await publicChunkStatusSigningHash(chunkStatusBody))).toBe(
-      "f484ffeba46d5078b81444b32555c6cfd36e3e9f13d03fb94965d16c5465ccd7",
+      "1ecf218985ff14ecf0b8eae06c81caa50abba38005f61a82158ea2e4f1bace84",
     );
     expect(
       hex(await publicCheckpointStatusSigningHash(checkpointStatusBody)),
-    ).toBe("57b59f42c94ee142c8d9b3d90e36c7c3ef89849e5aa06d0f87e0746c9db79494");
+    ).toBe("6c3c250d7a49774c37158f2d3b86d40efbc0f3812c14ae1a737e4e731fc52c3d");
   });
 
   test("the prototype compatibility hash is pinned and requires 32 bytes", async () => {
-    // sha256("p2party/blind-store-prototype-v1/compatibility" || 0x02 x 32),
+    // sha512Prefix32("p2party/blind-store-prototype-v2/compatibility" || 0x02 x 32),
     // recomputed with Python hashlib. The prototype-v0 value was
     // 8630e00cd3dcce2e13e5dba8e60991caf7ef26b1d59ebbcddb028f459009aab7.
     expect(hex(await prototypeStoreCompatibilityHash(fill(32, 2)))).toBe(
-      "193b3feae858fe94b0c4588b8e5597dd9572b0a165ba915ca999c4f15ecb062b",
+      "8ab8f8df7915a0ae3c2d4a50865ba18c15e595a82b4f20ba9607688e9d4a5d9a",
     );
     await expect(
       prototypeStoreCompatibilityHash(fill(31, 2)),

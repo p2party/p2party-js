@@ -190,7 +190,7 @@ const bodyBytes = async (response: Response): Promise<Uint8Array> =>
 
 /** Every response, on every route, must be attributable to this protocol. */
 const expectStoreHeader = (response: Response): void => {
-  expect(response.headers.get("x-p2party-store")).toBe("prototype-v1");
+  expect(response.headers.get("x-p2party-store")).toBe("prototype-v2");
 };
 
 const leaseFor = async (
@@ -259,7 +259,7 @@ describe("prototype store HTTP handler", () => {
       );
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toBe(
-        "application/p2party-store-descriptor-prototype-v1",
+        "application/p2party-store-descriptor-prototype-v2",
       );
       // The descriptor is re-signed on every start, so a cache would hand a
       // client a store identity the running process no longer answers under.
@@ -575,10 +575,10 @@ describe("prototype store HTTP handler", () => {
       const paths = [
         "/",
         "/p2party",
-        "/p2party/prototype-v1",
-        "/p2party/prototype-v1/",
-        "/p2party/prototype-v1/checkpoint",
-        `/p2party/prototype-v1/checkpoint/${PROFILE_HEX}/1/extra`,
+        "/p2party/prototype-v2",
+        "/p2party/prototype-v2/",
+        "/p2party/prototype-v2/checkpoint",
+        `/p2party/prototype-v2/checkpoint/${PROFILE_HEX}/1/extra`,
         "/.well-known/p2party-store",
         "/health/../admin",
       ];
@@ -653,7 +653,7 @@ describe("prototype store HTTP handler", () => {
       expect(body).toEqual({
         status: "ok",
         role: "store-prototype",
-        protocol: "prototype-v1",
+        protocol: "prototype-v2",
         storeId: hex(core.storeId),
         window: String(CHAIN_START),
       });
@@ -782,16 +782,16 @@ describe("prototype store HTTP handler", () => {
     expect(() => readFileSync(logPath)).toThrow();
   });
 
-  test("routes are exactly the prototype-v1 family", () => {
+  test("routes are exactly the prototype-v2 family", () => {
     expect(PROTOTYPE_STORE_ROUTES).toEqual({
-      descriptor: "/.well-known/p2party-store/prototype-v1",
-      token: "/p2party/prototype-v1/allocation-token",
-      allocation: "/p2party/prototype-v1/allocation",
-      append: "/p2party/prototype-v1/append",
-      window: "/p2party/prototype-v1/window",
-      checkpoint: "/p2party/prototype-v1/checkpoint",
-      chunk: "/p2party/prototype-v1/chunk",
-      witness: "/p2party/prototype-v1/witness",
+      descriptor: "/.well-known/p2party-store/prototype-v2",
+      token: "/p2party/prototype-v2/allocation-token",
+      allocation: "/p2party/prototype-v2/allocation",
+      append: "/p2party/prototype-v2/append",
+      window: "/p2party/prototype-v2/window",
+      checkpoint: "/p2party/prototype-v2/checkpoint",
+      chunk: "/p2party/prototype-v2/chunk",
+      witness: "/p2party/prototype-v2/witness",
       health: "/health",
     });
     expect(PROTOTYPE_STORE_MEDIA_TYPES.descriptor).toBe(

@@ -8,10 +8,11 @@ import {
 
 describe("isProtocolVersionCompatible", () => {
   test("accepts only the exact current protocol version", () => {
-    expect(SIGNALING_PROTOCOL_VERSION).toBe(5);
+    expect(SIGNALING_PROTOCOL_VERSION).toBe(6);
     expect(isProtocolVersionCompatible(SIGNALING_PROTOCOL_VERSION)).toBe(true);
     expect(isProtocolVersionCompatible(3)).toBe(false);
     expect(isProtocolVersionCompatible(4)).toBe(false);
+    expect(isProtocolVersionCompatible(5)).toBe(false);
   });
 
   test("recognizes the server's version refusal separately from malformed frames", () => {

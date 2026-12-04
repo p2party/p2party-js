@@ -33,7 +33,7 @@
  * `node:fs` and `bun:sqlite`) and nothing Node-only. The route strings come
  * from `storeRoutes.ts`, which both halves share.
  *
- * Status: PROTOTYPE. This is the `prototype-v1` route family, not a frozen
+ * Status: PROTOTYPE. This is the `prototype-v2` route family, not a frozen
  * registry, and nothing here is a v0.4 release artifact.
  */
 
@@ -67,7 +67,7 @@ import {
   publicAppendResultSignedMessage,
   publicCheckpointStatusSigningHash,
   publicChunkStatusSigningHash,
-  sha256,
+  sha512Prefix32,
 } from "../derivations";
 import {
   ZERO32,
@@ -1325,7 +1325,7 @@ export const signedStatusProvesFault = async (
     if (read.kind !== "finalized") return null;
     const { storeSignature, ...body } = read.checkpoint;
     if (
-      body.version !== 1 ||
+      body.version !== 2 ||
       !bytesEqual(body.storeId, storeIdBytes) ||
       !bytesEqual(body.deliveryProfileHash, profileHashBytes) ||
       body.ingressWindow !== statement.window ||
@@ -3275,7 +3275,7 @@ export class PrototypeStoreClient {
         unusable,
       );
 
-    if (checkpoint.version !== 1)
+    if (checkpoint.version !== 2)
       return this.#reject(
         "signature-invalid",
         window,
@@ -3705,7 +3705,7 @@ export class PrototypeStoreClient {
           const parallel = 8;
           for (let first = 0; first < objects.length; first += parallel) {
             const digests = await Promise.all(
-              objects.slice(first, first + parallel).map(sha256),
+              objects.slice(first, first + parallel).map(sha512Prefix32),
             );
             for (const [index, digest] of digests.entries())
               computed.set(

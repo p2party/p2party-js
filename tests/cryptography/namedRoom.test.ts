@@ -33,20 +33,20 @@ describe("spoken room invitations", () => {
   test("worker and native implementations agree, including optional check word", async () => {
     for (const [name, pin] of [
       ["Ｆriday — Poker", "Abandon ability able about"],
-      ["friday_poker", "abandon-ability-able-about-engine"],
+      ["friday_poker", "abandon-ability-able-about-firm"],
     ] as const) {
       const result = await deriveNamedRoom(name, pin);
       expect(result.name).toBe("friday-poker");
-      expect(result.checkWord).toBe("engine");
+      expect(result.checkWord).toBe("firm");
       expect(Buffer.from(result.capability).toString("hex")).toBe(
-        "a9583a2988d41e75dbc0cc5bacdf7cbb002bd4484813e500deff18401d5b099a",
+        "002c7866d16c34128aea28a32523ec85e3c6f002514364eff545c12c45241ffa",
       );
       expect(Buffer.from(result.pin).toString("hex")).toBe(
-        "12a91626ba3cbe432775e3d90b7a702cde4d844d13b7fb86f64dab7404cb049c",
+        "8c227a7eb4661344c7fbc9228470b8d37c381dde307d5f4ff8ee50b1eb8e1b06",
       );
     }
     await expect(
-      deriveNamedRoom("friday poker", "abandon ability able about zoo"),
+      deriveNamedRoom("friday poker", "abandon ability able about engine"),
     ).rejects.toThrow("check word");
     await expect(
       deriveNamedRoom("friday poker", "abandon ability able typo"),

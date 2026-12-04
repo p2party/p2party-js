@@ -15,11 +15,11 @@ import {
 
 import type { RoomPolicyV4 } from "./roomPolicyV4";
 
-export const BLIND_ROOM_INVITE_VERSION = 2;
-export const BLIND_ROOM_INVITE_PREFIX = "v2.";
+export const BLIND_ROOM_INVITE_VERSION = 4;
+export const BLIND_ROOM_INVITE_PREFIX = "v4.";
 
 /**
- * Bound on the canonical policy carried by a policy-bearing v2 fragment.
+ * Bound on the canonical policy carried by a policy-bearing v4 fragment.
  *
  * Status: PROPOSED. The release registry freezes the final value together with
  * the binary policy codec; this bound only has to be large enough for a valid
@@ -32,16 +32,16 @@ export type SignalingRoomInviteV3 = {
   capability: Uint8Array;
 };
 
-export type BlindRoomInviteV2 =
-  | { version: 2; form: "default"; capability: Uint8Array }
+export type BlindRoomInviteV4 =
+  | { version: 4; form: "default"; capability: Uint8Array }
   | {
-      version: 2;
+      version: 4;
       form: "room-policy";
       capability: Uint8Array;
       roomPolicy: RoomPolicyV4;
     };
 
-export type ParsedRoomInvite = SignalingRoomInviteV3 | BlindRoomInviteV2;
+export type ParsedRoomInvite = SignalingRoomInviteV3 | BlindRoomInviteV4;
 
 export class RoomInviteParseError extends Error {
   override readonly name = "RoomInviteParseError";
@@ -70,7 +70,7 @@ export class LegacySignalingAdapterUnavailableError extends Error {
 
 /**
  * Thrown when the legacy-named `signalingServerUrl` option is supplied with a
- * v2 invitation but no exact trusted alias maps it to a signed store
+ * v4 invitation but no exact trusted alias maps it to a signed store
  * descriptor. Failing here is deliberate: silently ignoring the value or
  * substituting the default store would send the user somewhere they did not
  * ask for.
@@ -108,7 +108,7 @@ export const parseRoomInvite = (fragment: string): ParsedRoomInvite => {
   const value = stripLeadingHash(fragment);
 
   if (value.startsWith(BLIND_ROOM_INVITE_PREFIX))
-    return parseBlindRoomInviteV2(value);
+    return parseBlindRoomInviteV4(value);
 
   try {
     return {
@@ -122,40 +122,40 @@ export const parseRoomInvite = (fragment: string): ParsedRoomInvite => {
   }
 };
 
-const parseBlindRoomInviteV2 = (value: string): BlindRoomInviteV2 => {
+const parseBlindRoomInviteV4 = (value: string): BlindRoomInviteV4 => {
   const body = value.slice(BLIND_ROOM_INVITE_PREFIX.length);
   const components = body.split(".");
   if (components.length > 2)
-    fail("a v2 invitation has at most a capability and a policy component");
+    fail("a v4 invitation has at most a capability and a policy component");
 
   const [capabilityComponent, policyComponent] = components;
   if (!CAPABILITY_COMPONENT_PATTERN.test(capabilityComponent))
-    fail("v2 capability must be exactly 43 unpadded base64url characters");
+    fail("v4 capability must be exactly 43 unpadded base64url characters");
   // The deployed decoder also rejects alternate encodings of the same 32 bytes.
   const capability = decodeRoomCapabilityBase64Url(capabilityComponent);
 
   if (policyComponent === undefined)
-    return { version: 2, form: "default", capability };
+    return { version: 4, form: "default", capability };
 
   if (policyComponent.length === 0)
-    fail("v2 policy component must not be empty");
+    fail("v4 policy component must not be empty");
   if (!POLICY_COMPONENT_PATTERN.test(policyComponent))
-    fail("v2 policy component must be unpadded base64url");
+    fail("v4 policy component must be unpadded base64url");
 
   const policyBytes = base64urlNoPadDecode(policyComponent);
   if (policyBytes.length > MAX_INVITE_POLICY_BYTES)
-    fail("v2 policy component exceeds the invitation policy bound");
+    fail("v4 policy component exceeds the invitation policy bound");
   if (base64urlNoPad(policyBytes) !== policyComponent)
-    fail("v2 policy component is not canonically encoded");
+    fail("v4 policy component is not canonically encoded");
 
   // decodeRoomPolicyV4 proves the bytes are the unique canonical encoding and
   // that the nested session policy selects blind-meeting-point.
   const roomPolicy = decodeRoomPolicyV4(policyBytes);
-  return { version: 2, form: "room-policy", capability, roomPolicy };
+  return { version: 4, form: "room-policy", capability, roomPolicy };
 };
 
-/** The capability-only default fragment: `v2.<43-character-base64url>`. */
-export const encodeBlindRoomInviteV2Default = (
+/** The capability-only default fragment: `v4.<43-character-base64url>`. */
+export const encodeBlindRoomInviteV4Default = (
   capability: Uint8Array,
 ): string =>
   `${BLIND_ROOM_INVITE_PREFIX}${encodeRoomCapabilityBase64Url(capability)}`;
@@ -164,30 +164,30 @@ export const encodeBlindRoomInviteV2Default = (
  * The policy-bearing fragment used by the advanced-room flow, so a PIN, PQ, or
  * cover choice survives sharing without appearing in an HTTP query.
  */
-export const encodeBlindRoomInviteV2WithPolicy = (
+export const encodeBlindRoomInviteV4WithPolicy = (
   capability: Uint8Array,
   roomPolicy: RoomPolicyV4,
 ): string => {
   const policyBytes = encodeRoomPolicyV4(roomPolicy);
   if (policyBytes.length > MAX_INVITE_POLICY_BYTES)
     fail("canonical room policy exceeds the invitation policy bound");
-  return `${encodeBlindRoomInviteV2Default(capability)}.${base64urlNoPad(policyBytes)}`;
+  return `${encodeBlindRoomInviteV4Default(capability)}.${base64urlNoPad(policyBytes)}`;
 };
 
 /**
  * The room policy an invitation resolves to.
  *
- * A bare v2 invitation resolves to the frozen default rather than to whatever
+ * A bare v4 invitation resolves to the frozen default rather than to whatever
  * the current application default happens to be; a policy-bearing invitation
  * resolves to its exact decoded policy with no defaults merged in.
  */
 export const resolveInviteRoomPolicy = (
-  invite: BlindRoomInviteV2,
+  invite: BlindRoomInviteV4,
 ): RoomPolicyV4 =>
   invite.form === "default"
     ? // A fresh copy per call. `Object.freeze` cannot protect the bytes inside
       // `sessionPolicyV1`, so returning the module singleton would let any
-      // holder mutate the byte-frozen default — and every later bare-v2 invite
+      // holder mutate the byte-frozen default — and every later bare-v4 invite
       // on that client would then resolve to a different room than the same
       // link resolves to everywhere else.
       copyBlindDefaultPolicy()

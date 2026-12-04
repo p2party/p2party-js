@@ -1,7 +1,7 @@
 /**
  * Domain-separated derivations for blind rendezvous.
  *
- * Section 3.3 fixes the conventions used throughout: `H(x)` is SHA-256, `||`
+ * Section 3.3 fixes the conventions used throughout: `H(x)` is the first 32 bytes of SHA-512, `||`
  * is byte concatenation, a quoted domain string is its exact ASCII octets with
  * no terminator, and `U16BE`/`U32BE`/`U64BE`/`Byte` are exact big-endian
  * encodings that reject out-of-range input before a preimage is formed.
@@ -22,11 +22,11 @@ import {
   encodeCanonical,
 } from "./canonicalSchema";
 import {
-  hmacSha256,
-  hkdfSha256Expand,
-  hkdfSha256Extract,
-  sha256,
-} from "../cryptography/webCryptoSha256";
+  hmacSha512Prefix32,
+  deriveRoomKey,
+  extractRoomKey,
+  sha512Prefix32,
+} from "./wireCrypto";
 import { snapshotByteInput } from "../cryptography/byteInput";
 import {
   admissionGrantUnsignedV1Schema,
@@ -72,11 +72,11 @@ import {
 import type { TypeDescriptor } from "./canonicalSchema";
 
 export {
-  hmacSha256,
-  hkdfSha256Expand,
-  hkdfSha256Extract,
-  sha256,
-} from "../cryptography/webCryptoSha256";
+  hmacSha512Prefix32,
+  deriveRoomKey,
+  extractRoomKey,
+  sha512Prefix32,
+} from "./wireCrypto";
 
 const textEncoder = new TextEncoder();
 
@@ -210,7 +210,8 @@ export const base64urlNoPadDecode = (encoded: string): Uint8Array => {
 const hashWithDomain = async (
   domainString: string,
   ...parts: readonly Uint8Array[]
-): Promise<Uint8Array> => sha256(concatBytes(domain(domainString), ...parts));
+): Promise<Uint8Array> =>
+  sha512Prefix32(concatBytes(domain(domainString), ...parts));
 
 const canonical = (descriptor: TypeDescriptor, value: unknown): Uint8Array =>
   encodeCanonical(descriptor, value);
@@ -280,7 +281,7 @@ export const policyHash = async (roomPolicy: unknown): Promise<Uint8Array> =>
   );
 
 /**
- * `RoomRoot = HKDF-Extract(salt = PolicyHash, ikm = capability)`
+ * `RoomRoot = HKDF-SHA-512(salt=PolicyHash, ikm=capability, info="p2party/blind-root-key/v2", L=32)`
  *
  * The result is a local secret and never crosses a carrier.
  */
@@ -288,7 +289,7 @@ export const roomRoot = async (
   capability: Uint8Array,
   policyHashBytes: Uint8Array,
 ): Promise<Uint8Array> =>
-  hkdfSha256Extract(
+  extractRoomKey(
     requireBytes("PolicyHash", policyHashBytes, 32),
     requireBytes("capability", capability, 32),
   );
@@ -366,12 +367,12 @@ export const localPeerIdDigest = async (
     requireBytes("StableIdentityCommitment", stableIdentityCommitmentBytes, 32),
   );
 
-/** `"peer.v1." || Base64urlNoPad(LocalPeerIdDigest)` */
+/** `"peer.v2." || Base64urlNoPad(LocalPeerIdDigest)` */
 export const localPeerId = async (
   roomContextIdBytes: Uint8Array,
   stableIdentityCommitmentBytes: Uint8Array,
 ): Promise<string> =>
-  `peer.v1.${base64urlNoPad(
+  `peer.v2.${base64urlNoPad(
     await localPeerIdDigest(roomContextIdBytes, stableIdentityCommitmentBytes),
   )}`;
 
@@ -853,7 +854,7 @@ export const identityHelloPskId = async (
       privatePolicyHash,
       privatePresenceOperationId,
     );
-    return await sha256(preimage);
+    return await sha512Prefix32(preimage);
   } finally {
     wipeBytes(privatePolicyHash, privatePresenceOperationId, preimage);
   }
@@ -888,7 +889,7 @@ export const identityAcceptPskId = async (
       privatePolicyHash,
       privateHelloOperationId,
     );
-    return await sha256(preimage);
+    return await sha512Prefix32(preimage);
   } finally {
     wipeBytes(privatePolicyHash, privateHelloOperationId, preimage);
   }
@@ -900,7 +901,7 @@ export const pairBootstrapHeaderHash = async (
 ): Promise<Uint8Array> => {
   const encoded = canonical(pairBootstrapHeaderV1Schema, bootstrapHeader);
   try {
-    return await sha256(encoded);
+    return await sha512Prefix32(encoded);
   } finally {
     encoded.fill(0);
   }
@@ -946,7 +947,7 @@ export const validatedPairRootExporterContext = async (
   let plaintextHash: Uint8Array | undefined;
   let domainBytes: Uint8Array | undefined;
   try {
-    plaintextHash = await sha256(privatePlaintext);
+    plaintextHash = await sha512Prefix32(privatePlaintext);
     domainBytes = domain(domainString);
     return concatBytes(domainBytes, plaintextHash);
   } finally {
@@ -988,7 +989,7 @@ export const establishedPairRoot = async (
       privateAcceptOperationId,
     );
     inputKeyMaterial = concatBytes(privateAcceptRoot, transcriptId);
-    return await hkdfSha256Extract(privateHelloRoot, inputKeyMaterial);
+    return await extractRoomKey(privateHelloRoot, inputKeyMaterial);
   } finally {
     wipeBytes(
       privateHelloRoot,
@@ -1027,7 +1028,7 @@ export const pairFlightRoot = (
       byteOf(slot.direction),
       u64be(slot.pairSequence),
     );
-    return settleAndWipe(hkdfSha256Expand(privateBaseSecret, info, 32), [
+    return settleAndWipe(deriveRoomKey(privateBaseSecret, info, 32), [
       privateBaseSecret,
       info,
     ]);
@@ -1062,7 +1063,7 @@ export const pairFlightSecret = (
       pairStepKindByte(kind),
       prebindingBytes,
     );
-    return settleAndWipe(hkdfSha256Expand(privateFlightRoot, info, 32), [
+    return settleAndWipe(deriveRoomKey(privateFlightRoot, info, 32), [
       privateFlightRoot,
       prebindingBytes,
       info,
@@ -1073,7 +1074,7 @@ export const pairFlightSecret = (
   }
 };
 
-/** `HMAC-SHA-256(PairFlightSecret, "p2party/pair-flight-tag/v1")`. */
+/** `Left32(HMAC-SHA-512(PairFlightSecret, "p2party/pair-flight-tag/v1"))`. */
 export const pairFlightRoutingTag = (
   flightSecret: Uint8Array,
 ): Promise<Uint8Array> => {
@@ -1086,7 +1087,7 @@ export const pairFlightRoutingTag = (
       32,
     );
     message = domain("p2party/pair-flight-tag/v1");
-    return settleAndWipe(hmacSha256(privateFlightSecret, message), [
+    return settleAndWipe(hmacSha512Prefix32(privateFlightSecret, message), [
       privateFlightSecret,
       message,
     ]);
@@ -1117,7 +1118,7 @@ export const pairFlightAeadKey = async (
     bindingBytes = canonical(pairOuterBindingV1Schema, privateBinding);
     info = concatBytes(domain("p2party/pair-flight-key/v1"), bindingBytes);
     await validatePairOuterBindingSemanticSlot(privateBinding);
-    return await hkdfSha256Expand(privateFlightSecret, info, 32);
+    return await deriveRoomKey(privateFlightSecret, info, 32);
   } finally {
     wipeBytes(privateFlightSecret, bindingBytes, info);
   }
@@ -1134,7 +1135,7 @@ export const stableEdgeAttemptClaimSignedMessage = async (
 ): Promise<Uint8Array> =>
   concatBytes(
     domain("p2party/stable-edge-attempt-claim-signature/v1"),
-    await sha256(
+    await sha512Prefix32(
       canonical(stableEdgeAttemptClaimUnsignedV1Schema, unsignedClaim),
     ),
   );
@@ -1253,7 +1254,9 @@ export const presencePermitSignedMessage = async (
 ): Promise<Uint8Array> =>
   concatBytes(
     domain("p2party/presence-permit-signature/v1"),
-    await sha256(canonical(presencePermitUnsignedV1Schema, unsignedPermit)),
+    await sha512Prefix32(
+      canonical(presencePermitUnsignedV1Schema, unsignedPermit),
+    ),
   );
 
 /**
@@ -1276,7 +1279,9 @@ export const admissionGrantSignedMessage = async (
 ): Promise<Uint8Array> =>
   concatBytes(
     domain("p2party/admission-grant-signature/v1"),
-    await sha256(canonical(admissionGrantUnsignedV1Schema, unsignedGrant)),
+    await sha512Prefix32(
+      canonical(admissionGrantUnsignedV1Schema, unsignedGrant),
+    ),
   );
 
 /**
@@ -1289,7 +1294,9 @@ export const admissionRevokeSignedMessage = async (
 ): Promise<Uint8Array> =>
   concatBytes(
     domain("p2party/admission-revoke-signature/v1"),
-    await sha256(canonical(admissionRevokeUnsignedV1Schema, unsignedRevoke)),
+    await sha512Prefix32(
+      canonical(admissionRevokeUnsignedV1Schema, unsignedRevoke),
+    ),
   );
 
 /**
@@ -1316,7 +1323,7 @@ export interface CarrierEnvelopeCoordinates {
 }
 
 /**
- * `CarrierKey = HKDF-Expand(RoomRoot,
+ * `CarrierKey = HKDF-SHA-512(salt="p2party/blind-key-schedule/v2", ikm=RoomRoot, info=
  *    "p2party/carrier-envelope-key/v1" || DeliveryProfileHash ||
  *    carrierContextId || U64BE(ingressWindow) || Byte(sizeClass) || nonce, 32)`
  */
@@ -1325,7 +1332,7 @@ export const carrierKey = async (
   coordinates: CarrierEnvelopeCoordinates,
   nonce: Uint8Array,
 ): Promise<Uint8Array> =>
-  hkdfSha256Expand(
+  deriveRoomKey(
     requireBytes("RoomRoot", roomRootBytes, 32),
     concatBytes(
       domain("p2party/carrier-envelope-key/v1"),
@@ -1545,7 +1552,7 @@ export const formalProofScopeDigest = async (
  * property's identity.
  */
 export const emptySchedulerWorkloadDigest = async (): Promise<Uint8Array> =>
-  sha256(domain("p2party/scheduler-workload/v1/none"));
+  sha512Prefix32(domain("p2party/scheduler-workload/v1/none"));
 
 export const claimEvaluationDigest = async (
   evaluation: unknown,
@@ -1564,7 +1571,7 @@ export const formalProofResultDigest = async (
   );
 
 /* ------------------------------------------------------------------ *
- * ---- prototype-v1 store wire (not a release registry) ----
+ * ---- prototype-v2 store wire (not a release registry) ----
  *
  * The transcripts the prototype store and its client sign and verify. The
  * formulas are the specification's Section 4.3/4.6 ones, but the values they
@@ -1597,7 +1604,7 @@ export const publicAppendResultSignedMessage = async (
 ): Promise<Uint8Array> =>
   concatBytes(
     domain("p2party/public-append-result/v1"),
-    await sha256(canonical(publicAppendResultBodyV1Schema, body)),
+    await sha512Prefix32(canonical(publicAppendResultBodyV1Schema, body)),
   );
 
 /**
@@ -1625,7 +1632,7 @@ export const publicAllocationLeaseSignedMessage = async (
 ): Promise<Uint8Array> =>
   concatBytes(
     domain("p2party/public-allocation-lease-signature/v1"),
-    await sha256(canonical(publicAllocationLeaseBodyV1Schema, body)),
+    await sha512Prefix32(canonical(publicAllocationLeaseBodyV1Schema, body)),
   );
 
 /**
@@ -1641,7 +1648,7 @@ export const publicAllocationStatusSignedMessage = async (
 ): Promise<Uint8Array> =>
   concatBytes(
     domain("p2party/public-allocation-status-signature/v1"),
-    await sha256(canonical(publicAllocationStatusBodyV1Schema, body)),
+    await sha512Prefix32(canonical(publicAllocationStatusBodyV1Schema, body)),
   );
 
 /**
@@ -1669,7 +1676,9 @@ export const allocationTokenIssueResultSignedMessage = async (
 ): Promise<Uint8Array> =>
   concatBytes(
     domain("p2party/allocation-token-issue-result-signature/v1"),
-    await sha256(canonical(allocationTokenIssueResultBodyV1Schema, body)),
+    await sha512Prefix32(
+      canonical(allocationTokenIssueResultBodyV1Schema, body),
+    ),
   );
 
 /**
@@ -1692,10 +1701,12 @@ export const allocationAppendSignedMessage = async (
     fail("exactFixedObject must be a Uint8Array");
   return concatBytes(
     domain("p2party/allocation-append-signature/v1"),
-    await sha256(canonical(publicAllocationLeaseBodyV1Schema, leaseBody)),
+    await sha512Prefix32(
+      canonical(publicAllocationLeaseBodyV1Schema, leaseBody),
+    ),
     byteOf(sizeClass),
     u32be(objectOrdinalWithinAllocation),
-    await sha256(exactFixedObject),
+    await sha512Prefix32(exactFixedObject),
   );
 };
 
@@ -1727,7 +1738,7 @@ export const publicCheckpointStatusSigningHash = async (
   );
 
 /**
- * `compatibilityHash = H("p2party/blind-store-prototype-v1/compatibility" ||
+ * `compatibilityHash = H("p2party/blind-store-prototype-v2/compatibility" ||
  *    DeliveryProfileHash)`
  *
  * A prototype store advertises this in its descriptor. It is deliberately
@@ -1741,6 +1752,6 @@ export const prototypeStoreCompatibilityHash = async (
   deliveryProfileHashBytes: Uint8Array,
 ): Promise<Uint8Array> =>
   hashWithDomain(
-    "p2party/blind-store-prototype-v1/compatibility",
+    "p2party/blind-store-prototype-v2/compatibility",
     requireBytes("DeliveryProfileHash", deliveryProfileHashBytes, 32),
   );

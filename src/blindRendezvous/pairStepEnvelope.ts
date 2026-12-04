@@ -19,8 +19,8 @@
 
 import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
 import {
-  PAIR_BOOTSTRAP_SUITE_ID_V1,
-  PAIR_BOOTSTRAP_SUITE_V1,
+  PAIR_BOOTSTRAP_SUITE_ID_V2,
+  PAIR_BOOTSTRAP_SUITE_V2,
 } from "./pairBootstrapSuite";
 import {
   OPERATION_PAYLOAD_CLASS_BYTES,
@@ -32,13 +32,13 @@ import type { OperationPayloadClassV1 } from "./operation";
 
 export const PAIR_STEP_ENVELOPE_VERSION_V1 = 1;
 export const PAIR_BOOTSTRAP_HEADER_VERSION_V1 = 1;
-export { PAIR_BOOTSTRAP_SUITE_ID_V1 } from "./pairBootstrapSuite";
+export { PAIR_BOOTSTRAP_SUITE_ID_V2 } from "./pairBootstrapSuite";
 export const PAIR_AEAD_TAG_BYTES_V1 =
-  PAIR_BOOTSTRAP_SUITE_V1.establishedPairAead.tagBytes;
+  PAIR_BOOTSTRAP_SUITE_V2.establishedPairAead.tagBytes;
 
 export interface PairBootstrapHeaderV1 {
   version: 1;
-  suiteId: typeof PAIR_BOOTSTRAP_SUITE_ID_V1;
+  suiteId: typeof PAIR_BOOTSTRAP_SUITE_ID_V2;
   hybridKemCiphertext: Uint8Array;
 }
 
@@ -64,11 +64,11 @@ const fail: (message: string) => never = (message) => {
 
 const emptyCiphertextEnvelope = (bootstrap: boolean): PairStepEnvelopeV1 => ({
   version: 1,
-  pairRoutingTag: new Uint8Array(PAIR_BOOTSTRAP_SUITE_V1.routingTagBytes),
+  pairRoutingTag: new Uint8Array(PAIR_BOOTSTRAP_SUITE_V2.routingTagBytes),
   bootstrapHeader: bootstrap
     ? {
         version: 1,
-        suiteId: PAIR_BOOTSTRAP_SUITE_ID_V1,
+        suiteId: PAIR_BOOTSTRAP_SUITE_ID_V2,
         hybridKemCiphertext: new Uint8Array(
           PAIR_BOOTSTRAP_KEM_CIPHERTEXT_BYTES_V1,
         ),
@@ -76,7 +76,7 @@ const emptyCiphertextEnvelope = (bootstrap: boolean): PairStepEnvelopeV1 => ({
     : null,
   nonce: bootstrap
     ? null
-    : new Uint8Array(PAIR_BOOTSTRAP_SUITE_V1.establishedPairAead.nonceBytes),
+    : new Uint8Array(PAIR_BOOTSTRAP_SUITE_V2.establishedPairAead.nonceBytes),
   pairCiphertextAndTag: new Uint8Array(0),
 });
 
@@ -150,7 +150,7 @@ const validatedCanonicalBytes = (
   if (envelope.bootstrapHeader !== null) {
     if (envelope.bootstrapHeader.version !== PAIR_BOOTSTRAP_HEADER_VERSION_V1)
       fail("unsupported bootstrap header version");
-    if (envelope.bootstrapHeader.suiteId !== PAIR_BOOTSTRAP_SUITE_ID_V1)
+    if (envelope.bootstrapHeader.suiteId !== PAIR_BOOTSTRAP_SUITE_ID_V2)
       fail("unsupported bootstrap suite");
   }
 

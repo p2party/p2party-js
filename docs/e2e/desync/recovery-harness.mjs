@@ -24,8 +24,8 @@ const playwright = await import(
 );
 const { chromium } = playwright.default ?? playwright;
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-export const sha256 = (value) =>
-  createHash("sha256").update(value).digest("hex");
+export const sha512 = (value) =>
+  createHash("sha512").update(value).digest("hex");
 export async function bounded(promise, ms, description) {
   let timer;
   try {
@@ -130,7 +130,7 @@ export async function fixture(name, flags = {}) {
     Object.fromEntries(
       Object.entries(inputFiles).map(([name, file]) => [
         name,
-        sha256(readFileSync(file)),
+        sha512(readFileSync(file)),
       ]),
     );
   const report = {

@@ -18,7 +18,7 @@
 
 import { verify } from "../cryptography/ed25519";
 import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
-import { concatBytes, domain, sha256 } from "./derivations";
+import { concatBytes, domain, sha512Prefix32 } from "./derivations";
 import {
   storeDescriptorUnsignedV1Schema,
   storeDescriptorV1Schema,
@@ -111,7 +111,7 @@ export const storeId = async (
 ): Promise<Uint8Array> => {
   if (storeIdentityEd25519Key.length !== 32)
     fail("store identity key must be exactly 32 bytes");
-  return sha256(
+  return sha512Prefix32(
     concatBytes(domain("p2party/store-id/v1"), storeIdentityEd25519Key),
   );
 };
@@ -124,7 +124,7 @@ export const descriptorHash = async (
   descriptor: StoreDescriptorV1,
 ): Promise<Uint8Array> => {
   const { descriptorSignature: _signature, ...unsigned } = descriptor;
-  return sha256(
+  return sha512Prefix32(
     concatBytes(
       domain("p2party/store-descriptor/v1"),
       encodeCanonical(storeDescriptorUnsignedV1Schema, unsigned),
@@ -138,7 +138,7 @@ export const descriptorHash = async (
  */
 export const routeId = async (route: StoreRouteV1): Promise<Uint8Array> => {
   const { routeSignature: _signature, ...unsigned } = route;
-  return sha256(
+  return sha512Prefix32(
     concatBytes(
       domain("p2party/store-route/v1"),
       encodeCanonical(storeRouteUnsignedV1Schema, unsigned),
@@ -173,7 +173,7 @@ export const publicCarrierContextId = async (
   storeIdBytes: Uint8Array,
   deliveryProfileHash: Uint8Array,
 ): Promise<Uint8Array> =>
-  sha256(
+  sha512Prefix32(
     concatBytes(
       domain("p2party/public-carrier-context/v1"),
       storeIdBytes,
@@ -193,7 +193,7 @@ export const publicRouteInstanceId = async (
   carrierContextId: Uint8Array,
   routeIdBytes: Uint8Array,
 ): Promise<Uint8Array> =>
-  sha256(
+  sha512Prefix32(
     concatBytes(
       domain("p2party/public-route-instance/v1"),
       carrierContextId,

@@ -35,6 +35,7 @@ class Channel extends EventTarget {
   }
 }
 class Peer extends EventTarget {
+  currentLocalDescription?: RTCSessionDescriptionInit;
   remoteDescription?: RTCSessionDescriptionInit;
   iceConnectionState: RTCIceConnectionState = "new";
   signalingState = "stable";
@@ -71,13 +72,17 @@ class Peer extends EventTarget {
     ]);
   }
 }
-function fixture(caller: RTCConfiguration = direct) {
+function fixture(
+  caller: RTCConfiguration = direct,
+  initialRole?: "offer" | "answer",
+) {
   const pc = new Peer(),
     events: string[] = [],
     incoming: object[] = [];
   let directProofs = 0;
   let requests = 0,
     returns = 0;
+  if (initialRole) pc.currentLocalDescription = { type: initialRole };
   const path = new DirectFirstRelay(
     pc as unknown as RTCPeerConnection,
     {
@@ -114,6 +119,41 @@ function fixture(caller: RTCConfiguration = direct) {
   };
 }
 describe("direct-first ICE", () => {
+  test("the original answerer stages its own TURN configuration without swapping DTLS roles", async () => {
+    const { pc, path, counts } = fixture(direct, "answer");
+    try {
+      pc.iceConnectionState = "failed";
+      await path.fallback();
+      expect(pc.config.iceServers).toEqual([...direct.iceServers, grant]);
+      expect(pc.restarts).toBe(0);
+      expect(counts()).toEqual([1, 0]);
+      pc.iceConnectionState = "connected";
+      pc.dispatchEvent(new Event("iceconnectionstatechange"));
+      path.authenticated();
+      pc.channel.receive({ retryDirect: true });
+      await tick();
+      expect(pc.restarts).toBe(0);
+    } finally {
+      path.stop();
+    }
+  });
+  test("the original offerer coalesces authenticated requests to retry the direct path", async () => {
+    const { pc, path, counts } = fixture(direct, "offer");
+    try {
+      pc.iceConnectionState = "failed";
+      await path.fallback();
+      pc.iceConnectionState = "connected";
+      pc.dispatchEvent(new Event("iceconnectionstatechange"));
+      path.authenticated();
+      pc.channel.receive({ retryDirect: true });
+      pc.channel.receive({ retryDirect: true });
+      await tick();
+      expect(counts()).toEqual([1, 0]);
+      expect(pc.restarts).toBe(2);
+    } finally {
+      path.stop();
+    }
+  });
   test("keeps the existing relay in the answer to an authenticated direct-path retry", async () => {
     const { pc, path, incoming, counts } = fixture();
     try {

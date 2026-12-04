@@ -51,6 +51,9 @@ export class DirectFirstRelay {
   #directTransfers = 0;
   #retry = 0;
   #timer?: ReturnType<typeof setTimeout>;
+  #initialRetry?: ReturnType<typeof setTimeout>;
+  #originalOfferer?: boolean;
+  #lastPromotion = -Infinity;
   #deliveryTimer?: ReturnType<typeof setInterval>;
   #grant?: TurnCredentials;
   #grantIssuer?: RelayIssuer;
@@ -78,8 +81,11 @@ export class DirectFirstRelay {
       return urls.length ? [{ ...server, urls }] : [];
     });
     const changed = () => {
+      if (pc.currentLocalDescription && this.#originalOfferer === undefined)
+        this.#originalOfferer = pc.currentLocalDescription.type === "offer";
       if (!this.connected) this.#probe = undefined;
       if (this.connected) {
+        clearTimeout(this.#initialRetry);
         this.#repairOverSocket = false;
         if (!this.#attempted) {
           clearTimeout(this.#timer);
@@ -109,13 +115,13 @@ export class DirectFirstRelay {
     pc.addEventListener("signalingstatechange", changed, {
       signal: this.#stop.signal,
     });
-    globalThis.addEventListener?.("online", () => this.promote(), {
+    globalThis.addEventListener?.("online", () => this.networkChanged(), {
       signal: this.#stop.signal,
     });
     const network = (
       globalThis.navigator as Navigator & { connection?: EventTarget }
     )?.connection;
-    network?.addEventListener("change", () => this.promote(), {
+    network?.addEventListener("change", () => this.networkChanged(), {
       signal: this.#stop.signal,
     });
     changed();
@@ -135,6 +141,9 @@ export class DirectFirstRelay {
   }
   get requesting() {
     return this.#requesting;
+  }
+  private get offersRestarts() {
+    return this.#originalOfferer ?? this.options.initiator;
   }
   /** Keep this ICE generation direct through the peer's final delivery receipt.
    * A lost final receipt leaves the generation direct until teardown. */
@@ -219,7 +228,7 @@ export class DirectFirstRelay {
           iceServers: [...(this.#direct.iceServers ?? []), ...servers],
         });
         this.#applied = true;
-        this.pc.restartIce();
+        this.startRelayNegotiation();
       }
       this.authenticated();
     } catch (error) {
@@ -228,9 +237,27 @@ export class DirectFirstRelay {
           "relay-refused",
           error instanceof RelayRefusal ? error.code : "unavailable",
         );
+      // The other endpoint may already hold a usable grant of its own.
+      if (!this.closed && !this.connected) this.startRelayNegotiation();
     } finally {
       this.#requesting = false;
     }
+  }
+  private startRelayNegotiation() {
+    if (!this.offersRestarts) return;
+    // Keep the offer/answer roles that established this DTLS association.
+    // The answerer stages its own TURN configuration. If it was still
+    // solving admission when our offer arrived, a later offer gathers it
+    // without waiting inside the signaling socket's serialized receive queue.
+    const retry = (index: number) => {
+      if (this.closed || this.connected || !this.#allowRelay) return;
+      if (this.pc.signalingState === "stable") this.pc.restartIce();
+      const delay = [5000, 15000, 30000][index];
+      if (delay !== undefined && !this.closed && !this.connected)
+        this.#initialRetry = setTimeout(() => retry(index + 1), delay);
+    };
+    clearTimeout(this.#initialRetry);
+    retry(0);
   }
   authenticated() {
     if (!this.options.authenticated() || !this.#allowRelay || this.closed)
@@ -243,7 +270,7 @@ export class DirectFirstRelay {
       this.#deliveryTimer = setInterval(() => {
         void this.proveDelivery();
       }, 1000);
-      this.schedulePromotion();
+      if (this.offersRestarts) this.schedulePromotion();
     }
   }
   acceptControl(channel: RTCDataChannel) {
@@ -326,7 +353,9 @@ export class DirectFirstRelay {
   private async controlMessage(frame: Record<string, unknown>) {
     if (!frame || typeof frame !== "object" || Object.keys(frame).length !== 1)
       return;
-    if (frame.customRelayOnly === true) {
+    if (frame.retryDirect === true) {
+      if (this.offersRestarts) this.promote();
+    } else if (frame.customRelayOnly === true) {
       // Only a pair whose two endpoints exclusively use caller-operated TURN
       // may send a large file on a relay. A mixed pair can spend a hosted grant.
       this.#remoteCustom = true;
@@ -447,15 +476,25 @@ export class DirectFirstRelay {
       if (this.#allowRelay && !this.closed) this.schedulePromotion();
     }, [5000, 30000, 120000][Math.min(this.#retry++, 2)]);
   }
+  private networkChanged() {
+    if (!this.controlOpen || !this.#allowRelay || this.closed) return;
+    if (this.offersRestarts) this.promote();
+    else if (performance.now() - this.#lastPromotion >= 5000) {
+      this.#lastPromotion = performance.now();
+      this.#control!.send(JSON.stringify({ retryDirect: true }));
+    }
+  }
   private promote() {
     if (
       !this.controlOpen ||
       !this.#allowRelay ||
       this.closed ||
-      this.pc.signalingState !== "stable"
+      this.pc.signalingState !== "stable" ||
+      performance.now() - this.#lastPromotion < 5000
     )
       return;
     try {
+      this.#lastPromotion = performance.now();
       this.prepareRetry();
       this.pc.restartIce();
     } catch {
@@ -491,7 +530,7 @@ export class DirectFirstRelay {
         ...this.pc.getConfiguration(),
         iceServers: [...(this.#direct.iceServers ?? []), ...servers],
       });
-      this.pc.restartIce();
+      this.startRelayNegotiation();
     } catch {
       /* The ordinary transport failure path handles a closed PC. */
     }
@@ -499,6 +538,7 @@ export class DirectFirstRelay {
   stop() {
     this.#stop.abort();
     clearTimeout(this.#timer);
+    clearTimeout(this.#initialRetry);
     clearInterval(this.#deliveryTimer);
     this.#control?.close();
   }

@@ -11,6 +11,7 @@ import { crypto_hash_sha512_BYTES } from "../../src/cryptography/interfaces";
 import { hashMerkleLeafWasm } from "../../src/utils/leafHash";
 import {
   createMessageChunkSealer,
+  decryptMessageChunk,
   TransferCellBindings,
 } from "../../src/handlers/messageChunkCrypto";
 import {
@@ -365,6 +366,65 @@ describe("named prekey cells", () => {
     expect((await receive(after, third, root)).ok).toBe(true);
     expect(after.receiverPrekeys.pool.local).toBe(pool - 1);
     fresh.sealer.wipe();
+  }, 60_000);
+
+  test("a reservation whose capsule never left is abandoned when its sealer is wiped", async () => {
+    const session = await authenticate(13);
+    const { root, plaintexts, bindings } = await stageNamedMessage(2);
+    const pool = session.receiverPrekeys.pool.local;
+    // Index 0 already acknowledged and nothing else to send: no capsule.
+    const unused = await sealerFor(session, root, bindings);
+    unused.sealer.wipe();
+    // The abandon is sealed asynchronously, then carried.
+    for (
+      let i = 0;
+      i < 50 && session.receiverPrekeys.pool.local === pool;
+      i++
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await session.flush();
+    }
+    expect(session.receiverPrekeys.pool.local).toBe(pool - 1);
+    // A sealer whose first cell left keeps its reservation: the receiver
+    // consumed it.
+    const used = await sealerFor(session, root, bindings);
+    expect(
+      (
+        await receive(
+          session,
+          await used.sealer.seal(plaintexts[0], root, 0),
+          root,
+        )
+      ).ok,
+    ).toBe(true);
+    used.sealer.wipe();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await session.flush();
+    expect(session.receiverPrekeys.pool.local).toBe(pool - 2);
+  }, 60_000);
+
+  test("a context that only admits a cached key cannot open a fresh cell", async () => {
+    const session = await authenticate(14);
+    const { root, plaintexts, bindings } = await stageNamedMessage(1);
+    const { step, sealer } = await sealerFor(session, root, bindings);
+    const frame = await sealer.seal(plaintexts[0], root, 0);
+    const result = decryptMessageChunk(
+      session.receiver.ratchetState!,
+      frame,
+      new Map(),
+      root,
+      module,
+      () => ({
+        epoch: step.pqContext!.epoch,
+        rootKey: new Uint8Array(32),
+        binding: new Uint8Array(32),
+        rootSuite: RATCHET_ROOT_SUITE_MLKEM1024,
+        cachedOnly: true,
+      }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.stateAdvanced).toBe(false);
+    sealer.wipe();
   }, 60_000);
 
   test("a sealer that sent index 0 has no recovery start, and a named key never seals without staging", async () => {

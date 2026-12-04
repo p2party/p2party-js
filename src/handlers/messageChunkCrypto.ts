@@ -477,6 +477,9 @@ export function createMessageChunkSealer(
     },
     wipe() {
       if (wiped) return;
+      // A reservation whose capsule never left (index 0 already acknowledged
+      // and nothing else sent, a cancel, a rebind) goes back to the peer.
+      if (!startHandled) pqContext.abandon?.();
       wipe();
       bindings.clear();
       nonces.fill(0);
@@ -695,7 +698,9 @@ const decryptChunk = (
     };
   }
 
-  // MISS — derive the message key on a CLONE.
+  // MISS — derive the message key on a CLONE. A context that only admits a
+  // cached key cannot derive one.
+  if (pqContext?.cachedOnly) return failedClosed();
   const clone = cloneRatchet(state);
   let messageKey: Uint8Array;
   try {

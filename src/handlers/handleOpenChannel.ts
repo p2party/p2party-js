@@ -776,14 +776,18 @@ export const handleOpenChannel = async (
     // registers it before this handler yields, so that lane's later cells
     // wait for the start instead of being dropped.
     if (classified.type === FRAME_TYPE_PREKEY_CONTROL) {
+      // Judged now, not when the channel opened: a lane the peer opened
+      // before this edge installed its cover runtime still carries cells.
+      const scheduledLane =
+        extChannel.label !== "main" && epc.coverRuntime !== undefined;
       if (
-        !(extChannel.label === "main" || isCoverLane) ||
+        !(extChannel.label === "main" || scheduledLane) ||
         !isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease)
       )
         return;
       const prekeys = epc.namedPrekeys;
-      if (!prekeys || Boolean(epc.coverRuntime) !== isCoverLane) return;
-      const packet = decodePrekeyControlFrame(data, isCoverLane);
+      if (!prekeys || Boolean(epc.coverRuntime) !== scheduledLane) return;
+      const packet = decodePrekeyControlFrame(data, scheduledLane);
       if (!packet) return;
       try {
         await prekeys.accept(packet);

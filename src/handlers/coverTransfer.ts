@@ -620,12 +620,13 @@ export interface ScheduledSendJobOptions {
   /** Real chunk indices only (decoys never resend); default is all indices. */
   readonly realChunkIndices?: readonly number[];
   /**
-   * One uniform cell sent on this job's ordered lane before any chunk: a
-   * named message's recovery start when index 0 was acknowledged under an
-   * earlier key. Index 0 is then never resent, so the job still fits its
-   * declared cell count.
+   * One uniform cell sent on this job's ordered lane just before its first
+   * chunk, and only if a chunk follows: a named message's recovery start
+   * when index 0 was acknowledged under an earlier key. Index 0 is then never
+   * resent, so the job still fits its declared cell count. Called at most
+   * once; null means none.
    */
-  readonly leadingCell?: Uint8Array;
+  readonly leadingCell?: () => Uint8Array | null;
 }
 
 /**
@@ -648,14 +649,11 @@ export const buildScheduledSendJob = (
     options.realChunkIndices ??
     Array.from({ length: options.totalChunks }, (_, index) => index);
 
-  if (
-    options.leadingCell !== undefined &&
-    options.leadingCell.length !== WIRE_CHUNK_FRAME_LEN
-  )
-    throw new Error("coverTransfer: a leading cell is not the uniform length");
-  // Offered until the scheduler reports it sent; a discarded copy (a rekey
-  // before its slot) is offered again.
-  let leading = options.leadingCell;
+  // Produced when the first chunk is due, then offered until the scheduler
+  // reports it sent; a discarded copy (a rekey before its slot) is offered
+  // again.
+  let leadingSource = options.leadingCell;
+  let leading: Uint8Array | undefined;
   let leadingInFlight = false;
 
   // A single job-run makes ONE pass over the real indices, offering each
@@ -681,12 +679,24 @@ export const buildScheduledSendJob = (
     declaredCellCount: options.totalChunks,
     exhausted: () => leading === undefined && cursor >= realIndices.length,
     nextCell: async (_slot: CoverJobSlot): Promise<Uint8Array | null> => {
+      const index = nextRealIndex();
+      if (index === null) return null; // dummy substitution: nothing left to send
+      if (leadingSource) {
+        const source = leadingSource;
+        leadingSource = undefined;
+        const cell = source();
+        if (cell) {
+          if (cell.length !== WIRE_CHUNK_FRAME_LEN)
+            throw new Error(
+              "coverTransfer: a leading cell is not the uniform length",
+            );
+          leading = cell;
+        }
+      }
       if (leading) {
         leadingInFlight = true;
         return Uint8Array.from(leading);
       }
-      const index = nextRealIndex();
-      if (index === null) return null; // dummy substitution: nothing left to send
       const cell = await options.sealSlotCell(index);
       if (cell === null) return null;
       if (cell.length !== WIRE_CHUNK_FRAME_LEN)

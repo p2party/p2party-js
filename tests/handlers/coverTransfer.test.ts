@@ -184,13 +184,17 @@ describe("scheduled-transfer send job", () => {
     const sealed: number[] = [];
     const acked = new Set([0]);
     const leading = uniformCell(0x99);
+    let produced = 0;
     const job = buildScheduledSendJob({
       runtime: fake.runtime,
       channelMessageLabel: LABEL,
       merkleRoot: new Uint8Array(64),
       totalChunks: 3,
       isChunkAcked: (index) => acked.has(index),
-      leadingCell: leading,
+      leadingCell: () => {
+        produced++;
+        return leading;
+      },
       sealSlotCell: (index) => {
         sealed.push(index);
         return uniformCell(index);
@@ -209,16 +213,35 @@ describe("scheduled-transfer send job", () => {
     expect(await job.nextCell(fakeSlot())).toBeNull();
     expect(job.exhausted?.()).toBe(true);
     expect(sealed).toEqual([1, 2]);
-    expect(() =>
-      buildScheduledSendJob({
-        runtime: fake.runtime,
-        channelMessageLabel: LABEL,
-        merkleRoot: new Uint8Array(64),
-        totalChunks: 1,
-        leadingCell: new Uint8Array(5),
-        sealSlotCell: () => uniformCell(0),
-      }),
-    ).toThrow("uniform length");
+    expect(produced).toBe(1);
+    const malformed = buildScheduledSendJob({
+      runtime: fake.runtime,
+      channelMessageLabel: LABEL,
+      merkleRoot: new Uint8Array(64),
+      totalChunks: 1,
+      leadingCell: () => new Uint8Array(5),
+      sealSlotCell: () => uniformCell(0),
+    });
+    await expect(malformed.nextCell(fakeSlot())).rejects.toThrow(
+      "uniform length",
+    );
+    // With every chunk acknowledged, no recovery start is produced at all.
+    let unused = 0;
+    const idle = buildScheduledSendJob({
+      runtime: fake.runtime,
+      channelMessageLabel: LABEL,
+      merkleRoot: new Uint8Array(64),
+      totalChunks: 2,
+      isChunkAcked: () => true,
+      leadingCell: () => {
+        unused++;
+        return leading;
+      },
+      sealSlotCell: () => uniformCell(0),
+    });
+    expect(await idle.nextCell(fakeSlot())).toBeNull();
+    expect(idle.exhausted?.()).toBe(true);
+    expect(unused).toBe(0);
   });
 
   test("seals one chunk per slot in order and dummy-substitutes when exhausted", async () => {

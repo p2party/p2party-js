@@ -6,7 +6,10 @@ import {
   NAMED_PREKEY_ADVERT,
   NAMED_PREKEY_POOL_DIRECT,
   NAMED_PREKEY_POOL_RELAY,
+  NAMED_PREKEY_ABANDON,
+  NAMED_PREKEY_STOCK,
   type NamedPrekeyKem,
+  type NamedPrekeyOptions,
   type NamedPrekeys,
 } from "../../src/cryptography/namedPrekeys";
 import { selectMessageMlKem } from "../../src/cryptography/nativeMessageMlKem";
@@ -137,6 +140,11 @@ interface LinkOptions {
   readonly kemsB?: [NamedPrekeyKem, NamedPrekeyKem];
   /** One-way delay of every control packet, in milliseconds. */
   readonly delayMs?: number;
+  /** Further options for each side. */
+  readonly optionsA?: NamedPrekeyOptions;
+  readonly optionsB?: NamedPrekeyOptions;
+  /** Return false to lose a packet B sends to A. */
+  readonly deliverToA?: (packet: Uint8Array) => boolean;
 }
 
 interface Link {
@@ -166,20 +174,14 @@ const link = async (
   options: LinkOptions = {},
 ): Promise<Link> => {
   const exporter = digest(8);
-  const a = await createNamedPrekeys(
-    module,
-    exporter,
-    true,
-    policy(true),
-    options.kemsA ? { kems: options.kemsA } : {},
-  );
-  const b = await createNamedPrekeys(
-    module,
-    exporter,
-    false,
-    policy(false),
-    options.kemsB ? { kems: options.kemsB } : {},
-  );
+  const a = await createNamedPrekeys(module, exporter, true, policy(true), {
+    ...options.optionsA,
+    ...(options.kemsA && { kems: options.kemsA }),
+  });
+  const b = await createNamedPrekeys(module, exporter, false, policy(false), {
+    ...options.optionsB,
+    ...(options.kemsB && { kems: options.kemsB }),
+  });
   opened.push(a, b);
   const aToB: Uint8Array[] = [];
   const bToA: Uint8Array[] = [];
@@ -193,6 +195,8 @@ const link = async (
     countAdvert: boolean,
   ) => {
     log.push(encodePrekeyControlFrame(packet, false));
+    if (countAdvert && options.deliverToA && !options.deliverToA(packet))
+      return;
     // In order, each packet after its own one-way delay.
     const arrival = new Promise((resolve) =>
       setTimeout(resolve, options.delayMs ?? 0),
@@ -543,62 +547,211 @@ describe("named per-message prekeys", () => {
     );
   }, 60_000);
 
-  test("a state copy taken before a refill cannot open a message sent to a key generated after it", async () => {
+  test("a commit and an abandon each wipe the slot's secrets", async () => {
     const recorded = recordingKems();
     const edge = await link(
       () => NAMED_PREKEY_POOL_DIRECT,
       () => NAMED_PREKEY_POOL_DIRECT,
       { kemsB: recorded.kems },
     );
-    // The copy: every secret key the receiver holds now.
-    const copy = recorded.pairs.map((pair, index) => ({
-      kem: index % 2,
-      secretKey: pair.secretKey.slice(),
-      publicKey: pair.publicKey.slice(),
-    }));
-    const copiedIds = new Set<bigint>();
-    for (let i = 0; i < 4; i++) {
-      const sent = await edge.a.takeSend(undefined, rootFor(i));
-      copiedIds.add(sent.epoch);
-      await receive(edge.b, sent.epoch, rootFor(i), sent.capsule, `old-${i}`);
+    // Slot n owns pairs 2n and 2n + 1, in advertising order.
+    const slotPairs = (n: number) => recorded.pairs.slice(2 * n, 2 * n + 2);
+    const first = await edge.a.takeSend(undefined, rootFor(0));
+    const second = await edge.a.takeSend(undefined, rootFor(1));
+    for (const pair of [...slotPairs(0), ...slotPairs(1)])
+      expect(pair.destroyed).toBe(false);
+    await receive(edge.b, first.epoch, rootFor(0), first.capsule, "c");
+    for (const pair of slotPairs(0)) {
+      expect(pair.destroyed).toBe(true);
+      expect(pair.secretKey.some(Boolean)).toBe(false);
     }
-    // Four commits bring the pool to three: one refill of four new pairs.
-    await until(() => edge.a.pool.remote === NAMED_PREKEY_POOL_DIRECT);
-    expect(recorded.pairs.length).toBe(copy.length + 2 * 4);
-    // Spend the three remaining pre-copy pairs, then one generated after it.
-    for (let i = 4; i < 7; i++) {
-      const sent = await edge.a.takeSend(undefined, rootFor(i));
-      await receive(edge.b, sent.epoch, rootFor(i), sent.capsule, `old-${i}`);
-    }
-    const fresh = await edge.a.takeSend(undefined, rootFor(99));
-    expect(fresh.epoch).toBeGreaterThan(7n);
-    recorded.decapsulations.length = 0;
-    const opened = await receive(
-      edge.b,
-      fresh.epoch,
-      rootFor(99),
-      fresh.capsule,
-      "fresh",
-    );
-    expect(opened?.rootKey).toEqual(fresh.rootKey);
-    expect(recorded.decapsulations).toHaveLength(2);
-    // No copied secret key reproduces either shared secret.
-    for (const { kem, ciphertext, sharedSecret } of recorded.decapsulations)
-      for (const old of copy.filter((entry) => entry.kem === kem)) {
-        const attempt = await recorded.real[kem].decapsulate(
-          ciphertext,
-          old.secretKey,
-        );
-        expect(attempt.sharedSecret).not.toEqual(sharedSecret);
-        attempt.destroy();
-      }
-    // And the keys it was sent to are not among the copied public keys.
-    for (const fresh of recorded.pairs.slice(copy.length, copy.length + 2))
-      for (const old of copy)
-        expect(old.publicKey).not.toEqual(fresh.publicKey);
+    second.abandon();
+    await until(() => slotPairs(1).every((pair) => pair.destroyed));
+    for (const pair of slotPairs(1))
+      expect(pair.secretKey.some(Boolean)).toBe(false);
+    expect(slotPairs(2).some((pair) => pair.destroyed)).toBe(false);
   }, 60_000);
 
-  test("advert bounds: replays are ignored and an oversized pool is refused", async () => {
+  test("a capsule reflected to its sender, or replayed into another edge, opens nothing", async () => {
+    const edge = await link(
+      () => NAMED_PREKEY_POOL_DIRECT,
+      () => NAMED_PREKEY_POOL_DIRECT,
+    );
+    const sent = await edge.a.takeSend(undefined, rootFor(3));
+    // A holds its own slot with the same identifier.
+    const localBefore = edge.a.pool.local;
+    await edge.a.prepareStart(sent.epoch, rootFor(3), sent.capsule);
+    expect(edge.a.resolve(sent.epoch, "r", rootFor(3), false)).toBeNull();
+    await edge.a.accept(sent.recovery);
+    expect(edge.a.resolve(sent.epoch, "r", rootFor(3), false)).toBeNull();
+    expect(edge.a.pool.local).toBe(localBefore);
+
+    // Pools with another exporter, epoch or member pair hold slots with the
+    // same identifier and cannot open it either.
+    const variants: Array<[Uint8Array, ConfirmedMessagePolicy]> = [
+      [digest(9), policy(false)],
+      [digest(8), { ...policy(false), epoch: 4n }],
+      [digest(8), { ...policy(false), localMember: digest(43) }],
+      [digest(8), { ...policy(false), roomAnchor: digest(2) }],
+    ];
+    for (const [exporter, other] of variants) {
+      const stranger = await createNamedPrekeys(module, exporter, false, other);
+      opened.push(stranger);
+      await stranger.start(
+        () => {},
+        () => NAMED_PREKEY_POOL_DIRECT,
+      );
+      expect(stranger.pool.local).toBe(7);
+      await stranger.prepareStart(sent.epoch, rootFor(3), sent.capsule);
+      expect(stranger.resolve(sent.epoch, "r", rootFor(3), false)).toBeNull();
+      expect(stranger.pool.local).toBe(7);
+    }
+    // The genuine receiver still opens it.
+    expect(
+      (await receive(edge.b, sent.epoch, rootFor(3), sent.capsule, "r"))
+        ?.rootKey,
+    ).toEqual(sent.rootKey);
+  }, 120_000);
+
+  test("a cached message's context cannot derive a key, and an empty root is refused", async () => {
+    const edge = await link(
+      () => NAMED_PREKEY_POOL_DIRECT,
+      () => NAMED_PREKEY_POOL_DIRECT,
+    );
+    const sent = await edge.a.takeSend(undefined, rootFor(4));
+    await receive(edge.b, sent.epoch, rootFor(4), sent.capsule, "k");
+    const cached = edge.b.resolve(sent.epoch, "k", rootFor(4), true)!;
+    expect(cached.cachedOnly).toBe(true);
+    const { combinePqMessageKey } =
+      await import("../../src/cryptography/pqMessageKey");
+    const header = { dhPub: new Uint8Array(32).fill(1), N: 0, PN: 0 };
+    expect(() =>
+      combinePqMessageKey(new Uint8Array(32).fill(2), cached, header, module),
+    ).toThrow("empty PQ root");
+    expect(() =>
+      combinePqMessageKey(
+        new Uint8Array(32).fill(2),
+        { ...cached, cachedOnly: undefined },
+        header,
+        module,
+      ),
+    ).toThrow("empty PQ root");
+  }, 60_000);
+
+  test("relayed pool: two leaked reservations age out and the sender continues", async () => {
+    const edge = await link(
+      () => NAMED_PREKEY_POOL_RELAY,
+      () => NAMED_PREKEY_POOL_RELAY,
+      { optionsB: { candidateTtlMs: 60 } },
+    );
+    // Both prekeys reserved; their capsules arrive but no cell ever does.
+    const first = await edge.a.takeSend(undefined, rootFor(0));
+    const second = await edge.a.takeSend(undefined, rootFor(1));
+    await edge.b.accept(first.recovery);
+    await edge.b.accept(second.recovery);
+    expect(edge.a.pool.remote).toBe(0);
+    expect(edge.b.pool.local).toBe(2);
+    // Without aging this would wait until the edge re-authenticated.
+    const third = await edge.a.takeSend(undefined, rootFor(2));
+    expect(third.epoch).toBeGreaterThan(second.epoch);
+    expect(
+      await receive(edge.b, third.epoch, rootFor(2), third.capsule, "t"),
+    ).not.toBeNull();
+  }, 60_000);
+
+  test("one capsule open per identifier, and abandon-driven refills are bounded", async () => {
+    let decapsulations = 0;
+    const recorded = recordingKems();
+    const counting: [NamedPrekeyKem, NamedPrekeyKem] = [
+      {
+        ...recorded.kems[0],
+        decapsulate: (ciphertext, secretKey) => {
+          decapsulations++;
+          return recorded.kems[0].decapsulate(ciphertext, secretKey);
+        },
+      },
+      recorded.kems[1],
+    ];
+    const edge = await link(
+      () => NAMED_PREKEY_POOL_RELAY,
+      () => NAMED_PREKEY_POOL_RELAY,
+      { kemsB: counting, optionsA: { stockReportMs: 20 } },
+    );
+    const sent = await edge.a.takeSend(undefined, rootFor(0));
+    const other = await edge.a.takeSend(undefined, rootFor(1));
+    // The same capsule twice at once, and another capsule for the same
+    // identifier afterwards: one decapsulation in all.
+    await Promise.all([
+      edge.b.prepareStart(sent.epoch, rootFor(0), sent.capsule),
+      edge.b.prepareStart(sent.epoch, rootFor(0), sent.capsule),
+    ]);
+    await edge.b.accept(sent.recovery);
+    const foreign = other.capsule;
+    await edge.b.prepareStart(sent.epoch, rootFor(0), foreign);
+    expect(decapsulations).toBe(1);
+    expect(edge.b.resolve(sent.epoch, "s", rootFor(0), false)?.rootKey).toEqual(
+      sent.rootKey,
+    );
+
+    // Reserve-and-abandon in a loop: refills stop after fourteen a minute,
+    // and a stock report still keeps the sender alive.
+    other.abandon();
+    await edge.idle();
+    const advertsBefore = edge.bToA.length;
+    const reportsBefore = edge.aToB.filter(
+      (frame) => frame[5] === NAMED_PREKEY_STOCK,
+    ).length;
+    for (let i = 0; i < 17; i++) {
+      const reserved = await edge.a.takeSend(undefined, rootFor(10 + i));
+      reserved.abandon();
+      await edge.idle();
+    }
+    const adverts = edge.bToA.length - advertsBefore;
+    const reports =
+      edge.aToB.filter((frame) => frame[5] === NAMED_PREKEY_STOCK).length -
+      reportsBefore;
+    // Fourteen abandon-driven refills; every further one answered a report,
+    // and those are answered at most once a second.
+    expect(reports).toBeGreaterThan(0);
+    expect(adverts).toBeLessThanOrEqual(14 + reports + 1);
+  }, 120_000);
+
+  test("a lost advert is sent again after the starved sender's stock report", async () => {
+    let lose = false;
+    const edge = await link(
+      () => NAMED_PREKEY_POOL_RELAY,
+      () => NAMED_PREKEY_POOL_RELAY,
+      {
+        optionsA: { stockReportMs: 20 },
+        deliverToA: (packet) => {
+          if (!lose || packet[0] !== NAMED_PREKEY_ADVERT) return true;
+          lose = false;
+          return false;
+        },
+      },
+    );
+    lose = true;
+    const first = await edge.a.takeSend(undefined, rootFor(0));
+    // The refill this commit triggers is lost on the way.
+    await receive(edge.b, first.epoch, rootFor(0), first.capsule, "f");
+    await until(() => !lose);
+    await edge.idle();
+    await edge.a.takeSend(undefined, rootFor(1));
+    expect(edge.a.pool.remote).toBe(0);
+    const reports = () =>
+      edge.aToB.filter((frame) => frame[5] === NAMED_PREKEY_STOCK).length;
+    // Starved: the report goes out, and the same identifier comes back.
+    const third = await edge.a.takeSend(undefined, rootFor(2));
+    expect(reports()).toBeGreaterThan(0);
+    expect(
+      await receive(edge.b, third.epoch, rootFor(2), third.capsule, "t"),
+    ).not.toBeNull();
+    expect(edge.aToB.some((frame) => frame[5] === NAMED_PREKEY_ABANDON)).toBe(
+      false,
+    );
+  }, 60_000);
+
+  test("advert bounds: replays are ignored, an oversized pool and an oversized packet are refused", async () => {
     const edge = await link(
       () => NAMED_PREKEY_POOL_DIRECT,
       () => NAMED_PREKEY_POOL_DIRECT,
@@ -617,6 +770,39 @@ describe("named per-message prekeys", () => {
     forged[40] ^= 1;
     await expect(edge.a.accept(forged)).rejects.toThrow();
     expect(edge.a.pool.remote).toBe(7);
+
+    // A second responder with the same control keys advertises seven fresh
+    // identifiers: fourteen unused would exceed the bound.
+    const extra: Uint8Array[] = [];
+    const twin = await createNamedPrekeys(
+      module,
+      digest(8),
+      false,
+      policy(false),
+      { firstPrekeyId: 1000n },
+    );
+    opened.push(twin);
+    await twin.start(
+      (packet) => extra.push(packet),
+      () => NAMED_PREKEY_POOL_DIRECT,
+    );
+    expect(extra[0].length).toBe(advert.length);
+    await expect(edge.a.accept(extra[0])).rejects.toThrow("Too many");
+    expect(edge.a.pool.remote).toBe(7);
+
+    // The largest valid advert is accepted by an empty pool; one byte more
+    // is dropped unread.
+    const empty = await createNamedPrekeys(
+      module,
+      digest(8),
+      true,
+      policy(true),
+    );
+    opened.push(empty);
+    await empty.accept(Uint8Array.of(...extra[0], 0));
+    expect(empty.pool.remote).toBe(0);
+    await empty.accept(extra[0]);
+    expect(empty.pool.remote).toBe(7);
   }, 60_000);
 });
 

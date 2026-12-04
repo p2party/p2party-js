@@ -812,7 +812,7 @@ describe("a named message pass", () => {
     }
   });
 
-  test("leads a pass whose index 0 was acknowledged under an earlier key with the recovery start", async () => {
+  test("leads a pass whose index 0 was acknowledged under an earlier key with the recovery start, only if a cell follows", async () => {
     const staged = await stageMessage(4, 1);
     const msg = messageFor(staged, new CountingStore(staged.rows), module);
     try {
@@ -833,6 +833,19 @@ describe("a named message pass", () => {
       };
       const channel = await openChannel(staged);
       const controls: Uint8Array[] = [];
+      // Every cell is already acknowledged: no start, nothing sent.
+      await sendChunks(
+        channel as unknown as IRTCDataChannel,
+        sealer,
+        msg,
+        undefined,
+        new Set([0, 1, 2, 3]),
+        undefined,
+        undefined,
+        () => events.push("control"),
+      );
+      expect(events).toEqual([]);
+      expect(channel.sent).toHaveLength(0);
       await sendChunks(
         channel as unknown as IRTCDataChannel,
         sealer,
@@ -843,10 +856,12 @@ describe("a named message pass", () => {
         undefined,
         (packet) => {
           events.push("control");
+          // The start leaves before the first re-encrypted cell.
+          expect(channel.sent).toHaveLength(0);
           controls.push(packet);
         },
       );
-      expect(events.slice(0, 2)).toEqual(["recovery", "control"]);
+      expect(events.slice(1, 3)).toEqual(["recovery", "control"]);
       expect(controls).toEqual([Uint8Array.of(4, 1, 2)]);
       expect(events.filter((event) => event.startsWith("seal")).sort()).toEqual(
         ["seal 1", "seal 3"],
@@ -864,7 +879,7 @@ describe("a named message pass", () => {
         undefined,
         () => events.push("control"),
       );
-      expect(events).toEqual(["recovery", "seal 3"]);
+      expect(events).toEqual(["seal 3", "recovery"]);
 
       // A recovery start with no control transport is an error, not a drop.
       recovery = Uint8Array.of(4);

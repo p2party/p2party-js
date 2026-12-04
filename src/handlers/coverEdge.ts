@@ -469,8 +469,8 @@ export interface ScheduledSendParams {
   readonly sealSlotCell: (chunkIndex: number) => Promise<Uint8Array | null>;
   readonly getAckedChunks?: () => ReadonlySet<number>;
   readonly isChunkAcked?: (chunkIndex: number) => boolean;
-  /** A named recovery start sent on the job's lane before any chunk. */
-  readonly leadingCell?: Uint8Array;
+  /** A named recovery start sent on the job's lane before its first chunk. */
+  readonly leadingCell?: () => Uint8Array | null;
 }
 
 /**

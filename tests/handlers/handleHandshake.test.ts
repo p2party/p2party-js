@@ -537,6 +537,49 @@ describe("performHandshakeCore (root agreement over a mock channel)", () => {
     ).toBe(true);
   });
 
+  test("a peer binding another per-message mechanism fails key confirmation", async () => {
+    const module = await loadTestModule();
+    const base = new Uint8Array(160).fill(0x73);
+    const [initiatorTransport, responderTransport] = linkedTransports();
+    const [initiatorParams, responderParams] = await makeNoPinHandshakeParams(
+      module,
+      base,
+    );
+    const mechanism = (label: string) =>
+      Uint8Array.of(...base, ...new TextEncoder().encode(label));
+    const results = await Promise.allSettled([
+      performHandshakeCore(
+        initiatorTransport,
+        {
+          ...initiatorParams,
+          channelInput: mechanism("p2party/named-prekeys/v1"),
+          frameTagBase: 0x10,
+        },
+        module,
+      ),
+      performHandshakeCore(
+        responderTransport,
+        {
+          ...responderParams,
+          channelInput: mechanism("p2party/confirmed-message/v1"),
+          frameTagBase: 0x10,
+        },
+        module,
+      ),
+    ]);
+    for (const result of results)
+      if (result.status === "fulfilled") {
+        wipeRatchet(result.value.state);
+        result.value.secret.fill(0);
+      }
+    const reasons = results
+      .filter((r): r is PromiseRejectedResult => r.status === "rejected")
+      .map((r) => String(r.reason));
+    expect(reasons.some((reason) => /key-confirmation/i.test(reason))).toBe(
+      true,
+    );
+  });
+
   test("honest establishment uses HELLO plus three chained confirmation flights", async () => {
     const module = await loadTestModule();
     const [initiatorTransport, responderTransport] = linkedTransports();

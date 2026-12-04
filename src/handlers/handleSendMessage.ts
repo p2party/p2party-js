@@ -1008,15 +1008,20 @@ export const sendChunks = async (
     throw new Error("Outbound channel label does not match its Merkle root");
 
   // Index 0 was acknowledged under an earlier key: reintroduce this key's
-  // capsule before any re-encrypted missing cell.
-  if (reconcileAcked && (reconcileAcked.has(0) || receipts?.has?.(0))) {
+  // capsule just before the first re-encrypted missing cell, and only if one
+  // is sent. An unsent capsule is abandoned when the sealer is wiped.
+  let recoveryDue = Boolean(
+    reconcileAcked && (reconcileAcked.has(0) || receipts?.has?.(0)),
+  );
+  const leadWithRecovery = (): void => {
+    if (!recoveryDue) return;
+    recoveryDue = false;
     const recovery = sealer.recoveryStart?.() ?? null;
-    if (recovery) {
-      if (!transmitControl)
-        throw new Error("A named recovery start has no control transport");
-      transmitControl(recovery);
-    }
-  }
+    if (!recovery) return;
+    if (!transmitControl)
+      throw new Error("A named recovery start has no control transport");
+    transmitControl(recovery);
+  };
 
   // Receipts landing during this pass shrink the window; acks that predate the
   // pass (resume replays) must not count against frames sent in this pass.
@@ -1111,6 +1116,7 @@ export const sendChunks = async (
     throwIfTransferAborted(signal);
     try {
       if (reconcileAcked && receipts?.has?.(iRandom)) continue;
+      leadWithRecovery();
       channel.send(frame.buffer as ArrayBuffer);
       if (staged.real) sentRealThisPass++;
     } catch (error) {
@@ -2409,19 +2415,15 @@ export const sendScheduled = async (
           throw error;
         }
         // Index 0 acknowledged under an earlier key: this job's lane carries
-        // the recovery start as its first cell, ahead of every missing cell.
-        let recovery: Uint8Array | null = null;
-        try {
-          recovery = hasChunkAcked(roomId, target.peerId, transferId, 0)
-            ? (chunkSealer.recoveryStart?.() ?? null)
-            : null;
-        } catch (error) {
-          chunkSealer.wipe();
-          stepped.messageKey.fill(0);
-          stepped.pqContext?.rootKey.fill(0);
-          releasePq();
-          throw error;
-        }
+        // the recovery start as its first cell, ahead of the first missing
+        // cell, and only if one is sent.
+        const sealerForRecovery = chunkSealer;
+        const recovery = hasChunkAcked(roomId, target.peerId, transferId, 0)
+          ? (): Uint8Array | null => {
+              const packet = sealerForRecovery.recoveryStart?.() ?? null;
+              return packet ? encodePrekeyControlFrame(packet, true) : null;
+            }
+          : undefined;
         let wiped = false;
         const sealer = makeScheduledSlotSealer(
           message,
@@ -2461,9 +2463,7 @@ export const sendScheduled = async (
             sealSlotCell: sealer,
             isChunkAcked: (index) =>
               hasChunkAcked(roomId, target.peerId, transferId, index),
-            leadingCell: recovery
-              ? encodePrekeyControlFrame(recovery, true)
-              : undefined,
+            leadingCell: recovery,
           });
           if (!enqueued)
             throw new Error("v4 scheduled send: edge has no cover runtime");

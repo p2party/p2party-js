@@ -36,7 +36,16 @@ import type { PqMessageKeyContext } from "./pqMessageKey";
  *
  * The room's signed suite stays "mlkem1024-hqc5-v510-v1" (ML-KEM-1024 and
  * HQC-5 per message). This mechanism label is bound separately, into the
- * handshake transcript and into every key below.
+ * handshake transcript and into every key below. Every key also depends on
+ * the handshake exporter of this edge generation, so a capsule never opens
+ * in another generation even if pools or control keys were ever kept.
+ *
+ * Liveness: a sender abandons every reservation whose capsule never left; a
+ * receiver ages out candidates that no cell consumes; a starved sender
+ * reports the highest identifier it has seen, and the receiver re-sends any
+ * advert lost after it. Work an authenticated peer can cause is bounded: one
+ * capsule open per identifier, at most a pool's worth pending, and a limit on
+ * refills triggered by abandons.
  */
 export const NAMED_PREKEY_MECHANISM = "p2party/named-prekeys/v1";
 
@@ -44,6 +53,8 @@ export const NAMED_PREKEY_MECHANISM = "p2party/named-prekeys/v1";
 export const NAMED_PREKEY_ADVERT = 1;
 export const NAMED_PREKEY_ABANDON = 2;
 export const NAMED_PREKEY_RECOVERY = 4;
+/** A starved sender's report: the highest identifier it has seen. */
+export const NAMED_PREKEY_STOCK = 5;
 /** AEAD label of a capsule, both in a first cell and in a recovery start. */
 const START = 3;
 
@@ -61,6 +72,15 @@ const MAX_ID = (1n << 64n) - 1n;
 const REPLAY_WINDOW = 64n;
 /** Received-message bindings outlive their cache keys only by accident. */
 const MAX_RECEIVED_BINDINGS = 1024;
+/** An opened capsule that no cell consumes is released after this. */
+const CANDIDATE_TTL_MS = 120_000;
+/** A starved sender first reports its stock after this, then backs off. */
+const STOCK_REPORT_MS = 2_000;
+const MAX_STOCK_REPORT_MS = 30_000;
+/** A receiver answers at most one stock report per second. */
+const STOCK_ANSWER_MS = 1_000;
+/** Refills an abandoning peer can trigger per minute. */
+const ABANDON_REFILLS_PER_MINUTE = 2 * 7;
 
 /** The narrow KEM surface this module uses. Tests may wrap real backends. */
 export interface NamedPrekeyKem {
@@ -79,6 +99,12 @@ export interface NamedPrekeyKem {
 export interface NamedPrekeyOptions {
   /** ML-KEM-1024 then HQC-5. Production omits this and selects both. */
   readonly kems?: readonly [NamedPrekeyKem, NamedPrekeyKem];
+  /** Tests: how long an opened, unconsumed candidate lives. */
+  readonly candidateTtlMs?: number;
+  /** Tests: how long a starved sender waits before its first report. */
+  readonly stockReportMs?: number;
+  /** Tests: identifiers this side advertises start after this one. */
+  readonly firstPrekeyId?: bigint;
 }
 
 /** The context of one outgoing message, owned by its sender. */
@@ -107,9 +133,9 @@ const equal = (a: Uint8Array, b: Uint8Array): boolean =>
 const label = (name: string): Uint8Array => text.encode(name);
 
 interface Candidate {
-  readonly capsule: Uint8Array;
   readonly root: Uint8Array;
   readonly context: PqMessageKeyContext;
+  readonly openedAt: number;
 }
 interface Slot {
   readonly pairs: MlKemKeyPair[];
@@ -124,6 +150,7 @@ interface Slot {
  * sender's outgoing direction label is the receiver's incoming one.
  */
 const deriveMessageRoot = async (
+  salt: Uint8Array,
   context: Uint8Array,
   publicKeys: Uint8Array,
   ciphertexts: Uint8Array,
@@ -141,7 +168,7 @@ const deriveMessageRoot = async (
   const ikm = concatBytes(...secrets.map((secret) => secret.sharedSecret));
   let prk: Uint8Array | undefined;
   try {
-    prk = await hkdfSha512Extract(new Uint8Array(64), ikm);
+    prk = await hkdfSha512Extract(salt, ikm);
     return {
       rootKey: await hkdfSha512Expand(
         prk,
@@ -177,10 +204,18 @@ export async function createNamedPrekeys(
   )
     throw new Error("Invalid authenticated named prekey policy");
   const suite = text.encode(policy.suite);
+  // Unique to this handshake: the scope, the control keys and every message
+  // root depend on it.
+  const edgeId = await hkdfSha512Expand(
+    exporter,
+    concatBytes(DOMAIN, label("edge")),
+    32,
+  );
   const scope = await sha512(
     concatBytes(
       DOMAIN,
       label("scope"),
+      edgeId,
       roomAnchor,
       policyDigest,
       u64(epoch),
@@ -206,6 +241,14 @@ export async function createNamedPrekeys(
   } finally {
     keys.fill(0);
   }
+  // The HKDF-Extract salt of every message root on this edge generation.
+  const rootSalt = await hkdfSha512Expand(
+    exporter,
+    concatBytes(DOMAIN, label("message-root"), scope),
+    64,
+  );
+  const candidateTtlMs = options.candidateTtlMs ?? CANDIDATE_TTL_MS;
+  const stockReportMs = options.stockReportMs ?? STOCK_REPORT_MS;
 
   let release = (): void => {};
   let kems: readonly NamedPrekeyKem[];
@@ -228,6 +271,7 @@ export async function createNamedPrekeys(
   const maxAdvert = 1 + AEAD_OVERHEAD + MAX_NAMED_PREKEY_POOL * advertItem;
   const recoveryBytes = 1 + ID_BYTES + ROOT_BYTES + NAMED_PREKEY_START_BYTES;
   const abandonBytes = 1 + AEAD_OVERHEAD + ID_BYTES;
+  const stockBytes = 1 + AEAD_OVERHEAD + ID_BYTES + 8 + 1;
 
   /** Our advertised pairs that the peer has not consumed or abandoned. */
   const local = new Map<bigint, Slot>();
@@ -246,12 +290,18 @@ export async function createNamedPrekeys(
   const advertMutex = new AsyncMutex();
   const closedController = new AbortController();
   let wake = Promise.withResolvers<void>();
-  let lastId = 0n;
+  let lastId = options.firstPrekeyId ?? 0n;
   let highestAdvert = 0n;
   let advertWindow = 0n;
   let refill: Promise<void> | undefined;
   let transmit: ((wire: Uint8Array) => void) | undefined;
   let poolTarget: () => number = () => NAMED_PREKEY_POOL_RELAY;
+  let sweepTimer: ReturnType<typeof setTimeout> | undefined;
+  let stockTimer: ReturnType<typeof setTimeout> | undefined;
+  let stockDelay = stockReportMs;
+  let starving = 0;
+  let lastStockAnswer = -Infinity;
+  const abandonRefills: number[] = [];
 
   const closed = (): boolean => closedController.signal.aborted;
   const requireOpen = (): void => {
@@ -337,6 +387,61 @@ export async function createNamedPrekeys(
     });
   };
 
+  // A capsule whose cells never come (a lost message, a sender that went
+  // away) would hold its slot forever and stall a small pool.
+  const armSweep = (): void => {
+    if (sweepTimer !== undefined || closed()) return;
+    let next = Infinity;
+    for (const slot of local.values())
+      if (slot.candidate)
+        next = Math.min(next, slot.candidate.openedAt + candidateTtlMs);
+    if (next === Infinity) return;
+    sweepTimer = setTimeout(
+      () => {
+        sweepTimer = undefined;
+        if (closed()) return;
+        const now = performance.now();
+        let aged = false;
+        for (const [id, slot] of local)
+          if (
+            slot.candidate &&
+            now - slot.candidate.openedAt >= candidateTtlMs
+          ) {
+            local.delete(id);
+            wipeSlot(slot);
+            aged = true;
+          }
+        if (aged) scheduleFill();
+        armSweep();
+      },
+      Math.max(0, next - performance.now()),
+    );
+  };
+
+  // A sender with an empty pool tells the receiver how far it got, so a lost
+  // advert is sent again. Reports back off up to MAX_STOCK_REPORT_MS.
+  const armStockReport = (): void => {
+    if (stockTimer !== undefined || closed()) return;
+    stockTimer = setTimeout(() => {
+      stockTimer = undefined;
+      if (closed() || starving === 0 || remote.size > 0) return;
+      void sealControl(
+        NAMED_PREKEY_STOCK,
+        concatBytes(
+          u64(highestAdvert),
+          u64(advertWindow),
+          Uint8Array.of(remote.size),
+        ),
+      )
+        .then(send)
+        .catch(() => {
+          /* The next report or a new generation retries. */
+        });
+      stockDelay = Math.min(stockDelay * 2, MAX_STOCK_REPORT_MS);
+      armStockReport();
+    }, stockDelay);
+  };
+
   const advertSeen = (id: bigint): boolean =>
     id <= highestAdvert &&
     (highestAdvert - id >= REPLAY_WINDOW ||
@@ -356,14 +461,8 @@ export async function createNamedPrekeys(
   async function openStart(id: bigint, root: Uint8Array, capsule: Uint8Array) {
     if (closed()) return;
     const slot = local.get(id);
-    if (!slot) return;
-    const previous = slot.candidate;
-    if (
-      previous &&
-      equal(previous.capsule, capsule) &&
-      equal(previous.root, root)
-    )
-      return;
+    // The first capsule that opens for an identifier wins.
+    if (!slot || slot.candidate) return;
     const context = concatBytes(incoming, Uint8Array.of(START), u64(id), root);
     const ciphertexts = await aesOpen(inKey, context, capsule);
     const results: MlKemDecapsulation[] = [];
@@ -382,15 +481,15 @@ export async function createNamedPrekeys(
         offset = end;
       }
       material = await deriveMessageRoot(
+        rootSalt,
         context,
         slot.publicKeys,
         ciphertexts,
         results,
       );
-      if (closed() || local.get(id) !== slot) return;
-      slot.candidate?.context.rootKey.fill(0);
+      if (closed() || local.get(id) !== slot || slot.candidate) return;
       slot.candidate = {
-        capsule: capsule.slice(),
+        openedAt: performance.now(),
         root: root.slice(),
         context: {
           rootKey: material.rootKey,
@@ -401,6 +500,7 @@ export async function createNamedPrekeys(
         },
       };
       material = undefined;
+      armSweep();
     } finally {
       for (const result of results) result.destroy();
       material?.rootKey.fill(0);
@@ -420,10 +520,13 @@ export async function createNamedPrekeys(
     )
       return Promise.resolve();
     const slot = local.get(id);
-    if (!slot) return Promise.resolve();
-    const known = slot.candidate;
-    if (known && equal(known.capsule, capsule) && equal(known.root, root))
-      return Promise.resolve();
+    // One open per identifier, the first that succeeds wins, and no more
+    // pending opens than a pool holds: a peer cannot buy unlimited
+    // decapsulations with capsules.
+    if (!slot || slot.candidate) return Promise.resolve();
+    const pending = opening.get(id);
+    if (pending) return pending;
+    if (opening.size >= MAX_NAMED_PREKEY_POOL) return Promise.resolve();
     const ownedRoot = root.slice();
     const ownedCapsule = capsule.slice();
     // Registered synchronously, so a cell handled after this control in the
@@ -477,6 +580,8 @@ export async function createNamedPrekeys(
       }
       if (kind === NAMED_PREKEY_ABANDON) {
         if (wire.length !== abandonBytes) return;
+      } else if (kind === NAMED_PREKEY_STOCK) {
+        if (wire.length !== stockBytes) return;
       } else if (kind === NAMED_PREKEY_ADVERT) {
         if (
           wire.length < 1 + AEAD_OVERHEAD + advertItem ||
@@ -495,13 +600,50 @@ export async function createNamedPrekeys(
         );
         requireOpen();
         if (kind === NAMED_PREKEY_ABANDON) {
+          // An identifier already committed or unknown is ignored.
           const id = readId(body, 0);
           const slot = local.get(id);
           if (slot) {
             local.delete(id);
             wipeSlot(slot);
-            scheduleFill();
+            const now = performance.now();
+            while (abandonRefills.length && now - abandonRefills[0] >= 60_000)
+              abandonRefills.shift();
+            if (abandonRefills.length < ABANDON_REFILLS_PER_MINUTE) {
+              abandonRefills.push(now);
+              scheduleFill();
+            }
           }
+          return;
+        }
+        if (kind === NAMED_PREKEY_STOCK) {
+          const now = performance.now();
+          if (now - lastStockAnswer < STOCK_ANSWER_MS) return;
+          lastStockAnswer = now;
+          // Unopened pairs the peer never saw (its highest identifier and replay
+          // window say which) were in an advert that never arrived: send
+          // exactly those again.
+          const highest = readId(body, 0);
+          const seenWindow = readId(body, 8);
+          const seenByPeer = (id: bigint): boolean =>
+            id <= highest &&
+            (highest - id >= REPLAY_WINDOW ||
+              ((seenWindow >> (highest - id)) & 1n) === 1n);
+          const lost = [...local].filter(
+            ([id, slot]) => !seenByPeer(id) && !slot.candidate,
+          );
+          if (lost.length) {
+            send(
+              await sealControl(
+                NAMED_PREKEY_ADVERT,
+                concatBytes(
+                  ...lost.map(([id, slot]) =>
+                    concatBytes(u64(id), slot.publicKeys),
+                  ),
+                ),
+              ),
+            );
+          } else scheduleFill();
           return;
         }
         if (body.length % advertItem !== 0)
@@ -520,7 +662,10 @@ export async function createNamedPrekeys(
           markAdvert(id);
           remote.set(id, publicKeys);
         }
-        if (fresh.length) notify();
+        if (fresh.length) {
+          stockDelay = stockReportMs;
+          notify();
+        }
       });
     },
 
@@ -540,7 +685,16 @@ export async function createNamedPrekeys(
         signal?.throwIfAborted();
         const next = remote.entries().next();
         if (next.done) {
-          await waitWithTransferAbort(wake.promise, signal);
+          starving++;
+          armStockReport();
+          try {
+            await waitWithTransferAbort(wake.promise, signal);
+          } finally {
+            if (--starving === 0) {
+              clearTimeout(stockTimer);
+              stockTimer = undefined;
+            }
+          }
           continue;
         }
         const [id, publicKeys] = next.value;
@@ -576,6 +730,7 @@ export async function createNamedPrekeys(
             ...results.map((result) => result.ciphertext),
           );
           material = await deriveMessageRoot(
+            rootSalt,
             context,
             publicKeys,
             ciphertexts,
@@ -631,6 +786,8 @@ export async function createNamedPrekeys(
     ): PqMessageKeyContext | null {
       if (closed()) return null;
       const used = received.get(cacheKey);
+      // A cached message reuses its stored key: this sentinel only admits
+      // that cache hit and can never be combined into a new key.
       if (used)
         return cached && used.id === id && equal(used.root, root)
           ? {
@@ -638,6 +795,7 @@ export async function createNamedPrekeys(
               rootKey: new Uint8Array(32),
               binding: used.binding,
               rootSuite: RATCHET_ROOT_SUITE_MLKEM1024,
+              cachedOnly: true,
             }
           : null;
       if (cached) return null;
@@ -684,6 +842,11 @@ export async function createNamedPrekeys(
       if (closed()) return;
       closedController.abort(new Error("Named prekeys closed"));
       transmit = undefined;
+      clearTimeout(sweepTimer);
+      clearTimeout(stockTimer);
+      sweepTimer = stockTimer = undefined;
+      rootSalt.fill(0);
+      edgeId.fill(0);
       release();
       for (const slot of local.values()) wipeSlot(slot);
       local.clear();

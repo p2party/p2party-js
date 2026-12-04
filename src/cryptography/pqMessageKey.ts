@@ -32,6 +32,11 @@ export interface PqMessageKeyContext {
    * cell never consumes the prekey.
    */
   readonly firstUse?: true;
+  /**
+   * Set on a receiver's context for a message whose key is already cached:
+   * it admits that cache hit and must never derive a new key.
+   */
+  readonly cachedOnly?: true;
 }
 
 export const PQ_MESSAGE_KEY_BYTES = crypto_aead_chacha20poly1305_ietf_KEYBYTES;
@@ -163,6 +168,10 @@ export const combinePqMessageKey = (
       PQ_MESSAGE_KEY_BYTES,
     );
     const info = encodeInfo(context, header);
+    // Fail closed on an absent root: an all-zero root is a placeholder,
+    // never key material.
+    if (context.cachedOnly || !context.rootKey.some(Boolean))
+      throw new Error("pqMessageKey: refusing an empty PQ root");
     rootCopy = Uint8Array.from(context.rootKey);
     prk = hkdfExtract(rootCopy, classicalMessageKey, module);
     return hkdfExpand(prk, info, PQ_MESSAGE_KEY_BYTES, module);

@@ -4,6 +4,7 @@ type IceRestartTarget = Pick<
 > & {
   iceConnectionState?: RTCIceConnectionState;
   ensureFreshIceConfiguration?: () => Promise<boolean | void>;
+  relayPath?: { restartAfterConfigurationChange(): void };
 };
 
 export type IceCandidateRepairResult = "restarted" | "disconnected" | "healthy";
@@ -38,7 +39,8 @@ export const repairIceTransportAfterCandidateFailure = async (
     )
       return "healthy";
     try {
-      target.restartIce();
+      if (target.relayPath) target.relayPath.restartAfterConfigurationChange();
+      else target.restartIce();
       return "restarted";
     } catch {
       // The connection can close between the state check and restartIce().

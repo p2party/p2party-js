@@ -81,6 +81,10 @@ export class DirectFirstRelay {
       return urls.length ? [{ ...server, urls }] : [];
     });
     const changed = () => {
+      if (pc.signalingState === "closed") {
+        this.stop();
+        return;
+      }
       if (pc.currentLocalDescription && this.#originalOfferer === undefined)
         this.#originalOfferer = pc.currentLocalDescription.type === "offer";
       if (!this.connected) this.#probe = undefined;
@@ -144,6 +148,14 @@ export class DirectFirstRelay {
   }
   private get offersRestarts() {
     return this.#originalOfferer ?? this.options.initiator;
+  }
+  /** Configuration changes and candidate repair use the same offer owner as
+   * scheduled retries. A late restart must preserve an established DTLS role. */
+  restartAfterConfigurationChange() {
+    if (this.closed || this.#requesting || this.pc.signalingState !== "stable")
+      return;
+    if (this.offersRestarts) this.pc.restartIce();
+    else if (this.controlOpen) this.requestPeerRetry();
   }
   /** Keep this ICE generation direct through the peer's final delivery receipt.
    * A lost final receipt leaves the generation direct until teardown. */
@@ -214,7 +226,10 @@ export class DirectFirstRelay {
         this.#grant = handle;
         this.#issuedAt = performance.now();
       }
-      if (this.closed) return;
+      if (this.closed) {
+        this.returnAbandonedGrant();
+        return;
+      }
       this.options.observe("relay-granted");
       if (!this.#allowRelay) {
         await this.returnSlot();
@@ -354,7 +369,7 @@ export class DirectFirstRelay {
     if (!frame || typeof frame !== "object" || Object.keys(frame).length !== 1)
       return;
     if (frame.retryDirect === true) {
-      if (this.offersRestarts) this.promote();
+      if (this.offersRestarts) this.promote(true);
     } else if (frame.customRelayOnly === true) {
       // Only a pair whose two endpoints exclusively use caller-operated TURN
       // may send a large file on a relay. A mixed pair can spend a hosted grant.
@@ -479,15 +494,18 @@ export class DirectFirstRelay {
   private networkChanged() {
     if (!this.controlOpen || !this.#allowRelay || this.closed) return;
     if (this.offersRestarts) this.promote();
-    else if (performance.now() - this.#lastPromotion >= 5000) {
+    else this.requestPeerRetry();
+  }
+  private requestPeerRetry() {
+    if (performance.now() - this.#lastPromotion >= 5000) {
       this.#lastPromotion = performance.now();
       this.#control!.send(JSON.stringify({ retryDirect: true }));
     }
   }
-  private promote() {
+  private promote(peerRequested = false) {
     if (
       !this.controlOpen ||
-      !this.#allowRelay ||
+      (!this.#allowRelay && !peerRequested) ||
       this.closed ||
       this.pc.signalingState !== "stable" ||
       performance.now() - this.#lastPromotion < 5000
@@ -495,7 +513,7 @@ export class DirectFirstRelay {
       return;
     try {
       this.#lastPromotion = performance.now();
-      this.prepareRetry();
+      if (this.#allowRelay) this.prepareRetry();
       this.pc.restartIce();
     } catch {
       /* The next scheduled direct attempt keeps the current session. */
@@ -535,11 +553,25 @@ export class DirectFirstRelay {
       /* The ordinary transport failure path handles a closed PC. */
     }
   }
+  private returnAbandonedGrant() {
+    if (!this.#grant || !this.#grantIssuer) return;
+    const grant = this.#grant;
+    const issuer = this.#grantIssuer;
+    this.#grant = undefined;
+    this.#grantIssuer = undefined;
+    // The closed transport cannot consume this reservation again. Its
+    // cancellation signal must not also cancel the issuer's release request.
+    void issuer.returnRelay(grant).catch(() => {
+      /* An unreachable issuer enforces the original expiry. */
+    });
+  }
   stop() {
+    if (this.#stop.signal.aborted) return;
     this.#stop.abort();
     clearTimeout(this.#timer);
     clearTimeout(this.#initialRetry);
     clearInterval(this.#deliveryTimer);
     this.#control?.close();
+    this.returnAbandonedGrant();
   }
 }

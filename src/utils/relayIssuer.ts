@@ -78,6 +78,7 @@ function relayPost(endpoint: URL, fetchImpl: RelayFetch) {
       credentials: "omit",
       cache: "no-store",
       referrerPolicy: "no-referrer",
+      keepalive: "returnUsername" in payload,
       signal: signal
         ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
         : AbortSignal.timeout(8000),
@@ -95,6 +96,24 @@ function relayPost(endpoint: URL, fetchImpl: RelayFetch) {
       throw new Error(`Relay issuer returned HTTP ${response.status}`);
     return value;
   };
+}
+
+// Once the issuing POST is sent, the operator can already have committed a
+// reservation. Read that bounded response even if the caller goes away, then
+// retire the credential at the same endpoint before reporting cancellation.
+async function redeemRelay(
+  post: ReturnType<typeof relayPost>,
+  bearer: string | undefined,
+  payload: object,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const grant = readRelayGrant(await post(bearer, payload));
+  if (signal?.aborted) {
+    await post(grant.credential, { returnUsername: grant.username });
+    signal.throwIfAborted();
+  }
+  return grant;
 }
 
 /** Obtain and return a grant at the primary store that issued this introduction seat. */
@@ -133,7 +152,7 @@ export function createSeatRelayIssuer({
     async requestRelay({ signal } = {}) {
       const challenge = readAdmissionChallenge(await post(seat, {}, signal));
       const work = await solveAdmissionWork(challenge, { signal });
-      const grant = readRelayGrant(await post(seat, work, signal));
+      const grant = await redeemRelay(post, seat, work, signal);
       issued.set(grant, {
         username: grant.username,
         credential: grant.credential,
@@ -226,16 +245,15 @@ export function createAccountRelayIssuer({
       );
       const signature = await sign(signed);
       requireCurrent();
-      const grant = readRelayGrant(
-        await post(undefined, { account, ...work, signature }, signal),
+      const grant = await redeemRelay(
+        post,
+        undefined,
+        { account, ...work, signature },
+        signal,
       );
       if (!current() || !grant.urls.every((url) => role.urls.includes(url))) {
         // The reservation exists even when policy changed while it was issued.
-        await post(
-          grant.credential,
-          { returnUsername: grant.username },
-          signal,
-        );
+        await post(grant.credential, { returnUsername: grant.username });
         throw new Error("Relay account or advertised TURN endpoints changed");
       }
       issued.set(grant, {

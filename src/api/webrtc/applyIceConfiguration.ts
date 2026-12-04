@@ -18,6 +18,12 @@ const cloneIceServer = (server: RTCIceServer): RTCIceServer => ({
 const hasStartedNegotiation = (connection: IRTCPeerConnection): boolean =>
   connection.localDescription != null || connection.remoteDescription != null;
 
+const restart = (connection: IRTCPeerConnection) => {
+  if (connection.relayPath)
+    connection.relayPath.restartAfterConfigurationChange();
+  else connection.restartIce();
+};
+
 /**
  * Apply the room's current effective ICE servers to every live transport.
  *
@@ -70,7 +76,7 @@ export const applyRoomIceConfiguration = (
       try {
         connection.setConfiguration(configuration);
         if (restartIceAfterApply && hasStartedNegotiation(connection))
-          connection.restartIce();
+          restart(connection);
       } catch {
         // A room must never retain a mixture of old and new relay
         // generations. If authoritative restoration is impossible, retire
@@ -92,7 +98,7 @@ export const applyRoomIceConfiguration = (
     }
     if (restartIceAfterApply)
       for (const { connection } of snapshots)
-        if (hasStartedNegotiation(connection)) connection.restartIce();
+        if (hasStartedNegotiation(connection)) restart(connection);
   } catch (error) {
     if (failurePolicy === "close")
       for (const { connection } of snapshots) retireOne(connection);

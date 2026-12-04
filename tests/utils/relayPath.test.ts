@@ -75,6 +75,7 @@ class Peer extends EventTarget {
 function fixture(
   caller: RTCConfiguration = direct,
   initialRole?: "offer" | "answer",
+  issuedAfter?: Promise<void>,
 ) {
   const pc = new Peer(),
     events: string[] = [],
@@ -98,6 +99,7 @@ function fixture(
       issuer: () => ({
         requestRelay: async () => {
           requests++;
+          if (issuedAfter) await issuedAfter;
           return grant;
         },
         returnRelay: async (issued) => {
@@ -119,6 +121,27 @@ function fixture(
   };
 }
 describe("direct-first ICE", () => {
+  test("a closed generation returns its existing grant exactly once", async () => {
+    const { pc, path, counts } = fixture();
+    pc.iceConnectionState = "failed";
+    await path.fallback();
+    path.stop();
+    path.stop();
+    await tick();
+    expect(counts()).toEqual([1, 1]);
+  });
+  test("a grant issued while its transport closes is returned without applying TURN", async () => {
+    const release = Promise.withResolvers<void>();
+    const { pc, path, counts } = fixture(direct, "offer", release.promise);
+    pc.iceConnectionState = "failed";
+    const pending = path.fallback();
+    path.stop();
+    release.resolve();
+    await pending;
+    expect(counts()).toEqual([1, 1]);
+    expect(pc.restarts).toBe(0);
+    expect(pc.config.iceServers).toEqual(direct.iceServers);
+  });
   test("the original answerer stages its own TURN configuration without swapping DTLS roles", async () => {
     const { pc, path, counts } = fixture(direct, "answer");
     try {
@@ -130,6 +153,10 @@ describe("direct-first ICE", () => {
       pc.iceConnectionState = "connected";
       pc.dispatchEvent(new Event("iceconnectionstatechange"));
       path.authenticated();
+      path.restartAfterConfigurationChange();
+      expect(pc.channel.sent.map((s) => JSON.parse(s))).toEqual([
+        { retryDirect: true },
+      ]);
       pc.channel.receive({ retryDirect: true });
       await tick();
       expect(pc.restarts).toBe(0);

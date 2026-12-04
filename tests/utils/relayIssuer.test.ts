@@ -24,6 +24,35 @@ const grant = {
 const seat = "a".repeat(43);
 const storeOrigin = "http://127.0.0.1:5349";
 describe("relay admission", () => {
+  test("cancelling while a grant is being issued retires the reservation before rejecting", async () => {
+    const abort = new AbortController();
+    const requests: string[] = [];
+    const issuer = createSeatRelayIssuer({
+      storeOrigin,
+      seat,
+      fetchImpl: async (_, init) => {
+        const body = JSON.parse(String(init.body));
+        if (body.returnUsername) {
+          expect(init.keepalive).toBe(true);
+          expect(init.signal?.aborted).toBe(false);
+          requests.push("return");
+          return Response.json({ returned: true });
+        }
+        if (body.challenge) {
+          requests.push("issue");
+          abort.abort();
+          expect(init.signal?.aborted).toBe(false);
+          return Response.json(grant);
+        }
+        requests.push("challenge");
+        return Response.json({ ...puzzle, difficulty: 1 });
+      },
+    });
+    await expect(
+      issuer.requestRelay({ signal: abort.signal }),
+    ).rejects.toThrow();
+    expect(requests).toEqual(["challenge", "issue", "return"]);
+  });
   test("finds the server's SHA-512/v2 known answer, independent of the client's wall clock", async () => {
     expect(await solveAdmissionWork(puzzle)).toEqual({
       challenge: puzzle.challenge,

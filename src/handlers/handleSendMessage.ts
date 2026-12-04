@@ -1172,6 +1172,7 @@ const resumeChannel = async (
     toPeerId,
   ) => deleteDBSendQueue(label, toPeerId),
   clock: PollClock = realPollClock,
+  plaintextBytes = Infinity,
 ): Promise<{
   epc: IRTCPeerConnection;
   channel: IRTCDataChannel;
@@ -1191,6 +1192,7 @@ const resumeChannel = async (
       throwIfTransferAborted(signal);
       continue;
     }
+    epc.relayPath?.admitPayload(plaintextBytes);
     try {
       // A previous build may have left ciphertext in the legacy durable queue.
       // Drop it before the replacement channel can observe bufferedamountlow:
@@ -1782,8 +1784,43 @@ export const sendWithReconcile = async (
     const openTimeout = epc.relayPath?.acceptsRelay
       ? RECONNECT_RESUME_TIMEOUT_MS
       : undefined;
-    if (!(await waitForOpen(currentChannel, openTimeout, undefined, signal)))
-      throw new Error("Message DataChannel did not open before send timeout");
+    if (!(await waitForOpen(currentChannel, openTimeout, undefined, signal))) {
+      throwIfTransferAborted(signal);
+      // On a recovered capped route the far end may have opened SCTP while
+      // the local DCEP acknowledgement never arrived. No payload was written.
+      // Reopen this message once, only on the same live authenticated lease.
+      if (
+        !epc.relayPath?.acceptsRelay ||
+        currentChannel.readyState !== "connecting" ||
+        !isResumableAuthenticatedTransport(epc, roomId, peerId) ||
+        epc.ratchetGateLease !== transportGateLease
+      )
+        throw new Error("Message DataChannel did not open before send timeout");
+      closeTransferChannel(currentChannel);
+      const replacement = await resumeChannel(
+        api,
+        roomId,
+        peerId,
+        channelMessageLabel,
+        [epc],
+        dataChannels,
+        dependencies.resumeTimeoutMs ?? RECONNECT_RESUME_TIMEOUT_MS,
+        signal,
+        deleteSendQueue,
+        dependencies.resumeClock,
+        message.plaintextBytes ?? Infinity,
+      );
+      if (!replacement)
+        throw new Error("Message DataChannel did not open before send timeout");
+      currentChannel = replacement.channel;
+      if (
+        !isResumableAuthenticatedTransport(epc, roomId, peerId) ||
+        epc.ratchetGateLease !== transportGateLease
+      )
+        throw new Error(
+          "Authenticated message transport changed during channel opening",
+        );
+    }
     throwIfTransferAborted(signal);
 
     // Initial pass: all chunks (real + decoy), real frames held inside the
@@ -1869,6 +1906,7 @@ export const sendWithReconcile = async (
           signal,
           deleteSendQueue,
           dependencies.resumeClock,
+          message.plaintextBytes ?? Infinity,
         );
         if (!resumed) break;
         // Adopt the replacement channel BEFORE re-deriving: re-binding can
@@ -2866,11 +2904,15 @@ export const handleSendMessage = async (
             )
           : runPeerSendFanout(
               targets,
-              ({ epc }) =>
-                handleOpenChannel(
+              ({ epc }) => {
+                // Park the payload before creating a DCEP channel, whose label
+                // already identifies a transfer even if no user frame follows.
+                epc.relayPath?.admitPayload(message.plaintextBytes ?? Infinity);
+                return handleOpenChannel(
                   { channel: channelMessageLabel, epc, roomId, dataChannels },
                   api,
-                ),
+                );
+              },
               async ({ peerId, epc }, channel) => {
                 await sendWithReconcile(
                   channel,

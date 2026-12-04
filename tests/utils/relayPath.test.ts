@@ -22,11 +22,15 @@ class Channel extends EventTarget {
   label = RELAY_CONTROL_CHANNEL;
   readyState = "open";
   sent: string[] = [];
+  answerChecks = true;
   close() {
     this.readyState = "closed";
   }
   send(value: string) {
     this.sent.push(value);
+    const { checkRetry } = JSON.parse(value);
+    if (checkRetry && this.answerChecks)
+      queueMicrotask(() => this.receive({ readyRetry: checkRetry }));
   }
   receive(value: object) {
     this.dispatchEvent(
@@ -192,6 +196,7 @@ describe("direct-first ICE", () => {
       pc.dispatchEvent(new Event("iceconnectionstatechange"));
       path.authenticated();
       pc.transferBusy = true;
+      path.transferActivity();
       pc.channel.receive({ retryDirect: true });
       await tick();
       expect(pc.restarts).toBe(1);
@@ -199,6 +204,57 @@ describe("direct-first ICE", () => {
       path.transferEnded();
       await new Promise((resolve) => setTimeout(resolve, 2100));
       expect(pc.restarts).toBe(2);
+    } finally {
+      path.stop();
+    }
+  });
+  test("a direct retry needs the other browser's current idle acknowledgement", async () => {
+    const { pc, path } = fixture(direct, "offer");
+    try {
+      pc.channel.answerChecks = false;
+      pc.iceConnectionState = "failed";
+      await path.fallback();
+      pc.iceConnectionState = "connected";
+      pc.dispatchEvent(new Event("iceconnectionstatechange"));
+      path.authenticated();
+      // A stale native channel that has made no progress cannot block repair.
+      pc.transferBusy = true;
+      pc.channel.receive({ retryDirect: true });
+      await tick();
+      const { checkRetry } = JSON.parse(pc.channel.sent.at(-1)!);
+      expect(checkRetry).toBeString();
+      pc.channel.receive({ readyRetry: crypto.randomUUID() });
+      await tick();
+      expect(pc.restarts).toBe(1);
+      pc.channel.receive({ readyRetry: checkRetry });
+      pc.channel.receive({ readyRetry: checkRetry });
+      await tick();
+      expect(pc.restarts).toBe(2);
+    } finally {
+      path.stop();
+    }
+  });
+  test("the answerer holds the retry while its own outgoing transfer opens", async () => {
+    const { pc, path } = fixture(direct, "answer");
+    try {
+      pc.iceConnectionState = "failed";
+      await path.fallback();
+      pc.iceConnectionState = "connected";
+      pc.dispatchEvent(new Event("iceconnectionstatechange"));
+      path.authenticated();
+      pc.transferBusy = true;
+      path.transferActivity();
+      const nonce = crypto.randomUUID();
+      pc.channel.receive({ checkRetry: nonce });
+      await tick();
+      expect(pc.channel.sent).toEqual([]);
+      pc.transferBusy = false;
+      path.transferEnded();
+      await new Promise((resolve) => setTimeout(resolve, 2100));
+      expect(pc.channel.sent.map((s) => JSON.parse(s))).toEqual([
+        { readyRetry: nonce },
+      ]);
+      expect(pc.restarts).toBe(0);
     } finally {
       path.stop();
     }
@@ -326,7 +382,9 @@ describe("direct-first ICE", () => {
       await new Promise((resolve) => setTimeout(resolve, 5100));
       expect(pc.restarts).toBe(2);
       expect(pc.config.iceServers).toEqual([...direct.iceServers, grant]);
-      expect(pc.channel.sent).toHaveLength(0);
+      expect(pc.channel.sent.map((s) => JSON.parse(s))).toEqual([
+        { checkRetry: expect.any(String) },
+      ]);
       pc.selected = "host";
       pc.channel.dispatchEvent(new Event("open"));
       await tick();

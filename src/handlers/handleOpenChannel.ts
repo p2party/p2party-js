@@ -287,7 +287,8 @@ export const handleOpenChannel = async (
       throw new Error("Too many message DataChannels on one peer edge");
     }
     epc.messageChannels.add(extChannel);
-    if (extChannel.label.includes("~") && epc.relayPath)
+    if (extChannel.label.includes("~") && epc.relayPath) {
+      epc.relayPath.transferActivity();
       extChannel.addEventListener(
         "close",
         () => epc.relayPath?.transferEnded(),
@@ -295,6 +296,7 @@ export const handleOpenChannel = async (
           once: true,
         },
       );
+    }
   }
   const transportGateLease = epc.ratchetGateLease;
   const awaitAuthenticatedTransport = async (): Promise<boolean> => {
@@ -679,6 +681,7 @@ export const handleOpenChannel = async (
         async (receipt) => {
           if (!isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease))
             return;
+          epc.relayPath?.transferActivity();
           await handleReadReceipt(
             receipt,
             extChannel.label,
@@ -723,6 +726,7 @@ export const handleOpenChannel = async (
         epc.receiveMessageModule,
         receiveAbort.signal,
       );
+      if (accepted) epc.relayPath?.transferActivity();
       if (!accepted) {
         console.error(
           "Closing message DataChannel: receive queue budget exceeded",

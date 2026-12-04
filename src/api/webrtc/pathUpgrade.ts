@@ -1,4 +1,5 @@
 import { randomUuidV4, isUuidV4 } from "../../utils/correlationId";
+import { RECONNECT_RESUME_TIMEOUT_MS } from "../../utils/constants";
 import {
   directIceConfiguration,
   hasRelayCandidate,
@@ -56,7 +57,11 @@ export class DirectFirstRelay {
   #originalOfferer?: boolean;
   #lastPromotion = -Infinity;
   #idleAfter = 0;
+  #lastTransferActivity = -Infinity;
   #promotionDeferred = false;
+  #retryCheck?: string;
+  #peerRetryCheck?: string;
+  #peerRetryTimer?: ReturnType<typeof setTimeout>;
   #deliveryTimer?: ReturnType<typeof setInterval>;
   #grant?: TurnCredentials;
   #grantIssuer?: RelayIssuer;
@@ -149,12 +154,16 @@ export class DirectFirstRelay {
   get requesting() {
     return this.#requesting;
   }
+  transferActivity() {
+    this.#lastTransferActivity = performance.now();
+  }
   transferEnded() {
     // Let the next queued message open its channel following a receipt before
     // disturbing the working SCTP path with a directly negotiated ICE retry.
     this.#idleAfter = performance.now() + 2000;
     if (this.#promotionDeferred && !this.closed && this.#allowRelay)
       this.schedulePromotion(2000);
+    if (this.#peerRetryCheck) this.answerRetryCheck(this.#peerRetryCheck);
   }
   private get offersRestarts() {
     return this.#originalOfferer ?? this.options.initiator;
@@ -164,18 +173,24 @@ export class DirectFirstRelay {
   restartAfterConfigurationChange() {
     if (this.closed || this.#requesting || this.pc.signalingState !== "stable")
       return;
-    if (this.offersRestarts) this.pc.restartIce();
+    if (this.controlOpen && this.#allowRelay) this.networkChanged();
+    else if (this.offersRestarts) this.pc.restartIce();
     else if (this.controlOpen) this.requestPeerRetry();
   }
-  /** Keep this ICE generation direct through the peer's final delivery receipt.
-   * A lost final receipt leaves the generation direct until teardown. */
-  reservePayload(totalBytes: number) {
+  /** Check hosted-relay limits before creating a message-specific stream. */
+  admitPayload(totalBytes: number): "either" | "direct" {
     if (
       (this.#custom.length && this.#remoteCustom) ||
       totalBytes <= MAX_HOSTED_RELAY_FILE_BYTES
     )
-      return;
+      return "either";
     if (this.#allowRelay) throw new DirectConnectionRequiredError();
+    return "direct";
+  }
+  /** Keep this ICE generation direct through the peer's final delivery receipt.
+   * A lost final receipt leaves the generation direct until teardown. */
+  reservePayload(totalBytes: number) {
+    if (this.admitPayload(totalBytes) !== "direct") return;
     this.#directTransfers++;
     return () => {
       this.#directTransfers--;
@@ -340,6 +355,8 @@ export class DirectFirstRelay {
         if (this.#control === channel) {
           this.#control = undefined;
           this.#remoteCustom = false;
+          this.#retryCheck = this.#peerRetryCheck = undefined;
+          clearTimeout(this.#peerRetryTimer);
         }
       },
       { signal: this.#stop.signal },
@@ -380,6 +397,29 @@ export class DirectFirstRelay {
       return;
     if (frame.retryDirect === true) {
       if (this.offersRestarts) this.promote(true);
+    } else if (
+      typeof frame.checkRetry === "string" &&
+      isUuidV4(frame.checkRetry)
+    ) {
+      if (!this.offersRestarts) this.answerRetryCheck(frame.checkRetry);
+    } else if (
+      typeof frame.readyRetry === "string" &&
+      frame.readyRetry === this.#retryCheck
+    ) {
+      this.#retryCheck = undefined;
+      if (
+        this.deferForTransfer() ||
+        !this.offersRestarts ||
+        this.pc.signalingState !== "stable"
+      )
+        return;
+      this.#lastPromotion = performance.now();
+      try {
+        if (this.#allowRelay) this.prepareRetry();
+        this.pc.restartIce();
+      } catch {
+        /* A transport changing state can retry on its next timer. */
+      }
     } else if (frame.customRelayOnly === true) {
       // Only a pair whose two endpoints exclusively use caller-operated TURN
       // may send a large file on a relay. A mixed pair can spend a hosted grant.
@@ -488,6 +528,7 @@ export class DirectFirstRelay {
       this.#attempted = false;
       this.#retry = 0;
       this.#promotionDeferred = false;
+      this.#retryCheck = undefined;
     } catch {
       this.#returnAfter = performance.now() + 5000;
     } finally {
@@ -517,32 +558,58 @@ export class DirectFirstRelay {
       this.#control!.send(JSON.stringify({ retryDirect: true }));
     }
   }
-  private promote(peerRequested = false) {
-    if (this.#allowRelay) {
-      if (this.options.transferActive?.()) {
-        this.#promotionDeferred = true;
-        return;
-      }
-      const gap = this.#idleAfter - performance.now();
-      if (gap > 0) {
-        this.#promotionDeferred = true;
-        this.schedulePromotion(gap);
-        return;
-      }
+  private transferDelay() {
+    if (!this.#allowRelay) return 0;
+    // Either browser can have a connecting SCTP stream that its peer has not
+    // seen. A silent stream can delay the retry for only one opening budget.
+    const now = performance.now();
+    return Math.max(
+      0,
+      this.#idleAfter - now,
+      this.options.transferActive?.()
+        ? this.#lastTransferActivity + RECONNECT_RESUME_TIMEOUT_MS - now
+        : 0,
+    );
+  }
+  private answerRetryCheck(check: string) {
+    clearTimeout(this.#peerRetryTimer);
+    if (!this.controlOpen || this.closed) return;
+    this.#peerRetryCheck = check;
+    const delay = this.transferDelay();
+    if (delay > 0) {
+      this.#peerRetryTimer = setTimeout(
+        () => this.answerRetryCheck(check),
+        delay,
+      );
+      return;
+    }
+    this.#peerRetryCheck = undefined;
+    this.#control!.send(JSON.stringify({ readyRetry: check }));
+  }
+  private deferForTransfer() {
+    const delay = this.transferDelay();
+    if (delay > 0) {
+      this.#promotionDeferred = true;
+      this.schedulePromotion(delay);
+      return true;
     }
     this.#promotionDeferred = false;
+    return false;
+  }
+  private promote(peerRequested = false) {
     if (
       !this.controlOpen ||
       (!this.#allowRelay && !peerRequested) ||
       this.closed ||
       this.pc.signalingState !== "stable" ||
+      this.deferForTransfer() ||
       performance.now() - this.#lastPromotion < 5000
     )
       return;
     try {
       this.#lastPromotion = performance.now();
-      if (this.#allowRelay) this.prepareRetry();
-      this.pc.restartIce();
+      this.#retryCheck ??= randomUuidV4();
+      this.#control!.send(JSON.stringify({ checkRetry: this.#retryCheck }));
     } catch {
       /* The next scheduled direct attempt keeps the current session. */
     }
@@ -598,6 +665,7 @@ export class DirectFirstRelay {
     this.#stop.abort();
     clearTimeout(this.#timer);
     clearTimeout(this.#initialRetry);
+    clearTimeout(this.#peerRetryTimer);
     clearInterval(this.#deliveryTimer);
     this.#control?.close();
     this.returnAbandonedGrant();

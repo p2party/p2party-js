@@ -29,6 +29,8 @@ and use the same backup for their next payment. Rooms work independently of the 
 
 Applications with a peer-coordinated group can send attachments and voice recordings using the same padded file cells and streaming SHA-512 as named rooms. [Files over an existing group connection](docs/session-api.md#files-over-an-existing-group-connection)
 
+Peer-hosted groups can encrypt each message end to end with `createGroupEnvelopes` from `p2party/session`. Each recipient gets a fresh X25519 + ML-KEM-1024 + HQC-5 secret for every message under a single-use prekey it advertised, so a forwarding member that is not a recipient cannot read what it relays. The envelope provides confidentiality and binds each capsule to the sender digest, the recipient, the prekey's generation and identifier and the message ID. It does not authenticate the sender or the body: sign the plaintext and verify that signature after opening, before using the data. Detecting a truncated multi-part message is also the caller's job, for example with a hash of the whole object. A relay that knows a recipient's public prekeys can spend them with bogus capsules; that amounts to dropping the messages, and the caller's re-seal path recovers. [Group envelopes](docs/session-api.md#end-to-end-group-envelopes)
+
 ## What is shipped
 
 - Named rooms use a WebRTC mesh. Each edge authenticates interactive 3DH and [ML-KEM-1024](https://csrc.nist.gov/pubs/fips/203/final). PIN rooms additionally authenticate with [CPace](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-cpace-21).

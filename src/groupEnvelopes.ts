@@ -26,6 +26,22 @@ import type { NamedPrekeyKem } from "./cryptography/namedPrekeys";
  * and wraps the content key separately for each recipient under one unused
  * prekey of that recipient. A forwarder carries capsules it cannot open. The
  * recipient erases the prekey secret after the first successful open.
+ *
+ * What it does not do: the envelope gives confidentiality and binds each
+ * capsule to the sender digest, the recipient, the prekey's generation and
+ * identifier and the message ID, but it does not authenticate the sender or
+ * the body. Callers authenticate content with their own signature over the
+ * plaintext and verify it after `openKey`/`open`, before using the data.
+ * Truncation of multi-part content is the caller's to detect, for example
+ * with a hash of the whole object. A relay that knows a recipient's advertised
+ * public keys can spend that recipient's prekeys with bogus capsules; that
+ * equals dropping the messages and is recovered by the caller's re-seal path.
+ *
+ * Generations are totally ordered: a 6-byte millisecond time, then 10 random
+ * bytes, compared as time first. A member accepts from a peer only the newest
+ * generation it has seen from that peer, and after `dropPeer` only a strictly
+ * newer one. That floor and the replay high-water mark last for the life of
+ * the instance. Dropping a peer also starts a new generation toward it.
  */
 export const GROUP_ENVELOPE_SUITE = "x25519-mlkem1024-hqc5-v510-envelope-v1";
 
@@ -108,8 +124,8 @@ const CONTENT_KEY_BYTES = 32;
 const WRAPPED_BYTES = CONTENT_KEY_BYTES + 16;
 const MAX_STOCK = 7;
 const OPEN_CACHE = 256;
-/** Replay floors kept for members dropped from this instance. */
-const MAX_FLOORS = 1024;
+/** A generation more than five minutes ahead of this clock is refused. */
+const MAX_GENERATION_SKEW_MS = 5 * 60_000;
 const MAX_SIGNATURE_BYTES = 0xffff;
 /** version ‖ groupAnchor ‖ policyDigest ‖ from ‖ to ‖ generation ‖ count. */
 const ADVERT_HEADER_BYTES = 1 + 4 * DIGEST_BYTES + GENERATION_BYTES + 1;
@@ -245,6 +261,8 @@ const x25519Pair = async (): Promise<{
 
 interface OwnPrekey {
   readonly id: bigint;
+  /** The generation this prekey was advertised under. */
+  readonly generation: Uint8Array;
   x25519: CryptoKey | null;
   readonly pairs: MlKemKeyPair[];
   /** x25519 ‖ ML-KEM-1024 ‖ HQC-5 public keys, as advertised. */
@@ -261,8 +279,14 @@ interface PeerState {
   readonly mine: Map<bigint, OwnPrekey>;
   /** The peer's unused prekeys, oldest first. */
   held: HeldPrekey[];
-  heldGeneration?: Uint8Array;
-  heldHighest: bigint;
+}
+/** The newest generation accepted from a peer, kept for the instance's life. */
+interface PeerRecord {
+  generation: Uint8Array;
+  /** The highest identifier accepted in that generation. */
+  highest: bigint;
+  /** Set by dropPeer: only a strictly newer generation is accepted. */
+  dropped: boolean;
 }
 interface Waiter {
   readonly names: readonly string[];
@@ -275,8 +299,35 @@ export interface GroupEnvelopeOptions {
   readonly kems?: readonly [NamedPrekeyKem, NamedPrekeyKem];
 }
 
-const generationTime = (generation: Uint8Array): bigint =>
-  readU64(generation, 0);
+/** 6-byte big-endian milliseconds. */
+const generationTime = (generation: Uint8Array): number =>
+  generation[0] * 2 ** 40 +
+  new DataView(
+    generation.buffer,
+    generation.byteOffset,
+    generation.byteLength,
+  ).getUint32(1) *
+    2 ** 8 +
+  generation[5];
+/** Total order: time first, then the random tail byte by byte. */
+const compareGenerations = (a: Uint8Array, b: Uint8Array): number => {
+  for (let i = 0; i < GENERATION_BYTES; i++)
+    if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+};
+/** A generation strictly after `after`, at or after this clock. */
+const newGeneration = (after?: Uint8Array): Uint8Array => {
+  const time = Math.max(Date.now(), after ? generationTime(after) + 1 : 0);
+  const generation = new Uint8Array(GENERATION_BYTES);
+  generation[0] = Math.floor(time / 2 ** 40) & 0xff;
+  new DataView(generation.buffer).setUint32(
+    1,
+    Math.floor(time / 2 ** 8) % 2 ** 32,
+  );
+  generation[5] = time % 2 ** 8;
+  crypto.getRandomValues(generation.subarray(6));
+  return generation;
+};
 
 /**
  * Envelopes for one member of one group over an already-loaded WASM module.
@@ -318,15 +369,15 @@ export async function openGroupEnvelopes(
   const capsuleBytes =
     ID_BYTES + ciphertextBytes + AES_NONCE_BYTES + WRAPPED_BYTES;
 
-  // A sortable generation: milliseconds, then random bytes. A reload makes a
-  // newer one, so a peer can tell its replacement from a replay.
-  const startedAt = Date.now();
-  const generation = concatBytes(
-    u64(startedAt),
-    crypto.getRandomValues(new Uint8Array(8)),
-  );
+  // A reload makes a newer generation, so a peer tells its replacement from
+  // a replay. Dropping a peer starts a newer one toward that peer only.
+  const generation = newGeneration();
+  const startedAt = generationTime(generation);
+  const generations = new Map<string, Uint8Array>();
+  const generationFor = (name: string): Uint8Array =>
+    generations.get(name) ?? generation;
   const peers = new Map<string, PeerState>();
-  const floors = new Map<string, { generation: Uint8Array; highest: bigint }>();
+  const records = new Map<string, PeerRecord>();
   const cache = new Map<string, GroupContentKey>();
   const opening = new Map<string, AsyncMutex>();
   const waiters = new Set<Waiter>();
@@ -356,7 +407,7 @@ export async function openGroupEnvelopes(
       const digest = new Uint8Array(DIGEST_BYTES);
       for (let i = 0; i < DIGEST_BYTES; i++)
         digest[i] = parseInt(name.slice(2 * i, 2 * i + 2), 16);
-      state = { digest, mine: new Map(), held: [], heldHighest: 0n };
+      state = { digest, mine: new Map(), held: [] };
       peers.set(name, state);
     }
     return state;
@@ -492,36 +543,38 @@ export async function openGroupEnvelopes(
   };
 
   /**
-   * Check an advert's identifiers and stock against the current state,
-   * without changing it. Returns whether it replaces the held generation.
+   * Check an advert's generation, identifiers and stock against the current
+   * state, without changing it.
    */
   const admit = (
     name: string,
     batch: Uint8Array,
     ids: readonly bigint[],
-  ): { replace: boolean } => {
-    const state = peers.get(name);
-    let floor = 0n;
+  ): { replace: boolean; newer: boolean } => {
+    if (generationTime(batch) > Date.now() + MAX_GENERATION_SKEW_MS)
+      throw new Error("The advertisement is from a future generation");
+    const record = records.get(name);
     let kept = 0;
     let replace = true;
-    const current = state?.heldGeneration;
-    if (current) {
-      if (equal(current, batch)) {
-        floor = state.heldHighest;
-        kept = state.held.length;
-        replace = false;
-      } else if (generationTime(batch) < generationTime(current))
+    let newer = false;
+    if (record) {
+      const order = compareGenerations(batch, record.generation);
+      if (order < 0)
         throw new Error("The advertisement is from an older generation");
-    } else {
-      // After dropPeer the replay floor of the last held generation remains.
-      const dropped = floors.get(name);
-      if (dropped && equal(dropped.generation, batch)) floor = dropped.highest;
+      if (order === 0) {
+        if (record.dropped)
+          throw new Error(
+            "The advertisement is not newer than the dropped generation",
+          );
+        if (ids[0] <= record.highest)
+          throw new Error("The advertisement replays older prekey identifiers");
+        kept = peers.get(name)?.held.length ?? 0;
+        replace = false;
+      } else newer = true;
     }
-    if (ids[0] <= floor)
-      throw new Error("The advertisement replays older prekey identifiers");
     if (kept + ids.length > MAX_STOCK)
       throw new Error("The advertisement exceeds seven unused prekeys");
-    return { replace };
+    return { replace, newer };
   };
 
   return {
@@ -535,12 +588,14 @@ export async function openGroupEnvelopes(
         const state = stateFor(name);
         if (state.mine.size >= target) return null;
         const count = target - state.mine.size;
+        const batch = generationFor(name);
         const fresh: OwnPrekey[] = [];
         try {
           for (let i = 0; i < count; i++) {
             const x = await x25519Pair();
             const prekey: OwnPrekey = {
               id: ++nextId,
+              generation: batch,
               x25519: x.secret,
               pairs: [],
               publicKeys: new Uint8Array(0),
@@ -561,7 +616,7 @@ export async function openGroupEnvelopes(
             policy,
             self,
             state.digest,
-            generation,
+            batch,
             Uint8Array.of(count),
             ...fresh.map((prekey) =>
               concatBytes(u64(prekey.id), prekey.publicKeys),
@@ -644,12 +699,21 @@ export async function openGroupEnvelopes(
           throw new Error("The advertisement signature is invalid");
         requireOpen();
         // The state may have moved while the signature was checked.
-        const { replace } = admit(name, batch, ids);
+        const { replace, newer } = admit(name, batch, ids);
         const state = stateFor(name);
+        // A newer generation means the peer reloaded or reset this pair and
+        // lost every prekey it held from this member: forget ours toward it,
+        // so the next advertise() makes a fresh batch.
+        if (newer) {
+          for (const prekey of state.mine.values()) wipeOwn(prekey);
+          state.mine.clear();
+        }
         state.held = replace ? entries : [...state.held, ...entries];
-        state.heldGeneration = batch;
-        state.heldHighest = ids[ids.length - 1];
-        floors.delete(name);
+        records.set(name, {
+          generation: batch,
+          highest: ids[ids.length - 1],
+          dropped: false,
+        });
       });
       wakeAll();
     },
@@ -718,11 +782,13 @@ export async function openGroupEnvelopes(
         let returned = false;
         drawn.forEach((prekey, i) => {
           const state = states[i];
+          const record = records.get(names[i]);
           if (
             !closed &&
             peers.get(names[i]) === state &&
-            state.heldGeneration &&
-            equal(state.heldGeneration, prekey.generation)
+            record &&
+            !record.dropped &&
+            equal(record.generation, prekey.generation)
           ) {
             state.held.unshift(prekey);
             returned = true;
@@ -788,7 +854,7 @@ export async function openGroupEnvelopes(
               secrets,
               sender,
               self,
-              generation,
+              prekey.generation,
               prekeyId,
               messageId,
               prekey.publicKeys,
@@ -851,21 +917,15 @@ export async function openGroupEnvelopes(
       if (state) {
         for (const prekey of state.mine.values()) wipeOwn(prekey);
         state.mine.clear();
-        if (state.heldGeneration) {
-          floors.delete(name);
-          floors.set(name, {
-            generation: state.heldGeneration,
-            highest: state.heldHighest,
-          });
-          while (floors.size > MAX_FLOORS) {
-            const oldest = floors.keys().next().value;
-            if (oldest === undefined) break;
-            floors.delete(oldest);
-          }
-        }
         state.held = [];
         peers.delete(name);
       }
+      // The floor stays: from now on only a strictly newer generation of
+      // this peer is accepted. This side starts a newer one toward it, so
+      // its next batch replaces whatever the peer still holds from us.
+      const record = records.get(name);
+      if (record) record.dropped = true;
+      generations.set(name, newGeneration(generationFor(name)));
       opening.delete(name);
       for (const key of [...cache.keys()])
         if (key.startsWith(name)) cache.delete(key);
@@ -881,7 +941,8 @@ export async function openGroupEnvelopes(
         state.held = [];
       }
       peers.clear();
-      floors.clear();
+      records.clear();
+      generations.clear();
       cache.clear();
       opening.clear();
       release();

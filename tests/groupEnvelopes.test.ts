@@ -102,6 +102,23 @@ const member = async (
   };
 };
 
+/** A copy of `advert` changed by `edit` and signed again by `owner`. */
+const resign = async (
+  owner: Member,
+  advert: Uint8Array,
+  edit: (message: Uint8Array) => void,
+): Promise<Uint8Array> => {
+  const count = advert[HEADER - 1];
+  const message = advert.slice(0, HEADER + count * ENTRY);
+  edit(message);
+  const signature = new Uint8Array(
+    await crypto.subtle.sign("Ed25519", owner.keys.privateKey, message),
+  );
+  const length = new Uint8Array(2);
+  new DataView(length.buffer).setUint16(0, signature.length);
+  return Uint8Array.of(...message, ...length, ...signature);
+};
+
 /** `owner` advertises its prekeys to `holder`, which may then seal to it. */
 const stock = async (owner: Member, holder: Member, target: 2 | 7 = 2) => {
   const advert = await owner.env.advertise(holder.self, target);
@@ -305,9 +322,13 @@ describe("group envelopes", () => {
     await expect(b.env.acceptAdvert(a.self, first, a.verify)).rejects.toThrow(
       "replays",
     );
-    // "a" forgets its stock at "b" and makes two more: eight would be unused.
-    a.env.dropPeer(b.self);
-    const surplus = (await a.env.advertise(b.self, 2))!;
+    // Two more fresh identifiers, signed by "a": eight would be unused.
+    const top = new DataView(second.buffer).getBigUint64(HEADER + 4 * ENTRY);
+    const surplus = await resign(a, first, (bytes) => {
+      const view = new DataView(bytes.buffer);
+      view.setBigUint64(HEADER, top + 1n);
+      view.setBigUint64(HEADER + ENTRY, top + 2n);
+    });
     await expect(b.env.acceptAdvert(a.self, surplus, a.verify)).rejects.toThrow(
       "seven",
     );
@@ -502,6 +523,145 @@ describe("group envelopes", () => {
     release();
     await opening;
     expect(opened).toBe(true);
+  }, 60_000);
+
+  test("a peer's new generation makes this side forget its outstanding prekeys there", async () => {
+    const a = await member("a");
+    const before = await member("b");
+    await stock(a, before, 7);
+    await stock(before, a, 7);
+    expect(await a.env.advertise(before.self, 7)).toBeNull();
+    // Sealed by the old instance of b to one of a's prekeys.
+    const sealed = await before.env.sealKey(messageId(1), [a.self]);
+
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    const after = await member("b", { keys: before.keys });
+    await stock(after, a, 7);
+    expect(a.env.available(after.self)).toBe(7);
+    const fresh = (await a.env.advertise(after.self, 7))!;
+    expect(fresh[273]).toBe(7);
+    await after.env.acceptAdvert(a.self, fresh, a.verify);
+    expect(
+      await rejection(
+        a.env.openKey(
+          before.self,
+          messageId(1),
+          sealed.capsules.get(hex(a.self))!,
+        ),
+      ),
+    ).toBeInstanceOf(GroupEnvelopeUnknownKey);
+    // The new instance seals to a's new prekeys.
+    const next = await after.env.sealKey(messageId(2), [a.self]);
+    expect(
+      await a.env.openKey(
+        after.self,
+        messageId(2),
+        next.capsules.get(hex(a.self))!,
+      ),
+    ).toBeDefined();
+  }, 120_000);
+
+  test("advertise returns null without signing when nothing is needed", async () => {
+    let signed = 0;
+    const a = await member("a");
+    const counting = await openGroupEnvelopes(module, {
+      groupAnchor: ANCHOR,
+      policyDigest: POLICY,
+      self: a.self,
+      sign: async () => {
+        signed++;
+        return new Uint8Array(64).fill(1);
+      },
+    });
+    created.push(counting);
+    const peer = filled(0x44);
+    expect(await counting.advertise(peer, 2)).not.toBeNull();
+    expect(signed).toBe(1);
+    expect(await counting.advertise(peer, 2)).toBeNull();
+    expect(signed).toBe(1);
+    expect((await counting.advertise(peer, 7))![273]).toBe(5);
+    expect(await counting.advertise(peer, 7)).toBeNull();
+    expect(await counting.advertise(peer, 2)).toBeNull();
+    expect(signed).toBe(2);
+  }, 60_000);
+
+  test("after dropPeer only a strictly newer generation is accepted, and a future one never", async () => {
+    const a = await member("a");
+    const older = await member("b");
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    const b = await member("b", { keys: older.keys });
+    const first = (await b.env.advertise(a.self, 2))!;
+    await a.env.acceptAdvert(b.self, first, b.verify);
+    a.env.dropPeer(b.self);
+    expect(a.env.available(b.self)).toBe(0);
+    // Replays and batches of an equal or older generation are refused and
+    // change nothing.
+    await expect(a.env.acceptAdvert(b.self, first, b.verify)).rejects.toThrow(
+      "not newer",
+    );
+    const sameGeneration = (await b.env.advertise(a.self, 7))!;
+    await expect(
+      a.env.acceptAdvert(b.self, sameGeneration, b.verify),
+    ).rejects.toThrow("not newer");
+    const olderGeneration = (await older.env.advertise(a.self, 2))!;
+    await expect(
+      a.env.acceptAdvert(b.self, olderGeneration, b.verify),
+    ).rejects.toThrow("older generation");
+    expect(a.env.available(b.self)).toBe(0);
+
+    // "b" resets the pair too: its next batch is a newer generation.
+    b.env.dropPeer(a.self);
+    const reset = (await b.env.advertise(a.self, 2))!;
+    expect(
+      Buffer.compare(reset.subarray(257, 273), first.subarray(257, 273)),
+    ).toBe(1);
+    await a.env.acceptAdvert(b.self, reset, b.verify);
+    expect(a.env.available(b.self)).toBe(2);
+    // A reload is a newer generation as well.
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    const reloaded = await member("b", { keys: older.keys });
+    a.env.dropPeer(b.self);
+    await stock(reloaded, a, 2);
+    expect(a.env.available(b.self)).toBe(2);
+
+    // A generation more than five minutes ahead of this clock is refused.
+    const now = Date.now;
+    Date.now = () => now() + 6 * 60_000;
+    let future: Member;
+    try {
+      future = await member("b", { keys: older.keys });
+    } finally {
+      Date.now = now;
+    }
+    await expect(stock(future, a, 7)).rejects.toThrow("future");
+    expect(a.env.available(b.self)).toBe(2);
+  }, 120_000);
+
+  test("capsules are keyed by the recipients' lowercase hex digests, and indices are safe integers", async () => {
+    const a = await member("a");
+    const b = await member("b");
+    const c = await member("c");
+    await stock(a, c, 2);
+    await stock(b, c, 2);
+    const { key, capsules } = await c.env.sealKey(messageId(3), [
+      b.self,
+      a.self,
+    ]);
+    expect([...capsules.keys()]).toEqual([hex(b.self), hex(a.self)]);
+    for (const name of capsules.keys())
+      expect(name).toMatch(/^[0-9a-f]{128}$/u);
+    const last = Number.MAX_SAFE_INTEGER;
+    const sealed = await key.seal(last, Uint8Array.of(9));
+    const opened = await a.env.openKey(
+      c.self,
+      messageId(3),
+      capsules.get(hex(a.self))!,
+    );
+    expect(await opened.open(last, sealed)).toEqual(Uint8Array.of(9));
+    for (const bad of [-1, 1.5, Number.NaN, Infinity, 2 ** 53]) {
+      await expect(key.seal(bad, Uint8Array.of(1))).rejects.toThrow(RangeError);
+      await expect(opened.open(bad, sealed)).rejects.toThrow(RangeError);
+    }
   }, 60_000);
 
   test("three members: a forwarder that is not a recipient cannot open what it relays", async () => {

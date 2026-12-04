@@ -33,6 +33,7 @@ type SignalFrame =
 type PathOptions = {
   issuer: () => RelayIssuer;
   authenticated: () => boolean;
+  transferActive?: () => boolean;
   initiator: boolean;
   onDirectDelivery?: () => void;
   incomingSignal: (frame: SignalFrame) => Promise<void>;
@@ -54,6 +55,8 @@ export class DirectFirstRelay {
   #initialRetry?: ReturnType<typeof setTimeout>;
   #originalOfferer?: boolean;
   #lastPromotion = -Infinity;
+  #idleAfter = 0;
+  #promotionDeferred = false;
   #deliveryTimer?: ReturnType<typeof setInterval>;
   #grant?: TurnCredentials;
   #grantIssuer?: RelayIssuer;
@@ -145,6 +148,13 @@ export class DirectFirstRelay {
   }
   get requesting() {
     return this.#requesting;
+  }
+  transferEnded() {
+    // Let the next queued message open its channel following a receipt before
+    // disturbing the working SCTP path with a directly negotiated ICE retry.
+    this.#idleAfter = performance.now() + 2000;
+    if (this.#promotionDeferred && !this.closed && this.#allowRelay)
+      this.schedulePromotion(2000);
   }
   private get offersRestarts() {
     return this.#originalOfferer ?? this.options.initiator;
@@ -477,19 +487,24 @@ export class DirectFirstRelay {
       this.#timer = undefined;
       this.#attempted = false;
       this.#retry = 0;
+      this.#promotionDeferred = false;
     } catch {
       this.#returnAfter = performance.now() + 5000;
     } finally {
       this.#returning = false;
     }
   }
-  private schedulePromotion() {
+  private schedulePromotion(delay?: number) {
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => {
-      this.#timer = undefined;
-      this.promote();
-      if (this.#allowRelay && !this.closed) this.schedulePromotion();
-    }, [5000, 30000, 120000][Math.min(this.#retry++, 2)]);
+    this.#timer = setTimeout(
+      () => {
+        this.#timer = undefined;
+        this.promote();
+        if (this.#allowRelay && !this.closed && !this.#promotionDeferred)
+          this.schedulePromotion();
+      },
+      delay ?? [5000, 30000, 120000][Math.min(this.#retry++, 2)],
+    );
   }
   private networkChanged() {
     if (!this.controlOpen || !this.#allowRelay || this.closed) return;
@@ -503,6 +518,19 @@ export class DirectFirstRelay {
     }
   }
   private promote(peerRequested = false) {
+    if (this.#allowRelay) {
+      if (this.options.transferActive?.()) {
+        this.#promotionDeferred = true;
+        return;
+      }
+      const gap = this.#idleAfter - performance.now();
+      if (gap > 0) {
+        this.#promotionDeferred = true;
+        this.schedulePromotion(gap);
+        return;
+      }
+    }
+    this.#promotionDeferred = false;
     if (
       !this.controlOpen ||
       (!this.#allowRelay && !peerRequested) ||

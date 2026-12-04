@@ -225,6 +225,13 @@ export const handleConnectToPeer = async (
             authenticated: () =>
               peerConnections.includes(epc) &&
               isRatchetGateOpen(roomId, peerId, epc.ratchetGateLease),
+            transferActive: () =>
+              Array.from(epc.messageChannels ?? []).some(
+                (channel) =>
+                  channel.label.includes("~") &&
+                  (channel.readyState === "connecting" ||
+                    channel.readyState === "open"),
+              ),
             onDirectDelivery: () => {
               void resumeRoomOutbox(roomId, peerPublicKey).catch(debugLog);
             },

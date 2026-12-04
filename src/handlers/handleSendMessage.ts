@@ -1776,7 +1776,13 @@ export const sendWithReconcile = async (
 
     // Wait for the per-message channel to open before the first send, so its
     // initial frames aren't spilled to the WS relay while it is still connecting.
-    if (!(await waitForOpen(currentChannel, undefined, undefined, signal)))
+    // Give DCEP on the capped relay the same bounded wait as a recovering
+    // transfer. A confirmed exchange and a single padded data cell already
+    // take more than the ordinary three-second channel deadline at this rate.
+    const openTimeout = epc.relayPath?.acceptsRelay
+      ? RECONNECT_RESUME_TIMEOUT_MS
+      : undefined;
+    if (!(await waitForOpen(currentChannel, openTimeout, undefined, signal)))
       throw new Error("Message DataChannel did not open before send timeout");
     throwIfTransferAborted(signal);
 

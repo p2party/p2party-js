@@ -35,6 +35,7 @@ class Channel extends EventTarget {
   }
 }
 class Peer extends EventTarget {
+  transferBusy = false;
   currentLocalDescription?: RTCSessionDescriptionInit;
   remoteDescription?: RTCSessionDescriptionInit;
   iceConnectionState: RTCIceConnectionState = "new";
@@ -88,6 +89,7 @@ function fixture(
     pc as unknown as RTCPeerConnection,
     {
       authenticated: () => pc.iceConnectionState === "connected",
+      transferActive: () => pc.transferBusy,
       initiator: true,
       onDirectDelivery: () => {
         directProofs++;
@@ -176,6 +178,26 @@ describe("direct-first ICE", () => {
       pc.channel.receive({ retryDirect: true });
       await tick();
       expect(counts()).toEqual([1, 0]);
+      expect(pc.restarts).toBe(2);
+    } finally {
+      path.stop();
+    }
+  });
+  test("a scheduled ICE retry waits for the ongoing message channel and then runs automatically", async () => {
+    const { pc, path } = fixture(direct, "offer");
+    try {
+      pc.iceConnectionState = "failed";
+      await path.fallback();
+      pc.iceConnectionState = "connected";
+      pc.dispatchEvent(new Event("iceconnectionstatechange"));
+      path.authenticated();
+      pc.transferBusy = true;
+      pc.channel.receive({ retryDirect: true });
+      await tick();
+      expect(pc.restarts).toBe(1);
+      pc.transferBusy = false;
+      path.transferEnded();
+      await new Promise((resolve) => setTimeout(resolve, 2100));
       expect(pc.restarts).toBe(2);
     } finally {
       path.stop();

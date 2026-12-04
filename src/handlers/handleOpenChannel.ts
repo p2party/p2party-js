@@ -287,6 +287,14 @@ export const handleOpenChannel = async (
       throw new Error("Too many message DataChannels on one peer edge");
     }
     epc.messageChannels.add(extChannel);
+    if (extChannel.label.includes("~") && epc.relayPath)
+      extChannel.addEventListener(
+        "close",
+        () => epc.relayPath?.transferEnded(),
+        {
+          once: true,
+        },
+      );
   }
   const transportGateLease = epc.ratchetGateLease;
   const awaitAuthenticatedTransport = async (): Promise<boolean> => {

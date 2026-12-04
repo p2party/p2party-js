@@ -47,6 +47,31 @@ export const waitForOpen = async (
   signal?: AbortSignal,
   clock: PollClock = realPollClock,
 ): Promise<boolean> => {
+  const isOpen = () => !signal?.aborted && dc.readyState === "open";
+  if (
+    dc instanceof EventTarget &&
+    dc.readyState === "connecting" &&
+    !signal?.aborted
+  ) {
+    // Native channels wake on DCEP acknowledgement, cancellation or close.
+    // During a slow relay opening the page needs just one deadline timer.
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        clock.clearTimeout(timer);
+        dc.removeEventListener("open", finish);
+        dc.removeEventListener("close", finish);
+        dc.removeEventListener("error", finish);
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      const timer = clock.setTimeout(finish, Math.max(0, timeoutMs));
+      dc.addEventListener("open", finish);
+      dc.addEventListener("close", finish);
+      dc.addEventListener("error", finish);
+      signal?.addEventListener("abort", finish, { once: true });
+    });
+    return isOpen();
+  }
   const start = clock.now();
   while (
     dc.readyState === "connecting" &&
@@ -55,5 +80,5 @@ export const waitForOpen = async (
   ) {
     await sleepUnlessAborted(pollMs, signal, clock);
   }
-  return !signal?.aborted && dc.readyState === "open";
+  return isOpen();
 };

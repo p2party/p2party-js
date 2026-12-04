@@ -103,20 +103,20 @@ export interface Chunk {
   hash: string;
   chunkIndex: number;
   // The real chunk bytes. OPTIONAL on the receiver: a received FILE chunk is
-  // written straight into its pre-sized OPFS file at chunkIndex*uniformSize as it
-  // arrives, and only its leaf-hash is kept here (the have-set), so `data` is
-  // absent. It IS present for (a) the sender's self-copy, (b) received TEXT
-  // chunks, and (c) the <=1 receiver "straggler" chunk that arrived before
-  // uniformSize was known (kept in IndexedDB until getReceiveFile migrates it
-  // into OPFS). Invariant: a receiver have-set record with NO `data` means its
+  // written straight into its pre-sized OPFS file at its layout offset as it
+  // arrives (receiveManifest.ts), and only its leaf-hash is kept here (the
+  // have-set), so `data` is absent. It IS present for (a) the sender's
+  // self-copy, (b) received TEXT chunks, and (c) receiver "straggler" chunks
+  // that arrived before their offset was known (kept in IndexedDB until
+  // getReceiveFile migrates them into OPFS). Invariant: a receiver have-set record with NO `data` means its
   // bytes are durably in OPFS — so the have-set is always a subset of the bytes
   // actually on disk, which is what makes crash/reload resume safe.
   data?: ArrayBuffer;
   mimeType: string;
   // Real byte length of this chunk (chunkEndIndex - chunkStartIndex). Persisted
-  // on the receiver so uniformSize = max(realLen) is recomputable at any time
-  // (e.g. at read-time migration), even from bytesless records. Absent on old
-  // rows and on the sender's self-copy.
+  // on the receiver so the layout (first and uniform sizes) is recomputable at
+  // any time (e.g. at read-time migration), even from bytesless records.
+  // Absent on old rows and on the sender's self-copy.
   realLen?: number;
   // The domain-separated leaf hash SHA-512(0x00 || chunk) hex — the exact
   // read-receipt token this chunk drew. Persisted (receiver only) so it can be
@@ -127,7 +127,7 @@ export interface Chunk {
 }
 
 // Input to the receive-time OPFS write path. Carries the real chunk bytes plus
-// everything the worker needs to (a) place them at chunkIndex*uniformSize in the
+// everything the worker needs to (a) place them at their layout offset in the
 // pre-sized OPFS file and (b) persist the bytesless have-set record.
 export interface ReceiveChunk {
   /** Authenticated wire-metadata schema; protocol v3 accepts exactly v1. */

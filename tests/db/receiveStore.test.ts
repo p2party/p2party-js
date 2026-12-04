@@ -483,10 +483,13 @@ describe("receive cost does not grow with chunks already held", () => {
     for (const index of [0, 1]) await store(chunkOf(root, index, 15, 5));
     const row = (await messageRow(root))!;
     expect(row.receiveManifest).toEqual({
-      version: 1,
+      version: 2,
       count: 2,
       savedSize: 10,
+      firstSize: 5,
       uniformSize: 5,
+      lastIndex: 1,
+      lastRealLen: 5,
     });
 
     // A writer that kept the stale field but moved savedSize (any writer that
@@ -1796,42 +1799,86 @@ describe("named-room files staged by the room planner", () => {
     };
   };
 
-  for (const totalSize of [300 * 1024, 1_200_000])
-    test(`a ${String(totalSize)}-byte file arrives in any order, survives a reload and verifies`, async () => {
-      const root = (totalSize === 1_200_000 ? "8b" : "8a").repeat(64);
-      const files = new Map<string, Uint8Array>();
-      installOpfs(files);
-      const { bytes, hash, staged, totalChunks } = await stagedFile(totalSize);
-      expect(staged).toHaveLength(totalChunks);
-      // Every cell but the last carries the same number of real bytes.
-      const lengths = staged.map((cell) => cell.realLen);
-      expect(new Set(lengths.slice(0, -1)).size).toBe(1);
-      const order = [...staged].reverse();
+  // Chunk 0 first (as a named message's capsule makes it), last, or anywhere.
+  const orders = {
+    "chunk 0 first": (indices: number[]) => {
+      const order = [...indices].reverse();
       [order[0], order[order.length - 1]] = [order[order.length - 1], order[0]];
-      let result: ReceiveChunkStoreResult | string | undefined;
-      for (const [position, cell] of order.entries()) {
-        if (position === Math.floor(order.length / 2))
-          await callWorker("closeReceiveFile", [root]);
-        const chunk: ReceiveChunk = {
-          ...chunkOf(root, cell.index, totalSize, 1),
-          hash,
-          messageType: 2,
-          filename: "f.bin",
-          mimeType: "application/octet-stream",
-          storage: "opfs",
-          realLen: cell.realLen,
-          data: Uint8Array.from(cell.data).buffer,
-        };
-        result =
-          position === order.length - 1
-            ? await storeAndSettle(chunk)
-            : await store(chunk);
-        if (position < order.length - 1)
-          expect(result).toMatchObject({ stored: true });
+      return order;
+    },
+    "chunk 0 last": (indices: number[]) => [
+      ...indices.slice(1).reverse(),
+      indices[0],
+    ],
+    shuffled: (indices: number[]) => {
+      let seed = 0x5eed;
+      const order = [...indices];
+      for (let i = order.length - 1; i > 0; i--) {
+        seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
+        const j = seed % (i + 1);
+        [order[i], order[j]] = [order[j], order[i]];
       }
-      expect(result).toBe("complete");
-      expect(Buffer.from(files.get(root)!).equals(Buffer.from(bytes))).toBe(
-        true,
-      );
-    }, 60_000);
+      return order;
+    },
+  };
+
+  let rootByte = 0x8a;
+  for (const totalSize of [300 * 1024, 1_200_000])
+    for (const [name, arrange] of Object.entries(orders)) {
+      const root = (rootByte++).toString(16).repeat(64);
+      test(`a ${String(totalSize)}-byte file, ${name}, survives a reload and reads back byte for byte`, async () => {
+        const files = new Map<string, Uint8Array>();
+        installOpfs(files);
+        const { bytes, hash, staged, totalChunks } =
+          await stagedFile(totalSize);
+        expect(staged).toHaveLength(totalChunks);
+        // A shorter first cell, then one size for every cell but the last.
+        const lengths = staged.map((cell) => cell.realLen);
+        expect(lengths[0]).toBe(41_306);
+        expect(new Set(lengths.slice(1, -1))).toEqual(new Set([55_721]));
+        const order = arrange(staged.map((cell) => cell.index)).map(
+          (index) => staged[index],
+        );
+        let result: ReceiveChunkStoreResult | string | undefined;
+        for (const [position, cell] of order.entries()) {
+          if (position === Math.floor(order.length / 2))
+            await callWorker("closeReceiveFile", [root]);
+          const chunk: ReceiveChunk = {
+            ...chunkOf(root, cell.index, totalSize, 1),
+            hash,
+            messageType: 2,
+            filename: "f.bin",
+            mimeType: "application/octet-stream",
+            storage: "opfs",
+            realLen: cell.realLen,
+            data: Uint8Array.from(cell.data).buffer,
+          };
+          result =
+            position === order.length - 1
+              ? await storeAndSettle(chunk)
+              : await store(chunk);
+          if (position < order.length - 1)
+            expect(result).toMatchObject({ stored: true });
+        }
+        expect(result).toBe("complete");
+        // Chunks that arrived before their offset was known wait in
+        // IndexedDB; reading the file moves them to their place.
+        const read = await callWorker("getReceiveFile", [
+          root,
+          totalSize,
+          "f.bin",
+          "application/octet-stream",
+        ]);
+        const file = new Uint8Array(await (read.result as File).arrayBuffer());
+        expect(Buffer.from(file).equals(Buffer.from(bytes))).toBe(true);
+        expect(Buffer.from(files.get(root)!).equals(Buffer.from(bytes))).toBe(
+          true,
+        );
+        const held = (await rows()).chunks.filter(
+          (record) => record.merkleRoot === root,
+        );
+        expect(held).toHaveLength(totalChunks);
+        expect(held.every((record) => !record.data)).toBe(true);
+      }, 60_000);
+    }
 });

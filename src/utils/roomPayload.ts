@@ -28,19 +28,21 @@ const cellCapacity = (
     : chunkSize;
 
 /**
- * Real bytes in every cell but the last. Receivers place chunk i at
- * i × this size and require it of every non-final chunk (receiveManifest.ts),
- * so it must be one size for the whole message, small enough for a named
- * message's shorter first cell.
+ * Real bytes of a cell: the first cell's share of its own capacity, and the
+ * same share of the full cell for every cell between the first and the last.
+ * Receivers lay the file out as chunk 0, then uniform chunks, then the
+ * remainder (receiveManifest.ts), so a named message's shorter first cell no
+ * longer caps the others. Every cell keeps the unfilled share of its capacity
+ * for a random start.
  */
-const uniformRealBytes = (
+const realBytes = (
+  index: number,
   chunkSize: number,
   percentageFilledChunk: number,
   namedFirstCell: boolean,
 ): number =>
-  Math.min(
-    Math.ceil(chunkSize * percentageFilledChunk),
-    cellCapacity(0, chunkSize, namedFirstCell),
+  Math.ceil(
+    cellCapacity(index, chunkSize, namedFirstCell) * percentageFilledChunk,
   );
 
 export const planMessageChunkCount = (
@@ -66,10 +68,9 @@ export const planMessageChunkCount = (
       `Message exceeds the ${String(MAX_MESSAGE_SIZE)} byte protocol limit`,
     );
 
-  const realChunks = Math.ceil(
-    totalSize /
-      uniformRealBytes(chunkSize, percentageFilledChunk, namedFirstCell),
-  );
+  const first = realBytes(0, chunkSize, percentageFilledChunk, namedFirstCell);
+  const uniform = realBytes(1, chunkSize, percentageFilledChunk, false);
+  const realChunks = 1 + Math.ceil(Math.max(0, totalSize - first) / uniform);
 
   return Math.max(minChunks, realChunks);
 };
@@ -164,18 +165,19 @@ export async function prepareRoomPayload(
     let offset = 0;
 
     const chunk = new Uint8Array(chunkSize);
-    // One real size for every cell but the last, so the receiver's uniform
-    // layout holds; each cell's random offset keeps its data inside the
-    // cell's own capacity (the first cell's zero capsule tail stays zero).
-    const maxBytesToCopy = uniformRealBytes(
-      chunkSize,
-      percentageFilledChunk,
-      namedFirstCell,
-    );
     for (let i = 0; i < totalChunks; i++) {
       if (signal.aborted) break;
 
+      // The receiver's layout: chunk 0's own size, then one size for every
+      // chunk but the last. The random start keeps each cell's data inside
+      // its own capacity (the first cell's zero capsule tail stays zero).
       const capacity = cellCapacity(i, chunkSize, namedFirstCell);
+      const maxBytesToCopy = realBytes(
+        Math.min(i, 1),
+        chunkSize,
+        percentageFilledChunk,
+        namedFirstCell,
+      );
       globalThis.crypto.getRandomValues(chunk.subarray(0, capacity));
       chunk.fill(0, capacity);
       const maxChunkStartIndex = capacity - maxBytesToCopy;

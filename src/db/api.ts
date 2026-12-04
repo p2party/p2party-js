@@ -473,7 +473,7 @@ export const getDBAllChunksCount = (merkleRootHex?: string, hashHex?: string) =>
 export const setDBChunk = (chunk: Chunk) => callWorker("setDBChunk", chunk);
 
 // Atomic receive-time insert + progress: text stays in IndexedDB; file bytes go
-// to OPFS at chunkIndex*uniformSize when possible. The worker returns whether
+// to OPFS at the chunk's layout offset when known. The worker returns whether
 // this distinct index was inserted and the authoritative committed byte count,
 // so a duplicate can never be mistaken for the completing chunk.
 export const storeReceiveChunk = (chunk: ReceiveChunk) =>

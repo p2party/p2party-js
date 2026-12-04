@@ -45,6 +45,8 @@ import {
   EMPTY_RECEIVE_MANIFEST,
   isCurrentReceiveManifest,
   ReceiveChunkRejectedError,
+  receiveChunkLength,
+  receiveChunkOffset,
   receiveProgress,
   type ReceiveManifest,
 } from "./receiveManifest";
@@ -1011,17 +1013,19 @@ async function removeStoredFile(
 // Instead of storing every received real chunk's bytes in IndexedDB and
 // reassembling the whole file at read time (double storage — fatal for GB
 // files), each received real chunk is written straight into a per-message OPFS
-// file at its byte offset (chunkIndex * uniformSize) as it arrives, out of
-// order. IndexedDB keeps only the leaf-hash have-set (bytesless records). The
-// file is pre-sized to totalSize (truncate zero-fills), so not-yet-received
-// chunks read as zeros and resume just overwrites the gaps.
+// file at its byte offset as it arrives, out of order: 0 for chunk 0, and
+// firstSize + (chunkIndex - 1) * uniformSize for the others. IndexedDB keeps
+// only the leaf-hash have-set (bytesless records). The file is pre-sized to
+// totalSize (truncate zero-fills), so not-yet-received chunks read as zeros
+// and resume just overwrites the gaps.
 //
-// uniformSize (real bytes per full chunk) is NOT in the wire metadata and is a
-// per-send tunable, so it is learned from the transfer's own chunks and kept
-// in its running manifest (receiveManifest.ts): chunk 0's length, or the larger
-// of the first two chunks held (only the last chunk is short). The one chunk
-// that can arrive before it is known (a non-zero index as the transfer's first
-// chunk) can't be offset-placed yet, so it is kept in IndexedDB WITH its bytes
+// firstSize (chunk 0's real bytes, shorter in a named message whose first
+// cell carries the prekey capsule) and uniformSize (real bytes of the chunks
+// between the first and the last) are NOT in the wire metadata and are
+// per-send tunables, so they are learned from the transfer's own chunks and
+// kept in its running manifest (receiveManifest.ts). A chunk that arrives
+// before its offset is known (before chunk 0, or a second chunk whose place
+// depends on a size not yet seen) is kept in IndexedDB WITH its bytes
 // (durable, acked normally) and migrated into OPFS later by getReceiveFile.
 //
 // Invariant: a bytesless have-set record means the chunk's bytes are durably in
@@ -1204,24 +1208,23 @@ function writeReceiveAt(
   }
 }
 
-// Place a real chunk's bytes into the OPFS file at chunkIndex × uniformSize,
-// the uniform size of the transfer's manifest with this chunk added. Return
-// false when that size is not known yet (a lone out-of-order chunk) or OPFS is
-// unavailable; the caller then keeps the bytes in IndexedDB. The offset never
-// comes from what one handle happened to see: after a reload or an eviction a
-// fresh handle may first see only the short last chunk.
+// Place a real chunk's bytes into the OPFS file at its offset in the layout of
+// the transfer's manifest with this chunk added (receiveChunkOffset). Return
+// false when the offset is not known yet (-1) or OPFS is unavailable; the
+// caller then keeps the bytes in IndexedDB. The offset never comes from what
+// one handle happened to see: after a reload or an eviction a fresh handle may
+// first see only the short last chunk.
 async function placeReceiveChunk(
   merkleRootHex: string,
-  chunkIndex: number,
-  uniformSize: number,
+  offset: number,
   totalSize: number,
   data: ArrayBuffer,
 ): Promise<boolean> {
-  if (uniformSize <= 0) return false;
+  if (offset < 0) return false;
   const entry = await ensureReceiveHandle(merkleRootHex, totalSize);
   if (!entry) return false; // OPFS unavailable
 
-  writeReceiveAt(entry.access, chunkIndex * uniformSize, data);
+  writeReceiveAt(entry.access, offset, data);
   // Flush so the bytes are durable BEFORE fnStoreReceiveChunk commits the
   // (bytesless) have-set record. Without this a bytesless record could reach
   // disk while its OPFS write is still buffered (independent storage backends,
@@ -1418,7 +1421,9 @@ async function hashHeldFile(
   live: LiveVerification,
 ): Promise<string> {
   const hasher = new Sha512Stream();
-  const scratch = new Uint8Array(manifest.uniformSize);
+  const scratch = new Uint8Array(
+    Math.max(manifest.firstSize, manifest.uniformSize),
+  );
   let handle: ReceiveFileEntry | undefined;
   const fromOpfs = async (index: number, length: number) => {
     if (!handle) {
@@ -1432,7 +1437,7 @@ async function hashHeldFile(
       handle.pins += 1;
     }
     const bytes = scratch.subarray(0, length);
-    readReceiveAt(handle.access, index * manifest.uniformSize, bytes);
+    readReceiveAt(handle.access, receiveChunkOffset(manifest, index), bytes);
     return bytes;
   };
   let renewedAt = Date.now();
@@ -1468,8 +1473,7 @@ async function hashHeldFile(
         const length = record?.realLen ?? -1;
         if (
           record?.chunkIndex !== index ||
-          length <= 0 ||
-          length > scratch.length
+          length !== receiveChunkLength(manifest, row.totalSize, index)
         )
           throw new Error("received file layout does not match its manifest");
         if (record.data) {
@@ -1481,10 +1485,7 @@ async function hashHeldFile(
       if (next !== records.length)
         throw new Error("received file layout does not match its manifest");
       for (let index = first; index <= last; index++)
-        hashedBytes +=
-          index === manifest.count - 1
-            ? row.totalSize - manifest.uniformSize * (manifest.count - 1)
-            : manifest.uniformSize;
+        hashedBytes += receiveChunkLength(manifest, row.totalSize, index);
       if (
         hashedBytes - reportedBytes >= RECEIVE_VERIFY_PROGRESS_BYTES ||
         Date.now() - reportedAt >= RECEIVE_VERIFY_RECEIPT_INTERVAL_MS
@@ -2134,8 +2135,7 @@ async function storeReceiveChunkLocked(
     try {
       wroteToOPFS = await placeReceiveChunk(
         merkleRoot,
-        chunkIndex,
-        completed.uniformSize,
+        receiveChunkOffset(completed, chunkIndex),
         totalSize,
         data,
       );
@@ -2606,20 +2606,21 @@ async function getReceiveFileImpl(
     const db = await getDB();
 
     // Scan the have-set with a cursor (one record resident) to find any chunks
-    // still carrying bytes (the <=1 straggler received before uniformSize was
-    // known, or everything if OPFS was unavailable during receive) and to derive
-    // uniformSize = max(realLen). Bytesless records deserialize to a few hundred
-    // bytes each, so this never loads the file into RAM.
-    const dataBearing: Chunk[] = [];
-    let uniformSize = 0;
+    // still carrying bytes (received before their offset was known, or
+    // everything if OPFS was unavailable during receive) and to rebuild the
+    // layout that places them. Only their descriptions are kept, not their
+    // bytes, so this never loads the file into RAM even when many chunks
+    // arrived before chunk 0.
+    const dataBearing: Omit<Chunk, "data">[] = [];
+    const layout: Array<{ chunkIndex: number; realLen?: number }> = [];
     try {
       const tx = db.transaction("chunks", "readonly");
       const index = tx.objectStore("chunks").index("merkleRoot");
       let cursor = await index.openCursor(merkleRootHex);
       while (cursor) {
-        const v = cursor.value;
-        if (v.realLen && v.realLen > uniformSize) uniformSize = v.realLen;
-        if (v.data && v.data.byteLength > 0) dataBearing.push(v);
+        const { data, ...v } = cursor.value;
+        layout.push({ chunkIndex: v.chunkIndex, realLen: v.realLen });
+        if (data && data.byteLength > 0) dataBearing.push(v);
         cursor = await cursor.continue();
       }
       await tx.done;
@@ -2627,6 +2628,13 @@ async function getReceiveFileImpl(
       console.error(error);
       db.close();
       return null;
+    }
+    let manifest: ReceiveManifest | undefined;
+    try {
+      manifest = buildReceiveManifest(layout, totalSize);
+    } catch {
+      // Old-format records (no realLen) or no consistent layout: no offsets.
+      manifest = undefined;
     }
 
     // The file is created here only to take bytes its chunk records still
@@ -2659,12 +2667,15 @@ async function getReceiveFileImpl(
       return wrapOPFSFile(existing, filename, merkleRootHex, mimeType);
     }
 
-    // Old-format straggler (bytes but no realLen) → can't compute its offset;
-    // bail to the in-memory Blob fallback (its bytes are still in IndexedDB).
-    if (
-      dataBearing.length > 0 &&
-      (uniformSize === 0 || dataBearing.some((r) => r.realLen == null))
-    ) {
+    // A straggler whose offset the records cannot fix (old format without
+    // realLen, or an incomplete layout) → bail to the in-memory Blob fallback
+    // (its bytes are still in IndexedDB).
+    const offsets = dataBearing.map((r) =>
+      manifest && r.realLen != null
+        ? receiveChunkOffset(manifest, r.chunkIndex)
+        : -1,
+    );
+    if (offsets.some((offset) => offset < 0)) {
       db.close();
       return null;
     }
@@ -2678,10 +2689,15 @@ async function getReceiveFileImpl(
     try {
       if (totalSize > 0 && access.getSize() !== totalSize)
         access.truncate(totalSize);
+      // One record's bytes at a time.
       for (let i = 0; i < dataBearing.length; i++) {
-        const r = dataBearing[i];
-        const offset = r.chunkIndex === 0 ? 0 : r.chunkIndex * uniformSize;
-        writeReceiveAt(access, offset, r.data as ArrayBuffer);
+        const record = (await db.get("chunks", [
+          merkleRootHex,
+          dataBearing[i].chunkIndex,
+        ])) as Chunk | undefined;
+        if (!record?.data || record.data.byteLength !== dataBearing[i].realLen)
+          throw new Error("a stored chunk changed during migration");
+        writeReceiveAt(access, offsets[i], record.data);
       }
       access.flush();
     } finally {

@@ -8,6 +8,7 @@ const { methodsPath, libsodiumRepositoryPath } = require("./paths");
 
 const {
   HQC_COMMIT,
+  HQC_GF2X_REPLACEMENT_SHA512,
   HQC_SOURCE_TREE_SHA512,
   HQC_WRAPPER_SHA512,
   LIBSODIUM_COMMIT,
@@ -64,9 +65,21 @@ const hqcIncludes = [
   "src/ref/hqc-5",
   "lib/fips202",
 ];
+// src/ref/gf2x.c is replaced by hqc5_gf2x.c: the same vect_mul, computed with
+// word-level constant-time carry-less products instead of a bit-serial
+// schoolbook. The upstream file stays in the pinned tree, unchanged and unused.
+const hqcReplacedSource = "src/ref/gf2x.c";
+const hqcGf2xReplacement = "hqc5_gf2x.c";
 const hqcSources = listFiles(hqcRoot)
-  .filter((name) => name.endsWith(".c") && name !== "src/common/hqc-kem.c")
+  .filter(
+    (name) =>
+      name.endsWith(".c") &&
+      name !== "src/common/hqc-kem.c" &&
+      name !== hqcReplacedSource,
+  )
   .map((name) => path.join(hqcRoot, name));
+if (!fs.existsSync(path.join(hqcRoot, hqcReplacedSource)))
+  throw new Error(`HQC upstream no longer contains ${hqcReplacedSource}`);
 const mlkemPaths = [512, 768, 1024].map((parameterSet) =>
   path.join(buildPath, `mlkem${parameterSet}.c`),
 );
@@ -266,6 +279,7 @@ const emccArgs = [
   ...mlkemPaths,
   ...hqcIncludes.map((name) => "-I" + path.join(hqcRoot, name)),
   path.join(buildPath, "hqc5.c"),
+  path.join(buildPath, hqcGf2xReplacement),
   ...hqcSources,
   libsodiumArchivePath,
 ];
@@ -280,6 +294,11 @@ try {
     digestFiles(buildPath, ["hqc5.c"]),
     HQC_WRAPPER_SHA512,
     "p2party HQC wrapper",
+  );
+  assertEqual(
+    digestFiles(buildPath, [hqcGf2xReplacement]),
+    HQC_GF2X_REPLACEMENT_SHA512,
+    "p2party HQC gf2x replacement",
   );
   const mlkemSourceTreeSha512 = digestFiles(
     mlkemIncludePath,
@@ -423,6 +442,12 @@ try {
         commit: HQC_COMMIT,
         sourceTreeSha512: HQC_SOURCE_TREE_SHA512,
         wrapperSha512: HQC_WRAPPER_SHA512,
+        replacedFiles: {
+          [hqcReplacedSource]: {
+            file: hqcGf2xReplacement,
+            sha512: HQC_GF2X_REPLACEMENT_SHA512,
+          },
+        },
         backend: "portable-c",
       },
       mlkemNative: {

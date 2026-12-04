@@ -15,6 +15,12 @@
       "commit": "06567ccbad10580d78dd7863b15d23f41076d57f",
       "sourceTreeSha512": "18f6edef103ec65a24ddefdc19bdab66d130c5e3938894d5ade173adc780b0fb496a68a1269669ae36c4f0f3cdec367c3f90a5a03756d7f051ce99bdccf1f2fd",
       "wrapperSha512": "01c40d9020eb122c531c8c639611ad098c97baf7a35966a0f0aae6d04a78110df86c27d921f2a33ca9cff69ed81a6a7e8c5f36395c861352090ba5fcbd2c8da2",
+      "replacedFiles": {
+        "src/ref/gf2x.c": {
+          "file": "hqc5_gf2x.c",
+          "sha512": "b0ca17823cbf34df36fa8bf38980f5feec98c3613645d59b2bff47c7ea096537be24313bb4948f87978f0c9e3e0b188c6f30e6038d74b40f03e1f0e4edad9048"
+        }
+      },
       "backend": "portable-c"
     },
     "mlkemNative": {
@@ -47,8 +53,8 @@
   },
   "artifact": {
     "file": "libcrypto.wasm",
-    "bytes": 262990,
-    "sha512": "09579414511c139a2355cac05d59a5791be844e52a455a6e196cecf43ae8e9f141cf37b6e10c7e03b76977322a015cf394acaffc60328f0cdd18b57d70c42e5f",
-    "sri": "sha512-CVeUFFEcE5ojVcrAXVmleRvoROUqRVpuGWzs9Dro6fFBzze24Qx+A7dpdzIqAVzzlKyv/GAyjwzdGLV9cMQuXw=="
+    "bytes": 274789,
+    "sha512": "792ecb4f077b0ea1d3ec42a690732b325630d77536ba5f240be32c3076bbd50cd122bb29281bc4d171353e7b0cbf1d3358cbbc112c53ea165866fd483813d221",
+    "sri": "sha512-eS7LTwd7DqHT7EKmkHMrMlYw13U2ul8kC+MsMHa71QzRIrspKBvE0XE1PnsMvx0zWMu8ESxT6hZYZv1IOBPSIQ=="
   }
 }

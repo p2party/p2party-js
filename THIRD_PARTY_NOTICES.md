@@ -71,6 +71,10 @@ SOFTWARE.
 The HQC authors released the portable HQC-5 implementation and its FIPS 202
 dependency into the public domain. The SDK includes the source from tag
 v5.1.0 at commit `06567ccbad10580d78dd7863b15d23f41076d57f`.
+The WASM build compiles p2party's `src/cryptography/hqc5_gf2x.c` instead of
+upstream's `src/ref/gf2x.c`. It computes the same polynomial products with a
+faster constant-time method. The upstream file remains in the pinned source
+tree, unchanged.
 [Upstream source and dedication](https://gitlab.com/pqc-hqc/hqc/-/tree/06567ccbad10580d78dd7863b15d23f41076d57f)
 
 ## Emscripten-generated runtime

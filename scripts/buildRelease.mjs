@@ -168,7 +168,14 @@ const validateCryptoProvenance = (provenance, wasmBytes) => {
     provenance.sources?.hqc?.sourceTreeSha512 !==
       cryptoSourcePins.HQC_SOURCE_TREE_SHA512 ||
     provenance.sources?.hqc?.wrapperSha512 !==
-      cryptoSourcePins.HQC_WRAPPER_SHA512
+      cryptoSourcePins.HQC_WRAPPER_SHA512 ||
+    JSON.stringify(provenance.sources?.hqc?.replacedFiles) !==
+      JSON.stringify({
+        "src/ref/gf2x.c": {
+          file: "hqc5_gf2x.c",
+          sha512: cryptoSourcePins.HQC_GF2X_REPLACEMENT_SHA512,
+        },
+      })
   )
     fail("crypto provenance has an unexpected HQC implementation or wrapper");
   if (provenance.sources?.mlkemNative?.commit !== expectedMlkemNativeCommit)

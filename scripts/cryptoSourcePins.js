@@ -15,6 +15,9 @@ const HQC_SOURCE_TREE_SHA512 =
   "18f6edef103ec65a24ddefdc19bdab66d130c5e3938894d5ade173adc780b0fb496a68a1269669ae36c4f0f3cdec367c3f90a5a03756d7f051ce99bdccf1f2fd";
 const HQC_WRAPPER_SHA512 =
   "01c40d9020eb122c531c8c639611ad098c97baf7a35966a0f0aae6d04a78110df86c27d921f2a33ca9cff69ed81a6a7e8c5f36395c861352090ba5fcbd2c8da2";
+// src/cryptography/hqc5_gf2x.c, compiled in place of upstream src/ref/gf2x.c.
+const HQC_GF2X_REPLACEMENT_SHA512 =
+  "b0ca17823cbf34df36fa8bf38980f5feec98c3613645d59b2bff47c7ea096537be24313bb4948f87978f0c9e3e0b188c6f30e6038d74b40f03e1f0e4edad9048";
 
 const listFiles = (root, current = root) =>
   fs
@@ -43,6 +46,7 @@ const digestFiles = (root, relativePaths) => {
 
 module.exports = {
   HQC_COMMIT,
+  HQC_GF2X_REPLACEMENT_SHA512,
   HQC_SOURCE_TREE_SHA512,
   HQC_WRAPPER_SHA512,
   LIBSODIUM_COMMIT,

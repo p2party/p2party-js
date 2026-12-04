@@ -2,8 +2,9 @@ import { AsyncMutex } from "../utils/mutex";
 import { snapshotByteInput } from "./byteInput";
 import type { LibCrypto } from "./libcrypto";
 import {
-  createHqc3Backend,
-  createMlKem768Backend,
+  createHqc5Backend,
+  createMlKemBackend,
+  ML_KEM_1024_SUITE,
   type MlKemKeyPair,
 } from "./mlkem";
 import { fillRandomBytesInto } from "./random";
@@ -14,7 +15,7 @@ import {
   hkdfSha512Expand,
 } from "./webCryptoSha512";
 
-export type ConfirmedMessageSuite = "mlkem768-v1" | "mlkem768-hqc3-v510-v1";
+export type ConfirmedMessageSuite = "mlkem1024-hqc5-v510-v1";
 
 const ROOM_CONTROL_KINDS = [
   "membership",
@@ -66,7 +67,7 @@ export interface ConfirmedMessageChannel {
 
 const text = (value: string) => new TextEncoder().encode(value);
 const VERSION = text("p2party/confirmed-message/v1");
-const CONTROL_BODY_BYTES = 10_240;
+const CONTROL_BODY_BYTES = 16_384;
 const OFFER = 1,
   ADVANCE = 2,
   CONFIRM = 3;
@@ -201,7 +202,6 @@ class MessageChannel implements ConfirmedMessageChannel {
     outgoing: Uint8Array,
     incoming: Uint8Array,
     module: LibCrypto,
-    suite: ConfirmedMessageSuite,
   ) {
     this.#controlOut = controlOut;
     this.#controlIn = controlIn;
@@ -209,9 +209,10 @@ class MessageChannel implements ConfirmedMessageChannel {
     this.#roomControlIn = roomControlIn;
     this.#outgoing = outgoing;
     this.#incoming = incoming;
-    const mlkem = createMlKem768Backend(module);
-    this.#kems =
-      suite === "mlkem768-v1" ? [mlkem] : [mlkem, createHqc3Backend(module)];
+    this.#kems = [
+      createMlKemBackend(module, ML_KEM_1024_SUITE),
+      createHqc5Backend(module),
+    ];
   }
   #requireOpen() {
     if (this.#closed)
@@ -512,10 +513,7 @@ export const openConfirmedMessageChannel = async (
   initiator: boolean,
   policy: ConfirmedMessagePolicy,
 ): Promise<ConfirmedMessageChannel> => {
-  if (
-    policy.suite !== "mlkem768-v1" &&
-    policy.suite !== "mlkem768-hqc3-v510-v1"
-  )
+  if (policy.suite !== "mlkem1024-hqc5-v510-v1")
     throw new Error("unsupported certified message suite");
   const room = exact(policy.roomAnchor, "room anchor", 64),
     certificate = exact(policy.policyDigest, "room policy", 64);
@@ -556,7 +554,6 @@ export const openConfirmedMessageChannel = async (
       out,
       inc,
       module,
-      suite,
     );
   } finally {
     keys.fill(0);

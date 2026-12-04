@@ -1429,10 +1429,10 @@ describe("confirmed room message exchanges", () => {
     epoch: 5n,
     localMember: members[initiator ? 0 : 1],
     remoteMember: members[initiator ? 1 : 0],
-    suite: "mlkem768-hqc3-v510-v1" as const,
+    suite: "mlkem1024-hqc5-v510-v1" as const,
   });
   test("two waiting sends spend different mutually confirmed exchanges, including a retry of each control flight", async () => {
-    const { alice, bob } = await createPair();
+    const { alice, bob } = await createPair({}, "hybrid-mlkem1024");
     try {
       const [a, b] = await Promise.all([
         alice.createConfirmedMessageChannel(policy(true)),
@@ -1452,7 +1452,7 @@ describe("confirmed room message exchanges", () => {
       const offer = await b.prepare();
       expect(await b.prepare()).toEqual(offer);
       const advance = await a.acceptControl(offer);
-      expect(advance).toHaveLength(10_268);
+      expect(advance).toHaveLength(16_412);
       expect(await a.acceptControl(offer)).toEqual(advance);
       const confirm = await b.acceptControl(advance!);
       expect(await b.acceptControl(advance!)).toEqual(confirm);

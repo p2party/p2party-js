@@ -42,12 +42,22 @@ const libsodiumArchivePath = path.join(
   "lib",
   "libsodium.a",
 );
-const hqcRoot = path.join(buildPath, "vendor", "hqc");
+const hqcSourceRoot = path.join(buildPath, "vendor", "hqc");
+const hqcRoot = path.join(stagingPath, "hqc-wasm32");
+fs.cpSync(hqcSourceRoot, hqcRoot, {recursive:true});
+// Upstream's LP64 literal shifts by 37 for HQC-5 (57637 % 64). On wasm32
+// unsigned long is 32 bits. Apply a single checked portability correction to
+// the staged copy; the committed upstream tree remains byte-for-byte intact.
+const hqcParameters = path.join(hqcRoot,"src","ref","hqc-5","parameters.h");
+const upstreamParameters=fs.readFileSync(hqcParameters,"utf8");
+const nativeMask="((1UL << (a % size)) - 1)";
+if(upstreamParameters.split(nativeMask).length!==2)throw new Error("HQC-5 upstream BITMASK changed");
+fs.writeFileSync(hqcParameters,upstreamParameters.replace(nativeMask,"((UINT64_C(1) << (a % size)) - 1)"));
 const hqcIncludes = [
   "src/common",
-  "src/common/hqc-3",
+  "src/common/hqc-5",
   "src/ref",
-  "src/ref/hqc-3",
+  "src/ref/hqc-5",
   "lib/fips202",
 ];
 const hqcSources = listFiles(hqcRoot)
@@ -131,9 +141,9 @@ const exportedFunctions = [
   "_mlkem512_keypair",
   "_mlkem512_encaps",
   "_mlkem512_decaps",
-  "_hqc3_keypair",
-  "_hqc3_encaps",
-  "_hqc3_decaps",
+  "_hqc5_keypair",
+  "_hqc5_encaps",
+  "_hqc5_decaps",
   "_mlkem768_keypair",
   "_mlkem768_encaps",
   "_mlkem768_decaps",
@@ -251,19 +261,19 @@ const emccArgs = [
   methodsPath,
   ...mlkemPaths,
   ...hqcIncludes.map((name) => "-I" + path.join(hqcRoot, name)),
-  path.join(buildPath, "hqc3.c"),
+  path.join(buildPath, "hqc5.c"),
   ...hqcSources,
   libsodiumArchivePath,
 ];
 
 try {
   assertEqual(
-    digestFiles(hqcRoot, listFiles(hqcRoot)),
+    digestFiles(hqcSourceRoot, listFiles(hqcSourceRoot)),
     HQC_SOURCE_TREE_SHA512,
     "HQC v5.1.0 portable source",
   );
   assertEqual(
-    digestFiles(buildPath, ["hqc3.c"]),
+    digestFiles(buildPath, ["hqc5.c"]),
     HQC_WRAPPER_SHA512,
     "p2party HQC wrapper",
   );
@@ -404,7 +414,8 @@ try {
       },
       hqc: {
         version: "v5.1.0",
-        parameterSet: "HQC-3",
+        parameterSet: "HQC-5",
+        wasm32Patch: "BITMASK uses UINT64_C(1) to shift by 37 bits",
         commit: HQC_COMMIT,
         sourceTreeSha512: HQC_SOURCE_TREE_SHA512,
         wrapperSha512: HQC_WRAPPER_SHA512,

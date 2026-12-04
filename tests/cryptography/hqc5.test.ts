@@ -1,34 +1,34 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 
-import { createHqc3Backend } from "../../src/cryptography/mlkem";
+import { createHqc5Backend } from "../../src/cryptography/mlkem";
 import { loadTestModule } from "../../src/cryptography/testModule";
 
-// Upstream HQC v5.1.0, kats/ref/hqc-3/intermediates_values. The hashes compact
+// Upstream HQC v5.1.0, kats/ref/hqc-5/intermediates_values. The hashes compact
 // the complete public key and ciphertext recorded by the independent generator.
 const hex = (value: string) => Uint8Array.from(Buffer.from(value, "hex"));
 const digest = (value: Uint8Array) =>
   createHash("sha512").update(value).digest("hex");
 
-test("portable HQC-3 WASM reproduces the upstream v5.1.0 intermediate values", async () => {
-  const hqc = createHqc3Backend(await loadTestModule());
+test("portable HQC-5 WASM reproduces the upstream v5.1.0 intermediate values", async () => {
+  const hqc = createHqc5Backend(await loadTestModule());
   const seed = hex(
     "061550234d158c5ec95595fe04ef7a25767f2e24cc2bc479d09d86dc9abcfde7",
   );
   const pair = await hqc.deriveKeyPair(seed);
   expect(pair.secretKey).toEqual(seed);
   expect(digest(pair.publicKey)).toBe(
-    "408996557287726f2bd4f8f8673a33d4e90626edd82f35ef0e37ac9eb19c1d88c237404c1a3cd95eccb5dfeb02c4da2797b36ff55946285ad0047a3f64772635",
+    "b023d5fa95601d406ebb92f9ff14eefcfde2364da546264a8f705069f0ae5919016998ac6a1c313a310e27513211ab26abc7521baca8de68f8b76c6a38e170da",
   );
   const coins = hex(
-    "1a9fbcbc8da36dff2abe203296170fdb97c3297f67fcb679b2f004f5435f10c4cd451148447afd9b",
+    "1a9fbcbc8da36dff2abe203296170fdb97c3297f67fcb679ac719c9fd00253b0b2f004f5435f10c4cd451148447afd9b",
   );
   const result = await hqc.encapsulateDeterministically(pair.publicKey, coins);
   expect(digest(result.ciphertext)).toBe(
-    "e64fa129944b0d7a7de0552ea984485f3736b4b2b1ba22f7e4711eb9afb27b05f70278172d884517102a753aa93855c0f3cd83ed6fe6262a5a554425f6af377c",
+    "1f1d811f74ad5d0a4521a54c60a7d085ba41485a03392217cad3d3b19b40b659e76f6421d28438e889f6897a7c08ae799d6021b5431cda27af37f160d5af6e91",
   );
   expect(result.sharedSecret).toEqual(
-    hex("b7d552a5fe69158bb0ecd82f270afc5b911153871c5a7db4fa55985f1016ecae"),
+    hex("4702776571dbda461db1aa8a527a297752d6b97d2daaaca7582686b9e8f5a290"),
   );
   const opened = await hqc.decapsulate(result.ciphertext, pair.secretKey);
   expect(opened.sharedSecret).toEqual(result.sharedSecret);

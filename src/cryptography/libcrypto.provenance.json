@@ -10,10 +10,11 @@
     },
     "hqc": {
       "version": "v5.1.0",
-      "parameterSet": "HQC-3",
+      "parameterSet": "HQC-5",
+      "wasm32Patch": "BITMASK uses UINT64_C(1) to shift by 37 bits",
       "commit": "06567ccbad10580d78dd7863b15d23f41076d57f",
-      "sourceTreeSha512": "fcea581069c50d025e16c4b72eb3edc6b13c063db9e660dceffaac281c246fe0c8ace35b0be8cdb3ebb9874f7140722d85d256d59920129e03f5492b5364fbeb",
-      "wrapperSha512": "03dbf743812e1aca0f5057ae7927ae3c7f19673de4d8a537bfb6eb9063cb2d713a43473872f347016e68eb60652fb8d57236f51bff5eb3a1adfcefb15bf61e7c",
+      "sourceTreeSha512": "18f6edef103ec65a24ddefdc19bdab66d130c5e3938894d5ade173adc780b0fb496a68a1269669ae36c4f0f3cdec367c3f90a5a03756d7f051ce99bdccf1f2fd",
+      "wrapperSha512": "01c40d9020eb122c531c8c639611ad098c97baf7a35966a0f0aae6d04a78110df86c27d921f2a33ca9cff69ed81a6a7e8c5f36395c861352090ba5fcbd2c8da2",
       "backend": "portable-c"
     },
     "mlkemNative": {
@@ -46,8 +47,8 @@
   },
   "artifact": {
     "file": "libcrypto.wasm",
-    "bytes": 255345,
-    "sha512": "d73687bc626ec406d6a598b0eb35f14549402f880958448a781f3498bf1b44d9f3ff8b5f6565e8ca8e05e11adf65dfec5f17686b4f401842309e97e3fc12be2a",
-    "sri": "sha512-1zaHvGJuxAbWpZiw6zXxRUlAL4gJWESKeB80mL8bRNnz/4tfZWXoyo4F4RrfZd/sXxdoa09AGEIwnpfj/BK+Kg=="
+    "bytes": 262932,
+    "sha512": "5b590b61a259d36e733f2ee8a9286d3e7f3df85eb802a16bc339c50c8b1a4d7baca5ab0c5dffe3e15dbd703b037b4d6805b36c94b61257b8c027924437f5a891",
+    "sri": "sha512-W1kLYaJZ025zPy7oqShtPn89+F64AqFrwznFDIsaTXuspasMXf/j4V29cDsDe01oBbNslLYSV7jAJ5JEN/WokQ=="
   }
 }

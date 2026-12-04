@@ -291,23 +291,23 @@ export type MlKem768Encapsulation = MlKemEncapsulation;
 export type MlKem768Decapsulation = MlKemDecapsulation;
 export type MlKem768Backend = MlKemBackend<768>;
 
-/* HQC-3 v5.1.0 uses the same fixed-buffer ABI, with different sizes and
+/* HQC-5 v5.1.0 uses the same fixed-buffer ABI, with different sizes and
  * coin inputs. Only the buffer management is shared with the ML-KEM backends. */
-const HQC_3_SUITE = Object.freeze({
-  standardName: "HQC-3-v5.1.0",
-  publicKeyBytes: 4514,
+const HQC_5_SUITE = Object.freeze({
+  standardName: "HQC-5-v5.1.0",
+  publicKeyBytes: 7237,
   secretKeyBytes: 32,
-  ciphertextBytes: 8978,
+  ciphertextBytes: 14421,
   sharedSecretBytes: 32,
   keyPairRandomBytes: 32,
-  encapsRandomBytes: 40,
+  encapsRandomBytes: 48,
   wasmExports: Object.freeze({
-    keypair: "_hqc3_keypair",
-    encaps: "_hqc3_encaps",
-    decaps: "_hqc3_decaps",
+    keypair: "_hqc5_keypair",
+    encaps: "_hqc5_encaps",
+    decaps: "_hqc5_decaps",
   }),
 });
-type WasmKemSuite = MlKemSuiteDescriptor | typeof HQC_3_SUITE;
+type WasmKemSuite = MlKemSuiteDescriptor | typeof HQC_5_SUITE;
 
 const checkedMalloc = (
   module: LibCrypto,
@@ -739,10 +739,10 @@ export const createMlKemBackend = <P extends MlKemParameterSet>(
 export const createMlKem768Backend = (module: LibCrypto): MlKem768Backend =>
   createMlKemBackend(module, ML_KEM_768_SUITE);
 
-type Hqc3Backend = Omit<DeterministicMlKemBackend<768>, "suite"> & {
-  readonly suite: typeof HQC_3_SUITE;
+type Hqc5Backend = Omit<DeterministicMlKemBackend<768>, "suite"> & {
+  readonly suite: typeof HQC_5_SUITE;
 };
 
-/** Portable reference HQC-3 v5.1.0 with WebCrypto entropy and owned buffers. */
-export const createHqc3Backend = (module: LibCrypto): Hqc3Backend =>
-  new WasmKemBackend(module, HQC_3_SUITE);
+/** Portable reference HQC-5 v5.1.0 with WebCrypto entropy and owned buffers. */
+export const createHqc5Backend = (module: LibCrypto): Hqc5Backend =>
+  new WasmKemBackend(module, HQC_5_SUITE);

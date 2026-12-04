@@ -17,7 +17,7 @@ const policy = (initiator: boolean): ConfirmedMessagePolicy => ({
   policyDigest: digest(31),
   localMember: digest(initiator ? 41 : 42),
   remoteMember: digest(initiator ? 42 : 41),
-  suite: "mlkem768-v1",
+  suite: "mlkem1024-hqc5-v510-v1",
 });
 
 test("rooms with the same two members isolate reservations, receipts and data even when given the same test exporter", async () => {
@@ -44,7 +44,6 @@ test("rooms with the same two members isolate reservations, receipts and data ev
     { epoch: 13n },
     { policyDigest: digest(55) },
     { localMember: digest(14) },
-    { suite: "mlkem768-hqc3-v510-v1" as const },
   ]) {
     const different = await openConfirmedMessageChannel(
       module,

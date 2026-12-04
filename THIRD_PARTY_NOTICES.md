@@ -68,7 +68,7 @@ SOFTWARE.
 
 ## HQC
 
-The HQC authors released the portable HQC-3 implementation and its FIPS 202
+The HQC authors released the portable HQC-5 implementation and its FIPS 202
 dependency into the public domain. The SDK includes the source from tag
 v5.1.0 at commit `06567ccbad10580d78dd7863b15d23f41076d57f`.
 [Upstream source and dedication](https://gitlab.com/pqc-hqc/hqc/-/tree/06567ccbad10580d78dd7863b15d23f41076d57f)

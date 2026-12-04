@@ -14,8 +14,7 @@ export async function measureConfirmedMessages(wasmBinary: ArrayBuffer) {
   const digest = (n: number) => new Uint8Array(64).fill(n);
   const measurements = [];
   for (const suite of [
-    "mlkem768-v1",
-    "mlkem768-hqc3-v510-v1",
+    "mlkem1024-hqc5-v510-v1",
   ] satisfies ConfirmedMessageSuite[]) {
     const policy = {
       roomAnchor: digest(1),

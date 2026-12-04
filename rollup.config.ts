@@ -108,6 +108,12 @@ const verifierConfig = {
   output: { file: path.join(dir, "contact-verifier.mjs"), format: "es" },
 };
 
+const wordSuggestionsConfig = {
+  input: "src/roomWords.ts",
+  plugins: createPlugins(false),
+  output: { file: path.join(dir, "room-words.mjs"), format: "es" },
+};
+
 const rootPlugins = isSessionOnly ? [] : createPlugins(true);
 const rootConfigs = [
   // UMD
@@ -162,5 +168,5 @@ const rootConfigs = [
 ];
 
 export default isSessionOnly
-  ? [sessionConfig, verifierConfig]
-  : [...rootConfigs, sessionConfig, verifierConfig];
+  ? [sessionConfig, verifierConfig, wordSuggestionsConfig]
+  : [...rootConfigs, sessionConfig, verifierConfig, wordSuggestionsConfig];

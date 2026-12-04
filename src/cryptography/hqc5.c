@@ -16,28 +16,28 @@ p2party_hqc_randombytes(uint8_t *out, size_t length)
   return 0;
 }
 
-_Static_assert(CRYPTO_PUBLICKEYBYTES == 4514 && CRYPTO_SECRETKEYBYTES == 32
-                 && CRYPTO_BYTES == 32 && CRYPTO_CIPHERTEXTBYTES == 8978,
-               "HQC-3 v5.1.0 geometry changed");
-_Static_assert(SEED_BYTES == 32 && PARAM_K == 24 && SALT_BYTES == 16,
-               "HQC-3 v5.1.0 randomness geometry changed");
+_Static_assert(CRYPTO_PUBLICKEYBYTES == 7237 && CRYPTO_SECRETKEYBYTES == 32
+                 && CRYPTO_BYTES == 32 && CRYPTO_CIPHERTEXTBYTES == 14421,
+               "HQC-5 v5.1.0 geometry changed");
+_Static_assert(SEED_BYTES == 32 && PARAM_K == 32 && SALT_BYTES == 16,
+               "HQC-5 v5.1.0 randomness geometry changed");
 
 int
-hqc3_keypair(uint8_t *pk, uint8_t *sk, const uint8_t *seed)
+hqc5_keypair(uint8_t *pk, uint8_t *sk, const uint8_t *seed)
 {
   if (!pk || !sk || !seed) return -1;
   return hqc_kem_keygen_internal(pk, sk, seed);
 }
 
 int
-hqc3_encaps(uint8_t *ct, uint8_t *ss, const uint8_t *pk, const uint8_t *coins)
+hqc5_encaps(uint8_t *ct, uint8_t *ss, const uint8_t *pk, const uint8_t *coins)
 {
   if (!ct || !ss || !pk || !coins) return -1;
   return hqc_kem_encaps_internal(ss, ct, pk, coins, coins + PARAM_K);
 }
 
 int
-hqc3_decaps(uint8_t *ss, const uint8_t *ct, const uint8_t *sk)
+hqc5_decaps(uint8_t *ss, const uint8_t *ct, const uint8_t *sk)
 {
   if (!ss || !ct || !sk) return -1;
   return hqc_kem_decaps(ss, sk, ct);

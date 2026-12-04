@@ -8,12 +8,12 @@
 
 #include <stdint.h>
 
-#define CRYPTO_ALGNAME "HQC-3"
+#define CRYPTO_ALGNAME "HQC-5"
 
 #define CRYPTO_SECRETKEYBYTES  32U
-#define CRYPTO_PUBLICKEYBYTES  4514U
+#define CRYPTO_PUBLICKEYBYTES  7237U
 #define CRYPTO_BYTES           32U
-#define CRYPTO_CIPHERTEXTBYTES 8978U
+#define CRYPTO_CIPHERTEXTBYTES 14421U
 
 /**
  * @brief Generate a KEM keypair.

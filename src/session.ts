@@ -716,6 +716,10 @@ class Session implements P2PartySession {
     };
     return this.#mutex.runExclusive(async () => {
       this.#assertLive();
+      if (this.pqMode !== "hybrid-mlkem1024")
+        throw new Error(
+          "this policy requires a fresh ML-KEM-1024 pair handshake",
+        );
       if (!this.#exporter || this.#confirmed)
         throw new Error(
           "a fresh authenticated pair session is required for this room policy",

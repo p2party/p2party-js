@@ -75,7 +75,11 @@
     "./THIRD_PARTY_NOTICES.md": "./THIRD_PARTY_NOTICES.md",
     "./package.json": "./package.json",
     "./docs/references.md": "./docs/references.md",
-    "./docs/wire-format.md": "./docs/wire-format.md"
+    "./docs/wire-format.md": "./docs/wire-format.md",
+    "./room-words": {
+      "types": "./lib/roomWords.d.ts",
+      "import": "./lib/room-words.mjs"
+    }
   },
   "files": [
     "lib/**/*.d.ts",
@@ -86,6 +90,7 @@
     "lib/session.js",
     "lib/session.mjs",
     "lib/contact-verifier.mjs",
+    "lib/room-words.mjs",
     "lib/libcrypto.wasm",
     "lib/libcrypto.provenance.json",
     "docs/getting-started.md",

@@ -4,6 +4,7 @@ import { readAdmissionChallenge, solveAdmissionWork } from "./admissionWork";
 import { randomUuidV4 } from "./correlationId";
 import { SIGNALING_PROTOCOL_VERSION } from "./constants";
 import {
+  RelayRefusal,
   readRelayGrant,
   readRelayResult,
   readRelayReturn,
@@ -45,7 +46,11 @@ export function createSignalingRelayIssuer(
     signal?: AbortSignal,
   ): Promise<unknown> {
     signal?.throwIfAborted();
-    if (!current()) throw new Error("Relay signaling socket changed");
+    const transportFailure = (message: string) =>
+      type === "relay-return"
+        ? new RelayRefusal("relay_busy")
+        : new Error(message);
+    if (!current()) throw transportFailure("Relay signaling socket changed");
     const pending =
       requests.get(socket) ?? new Map<string, (reply: RelayReply) => void>();
     requests.set(socket, pending);
@@ -62,11 +67,11 @@ export function createSignalingRelayIssuer(
       }
       function close() {
         stop();
-        reject(new Error("Relay signaling socket closed"));
+        reject(transportFailure("Relay signaling socket closed"));
       }
       const timer = setTimeout(() => {
         stop();
-        reject(new Error("Relay signaling reply timed out"));
+        reject(transportFailure("Relay signaling reply timed out"));
       }, 8_000);
       socket.addEventListener("close", close, { once: true });
       signal?.addEventListener("abort", abort, { once: true });
@@ -74,7 +79,7 @@ export function createSignalingRelayIssuer(
         if (reply.type !== type) return;
         stop();
         if (current()) resolve(reply.result);
-        else reject(new Error("Relay signaling socket changed"));
+        else reject(transportFailure("Relay signaling socket changed"));
       });
       try {
         socket.send(

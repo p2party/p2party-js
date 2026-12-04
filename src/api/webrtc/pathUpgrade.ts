@@ -7,6 +7,9 @@ import {
 import { reportIceStats, selectedIcePair } from "../../utils/iceObservation";
 import { parseFingerprintFromSdp } from "../../utils/sdpFingerprint";
 import {
+  HOSTED_RELAY_LIFETIME_MS,
+  retryRelayReturn,
+  relayElapsedMs,
   readRelayGrant,
   RelayRefusal,
   type RelayIssuer,
@@ -65,12 +68,10 @@ export class DirectFirstRelay {
   #deliveryTimer?: ReturnType<typeof setInterval>;
   #grant?: TurnCredentials;
   #grantIssuer?: RelayIssuer;
-  #returnAfter = 0;
   #sawRelay = false;
   #testingDirect = false;
   #repairOverSocket = false;
   #issuedAt = 0;
-  #returning = false;
   #probe?: { nonce: string; pair: string };
   #control?: RTCDataChannel;
   #direct: RTCConfiguration;
@@ -249,15 +250,15 @@ export class DirectFirstRelay {
         // HTTP issuers bind a return to the exact handle they supplied. Only
         // the validated ICE configuration copy belongs in RTCPeerConnection.
         this.#grant = handle;
-        this.#issuedAt = performance.now();
+        this.#issuedAt = relayElapsedMs();
       }
       if (this.closed) {
-        this.returnAbandonedGrant();
+        this.retireGrant();
         return;
       }
       this.options.observe("relay-granted");
       if (!this.#allowRelay) {
-        await this.returnSlot();
+        this.returnSlot();
         return;
       }
       if (!this.connected) {
@@ -447,7 +448,7 @@ export class DirectFirstRelay {
         if (this.#sawRelay) this.options.observe("path-upgraded");
         this.options.onDirectDelivery?.();
       }
-      await this.returnSlot();
+      this.returnSlot();
     } else if (
       frame.description &&
       isBoundedDescription(frame.description as RTCSessionDescriptionInit)
@@ -487,7 +488,7 @@ export class DirectFirstRelay {
   }
   private async proveDelivery() {
     if (!this.#allowRelay) {
-      await this.returnSlot();
+      this.returnSlot();
       return;
     }
     try {
@@ -503,37 +504,21 @@ export class DirectFirstRelay {
       /* Wait for another authenticated, selected pair. */
     }
   }
-  private async returnSlot() {
-    if (
-      this.#returning ||
-      this.closed ||
-      performance.now() < this.#returnAfter ||
-      (this.#requesting && !this.#grant)
-    )
-      return;
-    this.#returning = true;
-    try {
-      if (this.#grant && this.#grantIssuer)
-        await this.#grantIssuer.returnRelay(this.#grant, {
-          signal: this.#stop.signal,
-        });
-      this.#grant = undefined;
-      this.#grantIssuer = undefined;
-      this.#sawRelay = false;
-      this.#applied = false;
-      clearInterval(this.#deliveryTimer);
-      clearTimeout(this.#timer);
-      this.#deliveryTimer = undefined;
-      this.#timer = undefined;
-      this.#attempted = false;
-      this.#retry = 0;
-      this.#promotionDeferred = false;
-      this.#retryCheck = undefined;
-    } catch {
-      this.#returnAfter = performance.now() + 5000;
-    } finally {
-      this.#returning = false;
-    }
+  private returnSlot() {
+    if (this.closed || (this.#requesting && !this.#grant)) return;
+    this.retireGrant();
+    // A temporary issuer failure must not hold up the in-band control queue,
+    // a new ICE attempt, or the replacement connection.
+    this.#sawRelay = false;
+    this.#applied = false;
+    clearInterval(this.#deliveryTimer);
+    clearTimeout(this.#timer);
+    this.#deliveryTimer = undefined;
+    this.#timer = undefined;
+    this.#attempted = false;
+    this.#retry = 0;
+    this.#promotionDeferred = false;
+    this.#retryCheck = undefined;
   }
   private schedulePromotion(delay?: number) {
     clearTimeout(this.#timer);
@@ -615,7 +600,8 @@ export class DirectFirstRelay {
     }
   }
   private availableRelays() {
-    return this.#grant && performance.now() - this.#issuedAt < 900000
+    return this.#grant &&
+      relayElapsedMs() - this.#issuedAt < HOSTED_RELAY_LIFETIME_MS
       ? [this.#grant]
       : this.#custom;
   }
@@ -648,7 +634,7 @@ export class DirectFirstRelay {
       /* The ordinary transport failure path handles a closed PC. */
     }
   }
-  private returnAbandonedGrant() {
+  private retireGrant() {
     if (!this.#grant || !this.#grantIssuer) return;
     const grant = this.#grant;
     const issuer = this.#grantIssuer;
@@ -656,8 +642,10 @@ export class DirectFirstRelay {
     this.#grantIssuer = undefined;
     // The closed transport cannot consume this reservation again. Its
     // cancellation signal must not also cancel the issuer's release request.
-    void issuer.returnRelay(grant).catch(() => {
-      /* An unreachable issuer enforces the original expiry. */
+    void retryRelayReturn(this.#issuedAt + HOSTED_RELAY_LIFETIME_MS, () =>
+      issuer.returnRelay(grant),
+    ).catch(() => {
+      /* A permanent refusal or page exit leaves the operator's hard expiry. */
     });
   }
   stop() {
@@ -668,6 +656,6 @@ export class DirectFirstRelay {
     clearTimeout(this.#peerRetryTimer);
     clearInterval(this.#deliveryTimer);
     this.#control?.close();
-    this.returnAbandonedGrant();
+    this.retireGrant();
   }
 }

@@ -5,6 +5,7 @@ import {
   createSeatRelayIssuer,
   createAccountRelayIssuer,
   RelayRefusal,
+  retryRelayReturn,
 } from "../../src/utils/relayIssuer";
 
 const puzzle = {
@@ -53,6 +54,115 @@ describe("relay admission", () => {
     ).rejects.toThrow();
     expect(requests).toEqual(["challenge", "issue", "return"]);
   });
+  test("a replaced connection can stop waiting during a failed grant return; one retry uses the original issuer and capability", async () => {
+    const currentPC = new AbortController();
+    const seen: { url: string; bearer: string | null; name: string }[] = [];
+    let challenges = 0,
+      admissions = 0;
+    const accepted = Promise.withResolvers<void>();
+    const issuer = createSeatRelayIssuer({
+      storeOrigin,
+      seat,
+      fetchImpl: async (url, options) => {
+        const body = JSON.parse(String(options.body));
+        if (body.returnUsername) {
+          expect(options.keepalive).toBe(true);
+          expect(options.redirect).toBe("error");
+          seen.push({
+            url: url.href,
+            bearer: new Headers(options.headers).get("authorization"),
+            name: body.returnUsername,
+          });
+          if (seen.length === 1) {
+            currentPC.abort();
+            return Response.json({ code: "relay_busy" }, { status: 503 });
+          }
+          accepted.resolve();
+          return Response.json({ returned: true });
+        }
+        if (body.nonce) {
+          admissions++;
+          return Response.json(grant);
+        }
+        challenges++;
+        return Response.json({ ...puzzle, difficulty: 1 });
+      },
+    });
+    const handle = await issuer.requestRelay();
+    const old = issuer.returnRelay(handle, { signal: currentPC.signal });
+    await expect(old).rejects.toThrow();
+    const same = issuer.returnRelay(handle);
+    // A caller can retain or mutate its public RTC configuration.
+    handle.username = "other-credential";
+    handle.credential = "other-password";
+    const impostor = createSeatRelayIssuer({
+      storeOrigin: "https://another.operator.test",
+      seat,
+      fetchImpl: async () => {
+        throw Error("wrong origin contacted");
+      },
+    });
+    await expect(impostor.returnRelay(handle)).rejects.toThrow(
+      "different issuer",
+    );
+    await Promise.all([accepted.promise, same]);
+    await issuer.returnRelay(handle);
+    expect(challenges).toBe(1);
+    expect(admissions).toBe(1);
+    expect(seen).toEqual(
+      Array(2).fill({
+        url: storeOrigin + "/service/relay-grant",
+        bearer: "Bearer " + grant.credential,
+        name: grant.username,
+      }),
+    );
+  });
+
+  test("a transient return respects operator backoff and the original deadline, permanent refusals do not retry", async () => {
+    let time = 0;
+    const waits: number[] = [];
+    const clock = {
+      now: () => time,
+      wait: async (ms: number) => {
+        waits.push(ms);
+        time += ms;
+      },
+    };
+    let attempt = 0;
+    await expect(
+      retryRelayReturn(
+        84000,
+        async () => {
+          if (++attempt === 1) throw new RelayRefusal("relay_busy", 30);
+          throw new TypeError("network unavailable");
+        },
+        clock,
+      ),
+    ).rejects.toThrow("grant_expired");
+    expect(waits).toEqual([30000, 2000, 4000, 8000, 16000]);
+    const prior = attempt;
+    await expect(
+      retryRelayReturn(
+        84000,
+        async () => {
+          attempt++;
+          throw new RelayRefusal("invalid_grant");
+        },
+        clock,
+      ),
+    ).rejects.toThrow("invalid_grant");
+    expect(attempt).toBe(prior + 1);
+    await expect(
+      retryRelayReturn(
+        time,
+        async () => {
+          throw Error("must not send");
+        },
+        clock,
+      ),
+    ).rejects.toThrow("grant_expired");
+  });
+
   test("finds the server's SHA-512/v2 known answer, independent of the client's wall clock", async () => {
     expect(await solveAdmissionWork(puzzle)).toEqual({
       challenge: puzzle.challenge,

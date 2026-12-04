@@ -54,6 +54,7 @@ import { randomUuidV4 } from "../utils/correlationId";
 import { createSignalingRelayIssuer } from "../utils/signalingRelayIssuer";
 import { hasCurrentSocketProof } from "../utils/signalingAuth";
 import {
+  RelayRefusal,
   createAccountRelayIssuer,
   type RelayIssuer,
 } from "../utils/relayIssuer";
@@ -144,8 +145,8 @@ export function currentSignalingRelayIssuer(
     requestRelay: active.requestRelay,
     returnRelay(grant, options) {
       if (ws === socket) return active.returnRelay(grant, options);
+      if (!ws) throw new RelayRefusal("relay_busy");
       if (
-        !ws ||
         new URL(ws.url).origin !== new URL(socket.url).origin ||
         (getState() as State).keyPair.publicKey !== keyPair.publicKey
       )

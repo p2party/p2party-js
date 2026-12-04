@@ -2,6 +2,7 @@ import { RELAY_GRANT_PATH } from "./constants";
 import { readAdmissionChallenge, solveAdmissionWork } from "./admissionWork";
 import { parseTurnCredentials } from "./signalingAuth";
 import type { TurnCredentials } from "./interfaces";
+import { waitWithTransferAbort } from "../handlers/transferAbort";
 import { boundedWindowBytes } from "../blindRendezvous/prototype/windowRead";
 
 type Options = { signal?: AbortSignal };
@@ -88,32 +89,135 @@ function relayPost(endpoint: URL, fetchImpl: RelayFetch) {
       },
       body: JSON.stringify(payload),
     });
-    const bytes = await boundedWindowBytes(response, 64 * 1024);
-    const value = readRelayResult(
-      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
-    );
+    const temporarilyUnavailable =
+      response.status === 408 ||
+      response.status === 429 ||
+      response.status >= 500;
+    let result: unknown;
+    try {
+      const bytes = await boundedWindowBytes(response, 64 * 1024);
+      result = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      );
+    } catch (reason) {
+      // A reverse proxy may return HTML during a temporary outage.
+      if (temporarilyUnavailable) throw new RelayRefusal("relay_busy");
+      throw reason;
+    }
+    const value = readRelayResult(result);
+    if (temporarilyUnavailable) throw new RelayRefusal("relay_busy");
     if (!response.ok)
       throw new Error(`Relay issuer returned HTTP ${response.status}`);
     return value;
   };
 }
 
-// Once the issuing POST is sent, the operator can already have committed a
-// reservation. Read that bounded response even if the caller goes away, then
-// retire the credential at the same endpoint before reporting cancellation.
-async function redeemRelay(
-  post: ReturnType<typeof relayPost>,
-  bearer: string | undefined,
-  payload: object,
-  signal?: AbortSignal,
-) {
-  signal?.throwIfAborted();
-  const grant = readRelayGrant(await post(bearer, payload));
-  if (signal?.aborted) {
-    await post(grant.credential, { returnUsername: grant.username });
-    signal.throwIfAborted();
+// Some browsers pause performance.now() during device sleep. Local elapsed
+// wall time covers that gap; the monotonic clock covers backward clock changes.
+const loadedWall = Date.now(),
+  loadedMono = performance.now();
+export const relayElapsedMs = () =>
+  Math.max(performance.now() - loadedMono, Date.now() - loadedWall);
+const returnClock = {
+  now: relayElapsedMs,
+  wait: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+};
+
+export const HOSTED_RELAY_LIFETIME_MS = 15 * 60 * 1000;
+
+/** Timed against the original issue request, independent of the operator's wall clock. */
+export async function retryRelayReturn(
+  until: number,
+  release: () => Promise<void>,
+  clock = returnClock,
+): Promise<void> {
+  let backoff = 1000;
+  while (clock.now() < until) {
+    try {
+      await release();
+      return;
+    } catch (reason) {
+      const temporary =
+        reason instanceof RelayRefusal
+          ? reason.code === "relay_busy"
+          : reason instanceof TypeError ||
+            (reason instanceof Error &&
+              ["TimeoutError", "NetworkError"].includes(reason.name));
+      if (!temporary) throw reason;
+      const advised =
+        reason instanceof RelayRefusal
+          ? (reason.retryAfterSeconds ?? 0) * 1000
+          : 0;
+      const delay = Math.max(advised, backoff);
+      if (delay >= until - clock.now()) break;
+      await clock.wait(delay);
+      backoff = Math.min(30000, backoff * 2);
+    }
   }
-  return grant;
+  throw new RelayRefusal("grant_expired");
+}
+
+// A return stays with its original HTTPS endpoint and bearer. Its outstanding
+// timer survives destruction of the room/PC and carries no room or account ID.
+function httpRelayGrants(post: ReturnType<typeof relayPost>) {
+  const handles = new WeakMap<
+    TurnCredentials,
+    {
+      username: string;
+      credential: string;
+      until: number;
+      returning?: Promise<void>;
+    }
+  >();
+  async function returnRelay(grant: TurnCredentials, { signal }: Options = {}) {
+    const handle = handles.get(grant);
+    if (!handle)
+      throw new Error("This relay grant belongs to a different issuer");
+    const returning = (handle.returning ??= retryRelayReturn(
+      handle.until,
+      async () => {
+        readRelayReturn(
+          await post(handle.credential, { returnUsername: handle.username }),
+        );
+      },
+    ));
+    // The caller can stop waiting, including when a PC is replaced while a
+    // direct return is underway. The same release continues exactly once.
+    if (signal?.aborted) {
+      void returning.catch(() => {});
+      signal.throwIfAborted();
+    }
+    await waitWithTransferAbort(returning, signal);
+  }
+  function abandon(grant: TurnCredentials) {
+    void returnRelay(grant).catch(() => {
+      // On permanent refusal, page exit or expiry the operator's hard deadline applies.
+    });
+  }
+  return {
+    returnRelay,
+    abandon,
+    async redeem(
+      bearer: string | undefined,
+      payload: object,
+      signal?: AbortSignal,
+    ) {
+      signal?.throwIfAborted();
+      const until = relayElapsedMs() + HOSTED_RELAY_LIFETIME_MS;
+      // The issuing POST can commit even if the caller retires during the request.
+      const grant = readRelayGrant(await post(bearer, payload));
+      handles.set(grant, {
+        username: grant.username,
+        credential: grant.credential,
+        until,
+      });
+      if (signal?.aborted) {
+        abandon(grant);
+        signal.throwIfAborted();
+      }
+      return grant;
+    },
+  };
 }
 
 /** Obtain and return a grant at the primary store that issued this introduction seat. */
@@ -143,34 +247,15 @@ export function createSeatRelayIssuer({
   )
     throw new Error("Invalid introduction seat or store origin");
   const endpoint = new URL(RELAY_GRANT_PATH, issuer);
-  const issued = new WeakMap<
-    TurnCredentials,
-    { username: string; credential: string }
-  >();
   const post = relayPost(endpoint, fetchImpl);
+  const grants = httpRelayGrants(post);
   return {
     async requestRelay({ signal } = {}) {
       const challenge = readAdmissionChallenge(await post(seat, {}, signal));
       const work = await solveAdmissionWork(challenge, { signal });
-      const grant = await redeemRelay(post, seat, work, signal);
-      issued.set(grant, {
-        username: grant.username,
-        credential: grant.credential,
-      });
-      return grant;
+      return grants.redeem(seat, work, signal);
     },
-    async returnRelay(grant, { signal } = {}) {
-      const local = issued.get(grant);
-      if (!local)
-        throw new Error("This relay grant belongs to a different issuer");
-      readRelayReturn(
-        await post(
-          local.credential,
-          { returnUsername: local.username },
-          signal,
-        ),
-      );
-    },
+    returnRelay: grants.returnRelay,
   };
 }
 
@@ -209,10 +294,7 @@ export function createAccountRelayIssuer({
     );
   const endpoint = new URL(RELAY_GRANT_PATH, chosen);
   const post = relayPost(endpoint, fetchImpl);
-  const issued = new WeakMap<
-    TurnCredentials,
-    { username: string; credential: string }
-  >();
+  const grants = httpRelayGrants(post);
   function requireCurrent() {
     if (!current()) throw new Error("Relay signaling account changed");
   }
@@ -245,34 +327,18 @@ export function createAccountRelayIssuer({
       );
       const signature = await sign(signed);
       requireCurrent();
-      const grant = await redeemRelay(
-        post,
+      const grant = await grants.redeem(
         undefined,
         { account, ...work, signature },
         signal,
       );
       if (!current() || !grant.urls.every((url) => role.urls.includes(url))) {
         // The reservation exists even when policy changed while it was issued.
-        await post(grant.credential, { returnUsername: grant.username });
+        grants.abandon(grant);
         throw new Error("Relay account or advertised TURN endpoints changed");
       }
-      issued.set(grant, {
-        username: grant.username,
-        credential: grant.credential,
-      });
       return grant;
     },
-    async returnRelay(grant, { signal } = {}) {
-      const returned = issued.get(grant);
-      if (!returned)
-        throw new Error("This relay grant belongs to a different issuer");
-      readRelayReturn(
-        await post(
-          returned.credential,
-          { returnUsername: returned.username },
-          signal,
-        ),
-      );
-    },
+    returnRelay: grants.returnRelay,
   };
 }

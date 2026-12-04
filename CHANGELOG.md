@@ -4,7 +4,11 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
-## 0.21.0
+## 0.21.1
+
+- A browser retiring a hosted relay grant retries temporary operator or network failures through the remaining grant lifetime. Replacing the peer connection or closing the room leaves the return bound to the original operator.
+
+## 0.21.0 (unpublished candidate)
 
 - Named rooms use signaling protocol 7, policy version 2 and `v5.` links and 24-word invitations. Both the room locator and spoken-name derivation have new domains. Old named rooms and pending transfers stay outside this epoch. Two updated devices entering the same name and PIN join the same new room.
 - Every named message or file spends a distinct confirmed ML-KEM-1024 + HQC-5 v5.1.0 exchange per logical recipient. The SDK prepares the next exchange in the background. Store-free sessions expose the same channel, authenticated control types and streaming file envelopes. The combined protocol awaits independent review. [Protocol and local measurements](docs/session-api.md#confirmed-messages-and-room-controls)

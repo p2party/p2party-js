@@ -184,6 +184,47 @@ describe("group envelopes", () => {
     expect(await env.advertise(filled(0x32), 2)).toBeNull();
   }, 60_000);
 
+  test("offline: WASM bytes passed in build the module without any loader or network", async () => {
+    const { readFileSync } = await import("node:fs");
+    const wasmBinary = readFileSync(
+      new URL("../src/cryptography/libcrypto.wasm", import.meta.url),
+    );
+    const fetchBefore = globalThis.fetch;
+    let fetched = 0;
+    globalThis.fetch = (async () => {
+      fetched++;
+      throw new Error("no network in this test");
+    }) as unknown as typeof fetch;
+    try {
+      const scope = {
+        groupAnchor: ANCHOR,
+        policyDigest: POLICY,
+        self: filled(0x51),
+        sign: async () => new Uint8Array(64).fill(5),
+      };
+      // The bytes are really used: other bytes fail to build a module.
+      await expect(
+        session.createGroupEnvelopes(scope, {
+          wasmBinary: new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 9]),
+        }),
+      ).rejects.toThrow();
+      for (const bytes of [
+        Uint8Array.from(wasmBinary),
+        Uint8Array.from(wasmBinary).buffer,
+      ]) {
+        const env = await session.createGroupEnvelopes(scope, {
+          wasmBinary: bytes,
+        });
+        created.push(env);
+        const advert = await env.advertise(filled(0x52), 2);
+        expect(advert?.length).toBe(HEADER + 2 * ENTRY + 2 + 64);
+      }
+      expect(fetched).toBe(0);
+    } finally {
+      globalThis.fetch = fetchBefore;
+    }
+  }, 60_000);
+
   test("wire sizes and fields match the specification", async () => {
     const a = await member("a");
     const b = await member("b");

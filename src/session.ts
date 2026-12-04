@@ -1665,8 +1665,11 @@ export { setWasmSourceUrl } from "./cryptography/wasmLoader";
  */
 export const createGroupEnvelopes = async (
   scope: GroupEnvelopeScope,
+  // `wasmBinary` makes it work offline: those bytes build the module and the
+  // HQC worker, and no loader or network is used.
+  options?: SessionCryptoOptions,
 ): Promise<GroupEnvelopes> =>
-  openGroupEnvelopes(await loadSessionCrypto(), scope);
+  openGroupEnvelopes(await loadSessionCrypto(options), scope);
 export {
   GROUP_ENVELOPE_SUITE,
   GroupEnvelopeUnknownKey,

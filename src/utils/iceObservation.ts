@@ -15,7 +15,7 @@ export interface IceObservation {
 const candidateType = (type: unknown): type is RTCIceCandidateType =>
   type === "host" || type === "srflx" || type === "prflx" || type === "relay";
 
-type PairTypes = {
+export type PairTypes = {
   localType: RTCIceCandidateType;
   remoteType: RTCIceCandidateType;
 };
@@ -55,6 +55,27 @@ export function selectedIcePair(stats: RTCStatsReport) {
     /* Optional observations cannot interrupt certificate verification. */
   }
   return undefined;
+}
+
+/** Hear every selected pair a getStats() sample of this connection reports. */
+export function onSelectedIcePair(
+  pc: RTCPeerConnection,
+  listener: PairListener,
+  signal: AbortSignal,
+) {
+  if (signal.aborted) return;
+  const listeners = selectedPairs.get(pc) ?? new Set<PairListener>();
+  listeners.add(listener);
+  selectedPairs.set(pc, listeners);
+  signal.addEventListener(
+    "abort",
+    () => {
+      listeners.delete(listener);
+      if (!listeners.size && selectedPairs.get(pc) === listeners)
+        selectedPairs.delete(pc);
+    },
+    { once: true },
+  );
 }
 
 export function reportIceStats(pc: RTCPeerConnection, stats: RTCStatsReport) {

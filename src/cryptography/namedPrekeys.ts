@@ -1,0 +1,698 @@
+import { selectMessageMlKem } from "./nativeMessageMlKem";
+import { acquireMessageHqc } from "./messageKemWorker";
+import { aesOpen, aesSeal, importAes } from "./messageControlAead";
+import {
+  concatBytes,
+  hkdfSha512Expand,
+  hkdfSha512Extract,
+  sha512,
+} from "./webCryptoSha512";
+import { waitWithTransferAbort } from "../handlers/transferAbort";
+import { AsyncMutex } from "../utils/mutex";
+import {
+  NAMED_PREKEY_START_BYTES,
+  RATCHET_ROOT_SUITE_MLKEM1024,
+} from "../utils/constants";
+import type { ConfirmedMessagePolicy } from "./confirmedMessageChannel";
+import type { LibCrypto } from "./libcrypto";
+import type {
+  MlKemDecapsulation,
+  MlKemEncapsulation,
+  MlKemKeyPair,
+} from "./mlkem";
+import type { PqMessageKeyContext } from "./pqMessageKey";
+
+/**
+ * Named-room per-message post-quantum prekeys (owner decision D27).
+ *
+ * Each member keeps, per authenticated edge and direction, a small pool of
+ * single-use ML-KEM-1024 + HQC-5 key pairs and advertises their public keys to
+ * the peer over the authenticated control channel. A sender encapsulates to
+ * one unused advertised pair and carries both ciphertexts with the message's
+ * first cell. The receiver opens that capsule into a candidate, and consumes
+ * and erases the pair only after a data cell has authenticated and verified
+ * under the resulting key. An empty pool makes the sender wait. Pool secrets
+ * are ephemeral: they are never serialized and die with the edge.
+ *
+ * The room's signed suite stays "mlkem1024-hqc5-v510-v1" (ML-KEM-1024 and
+ * HQC-5 per message). This mechanism label is bound separately, into the
+ * handshake transcript and into every key below.
+ */
+export const NAMED_PREKEY_MECHANISM = "p2party/named-prekeys/v1";
+
+/** Control kinds carried inside FRAME_TYPE_PREKEY_CONTROL. */
+export const NAMED_PREKEY_ADVERT = 1;
+export const NAMED_PREKEY_ABANDON = 2;
+export const NAMED_PREKEY_RECOVERY = 4;
+/** AEAD label of a capsule, both in a first cell and in a recovery start. */
+const START = 3;
+
+/** Owner's pool sizes: a relayed (TURN) path and a direct path. */
+export const NAMED_PREKEY_POOL_RELAY = 2;
+export const NAMED_PREKEY_POOL_DIRECT = 7;
+export const MAX_NAMED_PREKEY_POOL = NAMED_PREKEY_POOL_DIRECT;
+
+const text = new TextEncoder();
+const DOMAIN = text.encode(`${NAMED_PREKEY_MECHANISM}/`);
+const AEAD_OVERHEAD = 12 + 16;
+const ID_BYTES = 8;
+const ROOT_BYTES = 64;
+const MAX_ID = (1n << 64n) - 1n;
+const REPLAY_WINDOW = 64n;
+/** Received-message bindings outlive their cache keys only by accident. */
+const MAX_RECEIVED_BINDINGS = 1024;
+
+/** The narrow KEM surface this module uses. Tests may wrap real backends. */
+export interface NamedPrekeyKem {
+  readonly suite: {
+    readonly publicKeyBytes: number;
+    readonly ciphertextBytes: number;
+  };
+  generateKeyPair(): Promise<MlKemKeyPair>;
+  encapsulate(publicKey: Uint8Array): Promise<MlKemEncapsulation>;
+  decapsulate(
+    ciphertext: Uint8Array,
+    secretKey: Uint8Array,
+  ): Promise<MlKemDecapsulation>;
+}
+
+export interface NamedPrekeyOptions {
+  /** ML-KEM-1024 then HQC-5. Production omits this and selects both. */
+  readonly kems?: readonly [NamedPrekeyKem, NamedPrekeyKem];
+}
+
+/** The context of one outgoing message, owned by its sender. */
+export interface NamedPrekeySend extends PqMessageKeyContext {
+  /** Sealed KEM ciphertexts, carried in the first cell's reserved padding. */
+  readonly capsule: Uint8Array;
+  /** A control packet that reintroduces this capsule without a first cell. */
+  readonly recovery: Uint8Array;
+  /** Release the peer's pair when this message is cancelled. Idempotent. */
+  readonly abandon: () => void;
+}
+
+const u64 = (value: bigint): Uint8Array => {
+  if (typeof value !== "bigint" || value < 0n || value > MAX_ID)
+    throw new RangeError("Invalid named prekey identifier");
+  const bytes = new Uint8Array(ID_BYTES);
+  new DataView(bytes.buffer).setBigUint64(0, value);
+  return bytes;
+};
+const readId = (bytes: Uint8Array, offset: number): bigint =>
+  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(
+    offset,
+  );
+const equal = (a: Uint8Array, b: Uint8Array): boolean =>
+  a.length === b.length && a.every((byte, i) => byte === b[i]);
+const label = (name: string): Uint8Array => text.encode(name);
+
+interface Candidate {
+  readonly capsule: Uint8Array;
+  readonly root: Uint8Array;
+  readonly context: PqMessageKeyContext;
+}
+interface Slot {
+  readonly pairs: MlKemKeyPair[];
+  publicKeys: Uint8Array;
+  candidate?: Candidate;
+}
+
+/**
+ * SP 800-227 two-step derivation (RFC 5869, SHA-512). The transcript binds the
+ * direction, the prekey identifier, the message's Merkle root, both public
+ * keys and both ciphertexts. Sender and receiver pass the same `context`: the
+ * sender's outgoing direction label is the receiver's incoming one.
+ */
+const deriveMessageRoot = async (
+  context: Uint8Array,
+  publicKeys: Uint8Array,
+  ciphertexts: Uint8Array,
+  secrets: readonly { readonly sharedSecret: Uint8Array }[],
+): Promise<{ rootKey: Uint8Array; binding: Uint8Array }> => {
+  const transcript = await sha512(
+    concatBytes(
+      DOMAIN,
+      label("message-root"),
+      context,
+      publicKeys,
+      ciphertexts,
+    ),
+  );
+  const ikm = concatBytes(...secrets.map((secret) => secret.sharedSecret));
+  let prk: Uint8Array | undefined;
+  try {
+    prk = await hkdfSha512Extract(new Uint8Array(64), ikm);
+    return {
+      rootKey: await hkdfSha512Expand(
+        prk,
+        concatBytes(DOMAIN, label("message-root"), transcript),
+        32,
+      ),
+      binding: transcript.slice(0, 32),
+    };
+  } finally {
+    ikm.fill(0);
+    prk?.fill(0);
+  }
+};
+
+/**
+ * Open the prekey pools of one authenticated named edge generation. Only the
+ * authenticated handshake supplies the 64-byte exporter.
+ */
+export async function createNamedPrekeys(
+  module: LibCrypto,
+  exporter: Uint8Array,
+  initiator: boolean,
+  policy: ConfirmedMessagePolicy,
+  options: NamedPrekeyOptions = {},
+) {
+  const { roomAnchor, policyDigest, localMember, remoteMember, epoch } = policy;
+  if (
+    policy.suite !== "mlkem1024-hqc5-v510-v1" ||
+    [roomAnchor, policyDigest, localMember, remoteMember, exporter].some(
+      (bytes) => bytes.length !== 64,
+    ) ||
+    equal(localMember, remoteMember)
+  )
+    throw new Error("Invalid authenticated named prekey policy");
+  const suite = text.encode(policy.suite);
+  const scope = await sha512(
+    concatBytes(
+      DOMAIN,
+      label("scope"),
+      roomAnchor,
+      policyDigest,
+      u64(epoch),
+      initiator ? localMember : remoteMember,
+      initiator ? remoteMember : localMember,
+      suite,
+    ),
+  );
+  const outgoing = concatBytes(scope, Uint8Array.of(initiator ? 1 : 2));
+  const incoming = concatBytes(scope, Uint8Array.of(initiator ? 2 : 1));
+  const keys = await hkdfSha512Expand(
+    exporter,
+    concatBytes(DOMAIN, label("control"), scope),
+    64,
+  );
+  let outKey: CryptoKey;
+  let inKey: CryptoKey;
+  try {
+    const first = await importAes(keys.subarray(0, 32));
+    const second = await importAes(keys.subarray(32, 64));
+    outKey = initiator ? first : second;
+    inKey = initiator ? second : first;
+  } finally {
+    keys.fill(0);
+  }
+
+  let release = (): void => {};
+  let kems: readonly NamedPrekeyKem[];
+  if (options.kems) kems = options.kems;
+  else {
+    const hqc = await acquireMessageHqc(module);
+    release = hqc.release;
+    kems = [selectMessageMlKem(module), hqc.backend];
+  }
+  const publicBytes = kems.reduce((n, kem) => n + kem.suite.publicKeyBytes, 0);
+  const ciphertextBytes = kems.reduce(
+    (n, kem) => n + kem.suite.ciphertextBytes,
+    0,
+  );
+  if (ciphertextBytes + AEAD_OVERHEAD !== NAMED_PREKEY_START_BYTES) {
+    release();
+    throw new Error("Named prekeys require ML-KEM-1024 and HQC-5");
+  }
+  const advertItem = ID_BYTES + publicBytes;
+  const maxAdvert = 1 + AEAD_OVERHEAD + MAX_NAMED_PREKEY_POOL * advertItem;
+  const recoveryBytes = 1 + ID_BYTES + ROOT_BYTES + NAMED_PREKEY_START_BYTES;
+  const abandonBytes = 1 + AEAD_OVERHEAD + ID_BYTES;
+
+  /** Our advertised pairs that the peer has not consumed or abandoned. */
+  const local = new Map<bigint, Slot>();
+  /** The peer's advertised public keys this side has not used. */
+  const remote = new Map<bigint, Uint8Array>();
+  /** Bindings of committed messages while their cached key lives. */
+  const received = new Map<
+    string,
+    { id: bigint; root: Uint8Array; binding: Uint8Array }
+  >();
+  /** Capsules being opened, so a cell can wait for its own start. */
+  const opening = new Map<bigint, Promise<void>>();
+  // Capsule opens and abandons change `local`; adverts change only `remote`,
+  // so they never queue behind an HQC decapsulation.
+  const receiveMutex = new AsyncMutex();
+  const advertMutex = new AsyncMutex();
+  const closedController = new AbortController();
+  let wake = Promise.withResolvers<void>();
+  let lastId = 0n;
+  let highestAdvert = 0n;
+  let advertWindow = 0n;
+  let refill: Promise<void> | undefined;
+  let transmit: ((wire: Uint8Array) => void) | undefined;
+  let poolTarget: () => number = () => NAMED_PREKEY_POOL_RELAY;
+
+  const closed = (): boolean => closedController.signal.aborted;
+  const requireOpen = (): void => {
+    if (closed())
+      throw new Error("Named prekeys closed; authenticate the pair again");
+  };
+  const notify = (): void => {
+    wake.resolve();
+    wake = Promise.withResolvers<void>();
+  };
+  const wipeSlot = (slot: Slot): void => {
+    for (const pair of slot.pairs) pair.destroy();
+    slot.candidate?.context.rootKey.fill(0);
+    slot.candidate = undefined;
+  };
+  const send = (wire: Uint8Array): void => {
+    requireOpen();
+    if (!transmit) throw new Error("Named prekey transport not started");
+    transmit(wire);
+  };
+  const sealControl = async (kind: number, body: Uint8Array) => {
+    const kindByte = Uint8Array.of(kind);
+    const sealed = await aesSeal(outKey, concatBytes(outgoing, kindByte), body);
+    return concatBytes(kindByte, sealed);
+  };
+
+  // One advert carries every pair of a refill. Refill when the unconsumed
+  // pool is at or below half of the current target.
+  async function fill(): Promise<void> {
+    if (!transmit || closed()) return;
+    if (refill) return refill;
+    const target = Math.min(
+      MAX_NAMED_PREKEY_POOL,
+      Math.max(1, Math.trunc(poolTarget())),
+    );
+    if (local.size > Math.floor(target / 2)) return;
+    const count = target - local.size;
+    if (count <= 0) return;
+    refill = (async () => {
+      const fresh: Array<[bigint, Slot]> = [];
+      try {
+        for (let i = 0; i < count; i++) {
+          const slot: Slot = { pairs: [], publicKeys: new Uint8Array(0) };
+          fresh.push([++lastId, slot]);
+          for (const kem of kems) {
+            requireOpen();
+            slot.pairs.push(await kem.generateKeyPair());
+          }
+          slot.publicKeys = concatBytes(
+            ...slot.pairs.map((pair) => pair.publicKey),
+          );
+        }
+        const advert = await sealControl(
+          NAMED_PREKEY_ADVERT,
+          concatBytes(
+            ...fresh.map(([id, slot]) => concatBytes(u64(id), slot.publicKeys)),
+          ),
+        );
+        requireOpen();
+        // Install before sending: the peer may answer with a first cell
+        // before this function regains control.
+        for (const [id, slot] of fresh) local.set(id, slot);
+        send(advert);
+      } catch (error) {
+        for (const [id, slot] of fresh) {
+          if (local.get(id) === slot) local.delete(id);
+          wipeSlot(slot);
+        }
+        throw error;
+      }
+    })();
+    try {
+      await refill;
+    } finally {
+      refill = undefined;
+    }
+    // Messages committed during generation can leave the pool low again.
+    await fill();
+  }
+  const scheduleFill = (): void => {
+    void fill().catch(() => {
+      /* A closed transport retires the edge; a new one authenticates again. */
+    });
+  };
+
+  const advertSeen = (id: bigint): boolean =>
+    id <= highestAdvert &&
+    (highestAdvert - id >= REPLAY_WINDOW ||
+      ((advertWindow >> (highestAdvert - id)) & 1n) === 1n);
+  const markAdvert = (id: bigint): void => {
+    if (id > highestAdvert) {
+      const shift = id - highestAdvert;
+      advertWindow =
+        shift >= REPLAY_WINDOW ? 0n : BigInt.asUintN(64, advertWindow << shift);
+      highestAdvert = id;
+    }
+    advertWindow |= 1n << (highestAdvert - id);
+  };
+
+  // The capsule authenticates before any KEM work. The candidate is
+  // disposable until a data cell authenticates and verifies under it.
+  async function openStart(id: bigint, root: Uint8Array, capsule: Uint8Array) {
+    if (closed()) return;
+    const slot = local.get(id);
+    if (!slot) return;
+    const previous = slot.candidate;
+    if (
+      previous &&
+      equal(previous.capsule, capsule) &&
+      equal(previous.root, root)
+    )
+      return;
+    const context = concatBytes(incoming, Uint8Array.of(START), u64(id), root);
+    const ciphertexts = await aesOpen(inKey, context, capsule);
+    const results: MlKemDecapsulation[] = [];
+    let material: { rootKey: Uint8Array; binding: Uint8Array } | undefined;
+    try {
+      if (ciphertexts.length !== ciphertextBytes || closed()) return;
+      let offset = 0;
+      for (const [index, kem] of kems.entries()) {
+        const end = offset + kem.suite.ciphertextBytes;
+        results.push(
+          await kem.decapsulate(
+            ciphertexts.subarray(offset, end),
+            slot.pairs[index].secretKey,
+          ),
+        );
+        offset = end;
+      }
+      material = await deriveMessageRoot(
+        context,
+        slot.publicKeys,
+        ciphertexts,
+        results,
+      );
+      if (closed() || local.get(id) !== slot) return;
+      slot.candidate?.context.rootKey.fill(0);
+      slot.candidate = {
+        capsule: capsule.slice(),
+        root: root.slice(),
+        context: {
+          rootKey: material.rootKey,
+          binding: material.binding,
+          epoch: id,
+          rootSuite: RATCHET_ROOT_SUITE_MLKEM1024,
+          firstUse: true,
+        },
+      };
+      material = undefined;
+    } finally {
+      for (const result of results) result.destroy();
+      material?.rootKey.fill(0);
+    }
+  }
+
+  const prepareStart = (
+    id: bigint,
+    root: Uint8Array,
+    capsule: Uint8Array,
+  ): Promise<void> => {
+    if (
+      closed() ||
+      id === 0n ||
+      root.length !== ROOT_BYTES ||
+      capsule.length !== NAMED_PREKEY_START_BYTES
+    )
+      return Promise.resolve();
+    const slot = local.get(id);
+    if (!slot) return Promise.resolve();
+    const known = slot.candidate;
+    if (known && equal(known.capsule, capsule) && equal(known.root, root))
+      return Promise.resolve();
+    const ownedRoot = root.slice();
+    const ownedCapsule = capsule.slice();
+    // Registered synchronously, so a cell handled after this control in the
+    // same ordered lane waits for its own start instead of being dropped.
+    const task = receiveMutex
+      .runExclusive(() => openStart(id, ownedRoot, ownedCapsule))
+      .catch(() => {
+        /* A forged or stale capsule leaves the slot untouched. */
+      });
+    opening.set(id, task);
+    void task.finally(() => {
+      if (opening.get(id) === task) opening.delete(id);
+    });
+    return task;
+  };
+
+  return {
+    /** Aborted when the edge generation is destroyed. */
+    signal: closedController.signal,
+
+    /** Begin advertising. `target` is consulted on every refill. */
+    async start(
+      transport: (wire: Uint8Array) => void,
+      target: () => number = () => NAMED_PREKEY_POOL_RELAY,
+    ): Promise<void> {
+      requireOpen();
+      transmit = transport;
+      poolTarget = target;
+      await fill();
+    },
+
+    /** Re-evaluate the pool target, for example after a path change. */
+    retarget(): void {
+      scheduleFill();
+    },
+
+    /** Send an already-built control packet on this generation's transport. */
+    transmit(wire: Uint8Array): void {
+      send(wire);
+    },
+
+    /** Handle one authenticated-transport control packet from the peer. */
+    async accept(wire: Uint8Array): Promise<void> {
+      if (closed() || wire.length < 1) return;
+      const kind = wire[0];
+      if (kind === NAMED_PREKEY_RECOVERY) {
+        if (wire.length !== recoveryBytes) return;
+        const id = readId(wire, 1);
+        const root = wire.subarray(1 + ID_BYTES, 1 + ID_BYTES + ROOT_BYTES);
+        return prepareStart(id, root, wire.subarray(1 + ID_BYTES + ROOT_BYTES));
+      }
+      if (kind === NAMED_PREKEY_ABANDON) {
+        if (wire.length !== abandonBytes) return;
+      } else if (kind === NAMED_PREKEY_ADVERT) {
+        if (
+          wire.length < 1 + AEAD_OVERHEAD + advertItem ||
+          wire.length > maxAdvert
+        )
+          return;
+      } else return;
+      const packet = wire.slice(1);
+      const mutex = kind === NAMED_PREKEY_ADVERT ? advertMutex : receiveMutex;
+      await mutex.runExclusive(async () => {
+        requireOpen();
+        const body = await aesOpen(
+          inKey,
+          concatBytes(incoming, Uint8Array.of(kind)),
+          packet,
+        );
+        requireOpen();
+        if (kind === NAMED_PREKEY_ABANDON) {
+          const id = readId(body, 0);
+          const slot = local.get(id);
+          if (slot) {
+            local.delete(id);
+            wipeSlot(slot);
+            scheduleFill();
+          }
+          return;
+        }
+        if (body.length % advertItem !== 0)
+          throw new Error("Invalid named prekey advertisement");
+        const fresh: Array<[bigint, Uint8Array]> = [];
+        for (let offset = 0; offset < body.length; offset += advertItem) {
+          const id = readId(body, offset);
+          if (id === 0n) throw new Error("Invalid named prekey identifier");
+          if (advertSeen(id) || fresh.some(([seen]) => seen === id)) continue;
+          fresh.push([id, body.slice(offset + ID_BYTES, offset + advertItem)]);
+        }
+        // An honest peer never has more unconsumed pairs than this bound.
+        if (remote.size + fresh.length > MAX_NAMED_PREKEY_POOL)
+          throw new Error("Too many named prekeys");
+        for (const [id, publicKeys] of fresh) {
+          markAdvert(id);
+          remote.set(id, publicKeys);
+        }
+        if (fresh.length) notify();
+      });
+    },
+
+    /**
+     * Reserve one advertised pair of the peer for a message with this staged
+     * Merkle root. Waits only while the pool is empty.
+     */
+    async takeSend(
+      signal: AbortSignal | undefined,
+      root: Uint8Array,
+    ): Promise<NamedPrekeySend> {
+      if (!(root instanceof Uint8Array) || root.length !== ROOT_BYTES)
+        throw new Error("A named message requires its staged Merkle root");
+      const ownedRoot = root.slice();
+      for (;;) {
+        requireOpen();
+        signal?.throwIfAborted();
+        const next = remote.entries().next();
+        if (next.done) {
+          await waitWithTransferAbort(wake.promise, signal);
+          continue;
+        }
+        const [id, publicKeys] = next.value;
+        remote.delete(id);
+        let abandoned = false;
+        const abandon = (): void => {
+          if (abandoned || closed()) return;
+          abandoned = true;
+          void sealControl(NAMED_PREKEY_ABANDON, u64(id))
+            .then(send)
+            .catch(() => {
+              /* The peer's pair dies with this generation. */
+            });
+        };
+        const results: MlKemEncapsulation[] = [];
+        let material: { rootKey: Uint8Array; binding: Uint8Array } | undefined;
+        try {
+          let offset = 0;
+          for (const kem of kems) {
+            const end = offset + kem.suite.publicKeyBytes;
+            results.push(
+              await kem.encapsulate(publicKeys.subarray(offset, end)),
+            );
+            offset = end;
+          }
+          const context = concatBytes(
+            outgoing,
+            Uint8Array.of(START),
+            u64(id),
+            ownedRoot,
+          );
+          const ciphertexts = concatBytes(
+            ...results.map((result) => result.ciphertext),
+          );
+          material = await deriveMessageRoot(
+            context,
+            publicKeys,
+            ciphertexts,
+            results,
+          );
+          const capsule = await aesSeal(outKey, context, ciphertexts);
+          requireOpen();
+          signal?.throwIfAborted();
+          const reserved: NamedPrekeySend = {
+            rootKey: material.rootKey,
+            binding: material.binding,
+            epoch: id,
+            rootSuite: RATCHET_ROOT_SUITE_MLKEM1024,
+            capsule,
+            recovery: concatBytes(
+              Uint8Array.of(NAMED_PREKEY_RECOVERY),
+              u64(id),
+              ownedRoot,
+              capsule,
+            ),
+            abandon,
+          };
+          material = undefined;
+          return reserved;
+        } catch (error) {
+          abandon();
+          throw error;
+        } finally {
+          for (const result of results) result.destroy();
+          material?.rootKey.fill(0);
+        }
+      }
+    },
+
+    /** Open the capsule of a first cell before that cell is decrypted. */
+    prepareStart,
+
+    /** Wait for any capsule of this identifier that is still being opened. */
+    settle(id: bigint): Promise<void> {
+      return opening.get(id) ?? Promise.resolve();
+    },
+
+    /**
+     * Resolve the key context of one received cell. A cached message key
+     * resolves only for the exact message that committed it. A fresh one
+     * resolves only to the candidate opened for this Merkle root.
+     */
+    resolve(
+      id: bigint,
+      cacheKey: string,
+      root: Uint8Array,
+      cached: boolean,
+    ): PqMessageKeyContext | null {
+      if (closed()) return null;
+      const used = received.get(cacheKey);
+      if (used)
+        return cached && used.id === id && equal(used.root, root)
+          ? {
+              epoch: id,
+              rootKey: new Uint8Array(32),
+              binding: used.binding,
+              rootSuite: RATCHET_ROOT_SUITE_MLKEM1024,
+            }
+          : null;
+      if (cached) return null;
+      const candidate = local.get(id)?.candidate;
+      return candidate && equal(candidate.root, root)
+        ? candidate.context
+        : null;
+    },
+
+    /**
+     * Consume the pair after a cell authenticated and verified. Runs inside
+     * the ratchet commit, so it never throws: a pair the peer abandoned in the
+     * meantime simply leaves nothing to record.
+     */
+    commit(id: bigint, cacheKey: string, root: Uint8Array): void {
+      const slot = local.get(id);
+      const candidate = slot?.candidate;
+      if (!slot || !candidate || !equal(candidate.root, root)) return;
+      received.set(cacheKey, {
+        id,
+        root: root.slice(),
+        binding: candidate.context.binding.slice(),
+      });
+      while (received.size > MAX_RECEIVED_BINDINGS) {
+        const oldest = received.keys().next().value;
+        if (oldest === undefined) break;
+        received.delete(oldest);
+      }
+      local.delete(id);
+      wipeSlot(slot);
+      scheduleFill();
+    },
+
+    forget(cacheKey: string): void {
+      received.delete(cacheKey);
+    },
+
+    /** Counts for tests and diagnostics; never secret. */
+    get pool(): { local: number; remote: number } {
+      return { local: local.size, remote: remote.size };
+    },
+
+    destroy(): void {
+      if (closed()) return;
+      closedController.abort(new Error("Named prekeys closed"));
+      transmit = undefined;
+      release();
+      for (const slot of local.values()) wipeSlot(slot);
+      local.clear();
+      remote.clear();
+      received.clear();
+      opening.clear();
+      notify();
+    },
+  };
+}
+
+export type NamedPrekeys = Awaited<ReturnType<typeof createNamedPrekeys>>;

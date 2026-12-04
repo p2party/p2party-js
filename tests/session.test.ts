@@ -1420,3 +1420,62 @@ describe("room files on an authenticated session carrier", () => {
     }
   });
 });
+
+describe("confirmed room message exchanges", () => {
+  const members = [new Uint8Array(64).fill(11), new Uint8Array(64).fill(12)];
+  const policy = (initiator: boolean) => ({
+    roomAnchor: new Uint8Array(64).fill(31),
+    policyDigest: new Uint8Array(64).fill(42),
+    epoch: 5n,
+    localMember: members[initiator ? 0 : 1],
+    remoteMember: members[initiator ? 1 : 0],
+    suite: "mlkem768-hqc3-v510-v1" as const,
+  });
+  test("two waiting sends spend different mutually confirmed exchanges, including a retry of each control flight", async () => {
+    const { alice, bob } = await createPair();
+    try {
+      const [a, b] = await Promise.all([
+        alice.createConfirmedMessageChannel(policy(true)),
+        bob.createConfirmedMessageChannel(policy(false)),
+      ]);
+      const firstId = new Uint8Array(64).fill(1);
+      const secondId = new Uint8Array(64).fill(2);
+      let delivered = 0;
+      const first = a.seal(firstId, new Uint8Array([5])).then((v) => {
+        delivered++;
+        return v;
+      });
+      const second = a.seal(secondId, new Uint8Array([6])).then((v) => {
+        delivered++;
+        return v;
+      });
+      const offer = await b.prepare();
+      expect(await b.prepare()).toEqual(offer);
+      const advance = await a.acceptControl(offer);
+      expect(advance).toHaveLength(10_268);
+      expect(await a.acceptControl(offer)).toEqual(advance);
+      const confirm = await b.acceptControl(advance!);
+      expect(await b.acceptControl(advance!)).toEqual(confirm);
+      expect(delivered).toBe(0);
+      await a.acceptControl(confirm!);
+      const wire = await first;
+      expect((await b.open(wire)).messageId).toEqual(firstId);
+      expect(delivered).toBe(1);
+      await expect(b.open(wire)).rejects.toThrow();
+      expect(await a.acceptControl(confirm!)).toBeNull();
+      const next = await b.prepare();
+      expect(next).not.toEqual(offer);
+      const nextAdvance = await a.acceptControl(next);
+      await a.acceptControl((await b.acceptControl(nextAdvance!))!);
+      const got = await b.open(await second);
+      expect(got.messageId).toEqual(secondId);
+      expect(got.plaintext).toEqual(new Uint8Array([6]));
+      await expect(alice.encrypt(new Uint8Array([7]))).rejects.toThrow(
+        /confirmed/,
+      );
+      await expect(alice.serialize()).rejects.toThrow(/confirmed/);
+    } finally {
+      await Promise.all([alice.destroy(), bob.destroy()]);
+    }
+  });
+});

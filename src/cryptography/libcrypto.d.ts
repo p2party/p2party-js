@@ -154,6 +154,9 @@ export interface LibCrypto extends EmscriptenModule {
   _mlkem512_keypair(pk: number, sk: number, coins64: number): number;
   _mlkem512_encaps(ct: number, ss: number, pk: number, coins32: number): number;
   _mlkem512_decaps(ss: number, ct: number, sk: number): number;
+  _hqc3_keypair(pk: number, sk: number, seed32: number): number;
+  _hqc3_encaps(ct: number, ss: number, pk: number, coins40: number): number;
+  _hqc3_decaps(ss: number, ct: number, sk: number): number;
   _mlkem768_keypair(pk: number, sk: number, coins64: number): number;
   _mlkem768_encaps(ct: number, ss: number, pk: number, coins32: number): number;
   _mlkem768_decaps(ss: number, ct: number, sk: number): number;

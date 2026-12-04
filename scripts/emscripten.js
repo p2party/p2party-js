@@ -7,6 +7,9 @@ const { execFileSync } = require("child_process");
 const { methodsPath, libsodiumRepositoryPath } = require("./paths");
 
 const {
+  HQC_COMMIT,
+  HQC_SOURCE_TREE_SHA512,
+  HQC_WRAPPER_SHA512,
   LIBSODIUM_COMMIT,
   LIBSODIUM_TREE,
   MLKEM_NATIVE_COMMIT,
@@ -39,6 +42,17 @@ const libsodiumArchivePath = path.join(
   "lib",
   "libsodium.a",
 );
+const hqcRoot = path.join(buildPath, "vendor", "hqc");
+const hqcIncludes = [
+  "src/common",
+  "src/common/hqc-3",
+  "src/ref",
+  "src/ref/hqc-3",
+  "lib/fips202",
+];
+const hqcSources = listFiles(hqcRoot)
+  .filter((name) => name.endsWith(".c") && name !== "src/common/hqc-kem.c")
+  .map((name) => path.join(hqcRoot, name));
 const mlkemPaths = [512, 768, 1024].map((parameterSet) =>
   path.join(buildPath, `mlkem${parameterSet}.c`),
 );
@@ -117,6 +131,9 @@ const exportedFunctions = [
   "_mlkem512_keypair",
   "_mlkem512_encaps",
   "_mlkem512_decaps",
+  "_hqc3_keypair",
+  "_hqc3_encaps",
+  "_hqc3_decaps",
   "_mlkem768_keypair",
   "_mlkem768_encaps",
   "_mlkem768_decaps",
@@ -233,10 +250,23 @@ const emccArgs = [
   stagedJsPath,
   methodsPath,
   ...mlkemPaths,
+  ...hqcIncludes.map((name) => "-I" + path.join(hqcRoot, name)),
+  path.join(buildPath, "hqc3.c"),
+  ...hqcSources,
   libsodiumArchivePath,
 ];
 
 try {
+  assertEqual(
+    digestFiles(hqcRoot, listFiles(hqcRoot)),
+    HQC_SOURCE_TREE_SHA512,
+    "HQC v5.1.0 portable source",
+  );
+  assertEqual(
+    digestFiles(buildPath, ["hqc3.c"]),
+    HQC_WRAPPER_SHA512,
+    "p2party HQC wrapper",
+  );
   const mlkemSourceTreeSha512 = digestFiles(
     mlkemIncludePath,
     listFiles(mlkemIncludePath),
@@ -371,6 +401,14 @@ try {
         tree: LIBSODIUM_TREE,
         extraction: "git-archive",
         configuredBuild: true,
+      },
+      hqc: {
+        version: "v5.1.0",
+        parameterSet: "HQC-3",
+        commit: HQC_COMMIT,
+        sourceTreeSha512: HQC_SOURCE_TREE_SHA512,
+        wrapperSha512: HQC_WRAPPER_SHA512,
+        backend: "portable-c",
       },
       mlkemNative: {
         release: "v2.1.0",

@@ -291,9 +291,27 @@ export type MlKem768Encapsulation = MlKemEncapsulation;
 export type MlKem768Decapsulation = MlKemDecapsulation;
 export type MlKem768Backend = MlKemBackend<768>;
 
+/* HQC-3 v5.1.0 uses the same fixed-buffer ABI, with different sizes and
+ * coin inputs. Only the buffer management is shared with the ML-KEM backends. */
+const HQC_3_SUITE = Object.freeze({
+  standardName: "HQC-3-v5.1.0",
+  publicKeyBytes: 4514,
+  secretKeyBytes: 32,
+  ciphertextBytes: 8978,
+  sharedSecretBytes: 32,
+  keyPairRandomBytes: 32,
+  encapsRandomBytes: 40,
+  wasmExports: Object.freeze({
+    keypair: "_hqc3_keypair",
+    encaps: "_hqc3_encaps",
+    decaps: "_hqc3_decaps",
+  }),
+});
+type WasmKemSuite = MlKemSuiteDescriptor | typeof HQC_3_SUITE;
+
 const checkedMalloc = (
   module: LibCrypto,
-  suite: MlKemSuiteDescriptor,
+  suite: WasmKemSuite,
   length: number,
   name: string,
 ): number => {
@@ -383,7 +401,7 @@ interface SelectedMlKemExports {
 
 const requireMlKemExports = (
   module: LibCrypto,
-  suite: MlKemSuiteDescriptor,
+  suite: WasmKemSuite,
 ): SelectedMlKemExports => {
   const candidate = module as unknown as Record<string, unknown>;
   const names = suite.wasmExports;
@@ -402,14 +420,12 @@ const requireMlKemExports = (
   };
 };
 
-class WasmMlKemBackend<
-  P extends MlKemParameterSet,
-> implements DeterministicMlKemBackend<P> {
+class WasmKemBackend<S extends WasmKemSuite> {
   readonly #module: LibCrypto;
   readonly #exports: SelectedMlKemExports;
-  readonly suite: Readonly<MlKemSuiteDescriptor<P>>;
+  readonly suite: S;
 
-  constructor(module: LibCrypto, suite: Readonly<MlKemSuiteDescriptor<P>>) {
+  constructor(module: LibCrypto, suite: S) {
     this.#module = module;
     this.suite = suite;
     this.#exports = requireMlKemExports(module, suite);
@@ -714,7 +730,7 @@ export const createMlKemBackend = <P extends MlKemParameterSet>(
     throw new TypeError(
       "ML-KEM suite descriptor must be one of the exported canonical suites",
     );
-  return new WasmMlKemBackend(module, canonicalSuite);
+  return new WasmKemBackend(module, canonicalSuite);
 };
 
 /**
@@ -722,3 +738,11 @@ export const createMlKemBackend = <P extends MlKemParameterSet>(
  */
 export const createMlKem768Backend = (module: LibCrypto): MlKem768Backend =>
   createMlKemBackend(module, ML_KEM_768_SUITE);
+
+type Hqc3Backend = Omit<DeterministicMlKemBackend<768>, "suite"> & {
+  readonly suite: typeof HQC_3_SUITE;
+};
+
+/** Portable reference HQC-3 v5.1.0 with WebCrypto entropy and owned buffers. */
+export const createHqc3Backend = (module: LibCrypto): Hqc3Backend =>
+  new WasmKemBackend(module, HQC_3_SUITE);

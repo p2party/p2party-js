@@ -29,7 +29,7 @@ const requireHkdfExpandLength = (length: number): void => {
     throw new RangeError("HKDF-Expand output length is out of range");
 };
 
-const concatBytes = (
+export const concatBytes = (
   ...parts: readonly Uint8Array[]
 ): Uint8Array<ArrayBuffer> => {
   const length = parts.reduce((total, part) => total + part.length, 0);

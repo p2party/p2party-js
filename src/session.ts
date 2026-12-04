@@ -6,6 +6,19 @@ export {
   type ServerDescriptor,
 } from "./directory";
 import libcrypto from "./cryptography/libcrypto";
+import {
+  openConfirmedMessageChannel,
+  type ConfirmedMessagePolicy,
+  type ConfirmedMessageChannel,
+} from "./cryptography/confirmedMessageChannel";
+export type {
+  AuthenticatedRoomControl,
+  RoomControlKind,
+  ConfirmedMessagePolicy,
+  ConfirmedMessageChannel,
+  ConfirmedMessageSuite,
+} from "./cryptography/confirmedMessageChannel";
+import { concatBytes, hkdfSha512Extract } from "./cryptography/webCryptoSha512";
 export {
   solveAdmissionWork,
   type AdmissionChallenge,
@@ -233,7 +246,7 @@ export interface SessionCryptoOptions {
   /**
    * Local/self-hosted libcrypto.wasm bytes; an override, rarely a necessity.
    * Omitted, the loader reads this release's WASM from the installed package on
-   * Node and Bun and checks it against the build-pinned SHA-384, so an offline
+   * Node and Bun and checks it against the build-pinned SHA-512, so an offline
    * install already works; it falls back to the versioned p2party CDN under the
    * same SRI when that read fails, which is also the only path in a browser.
    */
@@ -284,6 +297,11 @@ export interface P2PartySession {
   readonly pqEpoch: bigint;
   /** True while a sparse-PQ healing exchange blocks application traffic. */
   readonly healingInProgress: boolean;
+  /** Bind this live pair to one certified room policy. Applications route the
+   * returned opaque frames over any available transport. */
+  createConfirmedMessageChannel(
+    policy: ConfirmedMessagePolicy,
+  ): Promise<ConfirmedMessageChannel>;
   encrypt(plaintext: Uint8Array): Promise<EncryptedSessionMessage>;
   decrypt(message: EncryptedSessionMessage): Promise<Uint8Array>;
   /**
@@ -643,6 +661,8 @@ class Session implements P2PartySession {
   #state: RatchetState;
   #pq: SparsePqHealingState;
   #destroyed = false;
+  #exporter: Uint8Array | null;
+  #confirmed: ConfirmedMessageChannel | null = null;
 
   constructor(
     state: RatchetState,
@@ -650,7 +670,9 @@ class Session implements P2PartySession {
     pq: SparsePqHealingState,
     amInitiator: boolean,
     previousReceiveChains: Map<string, number>,
+    exporter: Uint8Array | null = null,
   ) {
+    this.#exporter = exporter;
     this.#state = state;
     this.#module = module;
     this.#pq = pq;
@@ -665,6 +687,7 @@ class Session implements P2PartySession {
   get canEncrypt(): boolean {
     return (
       !this.#destroyed &&
+      !this.#confirmed &&
       this.#state.sendingChainKey !== null &&
       !this.#pq.trafficBlocked
     );
@@ -683,6 +706,33 @@ class Session implements P2PartySession {
     if (this.#destroyed) throw new Error("session: session is destroyed");
   }
 
+  async createConfirmedMessageChannel(policy: ConfirmedMessagePolicy) {
+    const owned: ConfirmedMessagePolicy = {
+      ...policy,
+      roomAnchor: Uint8Array.from(policy.roomAnchor),
+      policyDigest: Uint8Array.from(policy.policyDigest),
+      localMember: Uint8Array.from(policy.localMember),
+      remoteMember: Uint8Array.from(policy.remoteMember),
+    };
+    return this.#mutex.runExclusive(async () => {
+      this.#assertLive();
+      if (!this.#exporter || this.#confirmed)
+        throw new Error(
+          "a fresh authenticated pair session is required for this room policy",
+        );
+      const channel = await openConfirmedMessageChannel(
+        this.#module,
+        this.#exporter,
+        this.#amInitiator,
+        owned,
+      );
+      this.#exporter.fill(0);
+      this.#exporter = null;
+      this.#confirmed = channel;
+      return channel;
+    });
+  }
+
   async encrypt(plaintext: Uint8Array): Promise<EncryptedSessionMessage> {
     requireBytes(plaintext, "plaintext");
     const ownedPlaintext = copyBytes(plaintext);
@@ -694,6 +744,10 @@ class Session implements P2PartySession {
       let committed = false;
       try {
         this.#assertLive();
+        if (this.#confirmed)
+          throw new Error(
+            "use the confirmed room message channel; reconnect after a restart",
+          );
         if (this.#pq.trafficBlocked)
           throw new Error("session: sparse-PQ healing is in progress");
         if (!this.#state.sendingChainKey)
@@ -753,6 +807,10 @@ class Session implements P2PartySession {
     const frames = message.frames.map(copyBytes);
     return this.#mutex.runExclusive(async () => {
       this.#assertLive();
+      if (this.#confirmed)
+        throw new Error(
+          "use the confirmed room message channel; reconnect after a restart",
+        );
       const parsed = frames.map((frame) => parseChunkFrameHeader(frame));
       for (let index = 1; index < parsed.length; index++) {
         if (!sameRatchetHeader(parsed[0].header, parsed[index].header))
@@ -894,6 +952,10 @@ class Session implements P2PartySession {
   async serialize(): Promise<Uint8Array> {
     return this.#mutex.runExclusive(async () => {
       this.#assertLive();
+      if (this.#confirmed)
+        throw new Error(
+          "use the confirmed room message channel; reconnect after a restart",
+        );
       return encodeSessionSnapshot(
         this.#state,
         this.#pq,
@@ -906,6 +968,9 @@ class Session implements P2PartySession {
   async destroy(): Promise<void> {
     await this.#mutex.runExclusive(async () => {
       if (this.#destroyed) return;
+      this.#exporter?.fill(0);
+      this.#exporter = null;
+      await this.#confirmed?.destroy();
       wipeRatchet(this.#state);
       this.#pq.destroy();
       this.#previousReceiveChains.clear();
@@ -1484,7 +1549,21 @@ export const createSession = async (
       nextOfferer: result.pqHealing.nextOfferer,
       amInitiator: initiator,
     });
-    const session = new Session(state, module, pq, initiator, new Map());
+    const exporter = await hkdfSha512Extract(
+      concatBytes(
+        new TextEncoder().encode("p2party/confirmed-message/v1/pair-exporter"),
+        pqHealingBinding,
+      ),
+      rootSecret,
+    );
+    const session = new Session(
+      state,
+      module,
+      pq,
+      initiator,
+      new Map(),
+      exporter,
+    );
     state = null;
     pq = null;
     return session;

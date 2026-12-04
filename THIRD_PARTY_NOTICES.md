@@ -66,6 +66,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## HQC
+
+The HQC authors released the portable HQC-3 implementation and its FIPS 202
+dependency into the public domain. The SDK includes the source from tag
+v5.1.0 at commit `06567ccbad10580d78dd7863b15d23f41076d57f`.
+[Upstream source and dedication](https://gitlab.com/pqc-hqc/hqc/-/tree/06567ccbad10580d78dd7863b15d23f41076d57f)
+
 ## Emscripten-generated runtime
 
 The WebAssembly and JavaScript glue are built with Emscripten 7.0.1.

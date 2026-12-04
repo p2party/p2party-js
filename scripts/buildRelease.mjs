@@ -130,6 +130,9 @@ const validateWasmGlue = async (wasmBytes) => {
     "_mlkem512_keypair",
     "_mlkem512_encaps",
     "_mlkem512_decaps",
+    "_hqc3_keypair",
+    "_hqc3_encaps",
+    "_hqc3_decaps",
     "_mlkem768_keypair",
     "_mlkem768_encaps",
     "_mlkem768_decaps",
@@ -155,6 +158,14 @@ const validateCryptoProvenance = (provenance, wasmBytes) => {
     fail("crypto provenance has an unexpected libsodium tree");
   if (provenance.sources?.libsodium?.configuredBuild !== true)
     fail("crypto provenance does not attest a configured libsodium build");
+  if (
+    provenance.sources?.hqc?.commit !== cryptoSourcePins.HQC_COMMIT ||
+    provenance.sources?.hqc?.sourceTreeSha512 !==
+      cryptoSourcePins.HQC_SOURCE_TREE_SHA512 ||
+    provenance.sources?.hqc?.wrapperSha512 !==
+      cryptoSourcePins.HQC_WRAPPER_SHA512
+  )
+    fail("crypto provenance has an unexpected HQC implementation or wrapper");
   if (provenance.sources?.mlkemNative?.commit !== expectedMlkemNativeCommit)
     fail("crypto provenance has an unexpected mlkem-native commit");
   if (
@@ -385,6 +396,9 @@ const validateBundle = (
     "_mlkem512_keypair",
     "_mlkem512_encaps",
     "_mlkem512_decaps",
+    "_hqc3_keypair",
+    "_hqc3_encaps",
+    "_hqc3_decaps",
     "_mlkem768_keypair",
     "_mlkem768_encaps",
     "_mlkem768_decaps",

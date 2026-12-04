@@ -14,10 +14,20 @@ type Outstanding = {
   resolve: (values: Uint8Array[]) => void;
   reject: (error: Error) => void;
 };
-type Pool = {
+/** One worker of a pool, with the requests it has not answered. */
+type Lane = {
   worker: Worker;
-  url: string;
   pending: Map<number, Outstanding>;
+  /** Answered requests, for diagnostics. */
+  answered: number;
+};
+type Pool = {
+  lanes: Lane[];
+  /** The most lanes this pool grows to. */
+  size: number;
+  url: string;
+  wasm: ArrayBuffer;
+  key: string;
   references: number;
   sequence: number;
   dead: boolean;
@@ -38,59 +48,106 @@ function fingerprint(wasm: ArrayBuffer) {
   }
   return known;
 }
-function stop(key: string, pool: Pool) {
-  pool.dead = true;
-  pool.worker.terminate();
-  URL.revokeObjectURL(pool.url);
-  if (pools.get(key) === pool) pools.delete(key);
-  for (const entry of pool.pending.values())
-    entry.reject(Error("Message KEM worker stopped"));
-  pool.pending.clear();
-}
-function createPool(source: string, wasm: ArrayBuffer, key: string): Pool {
-  const url = URL.createObjectURL(
-    new Blob([source], { type: "text/javascript" }),
+
+/** Up to four workers, leaving one core to the page: min(4, max(1, cores - 1)). */
+export const messageKemPoolSize = (): number => {
+  const cores = globalThis.navigator?.hardwareConcurrency;
+  return Math.min(
+    4,
+    Math.max(
+      1,
+      (typeof cores === "number" && Number.isFinite(cores) ? cores : 2) - 1,
+    ),
   );
-  let worker: Worker;
-  try {
-    worker = new Worker(url, { name: "p2party-message-kem" });
-  } catch (error) {
-    URL.revokeObjectURL(url);
-    throw error;
+};
+
+function stop(pool: Pool) {
+  pool.dead = true;
+  for (const lane of pool.lanes) lane.worker.terminate();
+  URL.revokeObjectURL(pool.url);
+  if (pools.get(pool.key) === pool) pools.delete(pool.key);
+  for (const lane of pool.lanes) {
+    for (const entry of lane.pending.values())
+      entry.reject(Error("Message KEM worker stopped"));
+    lane.pending.clear();
   }
-  const pool: Pool = {
-    worker,
-    url,
-    pending: new Map(),
-    references: 0,
-    sequence: 0,
-    dead: false,
-  };
+}
+
+/** Every worker gets the same bytes the caller loaded; none fetches. */
+function addLane(pool: Pool): Lane {
+  const worker = new Worker(pool.url, { name: "p2party-message-kem" });
+  const lane: Lane = { worker, pending: new Map(), answered: 0 };
   worker.onmessage = ({ data }: { data: Reply }) => {
-    const entry = pool.pending.get(data.id);
+    const entry = lane.pending.get(data.id);
     if (!entry) {
       for (const value of data.values ?? []) value.fill(0);
       return;
     }
-    pool.pending.delete(data.id);
+    lane.pending.delete(data.id);
+    lane.answered++;
     if (data.failed || !data.values)
       entry.reject(Error("Message KEM operation failed"));
     else entry.resolve(data.values);
   };
-  worker.onerror = () => stop(key, pool);
-  worker.onmessageerror = () => stop(key, pool);
+  worker.onerror = () => stop(pool);
+  worker.onmessageerror = () => stop(pool);
+  pool.lanes.push(lane);
   try {
-    worker.postMessage({ wasm });
+    worker.postMessage({ wasm: pool.wasm });
   } catch (error) {
-    stop(key, pool);
+    stop(pool);
+    throw error;
+  }
+  return lane;
+}
+
+function createPool(source: string, wasm: ArrayBuffer, key: string): Pool {
+  const url = URL.createObjectURL(
+    new Blob([source], { type: "text/javascript" }),
+  );
+  const pool: Pool = {
+    lanes: [],
+    size: messageKemPoolSize(),
+    url,
+    wasm,
+    key,
+    references: 0,
+    sequence: 0,
+    dead: false,
+  };
+  try {
+    addLane(pool);
+  } catch (error) {
+    URL.revokeObjectURL(url);
     throw error;
   }
   pools.set(key, pool);
   return pool;
 }
 
-/** One worker per actual binary serves all active rooms. It receives the
- * already-loaded WASM from this process, so enabling it contacts no operator. */
+/** An idle lane, a new one while the pool may grow, else the least busy. */
+function laneFor(pool: Pool): Lane {
+  let best = pool.lanes[0];
+  for (const lane of pool.lanes) {
+    if (lane.pending.size === 0) return lane;
+    if (lane.pending.size < best.pending.size) best = lane;
+  }
+  return pool.lanes.length < pool.size ? addLane(pool) : best;
+}
+
+/** Live pools: their maximum size and each worker's answered requests. Never
+ * secret; for tests and diagnostics. */
+export const messageKemPools = (): { size: number; answered: number[] }[] =>
+  [...pools.values()].map((pool) => ({
+    size: pool.size,
+    answered: pool.lanes.map((lane) => lane.answered),
+  }));
+
+/** A small pool of workers per actual binary serves all active rooms, so
+ * decapsulations for different senders run in parallel. Each caller keeps its
+ * own ordering: callers await every operation, and per-sender order comes
+ * from their locks, not from the pool. The workers receive the already-loaded
+ * WASM from this process, so enabling them contacts no operator. */
 export async function acquireMessageHqc(module: LibCrypto) {
   const source =
     typeof process.env.P2PARTY_KEM_WORKER_JS === "string"
@@ -110,17 +167,18 @@ export async function acquireMessageHqc(module: LibCrypto) {
   let closed = false;
   async function run(op: Operation, ...borrowed: Uint8Array[]) {
     if (closed || pool.dead) throw Error("Message KEM worker closed");
+    const lane = laneFor(pool);
     const id = ++pool.sequence;
     const args = borrowed.map((value) => Uint8Array.from(value));
     const reply = Promise.withResolvers<Uint8Array[]>();
-    pool.pending.set(id, reply);
+    lane.pending.set(id, reply);
     try {
-      pool.worker.postMessage(
+      lane.worker.postMessage(
         { id, op, args },
         args.map((arg) => arg.buffer),
       );
     } catch (error) {
-      pool.pending.delete(id);
+      lane.pending.delete(id);
       for (const arg of args) if (arg.byteLength) arg.fill(0);
       throw error;
     }
@@ -150,7 +208,7 @@ export async function acquireMessageHqc(module: LibCrypto) {
     release() {
       if (closed) return;
       closed = true;
-      if (--pool.references === 0 && !pool.dead) stop(key, pool);
+      if (--pool.references === 0 && !pool.dead) stop(pool);
     },
   };
 }

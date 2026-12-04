@@ -15,7 +15,7 @@ The SDK uses native typed-array codecs for room hashes and transfer identifiers.
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-SDK **0.22.0** uses signaling protocol **7**, peer wire protocol **4**, and named room policy **2**. Upgrade the signaling server and clients together. The server verifies an account challenge and sees the room locator and participating identities. Current clients reject retired named invitations before connecting. Re-entering the same name and PIN words on two updated devices opens the same new room.
+SDK **0.23.0** uses signaling protocol **7**, peer wire protocol **4**, and named room policy **2**. Upgrade the signaling server and clients together. The server verifies an account challenge and sees the room locator and participating identities. Current clients reject retired named invitations before connecting. Re-entering the same name and PIN words on two updated devices opens the same new room.
 [Web client](https://p2party.com) · [Web client source](https://github.com/p2party/p2party.com) · [Signaling server source](https://github.com/p2party/p2party-server) · [Signaling health](https://signaling.p2party.com/health) · [Release verification](docs/e2e/README.md)
 
 Contacts and blocks follow the authenticated contact key across routing changes. Old named rooms, their transfers and their saved cryptographic state belong to their original protocol epoch. A prepared current-format transfer can resume after sender reload. If deletion leaves a file on disk, the SDK reports it and can retry cleanup after restart. Independent security review remains open. [Release notes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
@@ -105,11 +105,11 @@ Capture the people on the selected channel with `p2party.channelRecipients(roomI
 
 ## Install
 
-The tagged GitHub release provides the checked 0.22.0 archive.
-[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.22.0)
+The tagged GitHub release provides the checked 0.23.0 archive.
+[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.23.0)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.22.0/p2party-0.22.0.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.23.0/p2party-0.23.0.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -117,8 +117,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 512 -c p2party-0.22.0.tgz.sha512
-npm install ./p2party-0.22.0.tgz
+shasum -a 512 -c p2party-0.23.0.tgz.sha512
+npm install ./p2party-0.23.0.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -127,8 +127,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.22.0 dist.integrity
-openssl dgst -sha512 -binary p2party-0.22.0.tgz | openssl base64 -A
+npm view p2party@0.23.0 dist.integrity
+openssl dgst -sha512 -binary p2party-0.23.0.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.

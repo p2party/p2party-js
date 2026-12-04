@@ -24,7 +24,7 @@ const { store, dispatch } = await import("../src/store");
 const { deleteRoom, setRoom } = await import("../src/reducers/roomSlice");
 const { signalingServerActions } =
   await import("../src/reducers/signalingServerSlice");
-const { DEFAULT_ROOM_POLICY_V1 } = await import("../src/roomPolicy");
+const { DEFAULT_ROOM_POLICY_V2 } = await import("../src/roomPolicy");
 const { normalizeRoomCapability } = await import("../src/roomInvite");
 const { deleteRoomPin } = await import("../src/roomPinVault");
 const {
@@ -36,13 +36,13 @@ const {
 } = await import("../src/roomPinAttempts");
 const p2party = (await import("../src/index")).default;
 
-import type { RoomPolicyV1 } from "../src/roomPolicy";
+import type { RoomPolicyV2 } from "../src/roomPolicy";
 
 const ROOM_URL = normalizeRoomCapability("b3".repeat(32));
 const LOCATOR = deriveRoomLocator(ROOM_URL);
 const ROOM_ID = "33333333-3333-4333-8333-333333333333";
 const SERVER_URL = "wss://signal.example/ws";
-const PIN_POLICY: RoomPolicyV1 = { ...DEFAULT_ROOM_POLICY_V1, authMode: "pin" };
+const PIN_POLICY: RoomPolicyV2 = { ...DEFAULT_ROOM_POLICY_V2, authMode: "pin" };
 const KNOWN = "ab".repeat(32);
 const NEVER_SEEN = "cd".repeat(32);
 

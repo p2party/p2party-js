@@ -37,7 +37,7 @@ describe("current signaling invitations", () => {
     const currentFragment = encodeRoomInviteFragment(capability);
     const legacyHex = hex(capability);
 
-    expect(currentFragment).toBe(`v3.${compact}`);
+    expect(currentFragment).toBe(`v5.${compact}`);
     expect(hex(decodeRoomCapability(compact))).toBe(legacyHex);
     expect(hex(decodeRoomCapability(currentFragment))).toBe(legacyHex);
     expect(hex(decodeRoomCapability(`#${currentFragment}`))).toBe(legacyHex);
@@ -46,9 +46,9 @@ describe("current signaling invitations", () => {
   });
 
   test("parseRoomInvite requires an explicit current version for signaling invitations", () => {
-    for (const prefix of ["v3.", "#v3."]) {
+    for (const prefix of ["v5.", "#v5."]) {
       const invite = parseRoomInvite(prefix + capabilityBase64Url);
-      expect(invite.version).toBe(3);
+      expect(invite.version).toBe(5);
       expect(hex(invite.capability)).toBe(hex(capability));
     }
     for (const old of [
@@ -223,7 +223,7 @@ describe("typed errors carry their frozen codes", () => {
     const error = new LegacySignalingAdapterUnavailableError();
     expect(error.name).toBe("LegacySignalingAdapterUnavailableError");
     expect(error.code).toBe("legacy-signaling-adapter-unavailable");
-    expect(error.inviteVersion).toBe(3);
+    expect(error.inviteVersion).toBe(5);
   });
 
   test("the store alias error names the option it refused to guess", () => {

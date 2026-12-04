@@ -9,7 +9,7 @@ export interface WebSocketMessagePongResponse {
 
 export interface WebSocketMessageLeaveRoomRequest {
   type: "leaveRoom";
-  protocolVersion: 6;
+  protocolVersion: 7;
   fromPeerId: string;
   roomLocator: string;
   roomLeaveId: string;
@@ -17,7 +17,7 @@ export interface WebSocketMessageLeaveRoomRequest {
 
 export interface WebSocketMessageRoomLeftResponse {
   type: "roomLeft";
-  protocolVersion: 6;
+  protocolVersion: 7;
   roomLocator: string;
   roomLeaveId: string;
 }
@@ -49,7 +49,7 @@ export interface WebSocketMessageRoomIdRequest {
   roomLocator: string;
   /** Fresh request/response correlation nonce. Never reused across requests. */
   roomRequestId: string;
-  protocolVersion: 6;
+  protocolVersion: 7;
 }
 
 export interface TurnCredentials {
@@ -71,7 +71,7 @@ export interface WebSocketMessageRoomIdResponse {
   /** Exact echo of the request's fresh `roomRequestId`. */
   roomRequestId: string;
   turnCredentials?: TurnCredentials;
-  protocolVersion: 6;
+  protocolVersion: 7;
 }
 
 export interface WebSocketMessageDescriptionSend {

@@ -74,7 +74,7 @@ let resetRatchetGate: RatchetGate["resetRatchetGate"];
 let setPeerHandshakeStatus: RoomSlice["setPeerHandshakeStatus"];
 let clearPeerHandshakeStatus: RoomSlice["clearPeerHandshakeStatus"];
 let setConnectingToPeers: RoomSlice["setConnectingToPeers"];
-let DEFAULT_ROOM_POLICY_V1: RoomPolicy["DEFAULT_ROOM_POLICY_V1"];
+let DEFAULT_ROOM_POLICY_V2: RoomPolicy["DEFAULT_ROOM_POLICY_V2"];
 let tickPqHealing: Orchestrator["tickPqHealing"];
 let destroyPqHealingOrchestrator: Orchestrator["destroyPqHealingOrchestrator"];
 
@@ -85,7 +85,7 @@ beforeAll(async () => {
   ({ resetRatchetGate } = await import("../../src/handlers/ratchetGate"));
   ({ setPeerHandshakeStatus, clearPeerHandshakeStatus, setConnectingToPeers } =
     await import("../../src/reducers/roomSlice"));
-  ({ DEFAULT_ROOM_POLICY_V1 } = await import("../../src/roomPolicy"));
+  ({ DEFAULT_ROOM_POLICY_V2 } = await import("../../src/roomPolicy"));
   ({ tickPqHealing, destroyPqHealingOrchestrator } =
     await import("../../src/handlers/pqHealingOrchestrator"));
 });
@@ -175,7 +175,7 @@ const fakeApi = () => {
         url: "f7".repeat(32),
         rtcConfig: { iceServers: [] },
         signalingActive: true,
-        policy: DEFAULT_ROOM_POLICY_V1,
+        policy: DEFAULT_ROOM_POLICY_V2,
         peers: [{ peerId: PEER_ID, peerPublicKey: HIGHER_PUBLIC_KEY }],
         channels: [],
         messages: [],

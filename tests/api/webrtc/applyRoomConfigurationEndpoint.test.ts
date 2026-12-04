@@ -150,7 +150,7 @@ beforeAll(async () => {
   await import("../../../src/store");
   const { default: roomReducer } =
     await import("../../../src/reducers/roomSlice");
-  const { DEFAULT_ROOM_POLICY_V1 } = await import("../../../src/roomPolicy");
+  const { DEFAULT_ROOM_POLICY_V2 } = await import("../../../src/roomPolicy");
   // The database worker bundle is not inlined under `bun test`: the
   // fail-closed blacklist lookup would refuse every peer, and the teardown's
   // delete of the edge's persisted ratchet row would only log a failure.
@@ -168,7 +168,7 @@ beforeAll(async () => {
     url: ROOM_URL,
     rtcConfig: { iceServers: [] },
     signalingActive: true,
-    policy: DEFAULT_ROOM_POLICY_V1,
+    policy: DEFAULT_ROOM_POLICY_V2,
     handshakeStatusByPeer: {} as Record<string, PeerHandshakeStatus>,
     peers: [],
     channels: [],

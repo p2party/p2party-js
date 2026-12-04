@@ -93,7 +93,7 @@ const memory = new Map<string, string>();
 const { store } = await import("../../src/store");
 const { deleteMessageStateOnly, deleteRoom, setMessage, setRoom } =
   await import("../../src/reducers/roomSlice");
-const { DEFAULT_ROOM_POLICY_V1 } = await import("../../src/roomPolicy");
+const { DEFAULT_ROOM_POLICY_V2 } = await import("../../src/roomPolicy");
 const { normalizeRoomCapability } = await import("../../src/roomInvite");
 const { applyHeldFileSettled, enqueue } =
   await import("../../src/handlers/handleMessageQueueing");
@@ -142,7 +142,7 @@ beforeAll(async () => {
       url: normalizeRoomCapability("a6".repeat(32)),
       id: ROOM,
       rtcConfig: {},
-      policy: DEFAULT_ROOM_POLICY_V1,
+      policy: DEFAULT_ROOM_POLICY_V2,
     }),
   );
 });
@@ -1508,7 +1508,7 @@ const scheduledSender = (
     file.receipts.map((token, index) => [uint8ArrayToHex(token), index]),
   );
   const policy = {
-    ...DEFAULT_ROOM_POLICY_V1,
+    ...DEFAULT_ROOM_POLICY_V2,
     coverMode: "scheduled" as const,
     ...schedule,
   };

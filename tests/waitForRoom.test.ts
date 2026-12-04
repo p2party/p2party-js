@@ -15,7 +15,7 @@ const memory = new Map<string, string>();
 const { store, dispatch } = await import("../src/store");
 const { deleteRoom, purgeAllRooms, setRoom, setPeer, setPeerHandshakeStatus } =
   await import("../src/reducers/roomSlice");
-const { DEFAULT_ROOM_POLICY_V1 } = await import("../src/roomPolicy");
+const { DEFAULT_ROOM_POLICY_V2 } = await import("../src/roomPolicy");
 const { normalizeRoomCapability } = await import("../src/roomInvite");
 const p2party = (await import("../src/index")).default;
 
@@ -31,7 +31,7 @@ test("the public SDK creates named rooms and rejects retired invitation links", 
     expect(p2party).not.toHaveProperty(retired);
   const old = "v1." + "A".repeat(43);
   expect(() => p2party.decodeRoomInviteFragment(old)).toThrow("Ask a member");
-  expect(p2party.decodeRoomInviteFragment("v3." + "A".repeat(43))).toEqual(
+  expect(p2party.decodeRoomInviteFragment("v5." + "A".repeat(43))).toEqual(
     new Uint8Array(32),
   );
 });
@@ -53,7 +53,7 @@ const seedRoom = (id: string) => {
       url: ROOM_URL,
       id,
       rtcConfig: {},
-      policy: DEFAULT_ROOM_POLICY_V1,
+      policy: DEFAULT_ROOM_POLICY_V2,
     }),
   );
 };
@@ -140,7 +140,7 @@ describe("waitForRoom", () => {
           url: ROOM_URL,
           id: "",
           rtcConfig: {},
-          policy: DEFAULT_ROOM_POLICY_V1,
+          policy: DEFAULT_ROOM_POLICY_V2,
         }),
       );
       unsubscribe();

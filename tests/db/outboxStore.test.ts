@@ -13,8 +13,8 @@ import {
   OUTBOX_STAGING_RETENTION_MS,
 } from "../../src/db/outboxStore";
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  encodeRoomPolicyV1,
+  DEFAULT_ROOM_POLICY_V2,
+  encodeRoomPolicyV2,
 } from "../../src/roomPolicy";
 import { uint8ArrayToHex } from "../../src/utils/uint8array";
 import type { OutboxCreate, OutboxLease } from "../../src/db/outboxTypes";
@@ -25,7 +25,7 @@ const sender = "11".repeat(32),
   secondRecipient = "02" + "22".repeat(64);
 const root = "aa".repeat(64),
   hash = "bb".repeat(64);
-const policyHex = uint8ArrayToHex(encodeRoomPolicyV1(DEFAULT_ROOM_POLICY_V1));
+const policyHex = uint8ArrayToHex(encodeRoomPolicyV2(DEFAULT_ROOM_POLICY_V2));
 let now = 1_800_000_000_000;
 let clock: ReturnType<typeof spyOn>;
 beforeEach(async () => {

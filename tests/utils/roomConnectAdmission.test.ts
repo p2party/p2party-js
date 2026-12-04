@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
-import { DEFAULT_ROOM_POLICY_V1 } from "../../src/roomPolicy";
+import { DEFAULT_ROOM_POLICY_V2 } from "../../src/roomPolicy";
 import { resolveRoomConnectAdmission } from "../../src/utils/roomConnectAdmission";
 
 const pinPolicy = {
-  ...DEFAULT_ROOM_POLICY_V1,
+  ...DEFAULT_ROOM_POLICY_V2,
   revision: 1,
   authMode: "pin" as const,
 };
@@ -40,7 +40,7 @@ describe("room connection admission", () => {
     expect(() =>
       resolveRoomConnectAdmission({
         persistedPolicy: pinPolicy,
-        requestedPolicy: DEFAULT_ROOM_POLICY_V1,
+        requestedPolicy: DEFAULT_ROOM_POLICY_V2,
         providedPin: new Uint8Array([1]),
         hasTransientPin: false,
       }),

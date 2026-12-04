@@ -128,7 +128,7 @@ const { resetIdentity, setKeyPair } =
   await import("../../src/reducers/keyPairSlice");
 const { sweepCancelledInboundTransfer } =
   await import("../../src/handlers/inboundTransferSweep");
-const { DEFAULT_ROOM_POLICY_V1, encodeRoomPolicyV1 } =
+const { DEFAULT_ROOM_POLICY_V2, encodeRoomPolicyV2 } =
   await import("../../src/roomPolicy");
 const { hexToUint8Array, uint8ArrayToHex } =
   await import("../../src/utils/uint8array");
@@ -254,7 +254,7 @@ beforeEach(async () => {
         }>;
       }
     ).getDirectory()
-  ).getDirectoryHandle("p2party-reassembled-v25")) as FakeDirectory;
+  ).getDirectoryHandle("p2party-reassembled-v26")) as FakeDirectory;
   const clock = spyOn(Date, "now").mockImplementation(
     () => clockBase + clockOffset,
   );
@@ -269,7 +269,7 @@ beforeEach(async () => {
       url: ROOM_URL,
       id: ROOM,
       rtcConfig: {},
-      policy: DEFAULT_ROOM_POLICY_V1,
+      policy: DEFAULT_ROOM_POLICY_V2,
     }),
   );
   const errorLog = spyOn(console, "error").mockImplementation(() => {});
@@ -386,7 +386,7 @@ const addOtherRoom = (): void => {
       url: OTHER_ROOM_URL,
       id: OTHER_ROOM,
       rtcConfig: {},
-      policy: DEFAULT_ROOM_POLICY_V1,
+      policy: DEFAULT_ROOM_POLICY_V2,
     }),
   );
 };
@@ -1092,7 +1092,7 @@ describe("how a refused removal is reported", () => {
         senderPublicKey: sender,
         roomId: ROOM,
         roomUrl: "c1".repeat(32),
-        policyHex: uint8ArrayToHex(encodeRoomPolicyV1(DEFAULT_ROOM_POLICY_V1)),
+        policyHex: uint8ArrayToHex(encodeRoomPolicyV2(DEFAULT_ROOM_POLICY_V2)),
         channelLabel: "chat",
         filename: "out.bin",
         totalSize: 8,
@@ -2182,7 +2182,7 @@ describe("a room removal that was interrupted is finished", () => {
     await db.setDBUniqueRoom(
       ROOM_URL,
       ROOM,
-      encodeRoomPolicyV1(DEFAULT_ROOM_POLICY_V1).slice().buffer,
+      encodeRoomPolicyV2(DEFAULT_ROOM_POLICY_V2).slice().buffer,
     );
     const removals: string[] = [];
     onRemoval = (name) => removals.push(name);
@@ -2212,7 +2212,7 @@ describe("a room removal that was interrupted is finished", () => {
       await connection.put("uniqueRoom", {
         roomId: ROOM,
         roomUrl: ROOM_URL,
-        roomPolicy: encodeRoomPolicyV1(DEFAULT_ROOM_POLICY_V1).slice()
+        roomPolicy: encodeRoomPolicyV2(DEFAULT_ROOM_POLICY_V2).slice()
           .buffer as ArrayBuffer,
         messageCount: 1,
         lastMessageMerkleRoot: "",
@@ -2538,7 +2538,7 @@ test("reading saved rooms ignores retired capability preferences", async () => {
     )) ?? {
       roomId: ROOM,
       roomUrl: ROOM_URL,
-      roomPolicy: encodeRoomPolicyV1(DEFAULT_ROOM_POLICY_V1).slice()
+      roomPolicy: encodeRoomPolicyV2(DEFAULT_ROOM_POLICY_V2).slice()
         .buffer as ArrayBuffer,
       messageCount: 0,
       lastMessageMerkleRoot: "",

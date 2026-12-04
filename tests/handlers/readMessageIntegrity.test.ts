@@ -47,7 +47,7 @@ mock.module("../../src/db/api", () => ({
 const { store } = await import("../../src/store");
 const { deleteRoom, setRoom, setMessage, setMessageAllChunks } =
   await import("../../src/reducers/roomSlice");
-const { DEFAULT_ROOM_POLICY_V1 } = await import("../../src/roomPolicy");
+const { DEFAULT_ROOM_POLICY_V2 } = await import("../../src/roomPolicy");
 const { normalizeRoomCapability } = await import("../../src/roomInvite");
 const { MessageType } = await import("../../src/utils/messageTypes");
 const index = await import("../../src/index");
@@ -88,7 +88,7 @@ describe("readMessage and whole-file verification", () => {
         url: normalizeRoomCapability("b6".repeat(32)),
         id: ROOM,
         rtcConfig: {},
-        policy: DEFAULT_ROOM_POLICY_V1,
+        policy: DEFAULT_ROOM_POLICY_V2,
       }),
     );
 

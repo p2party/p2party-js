@@ -106,14 +106,14 @@ type RoomPolicy = typeof import("../../../src/roomPolicy");
 
 let webrtcSetDescriptionQuery: SetDescriptionQuery["default"];
 let resetRatchetGate: RatchetGate["resetRatchetGate"];
-let DEFAULT_ROOM_POLICY_V1: RoomPolicy["DEFAULT_ROOM_POLICY_V1"];
+let DEFAULT_ROOM_POLICY_V2: RoomPolicy["DEFAULT_ROOM_POLICY_V2"];
 
 beforeAll(async () => {
   await import("../../../src/store");
   ({ default: webrtcSetDescriptionQuery } =
     await import("../../../src/api/webrtc/setDescriptionQuery"));
   ({ resetRatchetGate } = await import("../../../src/handlers/ratchetGate"));
-  ({ DEFAULT_ROOM_POLICY_V1 } = await import("../../../src/roomPolicy"));
+  ({ DEFAULT_ROOM_POLICY_V2 } = await import("../../../src/roomPolicy"));
 });
 
 const fakeApi = (): { api: BaseQueryApi; dispatched: unknown[] } => {
@@ -135,7 +135,7 @@ const fakeApi = (): { api: BaseQueryApi; dispatched: unknown[] } => {
         url: ROOM_URL,
         rtcConfig: { iceServers: [] },
         signalingActive: true,
-        policy: DEFAULT_ROOM_POLICY_V1,
+        policy: DEFAULT_ROOM_POLICY_V2,
         peers: [],
         channels: [],
         messages: [],

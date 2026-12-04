@@ -4,7 +4,7 @@ export const ROOM_CAPABILITY_BYTES = 32;
 export const ROOM_CAPABILITY_HEX_CHARS = ROOM_CAPABILITY_BYTES * 2;
 export const ROOM_CAPABILITY_BASE64URL_CHARS = 43;
 export const ROOM_INVITE_WORDS = 24;
-export const ROOM_INVITE_VERSION = 3;
+export const ROOM_INVITE_VERSION = 5;
 export const ROOM_INVITE_PREFIX = `v${String(ROOM_INVITE_VERSION)}.`;
 export const ROOM_INVITE_WORDLIST_ID = "p2party-invite-en-v1";
 
@@ -13,7 +13,7 @@ const BASE64URL_ALPHABET =
 const HEX_PATTERN = /^[0-9a-fA-F]{64}$/u;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 const CHECKSUM_DOMAIN = new TextEncoder().encode(
-  "p2party/room-invite/checksum/v3\u0000",
+  "p2party/room-invite/checksum/v5\u0000",
 );
 
 if (wordlist.length !== 2048 || new Set(wordlist).size !== 2048)
@@ -130,7 +130,7 @@ export const decodeRoomInviteFragment = (fragment: string): Uint8Array => {
   if (typeof fragment !== "string")
     throw new TypeError("Room invite fragment must be a string");
   const withoutHash = fragment.startsWith("#") ? fragment.slice(1) : fragment;
-  if (withoutHash.startsWith("v1."))
+  if (/^v[123]\./u.test(withoutHash))
     throw new Error(
       "This room invitation has retired. Ask a member for a new invitation.",
     );

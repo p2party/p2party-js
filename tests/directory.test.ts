@@ -8,7 +8,16 @@ import {
 import fixture from "./fixtures/server-descriptor-v1.json";
 
 if (fixture.v !== 1) throw Error("The shared directory fixture must be v1");
-const vector: ServerDescriptor = { ...fixture, v: fixture.v };
+const grants = fixture.roles.relay.grants.map((grant): "account" => {
+  if (grant !== "account")
+    throw Error("The shared signaling fixture grants relay access to accounts");
+  return grant;
+});
+const vector: ServerDescriptor = {
+  ...fixture,
+  v: fixture.v,
+  roles: { ...fixture.roles, relay: { ...fixture.roles.relay, grants } },
+};
 
 test("the browser verifies the origin-bound descriptor produced by p2party-server", async () => {
   const valid = await readServerDescriptor(

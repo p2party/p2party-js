@@ -196,3 +196,31 @@ describe("canonical room policy V1", () => {
     );
   });
 });
+
+test("named room invitations require strongest bootstrap and application suites committed by a distinct policy format", async () => {
+  const {
+    DEFAULT_ROOM_POLICY_V2,
+    encodeRoomPolicyV2,
+    decodeRoomPolicyV2,
+    hashRoomPolicyV3,
+  } = await import("../src/roomPolicy");
+  const encoded = encodeRoomPolicyV2(DEFAULT_ROOM_POLICY_V2);
+  expect([encoded[4], encoded[7], encoded[24]]).toEqual([2, 3, 1]);
+  expect(decodeRoomPolicyV2(encoded)).toEqual(DEFAULT_ROOM_POLICY_V2);
+  expect(await hashRoomPolicyV3(DEFAULT_ROOM_POLICY_V2)).toHaveLength(64);
+  expect(() =>
+    decodeRoomPolicyV2(encodeRoomPolicyV1(DEFAULT_ROOM_POLICY_V1)),
+  ).toThrow("new invitation");
+  for (const [at, value] of [
+    [4, 1],
+    [7, 1],
+    [7, 2],
+    [24, 0],
+    [24, 2],
+    [25, 1],
+  ]) {
+    const changed = encoded.slice();
+    changed[at] = value;
+    expect(() => decodeRoomPolicyV2(changed)).toThrow();
+  }
+});

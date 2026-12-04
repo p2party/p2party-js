@@ -46,8 +46,8 @@ import {
   WIRE_CHUNK_FRAME_LEN,
 } from "../../src/utils/constants";
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  type RoomPolicyV1,
+  DEFAULT_ROOM_POLICY_V2,
+  type RoomPolicyV2,
 } from "../../src/roomPolicy";
 
 import type { InboundTransferSweepDeps } from "../../src/handlers/inboundTransferSweep";
@@ -244,8 +244,8 @@ const makePq = (amInitiator: boolean): SparsePqHealingState =>
 
 // A cadence far longer than any test run, so the receiver's real-timer edge
 // never opens a cycle: these tests only need it to authenticate inbound cells.
-const receiverPolicy = (): RoomPolicyV1 => ({
-  ...DEFAULT_ROOM_POLICY_V1,
+const receiverPolicy = (): RoomPolicyV2 => ({
+  ...DEFAULT_ROOM_POLICY_V2,
   coverMode: "scheduled",
   coverCadenceMs: 600_000,
   coverLanes: 2,

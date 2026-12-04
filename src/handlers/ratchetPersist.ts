@@ -206,49 +206,69 @@ export const advanceSendingRatchet = async (
   roomId: string,
   module: LibCrypto,
   beforeCommit?: RatchetTransitionHook,
+  signal?: AbortSignal,
 ): Promise<{
   messageKey: Uint8Array;
   header: RatchetHeader;
   pqContext: PqMessageKeyContext | null;
-}> =>
-  mutateLiveRatchet(
-    epc,
-    roomId,
-    (candidate) => {
-      const pq = epc.pqHealingState;
-      if (!pq && !classicalOnlySendTestEdges.has(epc))
-        throw new Error(
-          "browser ratchet: edge has no PQ runtime; refusing a classical-only encrypt",
-        );
-      const stepped = ratchetEncrypt(candidate, module);
-      let pqContext: PqMessageKeyContext | null = null;
-      if (pq) {
-        const live = pq.currentMessageContext();
-        pqContext = {
-          rootKey: Uint8Array.from(live.rootKey),
-          binding: Uint8Array.from(live.binding),
-          rootSuite: live.rootSuite,
-          epoch: live.epoch,
+}> => {
+  const confirmed = epc.confirmedMessages;
+  if (epc.requiresConfirmedMessages && !confirmed)
+    throw new Error("A freshly authenticated message exchange is required");
+  // Await the recipient outside the mutation lock: incoming receipts, other
+  // direction's data and the next offer must continue to make progress.
+  const reserved = await confirmed?.takeSend(signal);
+  try {
+    return await mutateLiveRatchet(
+      epc,
+      roomId,
+      (candidate) => {
+        const pq = epc.pqHealingState;
+        if (!pq && !classicalOnlySendTestEdges.has(epc))
+          throw new Error(
+            "browser ratchet: edge has no PQ runtime; refusing a classical-only encrypt",
+          );
+        const stepped = ratchetEncrypt(candidate, module);
+        let pqContext: PqMessageKeyContext | null = null;
+        if (reserved) {
+          if (epc.confirmedMessages !== confirmed)
+            throw new Error("Named send belongs to a retired transport");
+          pqContext = reserved;
+        } else if (pq) {
+          const live = pq.currentMessageContext();
+          pqContext = {
+            rootKey: Uint8Array.from(live.rootKey),
+            binding: Uint8Array.from(live.binding),
+            rootSuite: live.rootSuite,
+            epoch: live.epoch,
+          };
+        }
+        return {
+          value: {
+            messageKey: stepped.messageKey,
+            header: stepped.header,
+            pqContext,
+          },
+          advanced: true,
+          // One logical DR step == one application message toward the sparse
+          // healing cadence — never one per chunk or retransmit round.
+          commit: () => {
+            if (!confirmed) epc.pqHealingState?.noteApplicationMessage();
+          },
+          rollback: () => {
+            stepped.messageKey.fill(0);
+            pqContext?.rootKey.fill(0);
+          },
         };
-      }
-      return {
-        value: {
-          messageKey: stepped.messageKey,
-          header: stepped.header,
-          pqContext,
-        },
-        advanced: true,
-        // One logical DR step == one application message toward the sparse
-        // healing cadence — never one per chunk or retransmit round.
-        commit: () => epc.pqHealingState?.noteApplicationMessage(),
-        rollback: () => {
-          stepped.messageKey.fill(0);
-          pqContext?.rootKey.fill(0);
-        },
-      };
-    },
-    beforeCommit,
-  );
+      },
+      beforeCommit,
+    );
+  } catch (error) {
+    reserved?.abandon();
+    reserved?.rootKey.fill(0);
+    throw error;
+  }
+};
 
 // Edges a test explicitly allowed to receive under raw classical ratchet keys.
 // Production never adds to it (see allowClassicalOnlyReceiveForTests).
@@ -293,6 +313,9 @@ export const decryptChunkWithLiveRatchet = async (
     roomId,
     (candidate) => {
       const pq = epc.pqHealingState;
+      const confirmed = epc.confirmedMessages;
+      if (epc.requiresConfirmedMessages && !confirmed)
+        throw new Error("A freshly authenticated message exchange is required");
       if (!pq && !classicalOnlyReceiveTestEdges.has(epc))
         throw new Error(
           "browser ratchet: edge has no PQ runtime; refusing a classical-only decrypt",
@@ -312,7 +335,14 @@ export const decryptChunkWithLiveRatchet = async (
             merkleRoot,
             module,
             (epoch: bigint): PqMessageKeyContext | null =>
-              pq.resolveMessageContext(epoch),
+              confirmed
+                ? confirmed.resolve(
+                    epoch,
+                    cacheKey,
+                    merkleRoot,
+                    cache.has(cacheKey),
+                  )
+                : pq.resolveMessageContext(epoch),
           )
         : decryptMessageChunkClassicalOnlyForTests(
             candidate,
@@ -342,7 +372,8 @@ export const decryptChunkWithLiveRatchet = async (
             cache.set(cacheKey, stagedMessageKey);
             // One authenticated DR receive step == one application message
             // toward the sparse healing cadence.
-            pq.noteApplicationMessage();
+            if (confirmed) confirmed.commit(pqEpoch, cacheKey, merkleRoot);
+            else pq.noteApplicationMessage();
           },
           rollback: () => {
             stagedMessageKey.fill(0);
@@ -406,6 +437,7 @@ export const forgetReceiveMessageKeyIfCurrent = async (
           commit: () => {
             cache.get(cacheKey)?.fill(0);
             cache.delete(cacheKey);
+            epc.confirmedMessages?.forget(cacheKey);
           },
         };
       }

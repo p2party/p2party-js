@@ -48,7 +48,7 @@ let resetRatchetGate: RatchetGate["resetRatchetGate"];
 let isCurrentRatchetGateLease: RatchetGate["isCurrentRatchetGateLease"];
 let setConnectingToPeers: RoomSlice["setConnectingToPeers"];
 let setPeerHandshakeStatus: RoomSlice["setPeerHandshakeStatus"];
-let DEFAULT_ROOM_POLICY_V1: RoomPolicy["DEFAULT_ROOM_POLICY_V1"];
+let DEFAULT_ROOM_POLICY_V2: RoomPolicy["DEFAULT_ROOM_POLICY_V2"];
 let putRoomPin: RoomPinVault["putRoomPin"];
 let deleteRoomPin: RoomPinVault["deleteRoomPin"];
 let recordPinFailure: RoomPinAttempts["recordPinFailure"];
@@ -67,7 +67,7 @@ beforeAll(async () => {
     await import("../../src/handlers/ratchetGate"));
   ({ setConnectingToPeers, setPeerHandshakeStatus } =
     await import("../../src/reducers/roomSlice"));
-  ({ DEFAULT_ROOM_POLICY_V1 } = await import("../../src/roomPolicy"));
+  ({ DEFAULT_ROOM_POLICY_V2 } = await import("../../src/roomPolicy"));
   ({ putRoomPin, deleteRoomPin } = await import("../../src/roomPinVault"));
   ({
     recordPinFailure,
@@ -209,7 +209,7 @@ const activeRoom = (id: string) => ({
   url: "cc".repeat(32),
   rtcConfig: { iceServers: [] },
   signalingActive: true,
-  policy: DEFAULT_ROOM_POLICY_V1,
+  policy: DEFAULT_ROOM_POLICY_V2,
   peers: [{ peerId: PEER_ID, peerPublicKey: HIGHER_PUBLIC_KEY }],
   channels: [],
   messages: [],
@@ -346,7 +346,7 @@ describe("handleOpenChannel main-channel failure re-dials", () => {
       url: PIN_ROOM_URL,
       rtcConfig: { iceServers: [] },
       signalingActive: true,
-      policy: { ...DEFAULT_ROOM_POLICY_V1, authMode: "pin" },
+      policy: { ...DEFAULT_ROOM_POLICY_V2, authMode: "pin" },
       peers: [],
       channels: [],
       messages: [],

@@ -21,8 +21,8 @@ import {
   WIRE_CHUNK_FRAME_LEN,
 } from "../../src/utils/constants";
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  type RoomPolicyV1,
+  DEFAULT_ROOM_POLICY_V2,
+  type RoomPolicyV2,
 } from "../../src/roomPolicy";
 import { uint8ArrayToHex } from "../../src/utils/uint8array";
 
@@ -150,8 +150,8 @@ const makePq = (amInitiator: boolean): SparsePqHealingState =>
 // A cadence far longer than any test run, so the real-timer scheduler never
 // opens a cycle: every enqueued job stays "queued" and nothing is emitted, so
 // these tests observe admission alone.
-const scheduledPolicy = (): RoomPolicyV1 => ({
-  ...DEFAULT_ROOM_POLICY_V1,
+const scheduledPolicy = (): RoomPolicyV2 => ({
+  ...DEFAULT_ROOM_POLICY_V2,
   coverMode: "scheduled",
   coverCadenceMs: 600_000,
   coverLanes: 2,
@@ -258,7 +258,7 @@ describe("the cover edge publishes a generation the sender can watch", () => {
     installCoverEdge({
       epc,
       roomId: "immediate-room",
-      policy: DEFAULT_ROOM_POLICY_V1,
+      policy: DEFAULT_ROOM_POLICY_V2,
       policyHash: new Uint8Array(32),
       amInitiator: true,
       module,
@@ -341,7 +341,7 @@ interface RunOptions {
     attempt: number,
   ) => void;
   /** Defaults to `scheduledPolicy()`; the derived idle budget comes from it. */
-  readonly policy?: RoomPolicyV1;
+  readonly policy?: RoomPolicyV2;
   /** Step without capturing a PQ context, as only a broken edge could. */
   readonly withoutPqContext?: boolean;
   readonly peerConnections: IRTCPeerConnection[];
@@ -1039,7 +1039,7 @@ describe("sendScheduled confirms delivery through the progress-gated wait (findi
     // exactly the two extra cycles the confirmation floor now needs.
     const bob = initRatchet(rand(32), false, null, module);
     const budgets: number[] = [];
-    const runWith = async (policy: RoomPolicyV1): Promise<void> => {
+    const runWith = async (policy: RoomPolicyV2): Promise<void> => {
       const edge = makeEdge(
         initRatchet(Uint8Array.from(rand(32)), true, bob.dhSelfPub, module),
       );

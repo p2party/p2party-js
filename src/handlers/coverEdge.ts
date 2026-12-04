@@ -28,7 +28,7 @@ import type {
   IRTCDataChannel,
   IRTCPeerConnection,
 } from "../api/webrtc/interfaces";
-import type { RoomPolicyV1 } from "../roomPolicy";
+import type { RoomPolicyV2 } from "../roomPolicy";
 import type { LibCrypto } from "../cryptography/libcrypto";
 
 // ── protocol-v4 scheduled-cover edge installation ────────────────────────────
@@ -197,7 +197,7 @@ const advanceCoverEdgeGeneration = (roomId: string, peerId: string): void => {
 export interface InstallCoverEdgeOptions {
   readonly epc: IRTCPeerConnection;
   readonly roomId: string;
-  readonly policy: RoomPolicyV1;
+  readonly policy: RoomPolicyV2;
   readonly policyHash: Uint8Array;
   readonly amInitiator: boolean;
   readonly module: LibCrypto;

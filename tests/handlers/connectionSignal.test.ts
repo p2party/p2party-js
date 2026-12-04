@@ -22,7 +22,7 @@ const signal = (
   fromPeerPublicKey: peerPublicKey,
   labels: ["main"],
   fromPeerSocketGeneration,
-  protocolVersion: 6,
+  protocolVersion: 7,
 });
 
 describe("accepted connection signaling", () => {

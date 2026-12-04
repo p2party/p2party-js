@@ -28,8 +28,8 @@ import { loadTestModule } from "../../src/cryptography/testModule";
 import { uint8ArrayToHex } from "../../src/utils/uint8array";
 import { RATCHET_ROOT_SUITE_MLKEM512 } from "../../src/utils/constants";
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  type RoomPolicyV1,
+  DEFAULT_ROOM_POLICY_V2,
+  type RoomPolicyV2,
 } from "../../src/roomPolicy";
 import { CoverTimeline } from "./coverTimerFakes";
 
@@ -269,8 +269,8 @@ describe("scheduled cover's wake-ups come from a timer worker", () => {
           addEventListener: () => undefined,
         }) as unknown as IRTCDataChannel,
     } as unknown as IRTCPeerConnection;
-    const policy: RoomPolicyV1 = {
-      ...DEFAULT_ROOM_POLICY_V1,
+    const policy: RoomPolicyV2 = {
+      ...DEFAULT_ROOM_POLICY_V2,
       coverMode: "scheduled",
       ...SCHEDULE,
     };

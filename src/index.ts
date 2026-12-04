@@ -92,18 +92,18 @@ import {
   createTransferId,
 } from "./handlers/transferAbort";
 import {
-  DEFAULT_ROOM_POLICY_V1,
+  DEFAULT_ROOM_POLICY_V2,
   MIN_COVER_CADENCE_MS,
   MAX_COVER_CADENCE_MS,
   MAX_COVER_LANES,
   MAX_COVER_FRAMES_PER_CELL,
   MIN_COVER_SLOT_MS,
-  canonicalizeRoomPolicyV1,
-  decodeRoomPolicyV1,
-  encodeRoomPolicyV1,
-  hashRoomPolicyV2,
-  roomPoliciesEqualV1,
-  validateRoomPolicyV1,
+  canonicalizeRoomPolicyV2,
+  decodeRoomPolicyV2,
+  encodeRoomPolicyV2,
+  hashRoomPolicyV3,
+  roomPoliciesEqualV2,
+  validateRoomPolicyV2,
 } from "./roomPolicy";
 import {
   clearRoomPins,
@@ -237,7 +237,7 @@ import type {
   RestoredIdentity,
 } from "./utils/identityRestore";
 import type { KeyPair } from "./reducers/keyPairSlice";
-import type { RoomPolicyV1 } from "./roomPolicy";
+import type { RoomPolicyV2 } from "./roomPolicy";
 import type { SendMessageResult } from "./handlers/handleSendMessage";
 import { getTransferAcks } from "./handlers/reconcile";
 import { observeRoomConnection } from "./utils/roomConnectionObservation";
@@ -290,7 +290,7 @@ export interface ConnectRoomOptions {
    * existing policy; a new room defaults to hybrid-PQ, no-PIN, immediate
    * delivery over the currently shipped signaling path.
    */
-  policy?: RoomPolicyV1;
+  policy?: RoomPolicyV2;
   /**
    * Required exactly when `policy.authMode` is `pin`. Copied into an in-memory
    * vault keyed by the local room URL; never enters Redux, storage, or logs.
@@ -515,14 +515,14 @@ const connect = async (
     )
       throw new SignalingVersionMismatchError();
     const roomIndex = rooms.findIndex((room) => room.url === roomUrl);
-    let persistedPolicy: RoomPolicyV1 | undefined;
+    let persistedPolicy: RoomPolicyV2 | undefined;
     let persistedKnownOnly: boolean | undefined;
     if (roomIndex === -1) {
       const persistedRooms = await getAllDBUniqueRooms();
       const persisted = persistedRooms.find((room) => room.roomUrl === roomUrl);
       persistedKnownOnly = persisted?.onlyConnectWithKnownPeers;
       if (persisted?.roomPolicy) {
-        persistedPolicy = decodeRoomPolicyV1(
+        persistedPolicy = decodeRoomPolicyV2(
           new Uint8Array(persisted.roomPolicy),
         );
       }
@@ -732,9 +732,8 @@ const joinNamedRoom = (
     {
       ...options,
       policy: {
-        ...DEFAULT_ROOM_POLICY_V1,
+        ...DEFAULT_ROOM_POLICY_V2,
         authMode: "pin",
-        pqMode: "hybrid-mlkem768",
       },
       pin: credentials.pin,
     },
@@ -2409,11 +2408,11 @@ export const p2party = {
   generateSessionIdentity,
   SessionReplayError,
   setWasmSourceUrl,
-  DEFAULT_ROOM_POLICY_V1,
-  encodeRoomPolicyV1,
-  decodeRoomPolicyV1,
-  hashRoomPolicyV2,
-  roomPoliciesEqualV1,
+  DEFAULT_ROOM_POLICY_V2,
+  encodeRoomPolicyV2,
+  decodeRoomPolicyV2,
+  hashRoomPolicyV3,
+  roomPoliciesEqualV2,
   // Industry-standard name (cf. WebCrypto `generateKey`, libsodium
   // `crypto_sign_keypair`) + consistent with `generateMnemonic` below.
   generateKeyPair: newKeyPair,
@@ -2442,7 +2441,7 @@ export const p2party = {
   MAX_COVER_LANES,
   MAX_COVER_FRAMES_PER_CELL,
   MIN_COVER_SLOT_MS,
-  validateRoomPolicyV1,
+  validateRoomPolicyV2,
   MessageDeliveryError,
   SignalingVersionMismatchError,
   RemoteRoomRevocationUnconfirmedError,
@@ -2503,7 +2502,7 @@ export type {
   RoomStats,
   SignalingState,
   KeyPair,
-  RoomPolicyV1,
+  RoomPolicyV2,
   IdentityDerivation,
   WebSocketMessageRoomIdRequest,
   WebSocketMessageRoomIdResponse,
@@ -2555,12 +2554,12 @@ export {
 };
 
 export {
-  DEFAULT_ROOM_POLICY_V1,
-  canonicalizeRoomPolicyV1,
-  decodeRoomPolicyV1,
-  encodeRoomPolicyV1,
-  hashRoomPolicyV2,
-  roomPoliciesEqualV1,
+  DEFAULT_ROOM_POLICY_V2,
+  canonicalizeRoomPolicyV2,
+  decodeRoomPolicyV2,
+  encodeRoomPolicyV2,
+  hashRoomPolicyV3,
+  roomPoliciesEqualV2,
 };
 
 // The bounds a scheduled cover schedule must satisfy, and the exact wire size
@@ -2572,7 +2571,7 @@ export {
   MAX_COVER_LANES,
   MAX_COVER_FRAMES_PER_CELL,
   MIN_COVER_SLOT_MS,
-  validateRoomPolicyV1,
+  validateRoomPolicyV2,
   WIRE_CHUNK_FRAME_LEN,
 };
 

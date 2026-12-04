@@ -21,7 +21,7 @@ const OTHER_LEAVE_ID = "00000000-0000-4000-8000-000000000005";
 const ack = (roomUrl = ROOM_URL, roomLeaveId = LEAVE_ID) =>
   ({
     type: "roomLeft",
-    protocolVersion: 6,
+    protocolVersion: 7,
     roomLocator: deriveRoomLocator(roomUrl),
     roomLeaveId,
   }) as const;
@@ -32,7 +32,7 @@ describe("correlated room leave acknowledgement", () => {
     const request = buildRoomLeaveRequest(PEER_ID, ROOM_URL, LEAVE_ID);
     expect(request).toEqual({
       type: "leaveRoom",
-      protocolVersion: 6,
+      protocolVersion: 7,
       fromPeerId: PEER_ID,
       roomLocator: deriveRoomLocator(ROOM_URL),
       roomLeaveId: LEAVE_ID,

@@ -66,7 +66,7 @@ type PqHealingOrchestrator =
 let handleOpenChannel: HandleOpenChannel["handleOpenChannel"];
 let resetRatchetGate: RatchetGate["resetRatchetGate"];
 let setPeerHandshakeStatus: RoomSlice["setPeerHandshakeStatus"];
-let DEFAULT_ROOM_POLICY_V1: RoomPolicy["DEFAULT_ROOM_POLICY_V1"];
+let DEFAULT_ROOM_POLICY_V2: RoomPolicy["DEFAULT_ROOM_POLICY_V2"];
 let putRoomPin: RoomPinVault["putRoomPin"];
 let deleteRoomPin: RoomPinVault["deleteRoomPin"];
 let pinAttempts: RoomPinAttempts;
@@ -78,7 +78,7 @@ beforeAll(async () => {
     await import("../../src/handlers/handleOpenChannel"));
   ({ resetRatchetGate } = await import("../../src/handlers/ratchetGate"));
   ({ setPeerHandshakeStatus } = await import("../../src/reducers/roomSlice"));
-  ({ DEFAULT_ROOM_POLICY_V1 } = await import("../../src/roomPolicy"));
+  ({ DEFAULT_ROOM_POLICY_V2 } = await import("../../src/roomPolicy"));
   ({ putRoomPin, deleteRoomPin } = await import("../../src/roomPinVault"));
   pinAttempts = await import("../../src/roomPinAttempts");
   ({ destroyPqHealingOrchestrator } =
@@ -227,7 +227,7 @@ describe("handleOpenChannel PIN success", () => {
       url: PIN_ROOM_URL,
       rtcConfig: { iceServers: [] },
       signalingActive: true,
-      policy: { ...DEFAULT_ROOM_POLICY_V1, authMode: "pin" },
+      policy: { ...DEFAULT_ROOM_POLICY_V2, authMode: "pin" },
       peers: [],
       channels: [],
       messages: [],

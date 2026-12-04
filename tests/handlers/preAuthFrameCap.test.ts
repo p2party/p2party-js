@@ -52,7 +52,7 @@ const localStorageMemory: Record<string, string> = {};
 let handleOpenChannel: (typeof import("../../src/handlers/handleOpenChannel"))["handleOpenChannel"];
 let isAuthenticatedPeerCancel: (typeof import("../../src/handlers/handleSendMessage"))["isAuthenticatedPeerCancel"];
 let compileChannelMessageLabel: (typeof import("../../src/utils/channelLabel"))["compileChannelMessageLabel"];
-let DEFAULT_ROOM_POLICY_V1: (typeof import("../../src/roomPolicy"))["DEFAULT_ROOM_POLICY_V1"];
+let DEFAULT_ROOM_POLICY_V2: (typeof import("../../src/roomPolicy"))["DEFAULT_ROOM_POLICY_V2"];
 
 beforeAll(async () => {
   await import("../../src/store");
@@ -62,7 +62,7 @@ beforeAll(async () => {
     await import("../../src/handlers/handleSendMessage"));
   ({ compileChannelMessageLabel } =
     await import("../../src/utils/channelLabel"));
-  ({ DEFAULT_ROOM_POLICY_V1 } = await import("../../src/roomPolicy"));
+  ({ DEFAULT_ROOM_POLICY_V2 } = await import("../../src/roomPolicy"));
 });
 
 // Distinct from every other suite's ids: the ratchet gate, the receipt budget
@@ -131,7 +131,7 @@ const fakeApi = () =>
           url: "cc".repeat(32),
           rtcConfig: { iceServers: [] },
           signalingActive: true,
-          policy: DEFAULT_ROOM_POLICY_V1,
+          policy: DEFAULT_ROOM_POLICY_V2,
           peers: [{ peerId: PEER_ID, peerPublicKey: PEER_PUBLIC_KEY }],
           channels: [],
           messages: [],

@@ -30,7 +30,7 @@ export interface UniqueRoom {
   onlyConnectWithKnownPeers?: boolean;
   roomUrl: string;
   roomId: string;
-  /** Canonical 32-byte public RoomPolicyV1 descriptor; absent on pre-v3 rows. */
+  /** Canonical 32-byte public RoomPolicyV2 descriptor; absent on pre-v3 rows. */
   roomPolicy?: ArrayBuffer;
   messageCount: number;
   lastMessageMerkleRoot: string;

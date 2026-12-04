@@ -24,9 +24,9 @@ import {
   WIRE_CHUNK_FRAME_LEN,
 } from "../../src/utils/constants";
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  encodeRoomPolicyV1,
-  type RoomPolicyV1,
+  DEFAULT_ROOM_POLICY_V2,
+  encodeRoomPolicyV2,
+  type RoomPolicyV2,
 } from "../../src/roomPolicy";
 
 import type { LibCrypto } from "../../src/cryptography/libcrypto";
@@ -148,8 +148,8 @@ afterEach(() => {
 });
 
 // Cadence far longer than the test, so the delivery wait never times out.
-const policy: RoomPolicyV1 = {
-  ...DEFAULT_ROOM_POLICY_V1,
+const policy: RoomPolicyV2 = {
+  ...DEFAULT_ROOM_POLICY_V2,
   coverMode: "scheduled",
   coverCadenceMs: 600_000,
   coverLanes: 2,
@@ -213,7 +213,7 @@ const stagePendingMessage = async (
     identityRevision: 0n,
     roomId: ROOM,
     roomUrl: "dd".repeat(32),
-    policyHex: uint8ArrayToHex(encodeRoomPolicyV1(policy)),
+    policyHex: uint8ArrayToHex(encodeRoomPolicyV2(policy)),
     channelLabel: "chat",
     filename: "a4",
     totalSize,

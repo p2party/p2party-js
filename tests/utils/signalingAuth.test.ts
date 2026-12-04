@@ -14,7 +14,7 @@ describe("v5 signaling authentication contract", () => {
     const valid = {
       type: "authChallenge",
       challenge: "ab".repeat(32),
-      protocolVersion: 6,
+      protocolVersion: 7,
     };
     expect(isFreshSignalingChallenge(valid)).toBe(true);
     expect(isFreshSignalingChallenge({ ...valid, protocolVersion: 2 })).toBe(
@@ -37,7 +37,7 @@ describe("v5 signaling authentication contract", () => {
       type: "challenge",
       challengeId,
       peerId,
-      protocolVersion: 6,
+      protocolVersion: 7,
     };
     expect(isSignalingChallengeSuccess(valid)).toBe(true);
     expect(

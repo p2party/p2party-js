@@ -4495,6 +4495,7 @@ async function fnDeleteDB(): Promise<void> {
     await closeAllReceiveFiles();
     leftBehind = [
       ...(await removeAllStoredFiles(OPFS_REASSEMBLE_DIR)),
+      ...(await removeAllStoredFiles("p2party-reassembled-v25")),
       ...(await removeAllStoredFiles("p2party-reassembled")),
     ];
   } catch (error) {

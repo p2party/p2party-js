@@ -28,8 +28,8 @@ import {
   WIRE_CHUNK_FRAME_LEN,
 } from "../../src/utils/constants";
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  type RoomPolicyV1,
+  DEFAULT_ROOM_POLICY_V2,
+  type RoomPolicyV2,
 } from "../../src/roomPolicy";
 
 import type { LibCrypto } from "../../src/cryptography/libcrypto";
@@ -623,8 +623,8 @@ describe("the sender reads each staged slice once", () => {
 
 // ── scheduled delivery: a cover runtime that hands its job to the test ──────
 
-const scheduledPolicy = (): RoomPolicyV1 => ({
-  ...DEFAULT_ROOM_POLICY_V1,
+const scheduledPolicy = (): RoomPolicyV2 => ({
+  ...DEFAULT_ROOM_POLICY_V2,
   coverMode: "scheduled",
   coverCadenceMs: 600_000,
   coverLanes: 2,

@@ -1,15 +1,15 @@
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  canonicalizeRoomPolicyV1,
-  roomPoliciesEqualV1,
+  DEFAULT_ROOM_POLICY_V2,
+  canonicalizeRoomPolicyV2,
+  roomPoliciesEqualV2,
 } from "../roomPolicy";
 
-import type { RoomPolicyV1 } from "../roomPolicy";
+import type { RoomPolicyV2 } from "../roomPolicy";
 
 export interface RoomConnectAdmissionInput {
-  readonly existingPolicy?: RoomPolicyV1;
-  readonly persistedPolicy?: RoomPolicyV1;
-  readonly requestedPolicy?: RoomPolicyV1;
+  readonly existingPolicy?: RoomPolicyV2;
+  readonly persistedPolicy?: RoomPolicyV2;
+  readonly requestedPolicy?: RoomPolicyV2;
   readonly providedPin?: unknown;
   readonly hasTransientPin: boolean;
 }
@@ -26,19 +26,19 @@ export const resolveRoomConnectAdmission = ({
   requestedPolicy,
   providedPin,
   hasTransientPin,
-}: RoomConnectAdmissionInput): RoomPolicyV1 => {
+}: RoomConnectAdmissionInput): RoomPolicyV2 => {
   if (
     persistedPolicy &&
     requestedPolicy &&
-    !roomPoliciesEqualV1(persistedPolicy, requestedPolicy)
+    !roomPoliciesEqualV2(persistedPolicy, requestedPolicy)
   )
     throw new Error("Persisted room policy is immutable");
 
-  const policy = canonicalizeRoomPolicyV1(
+  const policy = canonicalizeRoomPolicyV2(
     requestedPolicy ??
       existingPolicy ??
       persistedPolicy ??
-      DEFAULT_ROOM_POLICY_V1,
+      DEFAULT_ROOM_POLICY_V2,
   );
   if (policy.rendezvousMode !== "legacy-signaling")
     throw new Error("Private rendezvous room connections are not wired yet");

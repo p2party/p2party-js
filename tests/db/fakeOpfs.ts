@@ -205,7 +205,7 @@ export const fakeOpfs = (
             options: { create?: boolean } = {},
           ) => {
             if (
-              name !== "p2party-reassembled-v25" ||
+              name !== "p2party-reassembled-v26" ||
               (!present && !options.create)
             )
               throw new DOMException("no such directory", "NotFoundError");
@@ -217,7 +217,7 @@ export const fakeOpfs = (
             name: string,
             { recursive = false }: { recursive?: boolean } = {},
           ) => {
-            if (name !== "p2party-reassembled-v25" || !present)
+            if (name !== "p2party-reassembled-v26" || !present)
               throw new DOMException("no such entry", "NotFoundError");
             if (files.size > 0 && !recursive)
               throw new DOMException(

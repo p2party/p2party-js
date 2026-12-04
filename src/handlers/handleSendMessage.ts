@@ -16,7 +16,7 @@ import {
 } from "./outbox";
 import type { OutboxSession } from "./outbox";
 import type { OutboxLease, OutboxManifest } from "../db/outboxTypes";
-import { encodeRoomPolicyV1 } from "../roomPolicy";
+import { encodeRoomPolicyV2 } from "../roomPolicy";
 import { createTransferId } from "./transferAbort";
 import {
   planMessageChunkCount,
@@ -143,7 +143,7 @@ import type { RatchetHeader } from "../cryptography/ratchet";
 import type { RatchetGateLease } from "./ratchetGate";
 import type { ScheduledDeliveryWaitOptions } from "./coverTransfer";
 import type { CoverSchedulerStatus } from "./coverScheduler";
-import type { RoomPolicyV1 } from "../roomPolicy";
+import type { RoomPolicyV2 } from "../roomPolicy";
 import type { BaseQueryApi } from "@reduxjs/toolkit/query";
 import type { State } from "../store";
 
@@ -1290,6 +1290,8 @@ type DurableRatchetStep = (
   epc: IRTCPeerConnection,
   roomId: string,
   module: LibCrypto,
+  beforeCommit?: undefined,
+  signal?: AbortSignal,
 ) => Promise<{
   messageKey: Uint8Array;
   header: RatchetHeader;
@@ -1360,13 +1362,15 @@ export const bindTransferCipherToConnection = async (
   if (!nextEpc.ratchetState)
     throw new Error("v3 send: replacement connection has no ratchet state");
 
-  const stepped = await ratchetStep(nextEpc, roomId, module);
+  const stepped = await ratchetStep(nextEpc, roomId, module, undefined, signal);
   if (signal?.aborted) {
     stepped.messageKey.fill(0);
+    stepped.pqContext?.abandon?.();
     stepped.pqContext?.rootKey.fill(0);
     throwIfTransferAborted(signal);
   }
   transfer.messageKey.fill(0);
+  transfer.pqContext?.abandon?.();
   transfer.pqContext?.rootKey.fill(0);
   return {
     epc: nextEpc,
@@ -1729,9 +1733,16 @@ export const sendWithReconcile = async (
     throw error;
   }
   try {
-    const stepped = await ratchetStep(epc, roomId, encryptionModule);
+    const stepped = await ratchetStep(
+      epc,
+      roomId,
+      encryptionModule,
+      undefined,
+      signal,
+    );
     if (signal?.aborted) {
       stepped.messageKey.fill(0);
+      stepped.pqContext?.abandon?.();
       stepped.pqContext?.rootKey.fill(0);
       throwIfTransferAborted(signal);
     }
@@ -1976,6 +1987,9 @@ export const sendWithReconcile = async (
         }
       },
     );
+  } catch (error) {
+    pqContext?.abandon?.();
+    throw error;
   } finally {
     // The combined key, message key + owned PQ context copy are dead once
     // every retransmit round for this message is done (or given up) — wipe
@@ -2093,7 +2107,7 @@ export interface ScheduledSendDependencies {
 export const sendScheduled = async (
   roomId: string,
   channelLabel: string,
-  policy: RoomPolicyV1,
+  policy: RoomPolicyV2,
   targets: readonly PeerSendTarget[],
   message: OutboundMessage,
   encryptionModule: LibCrypto,
@@ -2180,6 +2194,7 @@ export const sendScheduled = async (
     let admitted = false;
     // The runtime holding this target's latest job; settled on delivery.
     let jobRuntime: IRTCPeerConnection["coverRuntime"];
+    let abandoned: (() => void) | undefined;
     try {
       channelMessageLabel = await compileChannelMessageLabel(
         channelLabel,
@@ -2218,11 +2233,19 @@ export const sendScheduled = async (
         }
         let stepped: Awaited<ReturnType<DurableRatchetStep>>;
         try {
-          stepped = await ratchetStep(currentEpc, roomId, encryptionModule);
+          stepped = await ratchetStep(
+            currentEpc,
+            roomId,
+            encryptionModule,
+            undefined,
+            signal,
+          );
         } catch (error) {
           releasePq();
           throw error;
         }
+        abandoned?.();
+        abandoned = stepped.pqContext?.abandon;
         const pqEpoch = currentEpc.pqHealingState?.epoch;
         // v4: derive the combined key once for the message; every cell the
         // scheduler asks for is sealed under it.
@@ -2510,6 +2533,7 @@ export const sendScheduled = async (
           currentEpc.coverRuntime?.complete(channelMessageLabel);
         else cancelScheduledSend(currentEpc, channelMessageLabel);
       }
+      if (delivered) abandoned = undefined;
       return delivered
         ? { peerId: target.peerId, status: "delivered" }
         : {
@@ -2546,6 +2570,7 @@ export const sendScheduled = async (
         reason,
       };
     } finally {
+      abandoned?.();
       if (
         outboxLease &&
         signal?.aborted &&
@@ -2610,7 +2635,7 @@ export const handleSendMessage = async (
     if (!room || room.signalingActive === false)
       throw new Error("No active room with id " + roomId);
     const senderPublicKey = state.keyPair.publicKey;
-    const policyHex = uint8ArrayToHex(encodeRoomPolicyV1(room.policy));
+    const policyHex = uint8ArrayToHex(encodeRoomPolicyV2(room.policy));
     let manifest: OutboxManifest;
     let chunkHashes: Uint8Array;
     const ackedByPublicKey = new Map<string, number[]>();
@@ -2765,7 +2790,7 @@ export const handleSendMessage = async (
         !!currentRoom &&
         currentRoom.signalingActive !== false &&
         currentRoom.url === room!.url &&
-        uint8ArrayToHex(encodeRoomPolicyV1(currentRoom.policy)) === policyHex
+        uint8ArrayToHex(encodeRoomPolicyV2(currentRoom.policy)) === policyHex
       );
     }
     if (manifest.channelLabel !== label)

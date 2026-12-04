@@ -22,8 +22,8 @@ import {
   WIRE_CHUNK_FRAME_LEN,
 } from "../../src/utils/constants";
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  type RoomPolicyV1,
+  DEFAULT_ROOM_POLICY_V2,
+  type RoomPolicyV2,
 } from "../../src/roomPolicy";
 
 import type { LibCrypto } from "../../src/cryptography/libcrypto";
@@ -64,8 +64,8 @@ class FakeChannel {
   }
 }
 
-const scheduledPolicy = (): RoomPolicyV1 => ({
-  ...DEFAULT_ROOM_POLICY_V1,
+const scheduledPolicy = (): RoomPolicyV2 => ({
+  ...DEFAULT_ROOM_POLICY_V2,
   coverMode: "scheduled",
   coverCadenceMs: 400,
   coverLanes: 2,
@@ -335,7 +335,7 @@ describe("scheduled cover edge (installCoverEdge)", () => {
     installCoverEdge({
       epc,
       roomId: "room",
-      policy: DEFAULT_ROOM_POLICY_V1, // immediate
+      policy: DEFAULT_ROOM_POLICY_V2, // immediate
       policyHash: new Uint8Array(32),
       amInitiator: true,
       module,

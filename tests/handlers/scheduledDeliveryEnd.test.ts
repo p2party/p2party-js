@@ -16,8 +16,8 @@ import {
   WIRE_CHUNK_FRAME_LEN,
 } from "../../src/utils/constants";
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  type RoomPolicyV1,
+  DEFAULT_ROOM_POLICY_V2,
+  type RoomPolicyV2,
 } from "../../src/roomPolicy";
 
 import type { LibCrypto } from "../../src/cryptography/libcrypto";
@@ -153,8 +153,8 @@ const SCHEDULE = {
   coverFramesPerCell: 2,
   coverDurationEpochs: 1,
 };
-const policy: RoomPolicyV1 = {
-  ...DEFAULT_ROOM_POLICY_V1,
+const policy: RoomPolicyV2 = {
+  ...DEFAULT_ROOM_POLICY_V2,
   coverMode: "scheduled",
   ...SCHEDULE,
 };

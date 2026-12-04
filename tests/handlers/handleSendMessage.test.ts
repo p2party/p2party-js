@@ -7,8 +7,8 @@ import type {
 import type { LibCrypto } from "../../src/cryptography/libcrypto";
 import type { RatchetHeader } from "../../src/cryptography/ratchet";
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  type RoomPolicyV1,
+  DEFAULT_ROOM_POLICY_V2,
+  type RoomPolicyV2,
 } from "../../src/roomPolicy";
 
 // The live send orchestration imports the Redux store, whose browser identity
@@ -698,8 +698,8 @@ describe("scheduled send admission reads the cover runtime's liveness", () => {
   });
 });
 
-const scheduledPolicy = (): RoomPolicyV1 => ({
-  ...DEFAULT_ROOM_POLICY_V1,
+const scheduledPolicy = (): RoomPolicyV2 => ({
+  ...DEFAULT_ROOM_POLICY_V2,
   coverMode: "scheduled",
   coverCadenceMs: 400,
   coverLanes: 2,

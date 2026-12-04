@@ -181,7 +181,7 @@ let deletePeer: RoomSlice["deletePeer"];
 let setConnectingToPeers: RoomSlice["setConnectingToPeers"];
 let setPeer: RoomSlice["setPeer"];
 let setPeerHandshakeStatus: RoomSlice["setPeerHandshakeStatus"];
-let DEFAULT_ROOM_POLICY_V1: RoomPolicy["DEFAULT_ROOM_POLICY_V1"];
+let DEFAULT_ROOM_POLICY_V2: RoomPolicy["DEFAULT_ROOM_POLICY_V2"];
 
 beforeAll(async () => {
   // Enter the store/API cycle through its normal application root so every
@@ -195,7 +195,7 @@ beforeAll(async () => {
     await import("../../../src/handlers/ratchetGate"));
   ({ deletePeer, setConnectingToPeers, setPeer, setPeerHandshakeStatus } =
     await import("../../../src/reducers/roomSlice"));
-  ({ DEFAULT_ROOM_POLICY_V1 } = await import("../../../src/roomPolicy"));
+  ({ DEFAULT_ROOM_POLICY_V2 } = await import("../../../src/roomPolicy"));
   ({ hasUnansweredFirstOffer } =
     await import("../../../src/api/webrtc/pendingOffer"));
   ({
@@ -369,7 +369,7 @@ const fakeApi = (
         url: ROOM_URL,
         rtcConfig: { iceServers: [] },
         signalingActive: true,
-        policy: DEFAULT_ROOM_POLICY_V1,
+        policy: DEFAULT_ROOM_POLICY_V2,
         peers: [],
         channels: [],
         messages: [],

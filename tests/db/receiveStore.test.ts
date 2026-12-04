@@ -1171,7 +1171,7 @@ describe("no failure leaves a verification behind", () => {
     ).navigator.storage;
     const dir = await (
       await storage.getDirectory()
-    ).getDirectoryHandle("p2party-reassembled-v25");
+    ).getDirectoryHandle("p2party-reassembled-v26");
     return (await dir.getFileHandle(root)).createSyncAccessHandle();
   };
 

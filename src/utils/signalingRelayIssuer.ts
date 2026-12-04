@@ -13,7 +13,7 @@ import {
 type Frame = "relay-challenge" | "relay-grant" | "relay-return";
 type RelayReply = {
   type: Frame;
-  protocolVersion: 6;
+  protocolVersion: 7;
   requestId: string;
   result: unknown;
 };

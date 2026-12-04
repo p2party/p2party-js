@@ -146,6 +146,8 @@ export const teardownEdgeGeneration = (
   // are all wiped by destroy(). The edge serializer hook dies with it so a
   // late persistence call cannot serialize a destroyed runtime. The
   // orchestrator's timers and admission gate die first.
+  connection.confirmedMessages?.destroy();
+  connection.confirmedMessages = undefined;
   destroyPqHealingOrchestrator(connection);
   if (connection.pqHealingState) {
     connection.pqHealingState.destroy();

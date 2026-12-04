@@ -27,7 +27,7 @@ import webrtcApi from "../api/webrtc";
 import { signalingServerActions } from "../reducers/signalingServerSlice";
 import { hexToUint8Array } from "../utils/uint8array";
 import { compileChannelMessageLabel } from "../utils/channelLabel";
-import { encodeRoomPolicyV1 } from "../roomPolicy";
+import { encodeRoomPolicyV2 } from "../roomPolicy";
 
 import { crypto_hash_sha512_BYTES } from "../cryptography/interfaces";
 import {
@@ -524,7 +524,7 @@ export const createRoomListenerMiddleware = (
 
             const roomIndex = rooms.findIndex((r) => r.id === id);
             if (roomIndex === -1) return;
-            const encodedPolicy = encodeRoomPolicyV1(rooms[roomIndex].policy);
+            const encodedPolicy = encodeRoomPolicyV2(rooms[roomIndex].policy);
             const persistedPolicy = encodedPolicy.slice().buffer as ArrayBuffer;
             await setDBUniqueRoom(
               url,
@@ -566,7 +566,7 @@ export const createRoomListenerMiddleware = (
             original.roomResponseGeneration === current.roomResponseGeneration
           )
             return;
-          const encodedPolicy = encodeRoomPolicyV1(current.policy);
+          const encodedPolicy = encodeRoomPolicyV2(current.policy);
           await setDBUniqueRoom(
             roomUrl,
             roomId,

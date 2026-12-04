@@ -201,6 +201,7 @@ export const handleConnectToPeer = async (
       Object.defineProperty(epc, "createdRelayOnly", {
         value: currentRtcConfig.iceTransportPolicy === "relay",
       });
+      Object.defineProperty(epc, "requiresConfirmedMessages", { value: true });
       epc.roomId = roomId;
       epc.withPeerId = peerId;
       epc.withPeerPublicKey = peerPublicKey;

@@ -1,3 +1,13 @@
+import {
+  createNamedMessageExchanges,
+  type NamedMessageExchanges,
+} from "../cryptography/confirmedMessageChannel";
+import {
+  concatBytes,
+  hkdfSha512Extract,
+  sha512,
+} from "../cryptography/webCryptoSha512";
+import { hashRoomPolicyV3 } from "../roomPolicy";
 import { reportIceStats } from "../utils/iceObservation";
 import {
   readSigningIdentityId,
@@ -375,6 +385,7 @@ export const createHandshakePqRuntime = (
 export interface EdgeCryptoCandidate {
   readonly state: RatchetState;
   readonly pqRuntime: SparsePqHealingState;
+  readonly confirmed?: NamedMessageExchanges;
 }
 
 /** Install both freshly authenticated ratchets in RAM under the current gate lease. */
@@ -390,6 +401,8 @@ export const activateEdgeCrypto = (
   beforeInstall();
   if (epc.ratchetState) wipeRatchet(epc.ratchetState);
   epc.pqHealingState?.destroy();
+  epc.confirmedMessages?.destroy();
+  epc.confirmedMessages = candidate.confirmed;
   epc.ratchetState = candidate.state;
   epc.pqHealingState = candidate.pqRuntime;
   epc.messageKeyCache = candidate.pqRuntime.activeReceiveKeys;
@@ -419,6 +432,8 @@ export const runHandshake = async (
   let signingSeed: Uint8Array | undefined;
   let state: RatchetState | null = null;
   let pqRuntime: SparsePqHealingState | null = null;
+  let confirmed: NamedMessageExchanges | undefined;
+  let exporter: Uint8Array | undefined;
   try {
     await verifyDtlsFingerprints(epc);
 
@@ -467,6 +482,13 @@ export const runHandshake = async (
     );
     state = result.state;
     secret = result.secret;
+    exporter = await hkdfSha512Extract(
+      concatBytes(
+        new TextEncoder().encode("p2party/confirmed-message/v1/pair-exporter"),
+        result.pqHealing.binding,
+      ),
+      secret,
+    );
     // Consume the PQ bootstrap immediately: after this line the runtime is the
     // only holder of the healing root, and the outer finally owns its fate.
     pqRuntime = createHandshakePqRuntime(
@@ -493,6 +515,34 @@ export const runHandshake = async (
         "policy",
       );
 
+    if (pqMode !== "hybrid-mlkem1024")
+      throw new Error("Named rooms require an ML-KEM-1024 bootstrap");
+    const text = new TextEncoder();
+    const [roomAnchor, policyDigest, localMember, remoteMember] =
+      await Promise.all([
+        sha512(
+          concatBytes(
+            text.encode("p2party/named-room/anchor/v3\0"),
+            hexToUint8Array(room.url),
+          ),
+        ),
+        hashRoomPolicyV3(room.policy),
+        sha512(text.encode(publicKey)),
+        sha512(text.encode(epc.withPeerPublicKey)),
+      ]);
+    confirmed = await createNamedMessageExchanges(
+      module,
+      exporter,
+      amInitiator,
+      {
+        roomAnchor,
+        policyDigest,
+        localMember,
+        remoteMember,
+        epoch: BigInt(room.policy.revision),
+        suite: room.policy.messageSuite,
+      },
+    );
     if (!isCurrentRatchetGateLease(roomId, epc.withPeerId, gateLease))
       throw new Error("Handshake transport lease is stale");
 
@@ -500,7 +550,7 @@ export const runHandshake = async (
     // handshake seed. The stable-edge persistence lock makes this seed land
     // after any old write already in flight.
     claimRatchetGeneration(epc, roomId);
-    activateEdgeCrypto(epc, roomId, { state, pqRuntime }, () => {
+    activateEdgeCrypto(epc, roomId, { state, pqRuntime, confirmed }, () => {
       if (!isCurrentRatchetGateLease(roomId, epc.withPeerId, gateLease))
         throw new Error(
           "Handshake transport lease was replaced during persistence",
@@ -511,6 +561,7 @@ export const runHandshake = async (
     // Ownership of both candidates transferred to the live connection.
     state = null;
     pqRuntime = null;
+    confirmed = undefined;
   } catch (err) {
     rejectRatchetGate(roomId, epc.withPeerId, err, gateLease);
     throw err;
@@ -522,6 +573,8 @@ export const runHandshake = async (
     signingSeed?.fill(0);
     if (state) wipeRatchet(state);
     pqRuntime?.destroy();
+    confirmed?.destroy();
+    exporter?.fill(0);
     clearHandshakeChannel(
       roomId,
       epc.withPeerId,

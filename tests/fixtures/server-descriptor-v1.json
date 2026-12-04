@@ -4,10 +4,10 @@
   "operator": {
     "name": "Example operator",
     "contact": "https://alpha.example/contact",
-    "key": "ed25519.YvBCI7xDysPT9MR6nUpgesILFEqtzTJ6ErxFsxbQTIQ"
+    "key": "ed25519.GX9rI-FshTLGq8g4-s1ep4m-DHaykgM0A5v6iz02jWE"
   },
   "software": {
-    "protocol": 6,
+    "protocol": 7,
     "version": "0.11.0"
   },
   "roles": {
@@ -17,9 +17,19 @@
     "introduce": {
       "url": "https://intro.alpha.example",
       "seats": 8
+    },
+    "relay": {
+      "url": "https://alpha.example/service/relay-grant",
+      "grants": ["account"],
+      "urls": [
+        "turn:turn.alpha.example:53478?transport=udp",
+        "turns:turn.alpha.example:55443?transport=tcp"
+      ],
+      "bytesPerSecond": 32000,
+      "grantSeconds": 900
     }
   },
   "peers": ["https://beta.example"],
   "issuedAt": 1796299200000,
-  "signature": "w47jnEMZkGOuV5uf9AUFEJJaCmXicQ-2cqxVDFNvev3RMcgXw01AvXxiRMZqmuD7-QHZcIuLXH1rX5Cbi796Dg"
+  "signature": "F9OrjfO0igTj_Q9dB9293A1g2Bw6H76OA9U3Zv_81Aixw1qWQCAG-SARt-JA_Fba6I0SzM_A7hb52B9k6XabAw"
 }

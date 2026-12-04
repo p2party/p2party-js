@@ -4,9 +4,9 @@ import { isUUID } from "../utils/formatValidation";
 
 import { crypto_hash_sha512_BYTES } from "../cryptography/interfaces";
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  canonicalizeRoomPolicyV1,
-  roomPoliciesEqualV1,
+  DEFAULT_ROOM_POLICY_V2,
+  canonicalizeRoomPolicyV2,
+  roomPoliciesEqualV2,
 } from "../roomPolicy";
 import {
   MAX_ACTIVE_SIGNALING_ROOMS,
@@ -25,7 +25,7 @@ import {
 } from "../handlers/peerRosterDelta";
 
 import type { PayloadAction } from "@reduxjs/toolkit";
-import type { RoomPolicyV1 } from "../roomPolicy";
+import type { RoomPolicyV2 } from "../roomPolicy";
 import type { CoverSchedulerStatus } from "../handlers/coverScheduler";
 import type { PeerPresenceEvidence } from "../handlers/peerRosterDelta";
 import type { PeerDepartureReason, TurnCredentials } from "../utils/interfaces";
@@ -82,12 +82,12 @@ export interface SetRoomArgs {
   directOnly?: boolean;
   hostedRelay?: boolean;
   /** Public/authenticated room settings only. PIN bytes never enter Redux. */
-  policy?: RoomPolicyV1;
+  policy?: RoomPolicyV2;
 }
 
 export interface SetRoomPolicyArgs {
   roomContext: string;
-  policy: RoomPolicyV1;
+  policy: RoomPolicyV2;
 }
 
 export interface SetPeerArgs extends Peer {
@@ -302,7 +302,7 @@ const prunePeerPresence = (room: Room): void => {
 };
 
 export interface Room extends SetRoomArgs {
-  policy: RoomPolicyV1;
+  policy: RoomPolicyV2;
   connectingToPeers: boolean;
   connectedToPeers: boolean;
   canBeConnectionRelay: boolean;
@@ -515,11 +515,11 @@ const updateCallerRTCConfig = (
 const initialState: ManagedRoom[] = [];
 
 const assertRoomPolicyUnchanged = (
-  current: RoomPolicyV1,
-  requested: RoomPolicyV1,
+  current: RoomPolicyV2,
+  requested: RoomPolicyV2,
 ): void => {
-  const candidate = canonicalizeRoomPolicyV1(requested);
-  if (!roomPoliciesEqualV1(current, candidate))
+  const candidate = canonicalizeRoomPolicyV2(requested);
+  if (!roomPoliciesEqualV2(current, candidate))
     throw new Error("roomSlice: room policy is immutable after creation");
 };
 
@@ -637,7 +637,7 @@ const roomSlice = createSlice({
             ),
             roomResponseGeneration: 0,
             signalingActive: true,
-            policy: canonicalizeRoomPolicyV1(policy ?? DEFAULT_ROOM_POLICY_V1),
+            policy: canonicalizeRoomPolicyV2(policy ?? DEFAULT_ROOM_POLICY_V2),
             peers: [],
             channels: [],
             messages: [],
@@ -690,7 +690,7 @@ const roomSlice = createSlice({
             ),
             roomResponseGeneration: 0,
             signalingActive: true,
-            policy: canonicalizeRoomPolicyV1(policy ?? DEFAULT_ROOM_POLICY_V1),
+            policy: canonicalizeRoomPolicyV2(policy ?? DEFAULT_ROOM_POLICY_V2),
             peers: [],
             channels: [],
             messages: [],
@@ -1545,7 +1545,7 @@ const roomSlice = createSlice({
           // The descriptor is public room identity, not ephemeral connection
           // state. Retaining the URL while silently resetting a PIN room to
           // no-PIN would create a local downgrade on reconnect.
-          policy: canonicalizeRoomPolicyV1(policy),
+          policy: canonicalizeRoomPolicyV2(policy),
           peers: [],
           channels: [],
           messages: [],

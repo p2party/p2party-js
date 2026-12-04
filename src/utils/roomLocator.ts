@@ -10,7 +10,9 @@ export const deriveRoomLocator = (capabilityHex: string): string => {
   return uint8ArrayToHex(
     new Sha512Stream()
       .update(
-        new TextEncoder().encode("p2party/room-locator/v2\0" + capabilityHex),
+        new TextEncoder().encode(
+          "p2party/room-locator/v3/mlkem1024-hqc5-v510-v1\0" + capabilityHex,
+        ),
       )
       .digest(),
   );

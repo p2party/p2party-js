@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  roomPoliciesEqualV1,
+  DEFAULT_ROOM_POLICY_V2,
+  roomPoliciesEqualV2,
 } from "../../src/roomPolicy";
 
 (globalThis as unknown as { localStorage?: Storage }).localStorage ??= {
@@ -127,7 +127,7 @@ describe("room policy reducer boundary", () => {
     const state = roomReducer(undefined, setRoom({ url: roomUrl, id: "" }));
 
     expect(state).toHaveLength(1);
-    expect(state[0].policy.pqMode).toBe("hybrid-mlkem768");
+    expect(state[0].policy.pqMode).toBe("hybrid-mlkem1024");
     expect("pin" in state[0].policy).toBe(false);
   });
 
@@ -135,23 +135,23 @@ describe("room policy reducer boundary", () => {
     const roomUrl = "b".repeat(64);
     const initial = roomReducer(
       undefined,
-      setRoom({ url: roomUrl, id: "", policy: DEFAULT_ROOM_POLICY_V1 }),
+      setRoom({ url: roomUrl, id: "", policy: DEFAULT_ROOM_POLICY_V2 }),
     );
 
     const idempotent = roomReducer(
       initial,
       setRoomPolicy({
         roomContext: roomUrl,
-        policy: { ...DEFAULT_ROOM_POLICY_V1 },
+        policy: { ...DEFAULT_ROOM_POLICY_V2 },
       }),
     );
     expect(idempotent).toBe(initial);
     expect(
-      roomPoliciesEqualV1(idempotent[0].policy, DEFAULT_ROOM_POLICY_V1),
+      roomPoliciesEqualV2(idempotent[0].policy, DEFAULT_ROOM_POLICY_V2),
     ).toBe(true);
 
     const changedPolicy = {
-      ...DEFAULT_ROOM_POLICY_V1,
+      ...DEFAULT_ROOM_POLICY_V2,
       revision: 1,
       authMode: "pin" as const,
     };
@@ -162,7 +162,7 @@ describe("room policy reducer boundary", () => {
       ),
     ).toThrow("room policy is immutable after creation");
     expect(
-      roomPoliciesEqualV1(idempotent[0].policy, DEFAULT_ROOM_POLICY_V1),
+      roomPoliciesEqualV2(idempotent[0].policy, DEFAULT_ROOM_POLICY_V2),
     ).toBe(true);
   });
 
@@ -170,10 +170,10 @@ describe("room policy reducer boundary", () => {
     const roomUrl = "c".repeat(64);
     const initial = roomReducer(
       undefined,
-      setRoom({ url: roomUrl, id: "", policy: DEFAULT_ROOM_POLICY_V1 }),
+      setRoom({ url: roomUrl, id: "", policy: DEFAULT_ROOM_POLICY_V2 }),
     );
     const changedPolicy = {
-      ...DEFAULT_ROOM_POLICY_V1,
+      ...DEFAULT_ROOM_POLICY_V2,
       revision: 1,
       authMode: "pin" as const,
     };
@@ -184,7 +184,7 @@ describe("room policy reducer boundary", () => {
         setRoom({ url: roomUrl, id: "", policy: changedPolicy }),
       ),
     ).toThrow("room policy is immutable after creation");
-    expect(roomPoliciesEqualV1(initial[0].policy, DEFAULT_ROOM_POLICY_V1)).toBe(
+    expect(roomPoliciesEqualV2(initial[0].policy, DEFAULT_ROOM_POLICY_V2)).toBe(
       true,
     );
   });
@@ -193,7 +193,7 @@ describe("room policy reducer boundary", () => {
     const roomUrl = "d".repeat(64);
     const roomId = "00000000-0000-4000-8000-000000000004";
     const pinPolicy = {
-      ...DEFAULT_ROOM_POLICY_V1,
+      ...DEFAULT_ROOM_POLICY_V2,
       revision: 4,
       authMode: "pin" as const,
     };
@@ -204,7 +204,7 @@ describe("room policy reducer boundary", () => {
 
     const disconnected = roomReducer(connected, deleteRoom(roomId));
     expect(disconnected[0].id).toBe("");
-    expect(roomPoliciesEqualV1(disconnected[0].policy, pinPolicy)).toBe(true);
+    expect(roomPoliciesEqualV2(disconnected[0].policy, pinPolicy)).toBe(true);
 
     expect(() =>
       roomReducer(
@@ -217,7 +217,7 @@ describe("room policy reducer boundary", () => {
         disconnected,
         setRoomPolicy({
           roomContext: roomUrl,
-          policy: DEFAULT_ROOM_POLICY_V1,
+          policy: DEFAULT_ROOM_POLICY_V2,
         }),
       ),
     ).toThrow("room policy is immutable after creation");

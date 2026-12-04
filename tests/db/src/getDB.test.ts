@@ -71,7 +71,7 @@ function putLegacyNewChunk(db: IDBDatabase, chunk: unknown): Promise<void> {
 
 describe("getDB — v17 -> v20 protocol-v4/outbox migration", () => {
   test("dbVersion records the SHA-512 room epoch", () => {
-    expect(dbVersion).toBe(25);
+    expect(dbVersion).toBe(26);
   });
 
   test("upgrade isolates retired received data and recreates outbound staging", async () => {
@@ -639,5 +639,39 @@ test("v22 contacts and blocks retain their Ed25519 key, name and date across the
     }
   } finally {
     db.close();
+  }
+});
+
+test("the v25 named-room cutoff quarantines the prior room table beside already retired history", async () => {
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open(dbName, 25);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      db.createObjectStore("retiredV24_uniqueRoom", { keyPath: "url" }).put({
+        url: "v24",
+      });
+      db.createObjectStore("uniqueRoom", { keyPath: "url" }).put({
+        url: "v25",
+      });
+    };
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      req.result.close();
+      resolve();
+    };
+  });
+  const db = await getDB();
+  openDbs.push(db as unknown as IDBDatabase);
+  expect(await db.getAll("uniqueRoom")).toEqual([]);
+  const raw = unwrap(db);
+  for (const [name, url] of [
+    ["retiredV24_uniqueRoom", "v24"],
+    ["retiredV25_uniqueRoom", "v25"],
+  ]) {
+    const req = raw.transaction(name).objectStore(name).get(url);
+    const row = await new Promise((resolve) => {
+      req.onsuccess = () => resolve(req.result);
+    });
+    expect(row).toEqual({ url });
   }
 });

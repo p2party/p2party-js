@@ -60,8 +60,8 @@ import { loadTestModule } from "../../src/cryptography/testModule";
 import { RATCHET_ROOT_SUITE_MLKEM512 } from "../../src/utils/constants";
 import { CoverTimeline } from "./coverTimerFakes";
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  type RoomPolicyV1,
+  DEFAULT_ROOM_POLICY_V2,
+  type RoomPolicyV2,
 } from "../../src/roomPolicy";
 
 import type { InboundTransferSweepDeps } from "../../src/handlers/inboundTransferSweep";
@@ -231,8 +231,8 @@ const makeReceiver = (spy: SweepSpy): Receiver => {
   } as unknown as IRTCPeerConnection;
   // A cadence far longer than any test run, so the receiver's real-timer edge
   // never opens a cycle: it only authenticates inbound cells.
-  const policy: RoomPolicyV1 = {
-    ...DEFAULT_ROOM_POLICY_V1,
+  const policy: RoomPolicyV2 = {
+    ...DEFAULT_ROOM_POLICY_V2,
     coverMode: "scheduled",
     coverCadenceMs: 600_000,
     coverLanes: 2,

@@ -1,3 +1,4 @@
+import { CONFIRMED_EXCHANGE_BYTES } from "../cryptography/confirmedMessageChannel";
 import { reportRoomStage } from "../utils/roomConnectionObservation";
 import { readSigningIdentityId } from "../contactIdentity";
 import { deriveRoomLocator } from "../utils/roomLocator";
@@ -73,7 +74,7 @@ import {
 import { hexToUint8Array } from "../utils/uint8array";
 import { createChunkReceiptToken } from "../utils/receiptToken";
 import { getRoomPin } from "../roomPinVault";
-import { hashRoomPolicyV2, ROOM_POLICY_V2_HASH_LEN } from "../roomPolicy";
+import { hashRoomPolicyV3, ROOM_POLICY_V2_HASH_LEN } from "../roomPolicy";
 import {
   assertPinAttemptAllowed,
   recordPinFailure,
@@ -85,6 +86,7 @@ import {
   FRAME_TYPE_COVER,
   FRAME_TYPE_HANDSHAKE,
   FRAME_TYPE_PQ_CONTROL,
+  FRAME_TYPE_CONFIRMED_EXCHANGE,
   FRAME_TYPE_RECEIPT,
   PARKED_PRE_AUTH_FRAME_OVERHEAD_BYTES,
   PRE_AUTH_FRAME_PARK_MS,
@@ -309,7 +311,7 @@ export const handleOpenChannel = async (
           roomId,
           epc.withPeerId,
           extChannel,
-          rooms[roomIndex]?.policy.pqMode ?? "hybrid-mlkem768",
+          rooms[roomIndex]?.policy.pqMode ?? "hybrid-mlkem1024",
           isIdentityInitiator(keyPair.publicKey, epc.withPeerPublicKey),
           readSigningIdentityId(epc.withPeerPublicKey)?.credential?.suite,
         )
@@ -594,7 +596,9 @@ export const handleOpenChannel = async (
   extChannel.onmessage = async (e) => {
     const data = new Uint8Array(e.data as ArrayBuffer);
     if (
-      extChannel.label !== "main" &&
+      (extChannel.label !== "main" ||
+        (data[0] === FRAME_TYPE_CONFIRMED_EXCHANGE &&
+          data.length === CONFIRMED_EXCHANGE_BYTES + 1)) &&
       !isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease)
     ) {
       // A resumed channel can carry the peer's replayed receipts before THIS
@@ -742,6 +746,26 @@ export const handleOpenChannel = async (
       return;
     }
 
+    if (classified.type === FRAME_TYPE_CONFIRMED_EXCHANGE) {
+      if (
+        !(extChannel.label === "main" || isCoverLane) ||
+        !isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease)
+      )
+        return;
+      const expected = isCoverLane
+        ? WIRE_CHUNK_FRAME_LEN
+        : 1 + CONFIRMED_EXCHANGE_BYTES;
+      if (
+        data.length !== expected ||
+        !epc.confirmedMessages ||
+        Boolean(epc.coverRuntime) !== isCoverLane
+      )
+        return;
+      await epc.confirmedMessages.accept(
+        data.subarray(1, 1 + CONFIRMED_EXCHANGE_BYTES),
+      );
+      return;
+    }
     // protocol-v4 scheduled cover cells (dummy / CANCEL / scheduled receipt)
     // ride the peer's cover lanes. The CoverRuntime authenticates each cell
     // before its subtype exists and dispatches CANCEL/receipt bound to the
@@ -872,7 +896,7 @@ export const handleOpenChannel = async (
           const peerFingerprint = parseFingerprintFromSdp(
             epc.remoteDescription?.sdp ?? "",
           );
-          const policyHash = await hashRoomPolicyV2(room.policy);
+          const policyHash = await hashRoomPolicyV3(room.policy);
           const channelInput = buildChannelInput({
             channelId: buildRoomChannelId(
               room.url,
@@ -992,6 +1016,35 @@ export const handleOpenChannel = async (
               );
             },
           });
+          const exchanges = epc.confirmedMessages;
+          if (exchanges)
+            await exchanges.start((packet) => {
+              if (
+                epc.confirmedMessages !== exchanges ||
+                !isRatchetGateOpen(roomId, epc.withPeerId, ratchetGateLease)
+              )
+                return;
+              const scheduled = room.policy.coverMode === "scheduled";
+              const frame = new Uint8Array(
+                scheduled ? WIRE_CHUNK_FRAME_LEN : 1 + packet.length,
+              );
+              frame[0] = FRAME_TYPE_CONFIRMED_EXCHANGE;
+              frame.set(packet, 1);
+              if (scheduled) {
+                if (!epc.coverRuntime)
+                  throw Error("Scheduled exchange has no room slots");
+                epc.coverRuntime.enqueue({
+                  id: "message-exchange/" + crypto.randomUUID(),
+                  kind: "control",
+                  declaredCellCount: 1,
+                  nextCell: () => frame,
+                });
+              } else {
+                if (extChannel.readyState !== "open")
+                  throw Error("Named message exchange transport closed");
+                extChannel.send(frame.buffer);
+              }
+            });
           // Clears this identity's backoff and records it as authenticated
           // in this room, which exempts it from the room-wide failure window.
           // The window itself is left as it is.

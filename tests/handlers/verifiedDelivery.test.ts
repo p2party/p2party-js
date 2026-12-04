@@ -39,8 +39,8 @@ import {
   RETRANSMIT_TIMEOUT_MS,
 } from "../../src/utils/constants";
 import {
-  DEFAULT_ROOM_POLICY_V1,
-  type RoomPolicyV1,
+  DEFAULT_ROOM_POLICY_V2,
+  type RoomPolicyV2,
 } from "../../src/roomPolicy";
 
 import type { LibCrypto } from "../../src/cryptography/libcrypto";
@@ -541,8 +541,8 @@ describe("immediate mode: the completion wait outlasts the receiver's verificati
 
 // A cadence far longer than the test, so the runtime's own timers never open
 // a cycle; the test pulls the job's cells itself.
-const policy: RoomPolicyV1 = {
-  ...DEFAULT_ROOM_POLICY_V1,
+const policy: RoomPolicyV2 = {
+  ...DEFAULT_ROOM_POLICY_V2,
   coverMode: "scheduled",
   coverCadenceMs: 600_000,
   coverLanes: 2,

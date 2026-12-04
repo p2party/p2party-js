@@ -47,15 +47,15 @@ describe("room invite codec", () => {
     const capability = new Uint8Array(ROOM_CAPABILITY_BYTES).fill(0x42);
     const fragment = encodeRoomInviteFragment(capability);
 
-    expect(fragment).toStartWith("v3.");
+    expect(fragment).toStartWith("v5.");
     expectBytesEqual(decodeRoomInviteFragment(fragment), capability);
     expectBytesEqual(decodeRoomInviteFragment(`#${fragment}`), capability);
     expectBytesEqual(decodeRoomCapability(fragment), capability);
     expect(normalizeRoomCapability(`#${fragment}`)).toBe("42".repeat(32));
     expect(() =>
-      decodeRoomInviteFragment(fragment.replace("v3.", "v2.")),
-    ).toThrow("Unsupported room invite version");
-    expect(() => decodeRoomCapability(fragment.replace("v3.", "v1."))).toThrow(
+      decodeRoomInviteFragment(fragment.replace("v5.", "v2.")),
+    ).toThrow("Ask a member");
+    expect(() => decodeRoomCapability(fragment.replace("v5.", "v1."))).toThrow(
       "Ask a member",
     );
   });
@@ -81,7 +81,7 @@ describe("room invite codec", () => {
     const words = encoded.split(" ");
 
     expect(encoded).toBe(
-      "v3.already capital fiscal warm mercy truly rotate lunch edit bright cherry interest leg ancient rice home mad bicycle warm vendor glimpse popular renew furnace",
+      "v5.already capital fiscal warm mercy truly rotate lunch edit bright cherry interest leg ancient rice home mad bicycle warm vendor glimpse popular renew employ",
     );
     expect(words).toHaveLength(ROOM_INVITE_WORDS);
     expectBytesEqual(await decodeRoomCapabilityWords(encoded), capability);
@@ -94,7 +94,7 @@ describe("room invite codec", () => {
     await expect(decodeRoomCapabilityWords(legacy)).rejects.toThrow(
       "Ask a member",
     );
-    await expect(decodeRoomCapabilityWords("v3." + legacy)).rejects.toThrow(
+    await expect(decodeRoomCapabilityWords("v5." + legacy)).rejects.toThrow(
       "checksum",
     );
     await expect(decodeRoomCapabilityWords(encoded.slice(3))).rejects.toThrow(

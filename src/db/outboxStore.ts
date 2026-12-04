@@ -1,7 +1,7 @@
 import { isSigningIdentityId } from "../utils/identityRole";
 import { outboxPolicyBinding } from "../api/webrtc/messageRoute";
 import { getDB } from "./src/getDB";
-import { decodeRoomPolicyV1, encodeRoomPolicyV1 } from "../roomPolicy";
+import { decodeRoomPolicyV2, encodeRoomPolicyV2 } from "../roomPolicy";
 import { hexToUint8Array, uint8ArrayToHex } from "../utils/uint8array";
 import { MAX_MESSAGE_SIZE } from "../utils/constants";
 import type { IDBPTransaction } from "idb";
@@ -150,9 +150,9 @@ export async function executeOutbox(
     }
     if (request.kind === "create") {
       const input = request.input;
-      const policy = decodeRoomPolicyV1(hexToUint8Array(input.policyHex));
+      const policy = decodeRoomPolicyV2(hexToUint8Array(input.policyHex));
       if (
-        uint8ArrayToHex(encodeRoomPolicyV1(policy)) !== input.policyHex ||
+        uint8ArrayToHex(encodeRoomPolicyV2(policy)) !== input.policyHex ||
         !/^[0-9a-f]{64}$/.test(input.transferId) ||
         !isSigningIdentityId(input.senderPublicKey) ||
         !/^[0-9a-f]{64}$/.test(input.roomUrl) ||

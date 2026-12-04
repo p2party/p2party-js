@@ -65,6 +65,38 @@ export function readRelayReturn(value: unknown): void {
     throw new Error("Relay return was not confirmed");
 }
 
+type RelayFetch = (input: URL, init: RequestInit) => Promise<Response>;
+function relayPost(endpoint: URL, fetchImpl: RelayFetch) {
+  return async function post(
+    bearer: string | undefined,
+    payload: object,
+    signal?: AbortSignal,
+  ) {
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      redirect: "error",
+      credentials: "omit",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
+        : AbortSignal.timeout(8000),
+      headers: {
+        ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+    const bytes = await boundedWindowBytes(response, 64 * 1024);
+    const value = readRelayResult(
+      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+    );
+    if (!response.ok)
+      throw new Error(`Relay issuer returned HTTP ${response.status}`);
+    return value;
+  };
+}
+
 /** Obtain and return a grant at the primary store that issued this introduction seat. */
 export function createSeatRelayIssuer({
   storeOrigin,
@@ -96,30 +128,7 @@ export function createSeatRelayIssuer({
     TurnCredentials,
     { username: string; credential: string }
   >();
-  async function post(bearer: string, payload: object, signal?: AbortSignal) {
-    const response = await fetchImpl(endpoint, {
-      method: "POST",
-      redirect: "error",
-      credentials: "omit",
-      cache: "no-store",
-      referrerPolicy: "no-referrer",
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
-        : AbortSignal.timeout(8000),
-      headers: {
-        authorization: `Bearer ${bearer}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-    const bytes = await boundedWindowBytes(response, 64 * 1024);
-    const value = readRelayResult(
-      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
-    );
-    if (!response.ok)
-      throw new Error(`Relay issuer returned HTTP ${response.status}`);
-    return value;
-  }
+  const post = relayPost(endpoint, fetchImpl);
   return {
     async requestRelay({ signal } = {}) {
       const challenge = readAdmissionChallenge(await post(seat, {}, signal));
@@ -139,6 +148,110 @@ export function createSeatRelayIssuer({
         await post(
           local.credential,
           { returnUsername: local.username },
+          signal,
+        ),
+      );
+    },
+  };
+}
+
+/** Authenticated HTTP relay at the live signaling operator's signed origin.
+ * Account material is sent only after that exact origin advertised the role. */
+export function createAccountRelayIssuer({
+  origin,
+  account,
+  sign,
+  current,
+  directory,
+  fetchImpl = globalThis.fetch,
+}: {
+  origin: string;
+  account: string;
+  sign: (message: Uint8Array<ArrayBuffer>) => Promise<string>;
+  current: () => boolean;
+  directory: (
+    origin: string,
+    signal?: AbortSignal,
+  ) => Promise<
+    | {
+        origin: string;
+        roles: {
+          relay?: { url: string; urls: string[]; grants: readonly string[] };
+        };
+      }
+    | undefined
+  >;
+  fetchImpl?: RelayFetch;
+}): RelayIssuer {
+  const chosen = new URL(origin);
+  if (chosen.protocol !== "https:" || chosen.origin !== origin)
+    throw new Error(
+      "Relay requires the signaling operator's exact HTTPS origin",
+    );
+  const endpoint = new URL(RELAY_GRANT_PATH, chosen);
+  const post = relayPost(endpoint, fetchImpl);
+  const issued = new WeakMap<
+    TurnCredentials,
+    { username: string; credential: string }
+  >();
+  function requireCurrent() {
+    if (!current()) throw new Error("Relay signaling account changed");
+  }
+  return {
+    async requestRelay({ signal } = {}) {
+      signal?.throwIfAborted();
+      requireCurrent();
+      const entry = await directory(origin, signal);
+      const role = entry?.roles.relay;
+      if (
+        entry?.origin !== origin ||
+        role?.url !== endpoint.href ||
+        !role.grants.includes("account")
+      )
+        throw new Error("The signaling operator has no signed account relay");
+      requireCurrent();
+      const challenge = readAdmissionChallenge(
+        await post(undefined, { account }, signal),
+      );
+      const work = await solveAdmissionWork(challenge, { signal });
+      requireCurrent();
+      const signed = new TextEncoder().encode(
+        [
+          "p2party/relay/account-grant/v1",
+          origin,
+          account,
+          work.challenge,
+          work.nonce,
+        ].join("\0"),
+      );
+      const signature = await sign(signed);
+      requireCurrent();
+      const grant = readRelayGrant(
+        await post(undefined, { account, ...work, signature }, signal),
+      );
+      if (!current() || !grant.urls.every((url) => role.urls.includes(url))) {
+        // The reservation exists even when policy changed while it was issued.
+        await post(
+          grant.credential,
+          { returnUsername: grant.username },
+          signal,
+        );
+        throw new Error("Relay account or advertised TURN endpoints changed");
+      }
+      issued.set(grant, {
+        username: grant.username,
+        credential: grant.credential,
+      });
+      return grant;
+    },
+    async returnRelay(grant, { signal } = {}) {
+      const returned = issued.get(grant);
+      if (!returned)
+        throw new Error("This relay grant belongs to a different issuer");
+      readRelayReturn(
+        await post(
+          returned.credential,
+          { returnUsername: returned.username },
           signal,
         ),
       );

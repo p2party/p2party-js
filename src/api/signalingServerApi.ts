@@ -53,7 +53,12 @@ import {
 import { randomUuidV4 } from "../utils/correlationId";
 import { createSignalingRelayIssuer } from "../utils/signalingRelayIssuer";
 import { hasCurrentSocketProof } from "../utils/signalingAuth";
-import type { RelayIssuer } from "../utils/relayIssuer";
+import {
+  createAccountRelayIssuer,
+  type RelayIssuer,
+} from "../utils/relayIssuer";
+import { loadDirectory } from "../directory";
+import { signSignalingProof } from "../handlers/handleChallenge";
 
 import { generateAccountSigningIdentity } from "../cryptography/contactSignature";
 import { stopOutboxOwners } from "../handlers/outbox";
@@ -113,7 +118,7 @@ export function currentSignalingRelayIssuer(
   const lease = captureSignalingSendLease();
   if (!socket || !lease || !hasCurrentSocketProof(keyPair, signalingServer))
     throw new Error("The signaling account is not signed in");
-  const active = createSignalingRelayIssuer(socket, keyPair, () => {
+  const currentAccount = () => {
     const current = getState() as State;
     return (
       lease() &&
@@ -121,7 +126,20 @@ export function currentSignalingRelayIssuer(
       current.keyPair.challengeId === keyPair.challengeId &&
       current.keyPair.publicKey === keyPair.publicKey
     );
-  });
+  };
+  const signalingUrl = new URL(socket.url);
+  if (signalingUrl.protocol === "wss:") {
+    signalingUrl.protocol = "https:";
+    return createAccountRelayIssuer({
+      origin: signalingUrl.origin,
+      account: keyPair.publicKey,
+      current: currentAccount,
+      sign: (bytes) => signSignalingProof(keyPair, bytes),
+      directory: async (origin, signal) =>
+        (await loadDirectory([origin], signal))[0],
+    });
+  }
+  const active = createSignalingRelayIssuer(socket, keyPair, currentAccount);
   return {
     requestRelay: active.requestRelay,
     returnRelay(grant, options) {

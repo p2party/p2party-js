@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { solveAdmissionWork } from "../../src/utils/admissionWork";
 import {
   createSeatRelayIssuer,
+  createAccountRelayIssuer,
   RelayRefusal,
 } from "../../src/utils/relayIssuer";
 
@@ -93,5 +94,101 @@ describe("relay admission", () => {
     expect(() =>
       createSeatRelayIssuer({ storeOrigin: "http://example.test", seat }),
     ).toThrow();
+  });
+});
+
+describe("same-operator signed HTTP account issuer", () => {
+  const origin = "https://named.operator.test";
+  const account = "a".repeat(64);
+  const role = {
+    url: origin + "/service/relay-grant",
+    urls: grant.urls,
+    grants: ["account"],
+  };
+  test("signs domain, exact origin, account, challenge and nonce; returns only to the same issuer", async () => {
+    const seen: { body: Record<string, string>; bearer: string | null }[] = [];
+    const selected: string[] = [];
+    let proof = "";
+    const issuer = createAccountRelayIssuer({
+      origin,
+      account,
+      current: () => true,
+      directory: async (requested) => {
+        selected.push(requested);
+        return { origin, roles: { relay: role } };
+      },
+      sign: async (message) => {
+        proof = new TextDecoder().decode(message);
+        return "signature";
+      },
+      fetchImpl: async (url, options) => {
+        const body = JSON.parse(String(options.body));
+        expect(url.href).toBe(role.url);
+        expect(options.credentials).toBe("omit");
+        expect(options.redirect).toBe("error");
+        seen.push({
+          body,
+          bearer: new Headers(options.headers).get("authorization"),
+        });
+        if (body.returnUsername) return Response.json({ returned: true });
+        return Response.json(body.signature ? grant : puzzle);
+      },
+    });
+    expect(selected).toBeEmpty();
+    const obtained = await issuer.requestRelay();
+    expect(selected).toEqual([origin]);
+    expect(seen[0]).toEqual({ body: { account }, bearer: null });
+    expect(proof).toBe(
+      [
+        "p2party/relay/account-grant/v1",
+        origin,
+        account,
+        puzzle.challenge,
+        seen[1].body.nonce,
+      ].join("\0"),
+    );
+    expect(seen[1].body.signature).toBe("signature");
+    expect(seen[1].bearer).toBeNull();
+    await issuer.returnRelay(obtained);
+    expect(seen[2]).toEqual({
+      body: { returnUsername: grant.username },
+      bearer: "Bearer " + grant.credential,
+    });
+  });
+  test("never sends an account or proof to an absent, misbound or redirected role", async () => {
+    for (const entry of [
+      undefined,
+      { origin: "https://another.operator.test", roles: { relay: role } },
+      {
+        origin,
+        roles: {
+          relay: {
+            ...role,
+            url: "https://another.operator.test/service/relay-grant",
+          },
+        },
+      },
+      { origin, roles: { relay: { ...role, grants: [] } } },
+    ]) {
+      let touched = false;
+      const issuer = createAccountRelayIssuer({
+        origin,
+        account,
+        current: () => true,
+        directory: async () => entry,
+        sign: async () => {
+          touched = true;
+          return "";
+        },
+        fetchImpl: async () => {
+          touched = true;
+          return Response.json({});
+        },
+      });
+      await expect(issuer.requestRelay()).rejects.toThrow(
+        /signed account relay/,
+      );
+      expect(touched).toBe(false);
+    }
   });
 });

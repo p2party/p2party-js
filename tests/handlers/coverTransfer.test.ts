@@ -179,6 +179,48 @@ describe("scheduled-transfer send job", () => {
     expect(indices).toEqual([0, 0]);
   });
 
+  test("a named recovery start leads the lane until it is sent, then only missing chunks follow", async () => {
+    const fake = fakeRuntime(8);
+    const sealed: number[] = [];
+    const acked = new Set([0]);
+    const leading = uniformCell(0x99);
+    const job = buildScheduledSendJob({
+      runtime: fake.runtime,
+      channelMessageLabel: LABEL,
+      merkleRoot: new Uint8Array(64),
+      totalChunks: 3,
+      isChunkAcked: (index) => acked.has(index),
+      leadingCell: leading,
+      sealSlotCell: (index) => {
+        sealed.push(index);
+        return uniformCell(index);
+      },
+    });
+    expect(job.exhausted?.()).toBe(false);
+    // A rekey discarded the first copy before its slot: it is offered again.
+    expect(await job.nextCell(fakeSlot())).toEqual(leading);
+    job.cellDiscarded?.();
+    expect(await job.nextCell(fakeSlot())).toEqual(leading);
+    job.cellSent?.();
+    expect(sealed).toEqual([]);
+    expect(await job.nextCell(fakeSlot())).toEqual(uniformCell(1));
+    job.cellSent?.();
+    expect(await job.nextCell(fakeSlot())).toEqual(uniformCell(2));
+    expect(await job.nextCell(fakeSlot())).toBeNull();
+    expect(job.exhausted?.()).toBe(true);
+    expect(sealed).toEqual([1, 2]);
+    expect(() =>
+      buildScheduledSendJob({
+        runtime: fake.runtime,
+        channelMessageLabel: LABEL,
+        merkleRoot: new Uint8Array(64),
+        totalChunks: 1,
+        leadingCell: new Uint8Array(5),
+        sealSlotCell: () => uniformCell(0),
+      }),
+    ).toThrow("uniform length");
+  });
+
   test("seals one chunk per slot in order and dummy-substitutes when exhausted", async () => {
     const fake = fakeRuntime(8);
     const sealed: number[] = [];

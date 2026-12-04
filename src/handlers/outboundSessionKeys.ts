@@ -21,6 +21,8 @@ export type DurableRatchetStep = (
   module: LibCrypto,
   beforeCommit?: undefined,
   signal?: AbortSignal,
+  /** The staged message's Merkle root; a named prekey is bound to it. */
+  merkleRoot?: Uint8Array,
 ) => Promise<Step>;
 interface Transfer {
   transferId: string;
@@ -35,7 +37,7 @@ interface Entry {
   root: string;
   epc: IRTCPeerConnection;
   lease: RatchetGateLease;
-  confirmedChannel: IRTCPeerConnection["confirmedMessages"];
+  prekeys: IRTCPeerConnection["namedPrekeys"];
   stop: () => void;
   expires: ReturnType<typeof setTimeout>;
   ready: Promise<Step>;
@@ -65,7 +67,7 @@ function ensureLive(entry: Entry) {
     entry.lease.retired?.aborted ||
     entry.epc.roomId !== entry.room ||
     entry.epc.withPeerPublicKey !== entry.peer ||
-    entry.epc.confirmedMessages !== entry.confirmedChannel ||
+    entry.epc.namedPrekeys !== entry.prekeys ||
     entry.lease !== entry.epc.ratchetGateLease ||
     !isRatchetGateOpen(entry.room, entry.epc.withPeerId, entry.lease)
   )
@@ -108,7 +110,7 @@ export function outboxRatchetStep(
 ): DurableRatchetStep {
   if (message.expiresAt === undefined) return advance;
   const expiresAt = message.expiresAt;
-  return async (epc, room, module, unused, signal) => {
+  return async (epc, room, module, unused, signal, merkleRoot) => {
     throwIfTransferAborted(signal);
     const lease = epc.ratchetGateLease,
       peer = epc.withPeerPublicKey;
@@ -126,14 +128,14 @@ export function outboxRatchetStep(
       entry &&
       (entry.lease !== lease ||
         entry.epc !== epc ||
-        entry.confirmedChannel !== epc.confirmedMessages)
+        entry.prekeys !== epc.namedPrekeys)
     ) {
       discard(entry, "cancelled");
       entry = undefined;
     }
     if (!entry) {
       // The assignment and map insertion precede the first asynchronous
-      // reservation, so two claims of this logical send share one PQ exchange.
+      // reservation, so two claims of this logical send share one prekey.
       const retired = () => discard(owner, "cancelled");
       const owner: Entry = {
         room,
@@ -142,13 +144,20 @@ export function outboxRatchetStep(
         root: message.merkleRootHex,
         epc,
         lease,
-        confirmedChannel: epc.confirmedMessages,
+        prekeys: epc.namedPrekeys,
         stop: retired,
         expires: setTimeout(retired, expiresAt - Date.now()),
         ready: Promise.resolve()
           .then(async () => {
             ensureLive(owner);
-            const step = await advance(epc, room, module, unused, signal);
+            const step = await advance(
+              epc,
+              room,
+              module,
+              unused,
+              signal,
+              merkleRoot,
+            );
             try {
               ensureLive(owner);
             } catch (reason) {
@@ -180,8 +189,7 @@ export function outboxRatchetStep(
       throw Error("Pending message root changed");
     const step = await waitWithTransferAbort(entry.ready, signal);
     ensureLive(entry);
-    if (!step.pqContext)
-      throw Error("Pending message lacks a confirmed exchange");
+    if (!step.pqContext) throw Error("Pending message lacks a named prekey");
     const copy = Uint8Array.from(step.messageKey);
     borrowed.set(copy, entry);
     return {
@@ -218,6 +226,11 @@ export function transferSealer(
   const sealer = entry.sealer;
   let released = false;
   return {
+    recoveryStart() {
+      ensureLive(entry);
+      if (released) throw Error("Outbound attempt has ended");
+      return sealer.recoveryStart?.() ?? null;
+    },
     async seal(chunk, root, index) {
       ensureLive(entry);
       if (released) throw Error("Outbound attempt has ended");

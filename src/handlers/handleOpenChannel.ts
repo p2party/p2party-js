@@ -1,4 +1,3 @@
-import { CONFIRMED_EXCHANGE_BYTES } from "../cryptography/confirmedMessageChannel";
 import { reportRoomStage } from "../utils/roomConnectionObservation";
 import { readSigningIdentityId } from "../contactIdentity";
 import { deriveRoomLocator } from "../utils/roomLocator";
@@ -54,6 +53,11 @@ import {
   installPqHealingOrchestrator,
 } from "./pqHealingOrchestrator";
 import { installCoverEdge } from "./coverEdge";
+import {
+  decodePrekeyControlFrame,
+  encodePrekeyControlFrame,
+} from "./prekeyControlFrame";
+import { watchPrekeyPoolTarget } from "./prekeyPoolTarget";
 import { requestPeersAfterEdgeTeardown } from "./edgeTeardownFollowUp";
 
 import webrtcApi from "../api/webrtc";
@@ -90,7 +94,8 @@ import {
   FRAME_TYPE_COVER,
   FRAME_TYPE_HANDSHAKE,
   FRAME_TYPE_PQ_CONTROL,
-  FRAME_TYPE_CONFIRMED_EXCHANGE,
+  FRAME_TYPE_PREKEY_CHUNK,
+  FRAME_TYPE_PREKEY_CONTROL,
   FRAME_TYPE_RECEIPT,
   PARKED_PRE_AUTH_FRAME_OVERHEAD_BYTES,
   PRE_AUTH_FRAME_PARK_MS,
@@ -610,9 +615,7 @@ export const handleOpenChannel = async (
   extChannel.onmessage = async (e) => {
     const data = new Uint8Array(e.data as ArrayBuffer);
     if (
-      (extChannel.label !== "main" ||
-        (data[0] === FRAME_TYPE_CONFIRMED_EXCHANGE &&
-          data.length === CONFIRMED_EXCHANGE_BYTES + 1)) &&
+      (extChannel.label !== "main" || data[0] === FRAME_TYPE_PREKEY_CONTROL) &&
       !isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease)
     ) {
       // A resumed channel can carry the peer's replayed receipts before THIS
@@ -715,7 +718,8 @@ export const handleOpenChannel = async (
     // v3 wire length (header 62 ‖ ciphertext DECRYPTED_LEN ‖ AEAD tag 16 = 65490,
     // 46B shorter than the box scheme's MESSAGE_LEN frame).
     if (
-      classified.type === FRAME_TYPE_CHUNK &&
+      (classified.type === FRAME_TYPE_CHUNK ||
+        classified.type === FRAME_TYPE_PREKEY_CHUNK) &&
       data.length === WIRE_CHUNK_FRAME_LEN
     ) {
       const accepted = enqueue(
@@ -766,24 +770,26 @@ export const handleOpenChannel = async (
       return;
     }
 
-    if (classified.type === FRAME_TYPE_CONFIRMED_EXCHANGE) {
+    // Named prekey adverts, abandons and recovery starts ride `main` in an
+    // immediate room and substitute into cover-lane cells in a scheduled one.
+    // A recovery start leads its message's own ordered lane, and accept()
+    // registers it before this handler yields, so that lane's later cells
+    // wait for the start instead of being dropped.
+    if (classified.type === FRAME_TYPE_PREKEY_CONTROL) {
       if (
         !(extChannel.label === "main" || isCoverLane) ||
         !isRatchetGateOpen(roomId, epc.withPeerId, transportGateLease)
       )
         return;
-      const expected = isCoverLane
-        ? WIRE_CHUNK_FRAME_LEN
-        : 1 + CONFIRMED_EXCHANGE_BYTES;
-      if (
-        data.length !== expected ||
-        !epc.confirmedMessages ||
-        Boolean(epc.coverRuntime) !== isCoverLane
-      )
-        return;
-      await epc.confirmedMessages.accept(
-        data.subarray(1, 1 + CONFIRMED_EXCHANGE_BYTES),
-      );
+      const prekeys = epc.namedPrekeys;
+      if (!prekeys || Boolean(epc.coverRuntime) !== isCoverLane) return;
+      const packet = decodePrekeyControlFrame(data, isCoverLane);
+      if (!packet) return;
+      try {
+        await prekeys.accept(packet);
+      } catch (error) {
+        console.error("Rejected a named prekey control packet", error);
+      }
       return;
     }
     // protocol-v4 scheduled cover cells (dummy / CANCEL / scheduled receipt)
@@ -1036,35 +1042,45 @@ export const handleOpenChannel = async (
               );
             },
           });
-          const exchanges = epc.confirmedMessages;
-          if (exchanges)
-            await exchanges.start((packet) => {
-              if (
-                epc.confirmedMessages !== exchanges ||
-                !isRatchetGateOpen(roomId, epc.withPeerId, ratchetGateLease)
-              )
-                return;
-              const scheduled = room.policy.coverMode === "scheduled";
-              const frame = new Uint8Array(
-                scheduled ? WIRE_CHUNK_FRAME_LEN : 1 + packet.length,
-              );
-              frame[0] = FRAME_TYPE_CONFIRMED_EXCHANGE;
-              frame.set(packet, 1);
-              if (scheduled) {
-                if (!epc.coverRuntime)
-                  throw Error("Scheduled exchange has no room slots");
-                epc.coverRuntime.enqueue({
-                  id: "message-exchange/" + crypto.randomUUID(),
-                  kind: "control",
-                  declaredCellCount: 1,
-                  nextCell: () => frame,
-                });
-              } else {
-                if (extChannel.readyState !== "open")
-                  throw Error("Named message exchange transport closed");
-                extChannel.send(frame.buffer);
-              }
-            });
+          // Advertise this side's single-use prekeys: two on a relayed path,
+          // seven on a direct one, re-evaluated whenever the path changes.
+          const prekeys = epc.namedPrekeys;
+          if (prekeys) {
+            const scheduled = room.policy.coverMode === "scheduled";
+            const poolTarget = watchPrekeyPoolTarget(
+              epc,
+              () => prekeys.retarget(),
+              prekeys.signal,
+            );
+            void prekeys
+              .start((packet) => {
+                if (
+                  epc.namedPrekeys !== prekeys ||
+                  !isRatchetGateOpen(roomId, epc.withPeerId, ratchetGateLease)
+                )
+                  throw new Error("Named prekey transport retired");
+                const frame = encodePrekeyControlFrame(packet, scheduled);
+                if (scheduled) {
+                  const runtime = epc.coverRuntime;
+                  if (!runtime)
+                    throw new Error("Scheduled prekey control has no slots");
+                  runtime.enqueue({
+                    // Control lanes carry the same label shape as any lane.
+                    id: runtime.randomLaneLabel(),
+                    kind: "control",
+                    declaredCellCount: 1,
+                    nextCell: () => Uint8Array.from(frame),
+                  });
+                } else {
+                  if (extChannel.readyState !== "open")
+                    throw new Error("Named prekey transport closed");
+                  extChannel.send(frame.buffer);
+                }
+              }, poolTarget)
+              .catch((error: unknown) => {
+                console.error("Could not advertise named prekeys", error);
+              });
+          }
           // Clears this identity's backoff and records it as authenticated
           // in this room, which exempts it from the room-wide failure window.
           // The window itself is left as it is.

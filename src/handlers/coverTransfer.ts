@@ -619,6 +619,13 @@ export interface ScheduledSendJobOptions {
   readonly isChunkAcked?: (chunkIndex: number) => boolean;
   /** Real chunk indices only (decoys never resend); default is all indices. */
   readonly realChunkIndices?: readonly number[];
+  /**
+   * One uniform cell sent on this job's ordered lane before any chunk: a
+   * named message's recovery start when index 0 was acknowledged under an
+   * earlier key. Index 0 is then never resent, so the job still fits its
+   * declared cell count.
+   */
+  readonly leadingCell?: Uint8Array;
 }
 
 /**
@@ -641,6 +648,16 @@ export const buildScheduledSendJob = (
     options.realChunkIndices ??
     Array.from({ length: options.totalChunks }, (_, index) => index);
 
+  if (
+    options.leadingCell !== undefined &&
+    options.leadingCell.length !== WIRE_CHUNK_FRAME_LEN
+  )
+    throw new Error("coverTransfer: a leading cell is not the uniform length");
+  // Offered until the scheduler reports it sent; a discarded copy (a rekey
+  // before its slot) is offered again.
+  let leading = options.leadingCell;
+  let leadingInFlight = false;
+
   // A single job-run makes ONE pass over the real indices, offering each
   // chunk that is not already acked exactly once and then dummy-substituting
   // for the tail. Reconcile (re-offering the still-missing reals) is a fresh
@@ -662,8 +679,12 @@ export const buildScheduledSendJob = (
     id: options.channelMessageLabel,
     kind: "real",
     declaredCellCount: options.totalChunks,
-    exhausted: () => cursor >= realIndices.length,
+    exhausted: () => leading === undefined && cursor >= realIndices.length,
     nextCell: async (_slot: CoverJobSlot): Promise<Uint8Array | null> => {
+      if (leading) {
+        leadingInFlight = true;
+        return Uint8Array.from(leading);
+      }
       const index = nextRealIndex();
       if (index === null) return null; // dummy substitution: nothing left to send
       const cell = await options.sealSlotCell(index);
@@ -674,6 +695,14 @@ export const buildScheduledSendJob = (
         );
       cursor += 1;
       return cell;
+    },
+    cellSent: () => {
+      if (!leadingInFlight) return;
+      leadingInFlight = false;
+      leading = undefined;
+    },
+    cellDiscarded: () => {
+      leadingInFlight = false;
     },
     cancelCell: async (_slot: CoverJobSlot): Promise<Uint8Array> => {
       // The scheduled-mode wire CANCEL: an encrypted cover cell in this job's

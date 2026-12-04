@@ -393,6 +393,7 @@ export const handleReceiveMessage = async (
       if (cache.size < MESSAGE_KEY_CACHE_MAX) break;
       cache.get(k)?.fill(0);
       cache.delete(k);
+      epc.namedPrekeys?.forget(k);
       if (epc.messageKeyByMerkleRoot) {
         for (const [root, mappedKey] of epc.messageKeyByMerkleRoot) {
           if (mappedKey === k) epc.messageKeyByMerkleRoot.delete(root);

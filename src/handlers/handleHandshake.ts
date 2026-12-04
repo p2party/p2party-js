@@ -1,7 +1,8 @@
 import {
-  createNamedMessageExchanges,
-  type NamedMessageExchanges,
-} from "../cryptography/confirmedMessageChannel";
+  createNamedPrekeys,
+  NAMED_PREKEY_MECHANISM,
+  type NamedPrekeys,
+} from "../cryptography/namedPrekeys";
 import {
   concatBytes,
   hkdfSha512Extract,
@@ -36,6 +37,7 @@ import { isIdentityInitiator } from "../utils/identityRole";
 import { parseFingerprintFromSdp } from "../utils/sdpFingerprint";
 import {
   isHandshakePayloadForStep,
+  NAMED_PREKEY_HANDSHAKE_TAG_BASE,
   performHandshakeCore,
   type HandshakeStep,
   type HandshakeTransport,
@@ -263,7 +265,13 @@ export const deliverHandshakeFrame = (
       ? inbox.peerSigningSuite !== undefined &&
         payload.length === contactProofBytes(inbox.peerSigningSuite) &&
         payload[0] === contactSuites[inbox.peerSigningSuite].id
-      : step !== null && isHandshakePayloadForStep(payload, step, inbox.pqMode);
+      : step !== null &&
+        isHandshakePayloadForStep(
+          payload,
+          step,
+          inbox.pqMode,
+          NAMED_PREKEY_HANDSHAKE_TAG_BASE,
+        );
   if (!valid) {
     clearHandshakeChannel(
       roomId,
@@ -385,7 +393,7 @@ export const createHandshakePqRuntime = (
 export interface EdgeCryptoCandidate {
   readonly state: RatchetState;
   readonly pqRuntime: SparsePqHealingState;
-  readonly confirmed?: NamedMessageExchanges;
+  readonly prekeys?: NamedPrekeys;
 }
 
 /** Install both freshly authenticated ratchets in RAM under the current gate lease. */
@@ -401,8 +409,8 @@ export const activateEdgeCrypto = (
   beforeInstall();
   if (epc.ratchetState) wipeRatchet(epc.ratchetState);
   epc.pqHealingState?.destroy();
-  epc.confirmedMessages?.destroy();
-  epc.confirmedMessages = candidate.confirmed;
+  epc.namedPrekeys?.destroy();
+  epc.namedPrekeys = candidate.prekeys;
   epc.ratchetState = candidate.state;
   epc.pqHealingState = candidate.pqRuntime;
   epc.messageKeyCache = candidate.pqRuntime.activeReceiveKeys;
@@ -432,7 +440,7 @@ export const runHandshake = async (
   let signingSeed: Uint8Array | undefined;
   let state: RatchetState | null = null;
   let pqRuntime: SparsePqHealingState | null = null;
-  let confirmed: NamedMessageExchanges | undefined;
+  let prekeys: NamedPrekeys | undefined;
   let exporter: Uint8Array | undefined;
   try {
     await verifyDtlsFingerprints(epc);
@@ -464,13 +472,20 @@ export const runHandshake = async (
         : undefined;
 
     const transport = transportForPeer(roomId, epc.withPeerId, handshakeLease);
+    const text = new TextEncoder();
     const result = await performHandshakeCore(
       transport,
       {
         mode,
         pqMode,
         pin,
-        channelInput,
+        // Authenticate the per-message mechanism: a transcript that omits it
+        // cannot confirm, and its distinct flight tags fail closed as policy.
+        channelInput: concatBytes(
+          channelInput,
+          text.encode(NAMED_PREKEY_MECHANISM),
+        ),
+        frameTagBase: NAMED_PREKEY_HANDSHAKE_TAG_BASE,
         amInitiator,
         idSelfSec,
         selfIdentityX25519Pub,
@@ -484,7 +499,7 @@ export const runHandshake = async (
     secret = result.secret;
     exporter = await hkdfSha512Extract(
       concatBytes(
-        new TextEncoder().encode("p2party/confirmed-message/v1/pair-exporter"),
+        text.encode(`${NAMED_PREKEY_MECHANISM}/pair-exporter`),
         result.pqHealing.binding,
       ),
       secret,
@@ -517,7 +532,6 @@ export const runHandshake = async (
 
     if (pqMode !== "hybrid-mlkem1024")
       throw new Error("Named rooms require an ML-KEM-1024 bootstrap");
-    const text = new TextEncoder();
     const [roomAnchor, policyDigest, localMember, remoteMember] =
       await Promise.all([
         sha512(
@@ -530,19 +544,14 @@ export const runHandshake = async (
         sha512(text.encode(publicKey)),
         sha512(text.encode(epc.withPeerPublicKey)),
       ]);
-    confirmed = await createNamedMessageExchanges(
-      module,
-      exporter,
-      amInitiator,
-      {
-        roomAnchor,
-        policyDigest,
-        localMember,
-        remoteMember,
-        epoch: BigInt(room.policy.revision),
-        suite: room.policy.messageSuite,
-      },
-    );
+    prekeys = await createNamedPrekeys(module, exporter, amInitiator, {
+      roomAnchor,
+      policyDigest,
+      localMember,
+      remoteMember,
+      epoch: BigInt(room.policy.revision),
+      suite: room.policy.messageSuite,
+    });
     if (!isCurrentRatchetGateLease(roomId, epc.withPeerId, gateLease))
       throw new Error("Handshake transport lease is stale");
 
@@ -550,7 +559,7 @@ export const runHandshake = async (
     // handshake seed. The stable-edge persistence lock makes this seed land
     // after any old write already in flight.
     claimRatchetGeneration(epc, roomId);
-    activateEdgeCrypto(epc, roomId, { state, pqRuntime, confirmed }, () => {
+    activateEdgeCrypto(epc, roomId, { state, pqRuntime, prekeys }, () => {
       if (!isCurrentRatchetGateLease(roomId, epc.withPeerId, gateLease))
         throw new Error(
           "Handshake transport lease was replaced during persistence",
@@ -561,7 +570,7 @@ export const runHandshake = async (
     // Ownership of both candidates transferred to the live connection.
     state = null;
     pqRuntime = null;
-    confirmed = undefined;
+    prekeys = undefined;
   } catch (err) {
     rejectRatchetGate(roomId, epc.withPeerId, err, gateLease);
     throw err;
@@ -573,7 +582,7 @@ export const runHandshake = async (
     signingSeed?.fill(0);
     if (state) wipeRatchet(state);
     pqRuntime?.destroy();
-    confirmed?.destroy();
+    prekeys?.destroy();
     exporter?.fill(0);
     clearHandshakeChannel(
       roomId,

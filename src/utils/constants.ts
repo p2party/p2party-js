@@ -94,7 +94,6 @@ export const FRAME_TYPE_RECEIPT = 3;
 // a separately observable outer frame type.
 export const FRAME_TYPE_COVER = 4;
 export const FRAME_TYPE_PQ_CONTROL = 5;
-export const FRAME_TYPE_CONFIRMED_EXCHANGE = 7;
 // Named-room per-message prekeys (byte-matched in utils.h). The FIRST cell of
 // a named message has this outer type and carries its recipient-specific
 // sealed KEM capsule in the last NAMED_PREKEY_START_BYTES of the cell. The

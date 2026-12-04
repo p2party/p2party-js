@@ -23,9 +23,10 @@ export interface IRTCPeerConnection extends RTCPeerConnection {
   clearTransportTimers?: () => void;
   relayPath?: import("./pathUpgrade").DirectFirstRelay;
   coverRequiresDirect?: boolean;
-  confirmedMessages?: import("../../cryptography/confirmedMessageChannel").NamedMessageExchanges;
+  /** This authenticated generation's per-message named prekey pools. */
+  namedPrekeys?: import("../../cryptography/namedPrekeys").NamedPrekeys;
   /** Set at creation. An authenticated named edge never falls back to a sparse exchange. */
-  readonly requiresConfirmedMessages?: true;
+  readonly requiresNamedPrekeys?: true;
   /** Retry the outstanding browser negotiation once room signaling returns. */
   resumeDeferredNegotiation?: () => void;
   makingOffer: boolean;

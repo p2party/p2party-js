@@ -279,8 +279,8 @@ export const resetEdgeAuthenticationForNewRemoteTransport = ({
 
   // Same wipe order as disconnectFromPeerQuery: orchestrator timers die
   // before the PQ runtime, then the ratchet, then the derived caches.
-  epc.confirmedMessages?.destroy();
-  epc.confirmedMessages = undefined;
+  epc.namedPrekeys?.destroy();
+  epc.namedPrekeys = undefined;
   destroyPqHealingOrchestrator(epc);
   if (epc.pqHealingState) {
     epc.pqHealingState.destroy();

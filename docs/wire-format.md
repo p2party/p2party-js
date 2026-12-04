@@ -12,21 +12,29 @@ For what these frames do and do not protect, read the
 
 One tag byte leads every frame on a data channel.
 
-| Tag | Name                    | Size on the wire                         | Carries                                              |
-| --- | ----------------------- | ---------------------------------------- | ---------------------------------------------------- |
-| 1   | `HANDSHAKE`             | step-dependent                           | HELLO, CONFIRM, FINISH                               |
-| 2   | `CHUNK`                 | 65,490 B                                 | one fixed application cell                           |
-| 3   | `RECEIPT`               | 65 B                                     | SHA-512 acknowledgement token                        |
-| 4   | `COVER`                 | 65,490 B                                 | scheduled dummy or encrypted control                 |
-| 5   | `PQ_CONTROL`            | 65,490 B                                 | sparse-PQ OFFER / ADVANCE / ACK                      |
-| 6   | `IMMEDIATE_DISPOSITION` | 66 B                                     | immediate resume capability or CANCEL                |
-| 7   | `CONFIRMED_EXCHANGE`    | 16,413 B immediate or 65,490 B scheduled | next recipient-specific ML-KEM-1024 + HQC-5 exchange |
+| Tag | Name                    | Size on the wire                           | Carries                                             |
+| --- | ----------------------- | ------------------------------------------ | --------------------------------------------------- |
+| 1   | `HANDSHAKE`             | step-dependent                             | HELLO, CONFIRM, FINISH                              |
+| 2   | `CHUNK`                 | 65,490 B                                   | one fixed application cell                          |
+| 3   | `RECEIPT`               | 65 B                                       | SHA-512 acknowledgement token                       |
+| 4   | `COVER`                 | 65,490 B                                   | scheduled dummy or encrypted control                |
+| 5   | `PQ_CONTROL`            | 65,490 B                                   | sparse-PQ OFFER / ADVANCE / ACK                     |
+| 6   | `IMMEDIATE_DISPOSITION` | 66 B                                       | immediate resume capability or CANCEL               |
+| 8   | `PREKEY_CHUNK`          | 65,490 B                                   | a named message's first cell and its prekey capsule |
+| 9   | `PREKEY_CONTROL`        | 5 B + packet immediate, 65,490 B scheduled | prekey advert, abandon or recovery start            |
 
-Tags 2, 4, and 5 have equal payload lengths. The frame tags travel inside
+Tags 2, 4, 5 and 8 have equal payload lengths. The frame tags travel inside
 WebRTC's DTLS transport; packetization, timing and total traffic remain
-observable. Scheduled real data uses tag 2 in a scheduled lane slot.
+observable. Scheduled real data uses tags 2 and 8 in a scheduled lane slot.
+Tag 7 is retired.
 
-A named room commits to the confirmed suite in policy version 2. After pair authentication, one receiver-originated offer, one advance and one confirmation prepare a single outgoing message in one direction. Each encrypted exchange control is 16,412 bytes before the named carrier adds its tag. Scheduled rooms put these records in existing full-size cover slots. The per-recipient key contributes to the Double Ratchet message key. Every retry on the same authenticated session reproduces the original application cell byte for byte. After fresh authentication with the same recipient, a sender keeps the logical transfer and verified receipts and seals only the missing chunks under the new keys. [Confirmed message API](session-api.md#confirmed-messages-and-room-controls)
+### Named per-message prekeys
+
+A named room's signed policy selects ML-KEM-1024 + HQC-5 v5.1.0 per message (`mlkem1024-hqc5-v510-v1`). Since SDK 0.22.0 each member keeps, per authenticated edge and direction, a pool of single-use key pairs and advertises their public keys to the peer: two on a path through a TURN relay, seven on a direct path, refilled when the unconsumed pool falls to half. An advert is `kind(1) ‖ AES-256-GCM(id(8) ‖ ML-KEM pk(1,568) ‖ HQC pk(7,237), …)` under a control key derived from the handshake exporter, with 64-identifier replay protection. The sender encapsulates to one unused advertised pair for each message and recipient. Both ciphertexts, sealed with AES-256-GCM to the message's Merkle root and prekey identifier, form a 16,017-byte capsule.
+
+The first cell of a named message has tag 8. Its staged plaintext ends in 16,017 bytes of zero padding; only the prefix is encrypted, and the capsule follows the AEAD tag in the padding's place. The receiver restores the zero tail before hashing, so every recipient verifies the same Merkle leaf. Later cells are ordinary tag-2 cells under the same message key. The receiver opens the capsule into a candidate key and consumes and erases the prekey only after a cell under it passes both its AEAD and its Merkle proof. A sender submits index 0 before the shuffled later cells; a later cell that arrives first is dropped and recovered by the bounded missing-cell retransmission. Every retry on the same authenticated session reproduces the original cell byte for byte. A cancelled message sends an abandon (`kind(1) ‖ AES-256-GCM(id)`, 37 bytes) so the receiver releases the pair.
+
+After fresh authentication with the same recipient, a sender keeps the logical transfer and its verified receipts and seals only the missing chunks under a new prekey. If index 0 was already acknowledged, a recovery start (`kind(1) ‖ id(8) ‖ Merkle root(64) ‖ capsule`, 16,090 bytes) precedes them: on `main` in an immediate room, as the first cell of the message's own lane in a scheduled room. Named-room handshake flights carry step tags 0x11–0x13 and bind `p2party/named-prekeys/v1` into the transcript, so a peer still running the confirmed per-message exchange fails the first flight as a policy mismatch.
 
 ## Chunk frame — 65,490 bytes
 

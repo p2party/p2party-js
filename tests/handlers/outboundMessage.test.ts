@@ -777,6 +777,112 @@ describe("one OutboundMessage builds the proof levels once for every peer and pa
   });
 });
 
+describe("a named message pass", () => {
+  test("submits index 0 first and shuffles only the later cells", async () => {
+    const staged = await stageMessage(6, 2);
+    const msg = messageFor(staged, new CountingStore(staged.rows), module);
+    try {
+      const orders: number[][] = [];
+      for (let pass = 0; pass < 8; pass++) {
+        const order: number[] = [];
+        const channel = await openChannel(staged);
+        await sendChunks(
+          channel as unknown as IRTCDataChannel,
+          {
+            wipe() {},
+            seal(chunk, _root, index) {
+              order.push(index);
+              return chunk.slice();
+            },
+          },
+          msg,
+        );
+        expect(order[0]).toBe(0);
+        expect([...order].sort((a, b) => a - b)).toEqual(
+          Array.from({ length: staged.totalChunks }, (_, i) => i),
+        );
+        orders.push(order);
+      }
+      // The later cells still arrive in fresh random orders.
+      expect(new Set(orders.map((order) => order.join())).size).toBeGreaterThan(
+        1,
+      );
+    } finally {
+      msg.close();
+    }
+  });
+
+  test("leads a pass whose index 0 was acknowledged under an earlier key with the recovery start", async () => {
+    const staged = await stageMessage(4, 1);
+    const msg = messageFor(staged, new CountingStore(staged.rows), module);
+    try {
+      const events: string[] = [];
+      let recovery: Uint8Array | null = Uint8Array.of(4, 1, 2);
+      const sealer = {
+        wipe() {},
+        recoveryStart() {
+          events.push("recovery");
+          const packet = recovery;
+          recovery = null;
+          return packet;
+        },
+        seal(chunk: Uint8Array, _root: Uint8Array, index: number) {
+          events.push(`seal ${String(index)}`);
+          return chunk.slice();
+        },
+      };
+      const channel = await openChannel(staged);
+      const controls: Uint8Array[] = [];
+      await sendChunks(
+        channel as unknown as IRTCDataChannel,
+        sealer,
+        msg,
+        undefined,
+        new Set([0, 2]),
+        undefined,
+        undefined,
+        (packet) => {
+          events.push("control");
+          controls.push(packet);
+        },
+      );
+      expect(events.slice(0, 2)).toEqual(["recovery", "control"]);
+      expect(controls).toEqual([Uint8Array.of(4, 1, 2)]);
+      expect(events.filter((event) => event.startsWith("seal")).sort()).toEqual(
+        ["seal 1", "seal 3"],
+      );
+
+      // The start rides once per key: a later pass sends none.
+      events.length = 0;
+      await sendChunks(
+        channel as unknown as IRTCDataChannel,
+        sealer,
+        msg,
+        undefined,
+        new Set([0, 1, 2]),
+        undefined,
+        undefined,
+        () => events.push("control"),
+      );
+      expect(events).toEqual(["recovery", "seal 3"]);
+
+      // A recovery start with no control transport is an error, not a drop.
+      recovery = Uint8Array.of(4);
+      await expect(
+        sendChunks(
+          channel as unknown as IRTCDataChannel,
+          sealer,
+          msg,
+          undefined,
+          new Set([0]),
+        ),
+      ).rejects.toThrow("control transport");
+    } finally {
+      msg.close();
+    }
+  });
+});
+
 describe("the sender reads each staged slice once", () => {
   test("sender reads each slice once", async () => {
     // Fresh send: the first pass reads every cell once; the retransmit pass

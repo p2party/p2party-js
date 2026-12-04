@@ -469,6 +469,8 @@ export interface ScheduledSendParams {
   readonly sealSlotCell: (chunkIndex: number) => Promise<Uint8Array | null>;
   readonly getAckedChunks?: () => ReadonlySet<number>;
   readonly isChunkAcked?: (chunkIndex: number) => boolean;
+  /** A named recovery start sent on the job's lane before any chunk. */
+  readonly leadingCell?: Uint8Array;
 }
 
 /**
@@ -486,6 +488,7 @@ export const enqueueScheduledSend = (params: ScheduledSendParams): boolean => {
     sealSlotCell: params.sealSlotCell,
     getAckedChunks: params.getAckedChunks,
     isChunkAcked: params.isChunkAcked,
+    leadingCell: params.leadingCell,
   });
   runtime.enqueue(job);
   return true;

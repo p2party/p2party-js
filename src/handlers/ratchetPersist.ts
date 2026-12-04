@@ -4,7 +4,12 @@ import {
   ratchetEncrypt,
   wipeRatchet,
 } from "../cryptography/ratchet";
-import { MAX_SKIP_SESSION } from "../utils/constants";
+import {
+  FRAME_TYPE_PREKEY_CHUNK,
+  MAX_SKIP_SESSION,
+  NAMED_PREKEY_START_BYTES,
+  WIRE_CHUNK_FRAME_LEN,
+} from "../utils/constants";
 import {
   decryptMessageChunk,
   decryptMessageChunkClassicalOnlyForTests,
@@ -200,6 +205,9 @@ export const allowClassicalOnlySendForTests = (
  * An edge with a ratchet but no PQ runtime therefore means that invariant
  * broke; the step rejects before touching the ratchet. The context is null
  * only for an edge a test opted in with `allowClassicalOnlySendForTests`.
+ *
+ * On a named edge the PQ context is a fresh single-use prekey of the
+ * recipient, bound to `merkleRoot`, the staged message's root.
  */
 export const advanceSendingRatchet = async (
   epc: IRTCPeerConnection,
@@ -207,17 +215,23 @@ export const advanceSendingRatchet = async (
   module: LibCrypto,
   beforeCommit?: RatchetTransitionHook,
   signal?: AbortSignal,
+  merkleRoot?: Uint8Array,
 ): Promise<{
   messageKey: Uint8Array;
   header: RatchetHeader;
   pqContext: PqMessageKeyContext | null;
 }> => {
-  const confirmed = epc.confirmedMessages;
-  if (epc.requiresConfirmedMessages && !confirmed)
-    throw new Error("A freshly authenticated message exchange is required");
-  // Await the recipient outside the mutation lock: incoming receipts, other
-  // direction's data and the next offer must continue to make progress.
-  const reserved = await confirmed?.takeSend(signal);
+  const prekeys = epc.namedPrekeys;
+  if (epc.requiresNamedPrekeys && !prekeys)
+    throw new Error("A freshly authenticated named prekey pool is required");
+  if (prekeys && !merkleRoot)
+    throw new Error("A named message requires its staged Merkle root");
+  // Await the recipient's advertised prekey outside the mutation lock:
+  // incoming receipts, the other direction's data and adverts must continue
+  // to make progress. Only an empty pool waits.
+  const reserved = prekeys
+    ? await prekeys.takeSend(signal, merkleRoot!)
+    : undefined;
   try {
     return await mutateLiveRatchet(
       epc,
@@ -231,7 +245,7 @@ export const advanceSendingRatchet = async (
         const stepped = ratchetEncrypt(candidate, module);
         let pqContext: PqMessageKeyContext | null = null;
         if (reserved) {
-          if (epc.confirmedMessages !== confirmed)
+          if (epc.namedPrekeys !== prekeys)
             throw new Error("Named send belongs to a retired transport");
           pqContext = reserved;
         } else if (pq) {
@@ -253,7 +267,7 @@ export const advanceSendingRatchet = async (
           // One logical DR step == one application message toward the sparse
           // healing cadence — never one per chunk or retransmit round.
           commit: () => {
-            if (!confirmed) epc.pqHealingState?.noteApplicationMessage();
+            if (!prekeys) epc.pqHealingState?.noteApplicationMessage();
           },
           rollback: () => {
             stepped.messageKey.fill(0);
@@ -298,6 +312,10 @@ export const allowClassicalOnlyReceiveForTests = (
  * An edge with a ratchet but no PQ runtime therefore means that invariant
  * broke; the decrypt rejects before touching the ratchet rather than falling
  * back to the raw classical key.
+ *
+ * On a named edge a first cell's capsule is opened, and any capsule of this
+ * prekey still being opened is awaited, before the resolver runs. Nothing is
+ * consumed until a cell authenticates and verifies.
  */
 export const decryptChunkWithLiveRatchet = async (
   epc: IRTCPeerConnection,
@@ -307,15 +325,19 @@ export const decryptChunkWithLiveRatchet = async (
   merkleRoot: Uint8Array,
   module: LibCrypto,
   beforeCommit?: RatchetTransitionHook,
-): Promise<DecryptedChunk> =>
-  mutateLiveRatchet(
+): Promise<DecryptedChunk> => {
+  // Only a named edge yields here; any other edge enters the lock in this turn.
+  if (epc.namedPrekeys) await prepareNamedPrekeyStart(epc, frame, merkleRoot);
+  return mutateLiveRatchet(
     epc,
     roomId,
     (candidate) => {
       const pq = epc.pqHealingState;
-      const confirmed = epc.confirmedMessages;
-      if (epc.requiresConfirmedMessages && !confirmed)
-        throw new Error("A freshly authenticated message exchange is required");
+      const prekeys = epc.namedPrekeys;
+      if (epc.requiresNamedPrekeys && !prekeys)
+        throw new Error(
+          "A freshly authenticated named prekey pool is required",
+        );
       if (!pq && !classicalOnlyReceiveTestEdges.has(epc))
         throw new Error(
           "browser ratchet: edge has no PQ runtime; refusing a classical-only decrypt",
@@ -335,8 +357,8 @@ export const decryptChunkWithLiveRatchet = async (
             merkleRoot,
             module,
             (epoch: bigint): PqMessageKeyContext | null =>
-              confirmed
-                ? confirmed.resolve(
+              prekeys
+                ? prekeys.resolve(
                     epoch,
                     cacheKey,
                     merkleRoot,
@@ -372,7 +394,7 @@ export const decryptChunkWithLiveRatchet = async (
             cache.set(cacheKey, stagedMessageKey);
             // One authenticated DR receive step == one application message
             // toward the sparse healing cadence.
-            if (confirmed) confirmed.commit(pqEpoch, cacheKey, merkleRoot);
+            if (prekeys) prekeys.commit(pqEpoch, cacheKey, merkleRoot);
             else pq.noteApplicationMessage();
           },
           rollback: () => {
@@ -406,6 +428,32 @@ export const decryptChunkWithLiveRatchet = async (
     },
     beforeCommit,
   );
+};
+
+const prepareNamedPrekeyStart = async (
+  epc: IRTCPeerConnection,
+  frame: Uint8Array,
+  merkleRoot: Uint8Array,
+): Promise<void> => {
+  const prekeys = epc.namedPrekeys;
+  if (!prekeys) return;
+  let epoch: bigint;
+  try {
+    epoch = parseChunkFrameHeader(frame).pqEpoch;
+  } catch {
+    return;
+  }
+  if (
+    frame[0] === FRAME_TYPE_PREKEY_CHUNK &&
+    frame.length === WIRE_CHUNK_FRAME_LEN
+  )
+    await prekeys.prepareStart(
+      epoch,
+      merkleRoot,
+      frame.subarray(WIRE_CHUNK_FRAME_LEN - NAMED_PREKEY_START_BYTES),
+    );
+  else await prekeys.settle(epoch);
+};
 
 /**
  * Erase the active receive key when the atomic chunk manifest is complete.
@@ -437,7 +485,7 @@ export const forgetReceiveMessageKeyIfCurrent = async (
           commit: () => {
             cache.get(cacheKey)?.fill(0);
             cache.delete(cacheKey);
-            epc.confirmedMessages?.forget(cacheKey);
+            epc.namedPrekeys?.forget(cacheKey);
           },
         };
       }

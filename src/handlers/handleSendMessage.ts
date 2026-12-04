@@ -72,6 +72,7 @@ import {
 import type { TransferWaitClock } from "./reconcile";
 import { MAX_QUEUED_FRAMES_PER_CHANNEL } from "./handleMessageQueueing";
 import { TransferCellBindings } from "./messageChunkCrypto";
+import { encodePrekeyControlFrame } from "./prekeyControlFrame";
 import {
   isRatchetGateWaitTimeout,
   waitForRatchetGate,
@@ -965,13 +966,18 @@ export const waitForTransferConfirmation = async (
 };
 
 /**
- * One pass over a message's cells on one per-message channel, in a fresh
- * random order.
+ * One pass over a message's cells on one per-message channel: index 0 first,
+ * then the rest in a fresh random order.
  *
  * Without `reconcileAcked` (the first pass) every cell, real and decoy, is
  * read once and sent once. With it (a retransmit or resume pass) only the real
  * cells the receiver has not acknowledged are sent, and a cell already known
  * to be acknowledged or a decoy is skipped before it is read.
+ *
+ * A named message's index 0 carries the recipient's prekey capsule, and the
+ * recipient drops later cells until that cell has authenticated, so index 0
+ * goes first. When index 0 was acknowledged under an earlier key, the pass
+ * first sends the sealer's recovery start through `transmitControl`.
  *
  * Exported only for a focused unit test of that read and proof pattern. It is
  * not part of the package's public root exports.
@@ -992,19 +998,36 @@ export const sendChunks = async (
   // sender-side receipt window. Absent → legacy SCTP-only pacing.
   receipts?: ReceiptProgress,
   outboxLease?: OutboxLease,
+  // Sends a named prekey control packet on this transfer's authenticated
+  // generation (the `main` channel in immediate mode).
+  transmitControl?: (packet: Uint8Array) => void,
 ): Promise<void> => {
   throwIfTransferAborted(signal);
   const { merkleRootHex } = await decompileChannelMessageLabel(channel.label);
   if (merkleRootHex !== message.merkleRootHex)
     throw new Error("Outbound channel label does not match its Merkle root");
 
+  // Index 0 was acknowledged under an earlier key: reintroduce this key's
+  // capsule before any re-encrypted missing cell.
+  if (reconcileAcked && (reconcileAcked.has(0) || receipts?.has?.(0))) {
+    const recovery = sealer.recoveryStart?.() ?? null;
+    if (recovery) {
+      if (!transmitControl)
+        throw new Error("A named recovery start has no control transport");
+      transmitControl(recovery);
+    }
+  }
+
   // Receipts landing during this pass shrink the window; acks that predate the
   // pass (resume replays) must not count against frames sent in this pass.
   const ackedAtPassStart = receipts?.count() ?? 0;
   let sentRealThisPass = 0;
 
-  const indexes = Array.from({ length: message.totalChunks }, (_, i) => i);
-  const indexesRandomized = fisherYatesShuffle(indexes);
+  const laterIndexes = Array.from(
+    { length: message.totalChunks - 1 },
+    (_, i) => i + 1,
+  );
+  const indexesRandomized = [0, ...fisherYatesShuffle(laterIndexes)];
 
   for (let i = 0; i < message.totalChunks; i++) {
     throwIfTransferAborted(signal);
@@ -1385,6 +1408,7 @@ export const bindTransferCipherToConnection = async (
   waitForGate: WaitForRatchetGate = waitForRatchetGate,
   ratchetStep: DurableRatchetStep = advanceSendingRatchet,
   signal?: AbortSignal,
+  merkleRoot?: Uint8Array,
 ): Promise<TransferCipher> => {
   throwIfTransferAborted(signal);
   if (transfer.epc === nextEpc && transfer.lease === nextEpc.ratchetGateLease)
@@ -1397,7 +1421,14 @@ export const bindTransferCipherToConnection = async (
   if (!nextEpc.ratchetState)
     throw new Error("v3 send: replacement connection has no ratchet state");
 
-  const stepped = await ratchetStep(nextEpc, roomId, module, undefined, signal);
+  const stepped = await ratchetStep(
+    nextEpc,
+    roomId,
+    module,
+    undefined,
+    signal,
+    merkleRoot,
+  );
   if (signal?.aborted) {
     stepped.messageKey.fill(0);
     stepped.pqContext?.abandon?.();
@@ -1776,6 +1807,7 @@ export const sendWithReconcile = async (
       encryptionModule,
       undefined,
       signal,
+      message.merkleRoot,
     );
     if (signal?.aborted) {
       stepped.messageKey.fill(0);
@@ -1800,6 +1832,12 @@ export const sendWithReconcile = async (
   // v4: the combined key for this ratchet step, derived once and used for
   // every chunk of every pass. A re-bind that re-steps the ratchet replaces it.
   let chunkSealer = null as TransferChunkSealer | null;
+  // A recovery start belongs to the generation whose sealer produced it.
+  const transmitControl = (packet: Uint8Array): void => {
+    const prekeys = currentEpc.namedPrekeys;
+    if (!prekeys) throw new Error("Named transfer has no prekey transport");
+    prekeys.transmit(packet);
+  };
   const runTransfer = async (): Promise<void> => {
     let sealer = transferSealer(
       messageKey,
@@ -1873,6 +1911,7 @@ export const sendWithReconcile = async (
       priorReceipts.size ? priorReceipts : undefined,
       edgeReceiptProgress(roomId, peerId, transferId),
       outboxLease,
+      transmitControl,
     );
 
     let retries = 0;
@@ -1979,6 +2018,7 @@ export const sendWithReconcile = async (
             waitForRatchetGate,
             ratchetStep,
             signal,
+            message.merkleRoot,
           );
         } catch (error) {
           newReservation?.();
@@ -2022,6 +2062,7 @@ export const sendWithReconcile = async (
           getAckedChunks(roomId, peerId, transferId),
           edgeReceiptProgress(roomId, peerId, transferId),
           outboxLease,
+          transmitControl,
         );
 
         // Telemetry: surface the reconnect recovery to the UI as a reliability
@@ -2050,6 +2091,7 @@ export const sendWithReconcile = async (
         getAckedChunks(roomId, peerId, transferId),
         edgeReceiptProgress(roomId, peerId, transferId),
         outboxLease,
+        transmitControl,
       );
       retries++;
 
@@ -2340,6 +2382,7 @@ export const sendScheduled = async (
             encryptionModule,
             undefined,
             signal,
+            merkleRoot,
           );
         } catch (error) {
           releasePq();
@@ -2360,6 +2403,20 @@ export const sendScheduled = async (
             message.cellBindings,
           );
         } catch (error) {
+          stepped.messageKey.fill(0);
+          stepped.pqContext?.rootKey.fill(0);
+          releasePq();
+          throw error;
+        }
+        // Index 0 acknowledged under an earlier key: this job's lane carries
+        // the recovery start as its first cell, ahead of every missing cell.
+        let recovery: Uint8Array | null = null;
+        try {
+          recovery = hasChunkAcked(roomId, target.peerId, transferId, 0)
+            ? (chunkSealer.recoveryStart?.() ?? null)
+            : null;
+        } catch (error) {
+          chunkSealer.wipe();
           stepped.messageKey.fill(0);
           stepped.pqContext?.rootKey.fill(0);
           releasePq();
@@ -2404,6 +2461,9 @@ export const sendScheduled = async (
             sealSlotCell: sealer,
             isChunkAcked: (index) =>
               hasChunkAcked(roomId, target.peerId, transferId, index),
+            leadingCell: recovery
+              ? encodePrekeyControlFrame(recovery, true)
+              : undefined,
           });
           if (!enqueued)
             throw new Error("v4 scheduled send: edge has no cover runtime");

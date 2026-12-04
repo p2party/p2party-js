@@ -63,6 +63,15 @@ export const MAX_SESSION_HANDSHAKE_FRAME_BYTES = Math.max(
 );
 
 /**
+ * Named-room handshakes tag their three flights 0x11, 0x12 and 0x13. A peer
+ * still running the confirmed per-message exchange tags them 0x01..0x03, so
+ * each side rejects the other's first flight as a policy mismatch before any
+ * key is derived, the same terminal path as a PQ-suite mismatch. The
+ * transcript separately binds NAMED_PREKEY_MECHANISM.
+ */
+export const NAMED_PREKEY_HANDSHAKE_TAG_BASE = 0x10;
+
+/**
  * Fail-closed pre-auth framing check used before a payload enters a handshake
  * inbox. The crypto core repeats this check when parsing each flight.
  */
@@ -70,6 +79,7 @@ export const isHandshakePayloadForStep = (
   payload: Uint8Array,
   step: HandshakeStep,
   pqMode: RoomPqMode = "hybrid-mlkem768",
+  tagBase = 0,
 ): boolean =>
   payload.length === handshakePayloadLengthForStep(step, pqMode) &&
-  payload[0] === step;
+  payload[0] === tagBase + step;

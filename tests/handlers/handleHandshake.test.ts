@@ -90,6 +90,10 @@ const CHANNEL_ID = new TextEncoder().encode("main"); // 4 bytes
 const HS_STEP_HELLO = 0x01;
 const HS_STEP_CONFIRM = 0x02;
 const HS_STEP_FINISH = 0x03;
+// Named-room inboxes expect NAMED_PREKEY_HANDSHAKE_TAG_BASE + step.
+const ROOM_HELLO = 0x11;
+const ROOM_CONFIRM = 0x12;
+const ROOM_FINISH = 0x13;
 const HELLO_CLASSICAL_FIELDS_LEN = 1 + 32 + 32 + 32 + 32 + 64;
 const HELLO_ML_KEM_PUBLIC_KEY_OFF = HELLO_CLASSICAL_FIELDS_LEN;
 const HELLO_ML_KEM_CIPHERTEXT_OFF =
@@ -483,6 +487,54 @@ describe("performHandshakeCore (root agreement over a mock channel)", () => {
     expect(sA.sendingChainKey).not.toBeNull();
     expect(sB.sendingChainKey).not.toBeNull();
     expect(sB.receivingChainKey).not.toBeNull();
+  });
+
+  test("a named-room tag base moves every flight and a mismatched base fails before keys", async () => {
+    const module = await loadTestModule();
+    const tagged = async (initiatorBase: number, responderBase: number) => {
+      const [initiatorTransport, responderTransport] = linkedTransports();
+      const [initiatorParams, responderParams] = await makeNoPinHandshakeParams(
+        module,
+        new Uint8Array(160).fill(0x72),
+      );
+      const tags: number[] = [];
+      const capture = (transport: HandshakeTransport): HandshakeTransport => ({
+        recv: transport.recv,
+        send(bytes): void {
+          tags.push(bytes[0]);
+          transport.send(bytes);
+        },
+      });
+      const results = await Promise.allSettled([
+        performHandshakeCore(
+          capture(initiatorTransport),
+          { ...initiatorParams, frameTagBase: initiatorBase },
+          module,
+        ),
+        performHandshakeCore(
+          capture(responderTransport),
+          { ...responderParams, frameTagBase: responderBase },
+          module,
+        ),
+      ]);
+      for (const result of results)
+        if (result.status === "fulfilled") {
+          wipeRatchet(result.value.state);
+          result.value.secret.fill(0);
+        }
+      return { tags, results };
+    };
+    const named = await tagged(0x10, 0x10);
+    expect(named.results.every((r) => r.status === "fulfilled")).toBe(true);
+    expect([...new Set(named.tags)].sort()).toEqual([0x11, 0x12, 0x13]);
+
+    const mixed = await tagged(0x10, 0);
+    const reasons = mixed.results
+      .filter((r): r is PromiseRejectedResult => r.status === "rejected")
+      .map((r) => String(r.reason));
+    expect(
+      reasons.some((reason) => reason.includes("Malformed handshake HELLO")),
+    ).toBe(true);
   });
 
   test("honest establishment uses HELLO plus three chained confirmation flights", async () => {
@@ -1153,6 +1205,32 @@ describe("performHandshakeCore (root agreement over a mock channel)", () => {
 });
 
 describe("runHandshake wiring (inbox + channel registry)", () => {
+  test("a peer still on the confirmed per-message exchange fails closed as a policy mismatch", async () => {
+    // A 0.21 peer tags its HELLO 0x01. A named room expects 0x11, so the
+    // frame is refused before any key exists, on the terminal policy path.
+    const lease = setHandshakeChannel(
+      "room-legacy",
+      "peer-legacy",
+      { send: () => {} },
+      "hybrid-mlkem1024",
+    );
+    const observed = transportForPeer("room-legacy", "peer-legacy", lease)
+      .recv()
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    const legacyHello = new Uint8Array(HELLO_1024_PAYLOAD_LEN);
+    legacyHello[0] = HS_STEP_HELLO;
+    expect(
+      deliverHandshakeFrame("room-legacy", "peer-legacy", legacyHello, lease),
+    ).toBe(false);
+    const error = (await observed) as HandshakeFailure;
+    expect(error).toBeInstanceOf(HandshakeFailure);
+    expect(error.reason).toBe("policy");
+    expect(isTerminalHandshakeFailure(error.reason)).toBe(true);
+  });
+
   test("pre-auth framing uses the exact room suite and rejects cross-suite lengths", () => {
     const suites = [
       ["hybrid-mlkem512", HELLO_512_PAYLOAD_LEN],
@@ -1170,7 +1248,7 @@ describe("runHandshake wiring (inbox + channel registry)", () => {
         pqMode,
       );
       const hello = new Uint8Array(expectedLength);
-      hello[0] = HS_STEP_HELLO;
+      hello[0] = ROOM_HELLO;
       expect(deliverHandshakeFrame(roomId, peerId, hello, lease)).toBe(true);
       clearHandshakeChannel(roomId, peerId, undefined, lease);
     }
@@ -1182,7 +1260,7 @@ describe("runHandshake wiring (inbox + channel registry)", () => {
       "hybrid-mlkem512",
     );
     const wrongHello = new Uint8Array(HELLO_1024_PAYLOAD_LEN);
-    wrongHello[0] = HS_STEP_HELLO;
+    wrongHello[0] = ROOM_HELLO;
     expect(
       deliverHandshakeFrame(
         "room-suite-mismatch",
@@ -1195,11 +1273,11 @@ describe("runHandshake wiring (inbox + channel registry)", () => {
 
   test("only the initiator inbox admits the ordered third FINISH flight", () => {
     const hello = new Uint8Array(HELLO_PAYLOAD_LEN);
-    hello[0] = HS_STEP_HELLO;
+    hello[0] = ROOM_HELLO;
     const confirm = new Uint8Array(CONFIRM_PAYLOAD_LEN);
-    confirm[0] = HS_STEP_CONFIRM;
+    confirm[0] = ROOM_CONFIRM;
     const finish = new Uint8Array(FINISH_PAYLOAD_LEN);
-    finish[0] = HS_STEP_FINISH;
+    finish[0] = ROOM_FINISH;
 
     const initiatorLease = setHandshakeChannel(
       "room-finish-i",
@@ -1288,10 +1366,10 @@ describe("runHandshake wiring (inbox + channel registry)", () => {
           );
           try {
             const flights = [
-              [HS_STEP_HELLO, HELLO_PAYLOAD_LEN],
-              [HS_STEP_CONFIRM, CONFIRM_PAYLOAD_LEN],
+              [ROOM_HELLO, HELLO_PAYLOAD_LEN],
+              [ROOM_CONFIRM, CONFIRM_PAYLOAD_LEN],
             ];
-            if (initiator) flights.push([HS_STEP_FINISH, FINISH_PAYLOAD_LEN]);
+            if (initiator) flights.push([ROOM_FINISH, FINISH_PAYLOAD_LEN]);
             for (const [step, length] of flights) {
               const frame = new Uint8Array(length);
               frame[0] = step;
@@ -1315,7 +1393,7 @@ describe("runHandshake wiring (inbox + channel registry)", () => {
 
   test("deliverHandshakeFrame feeds frames the runHandshake transport recvs", () => {
     // Registry/inbox smoke test: a frame delivered before recv is buffered.
-    // 0x01 is the internal HS_STEP_HELLO sub-frame tag.
+    // 0x01 is the internal ROOM_HELLO sub-frame tag.
     const lease = setHandshakeChannel("roomX", "peerX", {
       send: () => {},
       readyState: "open",
@@ -1327,7 +1405,7 @@ describe("runHandshake wiring (inbox + channel registry)", () => {
         "peerX",
         (() => {
           const hello = new Uint8Array(HELLO_PAYLOAD_LEN);
-          hello[0] = HS_STEP_HELLO;
+          hello[0] = ROOM_HELLO;
           return hello;
         })(),
         lease,
@@ -1346,7 +1424,7 @@ describe("runHandshake wiring (inbox + channel registry)", () => {
       deliverHandshakeFrame(
         "room-bounds",
         "peer-bounds",
-        new Uint8Array([HS_STEP_HELLO]),
+        new Uint8Array([ROOM_HELLO]),
         malformedLease,
       ),
     ).toBe(false);
@@ -1355,9 +1433,9 @@ describe("runHandshake wiring (inbox + channel registry)", () => {
       send: () => {},
     });
     const hello = new Uint8Array(HELLO_PAYLOAD_LEN);
-    hello[0] = HS_STEP_HELLO;
+    hello[0] = ROOM_HELLO;
     const confirm = new Uint8Array(1 + 32 + 64);
-    confirm[0] = 2;
+    confirm[0] = ROOM_CONFIRM;
     expect(
       deliverHandshakeFrame("room-bounds", "peer-bounds", confirm, lease),
     ).toBe(false);
@@ -1404,7 +1482,7 @@ describe("runHandshake wiring (inbox + channel registry)", () => {
     );
 
     const surplus = new Uint8Array(1 + 32 + 64);
-    surplus[0] = HS_STEP_CONFIRM;
+    surplus[0] = ROOM_CONFIRM;
     expect(
       deliverHandshakeFrame("room-policy", "peer-policy", surplus, lease),
     ).toBe(false);
@@ -1430,7 +1508,7 @@ describe("runHandshake wiring (inbox + channel registry)", () => {
       deliverHandshakeFrame(
         "room-lease",
         "peer-lease",
-        new Uint8Array([0x01]),
+        new Uint8Array([ROOM_HELLO]),
         oldLease,
       ),
     ).toBe(false);
@@ -1448,7 +1526,7 @@ describe("runHandshake wiring (inbox + channel registry)", () => {
         "peer-lease",
         (() => {
           const hello = new Uint8Array(HELLO_PAYLOAD_LEN);
-          hello[0] = HS_STEP_HELLO;
+          hello[0] = ROOM_HELLO;
           return hello;
         })(),
         freshLease,

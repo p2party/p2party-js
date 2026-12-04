@@ -46,6 +46,7 @@ export {
   HANDSHAKE_PAYLOAD_LENGTHS,
   HANDSHAKE_STEP,
   MAX_HANDSHAKE_PAYLOAD_LENGTH,
+  NAMED_PREKEY_HANDSHAKE_TAG_BASE,
   handshakePayloadLengthForStep,
   isHandshakePayloadForStep,
 } from "./handshakeFrame";
@@ -220,6 +221,11 @@ export interface HandshakeCoreParams {
   peerIdentityEd25519Pub: Uint8Array;
   /** When present, each pinned PQ identity must prove this fresh session before state is returned. */
   contactAuthentication?: SessionContactAuthentication;
+  /**
+   * Added to every flight's step tag. Named rooms use
+   * NAMED_PREKEY_HANDSHAKE_TAG_BASE; standalone sessions keep 0.
+   */
+  frameTagBase?: number;
 }
 
 export interface PqHealingBootstrap {
@@ -280,6 +286,7 @@ const hmacSha512 = (
 // Both roles publish their actual initial ratchet DH public key.
 // Both fixed size, one FRAME_TYPE_HANDSHAKE frame each.
 const packHello = (
+  tagBase: number,
   layout: HelloLayout,
   sid: Uint8Array,
   ek: Uint8Array,
@@ -290,7 +297,7 @@ const packHello = (
   mlKemCiphertext: Uint8Array,
 ): Uint8Array => {
   const out = new Uint8Array(layout.length);
-  out[0] = HANDSHAKE_STEP.HELLO;
+  out[0] = tagBase + HANDSHAKE_STEP.HELLO;
   out.set(sid, HELLO_SID_OFF);
   out.set(ek, HELLO_EK_OFF);
   out.set(y, HELLO_Y_OFF);
@@ -307,17 +314,21 @@ const allZero = (bytes: Uint8Array): boolean => {
   return aggregate === 0;
 };
 
-const packConfirm = (dhPub: Uint8Array, mac: Uint8Array): Uint8Array => {
+const packConfirm = (
+  tagBase: number,
+  dhPub: Uint8Array,
+  mac: Uint8Array,
+): Uint8Array => {
   const out = new Uint8Array(CONFIRM_LEN);
-  out[0] = HANDSHAKE_STEP.CONFIRM;
+  out[0] = tagBase + HANDSHAKE_STEP.CONFIRM;
   out.set(dhPub, 1);
   out.set(mac, 1 + DH_LEN);
   return out;
 };
 
-const packFinish = (mac: Uint8Array): Uint8Array => {
+const packFinish = (tagBase: number, mac: Uint8Array): Uint8Array => {
   const out = new Uint8Array(FINISH_LEN);
-  out[0] = HANDSHAKE_STEP.FINISH;
+  out[0] = tagBase + HANDSHAKE_STEP.FINISH;
   out.set(mac, 1);
   return out;
 };
@@ -375,6 +386,7 @@ export const performHandshakeCore = async (
     selfIdentityX25519Pub,
     selfIdentityCrossSignature,
     peerIdentityEd25519Pub,
+    frameTagBase: tagBase = 0,
   } = params;
 
   requireAllowedSigningSuite(auth?.local?.suite ?? "Ed25519");
@@ -438,6 +450,7 @@ export const performHandshakeCore = async (
 
   const buildHello = (): Uint8Array =>
     packHello(
+      tagBase,
       layout,
       sidSelf,
       ek.publicKey,
@@ -471,7 +484,14 @@ export const performHandshakeCore = async (
     }
 
     // Parse peer HELLO. Fail closed on any malformed/short/mis-tagged frame.
-    if (!isHandshakePayloadForStep(peerHello, HANDSHAKE_STEP.HELLO, pqMode))
+    if (
+      !isHandshakePayloadForStep(
+        peerHello,
+        HANDSHAKE_STEP.HELLO,
+        pqMode,
+        tagBase,
+      )
+    )
       throw new Error("Malformed handshake HELLO");
     const sidPeer = peerHello.subarray(HELLO_SID_OFF, HELLO_SID_OFF + SID_LEN);
     const ekPeer = peerHello.subarray(HELLO_EK_OFF, HELLO_EK_OFF + EK_LEN);
@@ -749,13 +769,14 @@ export const performHandshakeCore = async (
       );
       const macR = hmacSha512(secret, confirmationInputR, module);
       try {
-        await transport.send(packConfirm(dhPubR, macR));
+        await transport.send(packConfirm(tagBase, dhPubR, macR));
         const peerConfirm = await transport.recv();
         if (
           !isHandshakePayloadForStep(
             peerConfirm,
             HANDSHAKE_STEP.CONFIRM,
             pqMode,
+            tagBase,
           )
         )
           throw new Error("Malformed handshake CONFIRM");
@@ -782,7 +803,7 @@ export const performHandshakeCore = async (
         );
         const macFinish = hmacSha512(secret, finishInput, module);
         try {
-          await transport.send(packFinish(macFinish));
+          await transport.send(packFinish(tagBase, macFinish));
         } finally {
           macFinish.fill(0);
         }
@@ -796,7 +817,12 @@ export const performHandshakeCore = async (
       // Any failure wipes the provisional ratchet in the outer finally.
       const peerConfirm = await transport.recv();
       if (
-        !isHandshakePayloadForStep(peerConfirm, HANDSHAKE_STEP.CONFIRM, pqMode)
+        !isHandshakePayloadForStep(
+          peerConfirm,
+          HANDSHAKE_STEP.CONFIRM,
+          pqMode,
+          tagBase,
+        )
       )
         throw new Error("Malformed handshake CONFIRM");
       const dhPubR = Uint8Array.from(peerConfirm.subarray(1, 1 + DH_LEN));
@@ -811,7 +837,7 @@ export const performHandshakeCore = async (
       );
       const macI = hmacSha512(secret, confirmationInputI, module);
       try {
-        await transport.send(packConfirm(dhPubI, macI));
+        await transport.send(packConfirm(tagBase, dhPubI, macI));
         const confirmationInputR = await buildConfirmationInput(
           HS_KC_RESPONDER_DOMAIN,
           dhPubR,
@@ -824,7 +850,12 @@ export const performHandshakeCore = async (
 
         const peerFinish = await transport.recv();
         if (
-          !isHandshakePayloadForStep(peerFinish, HANDSHAKE_STEP.FINISH, pqMode)
+          !isHandshakePayloadForStep(
+            peerFinish,
+            HANDSHAKE_STEP.FINISH,
+            pqMode,
+            tagBase,
+          )
         )
           throw new Error("Malformed handshake FINISH");
         const finish = peerFinish.subarray(1, 1 + MAC_LEN);

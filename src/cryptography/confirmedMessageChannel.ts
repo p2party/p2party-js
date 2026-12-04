@@ -1,9 +1,6 @@
 import { aesSeal, aesOpen, importAes, importMac } from "./messageControlAead";
 import { selectMessageMlKem } from "./nativeMessageMlKem";
 import { acquireMessageHqc } from "./messageKemWorker";
-import { waitWithTransferAbort } from "../handlers/transferAbort";
-import type { PqMessageKeyContext } from "./pqMessageKey";
-import { RATCHET_ROOT_SUITE_MLKEM1024 } from "../utils/constants";
 import { MAX_ROOM_FILE_WRITE } from "../sessionRoomFiles";
 import { AsyncMutex } from "../utils/mutex";
 import { snapshotByteInput } from "./byteInput";
@@ -73,8 +70,7 @@ const CONTROL_BODY_BYTES = 16_384;
 export const CONFIRMED_EXCHANGE_BYTES = CONTROL_BODY_BYTES + 28;
 const OFFER = 1,
   ADVANCE = 2,
-  CONFIRM = 3,
-  RETIRE_NAMED = 4;
+  CONFIRM = 3;
 const CONTROL_HEADER = 9;
 const MAX_COUNTER = (1n << 64n) - 1n;
 const exact = (value: Uint8Array, name: string, size: number) =>
@@ -91,7 +87,6 @@ const equal = (a: Uint8Array, b: Uint8Array) =>
 interface ExchangeKeys {
   payload: CryptoKey;
   confirmation: CryptoKey;
-  namedRoot: Uint8Array;
   transcript: Uint8Array;
 }
 const tagMessage = (transcript: Uint8Array, party: number) =>
@@ -115,12 +110,11 @@ const deriveExchange = async (
     output = await hkdfSha512Expand(
       prk,
       concatBytes(VERSION, text("/traffic-and-confirmation"), transcript),
-      128,
+      96,
     );
     return {
       payload: await importAes(output.subarray(0, 32)),
       confirmation: await importMac(output.subarray(32, 96)),
-      namedRoot: output.slice(96),
       transcript,
     };
   } finally {
@@ -144,7 +138,6 @@ interface SendSlot {
   ready: boolean;
 }
 
-const namedTransport = Symbol("named-room-transport");
 class MessageChannel implements ConfirmedMessageChannel {
   readonly #mutex = new AsyncMutex();
   readonly #kems;
@@ -155,14 +148,6 @@ class MessageChannel implements ConfirmedMessageChannel {
   #nextReceive = 1n;
   #wake = Promise.withResolvers<void>();
   #closed = false;
-  #named = false;
-  enableNamed(token: symbol) {
-    if (token !== namedTransport) throw Error("Named transport required");
-    this.#named = true;
-  }
-  #requireNamed() {
-    if (!this.#named) throw Error("Named transport required");
-  }
 
   readonly #controlOut: CryptoKey;
   readonly #controlIn: CryptoKey;
@@ -301,27 +286,18 @@ class MessageChannel implements ConfirmedMessageChannel {
             ? ctBytes + 64
             : kind === CONFIRM
               ? 64
-              : kind === RETIRE_NAMED
-                ? 0
-                : -1;
+              : -1;
       if (
         counter === 0n ||
         length < 0 ||
         plain.subarray(CONTROL_HEADER + length).some((byte) => byte !== 0)
       )
         throw new Error("invalid message exchange control");
-      const expected =
-        kind === ADVANCE || kind === RETIRE_NAMED
-          ? this.#nextReceive
-          : this.#nextSend;
+      const expected = kind === ADVANCE ? this.#nextReceive : this.#nextSend;
       if (counter < expected) return null;
       if (counter !== expected)
         throw new Error("unexpected message exchange counter");
       const value = plain.subarray(CONTROL_HEADER, CONTROL_HEADER + length);
-      if (kind === RETIRE_NAMED) {
-        this.commitNamedReceive(counter);
-        return null;
-      }
       if (kind === OFFER) return this.#acceptOffer(counter, value);
       if (kind === ADVANCE) return this.#acceptAdvance(counter, value, ctBytes);
       const slot = this.#send;
@@ -347,7 +323,6 @@ class MessageChannel implements ConfirmedMessageChannel {
         throw new Error("conflicting message exchange offer");
       return this.#send.reply.slice();
     }
-    let candidate: ExchangeKeys | undefined;
     const results = [];
     let offset = 0;
     try {
@@ -357,12 +332,12 @@ class MessageChannel implements ConfirmedMessageChannel {
         results.push(await kem.encapsulate(pk));
       }
       const cts = concatBytes(...results.map((r) => r.ciphertext));
-      const keys = (candidate = await deriveExchange(
+      const keys = await deriveExchange(
         this.#context(this.#outgoing, counter),
         offer,
         cts,
         results.map((r) => r.sharedSecret),
-      ));
+      );
       const mac = new Uint8Array(
         await crypto.subtle.sign(
           "HMAC",
@@ -377,10 +352,8 @@ class MessageChannel implements ConfirmedMessageChannel {
       );
       this.requireOpen();
       this.#send = { keys, reply, offer: offer.slice(), ready: false };
-      candidate = undefined;
       return reply.slice();
     } finally {
-      candidate?.namedRoot.fill(0);
       for (const result of results) result.destroy();
     }
   }
@@ -392,7 +365,6 @@ class MessageChannel implements ConfirmedMessageChannel {
         throw new Error("conflicting message advance");
       return slot.reply.slice();
     }
-    let candidate: ExchangeKeys | undefined;
     const results = [];
     let offset = 0;
     try {
@@ -401,12 +373,12 @@ class MessageChannel implements ConfirmedMessageChannel {
         offset += ct.length;
         results.push(await kem.decapsulate(ct, slot.pairs[i].secretKey));
       }
-      const keys = (candidate = await deriveExchange(
+      const keys = await deriveExchange(
         this.#context(this.#incoming, counter),
         slot.publicKeys,
         advance.subarray(0, ctBytes),
         results.map((r) => r.sharedSecret),
-      ));
+      );
       if (
         !(await crypto.subtle.verify(
           "HMAC",
@@ -430,10 +402,8 @@ class MessageChannel implements ConfirmedMessageChannel {
       slot.keys = keys;
       slot.accepted = advance.slice();
       slot.reply = reply;
-      candidate = undefined;
       return reply.slice();
     } finally {
-      candidate?.namedRoot.fill(0);
       for (const r of results) r.destroy();
     }
   }
@@ -459,7 +429,6 @@ class MessageChannel implements ConfirmedMessageChannel {
             body,
           );
           this.requireOpen();
-          slot.keys.namedRoot.fill(0);
           this.#send = null;
           this.#nextSend++;
           return { bytes };
@@ -498,60 +467,10 @@ class MessageChannel implements ConfirmedMessageChannel {
         plain.fill(0);
         throw new Error("Invalid confirmed file header");
       }
-      slot.keys.namedRoot.fill(0);
       this.#receive = null;
       this.#nextReceive++;
       return { messageId: plain.slice(0, 64), plaintext: plain.subarray(64) };
     });
-  }
-  get needsNamedOffer() {
-    return this.#named && !this.#receive && !this.#closed;
-  }
-  retireNamed(epoch: bigint) {
-    this.#requireNamed();
-    this.requireOpen();
-    return this.#control(RETIRE_NAMED, epoch, new Uint8Array());
-  }
-  async takeNamedSend(signal?: AbortSignal): Promise<PqMessageKeyContext> {
-    this.#requireNamed();
-    for (;;) {
-      const next = await this.#mutex.runExclusive(async () => {
-        this.requireOpen();
-        signal?.throwIfAborted();
-        if (!this.#send?.ready) return { wait: this.#wake.promise };
-        const { namedRoot, transcript } = this.#send.keys;
-        const context = {
-          rootKey: namedRoot,
-          binding: transcript.slice(0, 32),
-          epoch: this.#nextSend++,
-          rootSuite: RATCHET_ROOT_SUITE_MLKEM1024,
-        };
-        this.#send = null;
-        return { context };
-      });
-      if (next.context) return next.context;
-      await waitWithTransferAbort(next.wait!, signal);
-    }
-  }
-  namedReceive(epoch: bigint): PqMessageKeyContext | null {
-    this.#requireNamed();
-    if (this.#closed || !this.#receive?.keys || epoch !== this.#nextReceive)
-      return null;
-    const { namedRoot, transcript } = this.#receive.keys;
-    return {
-      rootKey: namedRoot,
-      binding: transcript.subarray(0, 32),
-      epoch,
-      rootSuite: RATCHET_ROOT_SUITE_MLKEM1024,
-    };
-  }
-  commitNamedReceive(epoch: bigint) {
-    this.#requireNamed();
-    if (!this.#receive?.keys || epoch !== this.#nextReceive)
-      throw Error("Named message exchange was replaced");
-    this.#receive.keys.namedRoot.fill(0);
-    this.#receive = null;
-    this.#nextReceive++;
   }
   async destroy() {
     this.#closed = true;
@@ -559,8 +478,6 @@ class MessageChannel implements ConfirmedMessageChannel {
     this.#notify();
     await this.#mutex.runExclusive(async () => {
       for (const pair of this.#receive?.pairs ?? []) pair.destroy();
-      this.#send?.keys.namedRoot.fill(0);
-      this.#receive?.keys?.namedRoot.fill(0);
       this.#receive = null;
       this.#send = null;
     });
@@ -621,110 +538,6 @@ export const openConfirmedMessageChannel = async (
     keys.fill(0);
   }
 };
-
-/** Named transport owns this driver for a single authenticated edge generation.
- * Received epoch bindings survive only while their corresponding chunk-cache
- * entry is live. A second transfer cannot borrow a confirmed file's epoch. */
-export async function createNamedMessageExchanges(
-  module: LibCrypto,
-  exporter: Uint8Array,
-  initiator: boolean,
-  policy: ConfirmedMessagePolicy,
-) {
-  const edge = (await openConfirmedMessageChannel(
-    module,
-    exporter,
-    initiator,
-    policy,
-  )) as MessageChannel;
-  edge.enableNamed(namedTransport);
-  const received = new Map<
-    string,
-    { epoch: bigint; root: Uint8Array; binding: Uint8Array }
-  >();
-  let send: ((wire: Uint8Array) => void) | undefined;
-  let closed = false;
-  const earlyReplies: Uint8Array[] = [];
-  const deliver = (packet: Uint8Array) => {
-    if (closed) return;
-    if (send) send(packet);
-    else if (earlyReplies.length < 2) earlyReplies.push(packet);
-  };
-  const prepare = async () => deliver(await edge.prepare());
-  return {
-    async start(transmit: (wire: Uint8Array) => void) {
-      send = transmit;
-      for (const reply of earlyReplies.splice(0)) deliver(reply);
-      await prepare();
-    },
-    async accept(wire: Uint8Array) {
-      const reply = await edge.acceptControl(wire);
-      if (reply) deliver(reply);
-      else if (edge.needsNamedOffer) await prepare();
-    },
-    takeSend: async (signal?: AbortSignal) => {
-      const context = await edge.takeNamedSend(signal);
-      let retired = false;
-      return {
-        ...context,
-        abandon: () => {
-          if (retired || closed) return;
-          retired = true;
-          void edge
-            .retireNamed(context.epoch)
-            .then(deliver)
-            .catch(() => {});
-        },
-      };
-    },
-    resolve(
-      epoch: bigint,
-      cacheKey: string,
-      root: Uint8Array,
-      cached: boolean,
-    ): PqMessageKeyContext | null {
-      if (closed) return null;
-      const used = received.get(cacheKey);
-      if (used)
-        return cached && epoch === used.epoch && equal(root, used.root)
-          ? {
-              epoch,
-              binding: used.binding,
-              rootSuite: RATCHET_ROOT_SUITE_MLKEM1024,
-              rootKey: new Uint8Array(32),
-            }
-          : null;
-      if (cached) return null;
-      return edge.namedReceive(epoch);
-    },
-    commit(epoch: bigint, cacheKey: string, root: Uint8Array) {
-      const current = edge.namedReceive(epoch);
-      if (!current) throw Error("Missing named message exchange");
-      received.set(cacheKey, {
-        epoch,
-        root: root.slice(),
-        binding: current.binding.slice(),
-      });
-      edge.commitNamedReceive(epoch);
-      if (!closed)
-        void prepare().catch(() => {
-          /* An interrupted edge requires fresh authentication. */
-        });
-    },
-    forget(cacheKey: string) {
-      received.delete(cacheKey);
-    },
-    destroy() {
-      closed = true;
-      send = undefined;
-      received.clear();
-      void edge.destroy();
-    },
-  };
-}
-export type NamedMessageExchanges = Awaited<
-  ReturnType<typeof createNamedMessageExchanges>
->;
 
 export interface ConfirmedFileSender {
   header: Uint8Array;

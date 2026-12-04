@@ -1289,7 +1289,7 @@ describe("v4 durable PQ-combined receive/send paths", () => {
       "utf8",
     );
     expect(source).not.toMatch(/\bsealChunk\(/);
-    expect(source).toMatch(/\bcreateMessageChunkSealer\(/);
+    expect(source).toMatch(/\btransferSealer\(/);
   });
 
   test("durable receive persists the combined key in the edge checkpoint, never in the skipped map", async () => {

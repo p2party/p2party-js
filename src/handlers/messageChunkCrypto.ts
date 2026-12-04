@@ -269,6 +269,7 @@ export interface MessageChunkSealer {
 export class TransferCellBindings {
   readonly #root: Uint8Array;
   #marks: Uint8Array;
+  #owners = 1;
   constructor(
     readonly count: number,
     root: Uint8Array,
@@ -296,7 +297,12 @@ export class TransferCellBindings {
     this.#marks.set(digest, start + 1);
     this.#marks[start] = 1;
   }
+  retain() {
+    if (!this.#owners) throw Error("Outbound cell bindings have been retired");
+    this.#owners++;
+  }
   clear() {
+    if (!this.#owners || --this.#owners) return;
     this.#marks.fill(0);
     this.#marks = new Uint8Array(0);
   }
@@ -387,6 +393,7 @@ export function createMessageChunkSealer(
   // Keep the latest full frame, plus one occupancy byte and a random nonce
   // per cell. Rebuild evicted frames from verified immutable staging. This
   // avoids a second copy of a multi-gigabyte file for each recipient.
+  bindings.retain();
   let nonces = new Uint8Array(bindings.count * (1 + AEAD_NONCE_LEN));
   let last: { index: number; frame: Uint8Array } | undefined;
   return {
@@ -412,7 +419,9 @@ export function createMessageChunkSealer(
       }
     },
     wipe() {
+      if (wiped) return;
       wipe();
+      bindings.clear();
       nonces.fill(0);
       nonces = new Uint8Array(0);
       last = undefined;

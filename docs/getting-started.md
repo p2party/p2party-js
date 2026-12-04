@@ -175,8 +175,8 @@ The sender publishes its outbox record only after every staged chunk, the
 Merkle tree, and its local message copy have committed. A reload before that
 point cannot resume preparation; select the original file again. After
 publication, a reload or an exhausted reconnect budget retains the original
-transfer ID, Merkle root and staged bytes for retry. Nothing is rehashed or
-randomly repadded on a resumed send.
+transfer ID, Merkle root and staged bytes for retry. Each retry checks the full
+staged cell against its SHA-512 digest before reusing its nonce.
 
 ```ts
 import type { PendingMessage } from "p2party";
@@ -226,11 +226,13 @@ its current owners, and switching identity invalidates the old outbox.
 
 Confirmed recipients are recorded separately and never retried. A recipient's
 explicit cancellation also ends retries to that recipient without cancelling
-other recipients. Immediate retries rebuild the have-set from authenticated
-receipt replay, so older receivers that discarded a closed channel's partial
-can still recover. Scheduled retries preserve the receipt bitmap and send
-missing chunks plus at most one already-received real chunk as a completion
-probe. The fixed cover cadence and lane count remain unchanged.
+other recipients. Both delivery modes preserve per-recipient acknowledgements.
+On the same authenticated session a retry sends identical bytes, including
+when a new outbox attempt claims the transfer. The browser keeps this key in
+memory until confirmed delivery, cancellation, expiry or session retirement.
+After fresh authentication with the same recipient, the SDK re-encrypts only
+missing chunks. A scheduled request for the final receipt uses an existing
+cover slot.
 
 Retention and admission have explicit limits:
 

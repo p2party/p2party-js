@@ -1,3 +1,4 @@
+import { forgetOutboundSessionKeys } from "./outboundSessionKeys";
 import {
   outboxRequest,
   sweepStaleReceives,
@@ -61,18 +62,20 @@ export const pendingMessageView = (row: OutboxManifest): PendingMessage => ({
 
 export const persistOutboundReceipt = async (
   receipt: OutboxReceipt,
-): Promise<boolean> =>
-  (await outboxRequest({ kind: "receipt", receipt })).accepted;
-
-export const persistOutboundCancellation = async (
+): Promise<boolean> => {
+  const { accepted } = await outboxRequest({ kind: "receipt", receipt });
+  if (accepted && receipt.chunkIndex === undefined)
+    forgetOutboundSessionKeys(
+      receipt.roomId,
+      receipt.transferId,
+      receipt.peerPublicKey,
+      !receipt.cancelled,
+    );
+  return accepted;
+};
+export const persistOutboundCancellation = (
   receipt: Omit<OutboxReceipt, "chunkIndex" | "cancelled">,
-): Promise<boolean> =>
-  (
-    await outboxRequest({
-      kind: "receipt",
-      receipt: { ...receipt, cancelled: true },
-    })
-  ).accepted;
+) => persistOutboundReceipt({ ...receipt, cancelled: true });
 
 export class OutboxOwnershipLostError extends Error {
   constructor() {
@@ -92,6 +95,7 @@ export const stopOutboxOwners = (_reason?: string, roomId?: string): void => {
     for (const controller of controllers)
       controller.abort(new OutboxOwnershipLostError());
   }
+  forgetOutboundSessionKeys(roomId);
 };
 
 export interface OutboxSession {
@@ -195,6 +199,7 @@ export const discardPendingSelection = async (
 ): Promise<void> => {
   if (selection.transferId) {
     abortLive();
+    forgetOutboundSessionKeys(selection.roomId, selection.transferId);
     await request({
       kind: "remove",
       transferId: selection.transferId,
@@ -220,10 +225,12 @@ export const discardPendingSelection = async (
       "Transfer selector is ambiguous; cancel with the random transfer ID",
     );
   abortLive();
-  for (const row of matches)
+  for (const row of matches) {
+    forgetOutboundSessionKeys(selection.roomId, row.transferId);
     await request({
       kind: "remove",
       transferId: row.transferId,
       roomId: selection.roomId,
     });
+  }
 };

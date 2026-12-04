@@ -1,3 +1,9 @@
+import {
+  OutboundReceiptConfirmed,
+  outboxRatchetStep,
+  transferSealer,
+  type DurableRatchetStep,
+} from "./outboundSessionKeys";
 import { isSigningIdentityId } from "../utils/identityRole";
 import {
   isRelayTransport,
@@ -65,10 +71,7 @@ import {
 } from "./reconcile";
 import type { TransferWaitClock } from "./reconcile";
 import { MAX_QUEUED_FRAMES_PER_CHANNEL } from "./handleMessageQueueing";
-import {
-  createMessageChunkSealer,
-  TransferCellBindings,
-} from "./messageChunkCrypto";
+import { TransferCellBindings } from "./messageChunkCrypto";
 import {
   isRatchetGateWaitTimeout,
   waitForRatchetGate,
@@ -294,6 +297,7 @@ const stagedChunkStore: OutboundChunkStore = {
 export interface OutboundMessageParams {
   /** Real message length from durable staging, before any shuffled cell is read. */
   readonly plaintextBytes?: number;
+  readonly expiresAt?: number;
   readonly transferId: string;
   readonly hashHex: string;
   readonly merkleRoot: Uint8Array;
@@ -368,6 +372,7 @@ const CHUNK_KIND_DECOY = 2;
 export class OutboundMessage {
   readonly cellBindings: TransferCellBindings;
   readonly plaintextBytes?: number;
+  readonly expiresAt?: number;
   readonly transferId: string;
   readonly hashHex: string;
   readonly merkleRoot: Uint8Array;
@@ -406,6 +411,7 @@ export class OutboundMessage {
       throw new Error("Outbound message leaves do not match its chunk count");
     this.transferId = params.transferId;
     this.plaintextBytes = params.plaintextBytes;
+    this.expiresAt = params.expiresAt;
     this.hashHex = params.hashHex;
     this.merkleRoot = params.merkleRoot;
     this.cellBindings = new TransferCellBindings(
@@ -611,6 +617,7 @@ export class OutboundMessage {
    * then. Idempotent.
    */
   close(): void {
+    if (this.#closed) return;
     this.#closed = true;
     this.cellBindings.clear();
     this.#pendingProofs.clear();
@@ -1065,6 +1072,8 @@ export const sendChunks = async (
       try {
         frame = await sealer.seal(chunk, message.merkleRoot, iRandom);
       } catch (error) {
+        if (error instanceof OutboundReceiptConfirmed) throw error;
+        if ((channel.readyState as string) !== "open") break;
         throw new Error("Could not seal outbound message chunk", {
           cause: error,
         });
@@ -1324,18 +1333,6 @@ type WaitForRatchetGate = (
   peerId: string,
   signal?: AbortSignal,
 ) => Promise<void>;
-type DurableRatchetStep = (
-  epc: IRTCPeerConnection,
-  roomId: string,
-  module: LibCrypto,
-  beforeCommit?: undefined,
-  signal?: AbortSignal,
-) => Promise<{
-  messageKey: Uint8Array;
-  header: RatchetHeader;
-  pqContext: PqMessageKeyContext | null;
-}>;
-
 // v4: the sparse-PQ orchestrator blocks application sends during a healing
 // exchange (its own machine phase plus the inbound-control gate). Poll the
 // admission check with a bound comfortably above the exchange's worst-case
@@ -1716,7 +1713,10 @@ export const sendWithReconcile = async (
   outboxLease?: OutboxLease,
   dependencies: ImmediateSendDependencies = {},
 ): Promise<void> => {
-  const ratchetStep = dependencies.ratchetStep ?? advanceSendingRatchet;
+  const ratchetStep = outboxRatchetStep(
+    message,
+    dependencies.ratchetStep ?? advanceSendingRatchet,
+  );
   const deleteSendQueue =
     dependencies.deleteSendQueue ??
     ((label: string, toPeerId: string) => deleteDBSendQueue(label, toPeerId));
@@ -1789,6 +1789,7 @@ export const sendWithReconcile = async (
   } catch (error) {
     releaseDirect?.();
     closeTransferChannel(channel);
+    if (error instanceof OutboundReceiptConfirmed && !signal?.aborted) return;
     throw new Error("v3 send: ratchet advance failed", {
       cause: error,
     });
@@ -1800,7 +1801,7 @@ export const sendWithReconcile = async (
   // every chunk of every pass. A re-bind that re-steps the ratchet replaces it.
   let chunkSealer = null as TransferChunkSealer | null;
   const runTransfer = async (): Promise<void> => {
-    let sealer = createMessageChunkSealer(
+    let sealer = transferSealer(
       messageKey,
       header,
       pqContext,
@@ -2003,7 +2004,7 @@ export const sendWithReconcile = async (
           // The re-bind wiped the old step's key and context; derive the
           // combined key for the new step.
           sealer.wipe();
-          sealer = createMessageChunkSealer(
+          sealer = transferSealer(
             messageKey,
             header,
             pqContext,
@@ -2079,6 +2080,10 @@ export const sendWithReconcile = async (
       },
     );
   } catch (error) {
+    if (error instanceof OutboundReceiptConfirmed && !signal?.aborted) {
+      releaseDirect?.();
+      return;
+    }
     pqContext?.abandon?.();
     throw error;
   } finally {
@@ -2218,7 +2223,10 @@ export const sendScheduled = async (
 ): Promise<PeerSendFanoutResult> => {
   const { totalChunks, merkleRoot, merkleRootHex, transferId } = message;
   const waitForGate = dependencies.waitForGate ?? waitForRatchetGate;
-  const ratchetStep = dependencies.ratchetStep ?? advanceSendingRatchet;
+  const ratchetStep = outboxRatchetStep(
+    message,
+    dependencies.ratchetStep ?? advanceSendingRatchet,
+  );
   const waitForDelivery =
     dependencies.waitForDelivery ?? waitForScheduledDelivery;
   const resumeWaitMs = dependencies.resumeWaitMs ?? RECONNECT_RESUME_TIMEOUT_MS;
@@ -2344,7 +2352,7 @@ export const sendScheduled = async (
         // scheduler asks for is sealed under it.
         let chunkSealer: TransferChunkSealer;
         try {
-          chunkSealer = createMessageChunkSealer(
+          chunkSealer = transferSealer(
             stepped.messageKey,
             stepped.header,
             stepped.pqContext,
@@ -2650,6 +2658,11 @@ export const sendScheduled = async (
             ),
           };
     } catch (reason) {
+      if (reason instanceof OutboundReceiptConfirmed && !signal?.aborted) {
+        abandoned = undefined;
+        jobRuntime?.complete(channelMessageLabel);
+        return { peerId: target.peerId, status: "delivered" };
+      }
       // A throw after the job was admitted (a resume whose durable ratchet
       // advance fails, say) leaves the receiver holding a partial that only our
       // CANCEL can clear — the same C3 obligation the timeout path has.
@@ -2943,6 +2956,7 @@ export const handleSendMessage = async (
         merkleRoot,
         totalChunks,
         plaintextBytes: manifest.totalSize,
+        expiresAt: manifest.expiresAt,
         chunkHashes,
         merkleModule,
       },

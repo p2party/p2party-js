@@ -10,6 +10,7 @@ interface Gate {
   settled: boolean;
   outcome: "pending" | "open" | "rejected";
   lease: RatchetGateLease;
+  retire: AbortController;
 }
 
 /**
@@ -21,6 +22,7 @@ interface Gate {
  */
 export interface RatchetGateLease {
   readonly token: symbol;
+  readonly retired?: AbortSignal;
 }
 
 const gates = new Map<string, Gate>();
@@ -44,23 +46,23 @@ const ensure = (roomId: string, peerId: string): Gate => {
     // returns this same promise, and each independent `.catch`/`await` on it
     // still observes the rejection (a promise may have multiple listeners).
     promise.catch(() => {});
+    const retire = new AbortController();
     gate = {
       promise,
       resolve,
       reject,
       settled: false,
       outcome: "pending",
-      lease: { token: Symbol("ratchet-gate") },
+      retire,
+      lease: { token: Symbol("ratchet-gate"), retired: retire.signal },
     };
     gates.set(key, gate);
   }
   return gate;
 };
 
-export const getRatchetGate = (
-  roomId: string,
-  peerId: string,
-): Promise<void> => ensure(roomId, peerId).promise;
+export const getRatchetGate = (roomId: string, peerId: string): Promise<void> =>
+  ensure(roomId, peerId).promise;
 
 /** Claim the gate already created for the current transport attempt. */
 export const claimRatchetGate = (
@@ -81,8 +83,7 @@ export const isRatchetGateOpen = (
 ): boolean => {
   const gate = gates.get(gateKey(roomId, peerId));
   return (
-    gate?.outcome === "open" &&
-    (lease === undefined || gate.lease === lease)
+    gate?.outcome === "open" && (lease === undefined || gate.lease === lease)
   );
 };
 
@@ -128,6 +129,7 @@ export const rejectRatchetGate = (
   // current room/peer transport itself is being destroyed. Async handshake
   // completion/failure must always pass its attempt lease.
   if (lease && gate.lease !== lease) return false;
+  if (!lease || !gate.settled) gate.retire.abort();
   if (!gate.settled) {
     gate.settled = true;
     gate.outcome = "rejected";
@@ -143,6 +145,7 @@ export const resetRatchetGate = (
 ): RatchetGateLease => {
   const key = gateKey(roomId, peerId);
   const gate = gates.get(key);
+  gate?.retire.abort();
   if (gate && !gate.settled) {
     gate.settled = true;
     gate.outcome = "rejected";

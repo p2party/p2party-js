@@ -22,6 +22,7 @@ import {
   METADATA_LEN,
   PROOF_LEN,
   RATCHET_ROOT_SUITE_MLKEM512,
+  RATCHET_ROOT_SUITE_MLKEM1024,
   RECEIPT_WINDOW_FALLBACK_MS,
   SEND_BUFFER_FALLBACK_MS,
   SEND_BUFFER_LOW_THRESHOLD,
@@ -342,8 +343,10 @@ const messageFor = (
   staged: StagedMessage,
   store: CountingStore,
   merkleModule: LibCrypto,
+  expiresAt?: number,
 ) =>
   new OutboundMessage({
+    expiresAt,
     transferId: TRANSFER_ID,
     hashHex: HASH_HEX,
     merkleRoot: staged.merkleRoot,
@@ -418,6 +421,193 @@ describe("one OutboundMessage builds the proof levels once for every peer and pa
       previous.wipe();
       fresh.wipe();
       msg.close();
+    }
+  });
+
+  test("a reclaimed outbox send replays the same bytes across attempts then rekeys only the missing cell after reauthentication", async () => {
+    const { forgetOutboundSessionKeys, outboxRatchetStep, transferSealer } =
+      await import("../../src/handlers/outboundSessionKeys");
+    const { openRatchetGate, resetRatchetGate } =
+      await import("../../src/handlers/ratchetGate");
+    const staged = await stageMessage(3, 0),
+      store = new CountingStore(staged.rows);
+    const expires = Date.now() + 60_000;
+    const first = messageFor(staged, store, module, expires),
+      second = messageFor(staged, store, module, expires);
+    const epc = {
+      roomId: ROOM,
+      withPeerId: PEER,
+      withPeerPublicKey: "signed-A",
+    } as IRTCPeerConnection;
+    const reauthenticate = () => {
+      epc.ratchetGateLease = resetRatchetGate(ROOM, PEER);
+      openRatchetGate(ROOM, PEER, epc.ratchetGateLease);
+    };
+    reauthenticate();
+    let advances = 0;
+    const advance = async () => ({
+      messageKey: rand(32),
+      header: { dhPub: rand(32), N: 0, PN: 0 },
+      pqContext: {
+        binding: rand(32),
+        rootKey: rand(32),
+        rootSuite: RATCHET_ROOT_SUITE_MLKEM1024,
+        epoch: BigInt(++advances),
+      },
+    });
+    const acquire = async (message: typeof first) => {
+      const step = await outboxRatchetStep(message, advance)(epc, ROOM, module);
+      const sealer = transferSealer(
+        step.messageKey,
+        step.header,
+        step.pqContext,
+        module,
+        message.cellBindings,
+      );
+      step.messageKey.fill(0);
+      step.pqContext?.rootKey.fill(0);
+      return sealer;
+    };
+    const seen = new Map<number, Uint8Array>();
+    const acked = new Set([0, 2]);
+    try {
+      const [old, overlapping] = await Promise.all([
+        acquire(first),
+        acquire(first),
+      ]);
+      expect(advances).toBe(1);
+      const before = await openChannel(staged);
+      await sendChunks(
+        before as unknown as IRTCDataChannel,
+        {
+          wipe() {},
+          async seal(chunk, root, index) {
+            const frame = await old.seal(chunk, root, index);
+            seen.set(index, frame);
+            return frame;
+          },
+        },
+        first,
+      );
+      expect(seen.size).toBe(3);
+      old.wipe();
+      overlapping.wipe();
+      first.close();
+      first.close();
+      const parked = await acquire(second);
+      const reclaimed = await openChannel(staged);
+      await sendChunks(
+        reclaimed as unknown as IRTCDataChannel,
+        parked,
+        second,
+        undefined,
+        acked,
+      );
+      expect(reclaimed.sent.length).toBe(1);
+      expect(
+        Buffer.from(reclaimed.sent[0]).equals(Buffer.from(seen.get(1)!)),
+      ).toBe(true);
+      expect(advances).toBe(1);
+      reauthenticate();
+      await expect(
+        Promise.resolve(
+          parked.seal(new Uint8Array(DECRYPTED_LEN), staged.merkleRoot, 1),
+        ),
+      ).rejects.toThrow("retired");
+      const fresh = await acquire(second);
+      const resumed = await openChannel(staged);
+      store.resetCounts();
+      await sendChunks(
+        resumed as unknown as IRTCDataChannel,
+        fresh,
+        second,
+        undefined,
+        acked,
+      );
+      expect([...store.readsByIndex.keys()]).toEqual([1]);
+      expect(resumed.sent.length).toBe(1);
+      expect(
+        Buffer.from(resumed.sent[0]).equals(Buffer.from(seen.get(1)!)),
+      ).toBe(false);
+      expect(resumed.label).toBe(before.label);
+      expect(advances).toBe(2);
+      fresh.wipe();
+      parked.wipe();
+    } finally {
+      forgetOutboundSessionKeys(ROOM, TRANSFER_ID);
+      first.close();
+      second.close();
+    }
+  });
+
+  test("an exact durable terminal receipt racing a PQ reservation differs from cancellation, expiry and room or identity mismatches", async () => {
+    const {
+      forgetOutboundSessionKeys,
+      OutboundReceiptConfirmed,
+      outboxRatchetStep,
+    } = await import("../../src/handlers/outboundSessionKeys");
+    const { openRatchetGate, resetRatchetGate } =
+      await import("../../src/handlers/ratchetGate");
+    const staged = await stageMessage(2, 0),
+      store = new CountingStore(staged.rows);
+    for (const confirmed of [true, false]) {
+      const message = messageFor(staged, store, module, Date.now() + 60_000);
+      const key = "recipient";
+      const epc = {
+        roomId: ROOM,
+        withPeerId: PEER,
+        withPeerPublicKey: key,
+        ratchetGateLease: resetRatchetGate(ROOM, PEER),
+      } as IRTCPeerConnection;
+      openRatchetGate(ROOM, PEER, epc.ratchetGateLease);
+      const started = Promise.withResolvers<void>(),
+        finish = Promise.withResolvers<void>();
+      const rootKey = rand(32),
+        messageKey = rand(32);
+      const claim = outboxRatchetStep(message, async () => {
+        started.resolve();
+        await finish.promise;
+        return {
+          messageKey,
+          header: { dhPub: rand(32), N: 0, PN: 0 },
+          pqContext: {
+            rootKey,
+            binding: rand(32),
+            rootSuite: RATCHET_ROOT_SUITE_MLKEM1024,
+            epoch: 1n,
+          },
+        };
+      });
+      try {
+        await expect(claim(epc, "other-room", module)).rejects.toThrow(
+          "No live",
+        );
+        const waiting = claim(epc, ROOM, module);
+        await started.promise;
+        forgetOutboundSessionKeys(
+          ROOM,
+          TRANSFER_ID,
+          "another-recipient",
+          !confirmed,
+        );
+        forgetOutboundSessionKeys(ROOM, TRANSFER_ID, key, confirmed);
+        finish.resolve();
+        if (confirmed)
+          await expect(waiting).rejects.toBeInstanceOf(
+            OutboundReceiptConfirmed,
+          );
+        else await expect(waiting).rejects.toThrow("retired");
+        expect(rootKey.every((b) => b === 0)).toBe(true);
+        expect(messageKey.every((b) => b === 0)).toBe(true);
+        const expired = { ...message, expiresAt: Date.now() - 1 };
+        await expect(
+          outboxRatchetStep(expired, claim)(epc, ROOM, module),
+        ).rejects.toThrow("No live");
+      } finally {
+        finish.resolve();
+        message.close();
+        forgetOutboundSessionKeys(ROOM, TRANSFER_ID);
+      }
     }
   });
 

@@ -105,7 +105,7 @@ when necessary. Selective scheduled resume therefore requires supporting peers.
 
 Have-set membership is O(1) in memory and does not allocate a set copy per
 scheduled slot. A resume scans indices once, sends missing real chunks and
-may send one completion probe. Storage lookup costs, initial file preparation
+may send a request for the final receipt in an existing cover slot. Storage lookup costs, initial file preparation
 and scanning remain; this is not a claim of sublinear total file processing.
 Batching and selective resume reduce real work within the existing schedule,
 whose observable cell count remains fixed.
@@ -114,9 +114,9 @@ Immediate resume uses the channel protocol `p2party-resume-v1` and a capability
 echo to distinguish pause from explicit cancellation. Type-6 controls are
 authenticated by the concrete DTLS/SCTP channel and current identity gate,
 with an exact-root check; they do not have a separate application AEAD.
-The current receiver retains partial data on a bare channel close. Earlier peers may still discard their own partial on close. A fresh immediate attempt
-rebuilds its have-set from paced receiver receipts instead of assuming a
-legacy receiver retained its partial. Remote cancellation drains pending
+The receiver retains partial data on a bare channel close. The sender restores
+durably accepted receipts and accepts further authenticated receipts from the
+same recipient. A new authenticated session re-encrypts missing cells. Remote cancellation drains pending
 writes, then atomically checks room, sender and incomplete status before
 deleting receiver data; completed files and sender self-copies are preserved.
 

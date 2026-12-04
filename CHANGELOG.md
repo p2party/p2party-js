@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 - After fresh authentication, a message whose first cell the recipient already acknowledged resumes under a new prekey with a recovery start and only its missing cells. It keeps its message ID and receipts.
 - The WASM receive path restores the first cell's capsule padding before proving its Merkle leaf. The rebuilt `libcrypto.wasm` has SRI `sha512-CVeUFFEcE5ojVcrAXVmleRvoROUqRVpuGWzs9Dro6fFBzze24Qx+A7dpdzIqAVzzlKyv/GAyjwzdGLV9cMQuXw==`.
 - Store-free sessions keep the confirmed message channel and its file envelopes.
+- `p2party/session` exports end-to-end envelopes for peer-hosted groups: `createGroupEnvelopes`, `GROUP_ENVELOPE_SUITE` (`x25519-mlkem1024-hqc5-v510-envelope-v1`) and `GroupEnvelopeUnknownKey`. Each member advertises signed batches of single-use X25519 + ML-KEM-1024 + HQC-5 prekeys to each other member. A sender wraps one content key per message for each recipient under a fresh prekey, so a forwarding coordinator that is not a recipient cannot read it. [Group envelopes](docs/session-api.md#end-to-end-group-envelopes)
 
 ## 0.21.1
 

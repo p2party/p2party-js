@@ -19,7 +19,7 @@ const { DEFAULT_ROOM_POLICY_V1 } = await import("../src/roomPolicy");
 const { normalizeRoomCapability } = await import("../src/roomInvite");
 const p2party = (await import("../src/index")).default;
 
-test("the public SDK creates rooms by name and still opens existing invitations", () => {
+test("the public SDK creates named rooms and rejects retired invitation links", () => {
   expect(p2party.createNamedRoom).toBeFunction();
   expect(p2party.deriveNamedRoom).toBeFunction();
   expect(p2party.joinNamedRoom).toBeFunction();
@@ -30,7 +30,10 @@ test("the public SDK creates rooms by name and still opens existing invitations"
   ])
     expect(p2party).not.toHaveProperty(retired);
   const old = "v1." + "A".repeat(43);
-  expect(p2party.decodeRoomInviteFragment(old)).toEqual(new Uint8Array(32));
+  expect(() => p2party.decodeRoomInviteFragment(old)).toThrow("Ask a member");
+  expect(p2party.decodeRoomInviteFragment("v3." + "A".repeat(43))).toEqual(
+    new Uint8Array(32),
+  );
 });
 
 /**

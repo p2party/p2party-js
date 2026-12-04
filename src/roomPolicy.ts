@@ -64,7 +64,7 @@ export interface RoomPolicyV1 {
 }
 
 export const ROOM_POLICY_V1_ENCODED_LEN = 32;
-export const ROOM_POLICY_V1_HASH_LEN = 32;
+export const ROOM_POLICY_V2_HASH_LEN = 64;
 
 export const MIN_COVER_CADENCE_MS = 1_000;
 export const MAX_COVER_CADENCE_MS = 3_600_000;
@@ -78,7 +78,7 @@ const MAGIC = new Uint8Array([0x50, 0x32, 0x52, 0x50]); // "P2RP"
 const POLICY_FORMAT_VERSION = 1;
 const RESERVED_START = 24;
 const POLICY_HASH_DOMAIN = new TextEncoder().encode(
-  "p2party/room-policy/v1\u0000",
+  "p2party/room-policy/v2\u0000",
 );
 
 const POLICY_KEYS = new Set([
@@ -249,8 +249,7 @@ export const validateRoomPolicyV1 = (policy: RoomPolicyV1): void => {
       "roomPolicy: scheduled cover frames per cell are out of range",
     );
   if (
-    policy.coverCadenceMs /
-      (policy.coverLanes * policy.coverFramesPerCell) <
+    policy.coverCadenceMs / (policy.coverLanes * policy.coverFramesPerCell) <
     MIN_COVER_SLOT_MS
   )
     throw new Error(
@@ -348,15 +347,15 @@ export const roomPoliciesEqualV1 = (
   return difference === 0;
 };
 
-/** SHA-256(domain || canonical fixed-width policy); suitable for transcript CI. */
-export const hashRoomPolicyV1 = async (
+/** SHA-512(domain || canonical fixed-width policy); suitable for transcript CI. */
+export const hashRoomPolicyV2 = async (
   policy: RoomPolicyV1,
 ): Promise<Uint8Array> => {
   const encoded = encodeRoomPolicyV1(policy);
   const input = new Uint8Array(POLICY_HASH_DOMAIN.length + encoded.length);
   input.set(POLICY_HASH_DOMAIN, 0);
   input.set(encoded, POLICY_HASH_DOMAIN.length);
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", input);
+  const digest = await globalThis.crypto.subtle.digest("SHA-512", input);
   return new Uint8Array(digest);
 };
 

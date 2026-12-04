@@ -21,7 +21,7 @@ export {
   type IdentitySigningSuite,
 } from "./contactIdentity";
 const utf8 = new TextEncoder();
-const identityDomain = utf8.encode("p2party/signing-identity/v1\0");
+const identityDomain = utf8.encode("p2party/signing-identity/v2\0");
 const proofContexts = {
   session: "p2party/session/contact-proof/v1",
   login: "p2party/signaling/login-proof/v1",
@@ -41,7 +41,7 @@ export async function fingerprint(suite: ContactPqSuite, pub: Uint8Array) {
     pub,
   );
   return uint8ArrayToHex(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+    new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)),
   );
 }
 

@@ -97,7 +97,7 @@ import {
   canonicalizeRoomPolicyV1,
   decodeRoomPolicyV1,
   encodeRoomPolicyV1,
-  hashRoomPolicyV1,
+  hashRoomPolicyV2,
   roomPoliciesEqualV1,
   validateRoomPolicyV1,
 } from "./roomPolicy";
@@ -2368,7 +2368,7 @@ export const p2party = {
   DEFAULT_ROOM_POLICY_V1,
   encodeRoomPolicyV1,
   decodeRoomPolicyV1,
-  hashRoomPolicyV1,
+  hashRoomPolicyV2,
   roomPoliciesEqualV1,
   // Industry-standard name (cf. WebCrypto `generateKey`, libsodium
   // `crypto_sign_keypair`) + consistent with `generateMnemonic` below.
@@ -2515,7 +2515,7 @@ export {
   canonicalizeRoomPolicyV1,
   decodeRoomPolicyV1,
   encodeRoomPolicyV1,
-  hashRoomPolicyV1,
+  hashRoomPolicyV2,
   roomPoliciesEqualV1,
 };
 

@@ -35,7 +35,7 @@ bun scripts/local/merkleWasmProperties.ts
 bun scripts/local/merkleWasmProperties.ts 0x51a70204
 ```
 
-The suite verifies the binary against its recorded SHA-256 and exercises the
+The suite verifies the binary against its recorded SHA-512 and exercises the
 SDK's normal leaf, root, proof and verification wrappers. Seed `0x50325035`
 selects 32 reproducible trees of 1–65 leaves. Synthetic chunks range from
 0 to 512 bytes and include SHA-512 padding boundaries. An independent Node

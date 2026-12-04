@@ -38,7 +38,7 @@ test("rejects disabled contact algorithms before creating or answering a challen
     await expect(
       handleChallenge(
         {
-          publicKey: "01" + "00".repeat(32),
+          publicKey: "01" + "00".repeat(64),
           secretKey: "00".repeat(32),
           peerId: "",
           signature: "",

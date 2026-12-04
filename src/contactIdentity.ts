@@ -19,7 +19,7 @@ export function isContactPqSuite(name: unknown): name is ContactPqSuite {
 }
 export interface ContactCredential {
   readonly suite: ContactPqSuite;
-  /** SHA-256 commitment to the suite and its complete public signing key. */
+  /** Version 2 SHA-512 commitment to the suite and its complete public signing key. */
   readonly fingerprint: string;
 }
 export interface ContactSigningKey extends ContactCredential {
@@ -54,7 +54,7 @@ export function requireContactCredential(value: ContactCredential): void {
     !value ||
     !isContactPqSuite(value.suite) ||
     typeof value.fingerprint !== "string" ||
-    !/^[0-9a-f]{64}$/.test(value.fingerprint)
+    !/^[0-9a-f]{128}$/.test(value.fingerprint)
   )
     throw new Error("Invalid signing suite or contact fingerprint");
 }
@@ -77,7 +77,7 @@ export function readSigningIdentityId(
 ): { publicKey: string; credential?: ContactCredential } | undefined {
   if (typeof value !== "string") return undefined;
   if (/^[0-9a-f]{64}$/.test(value)) return { publicKey: value };
-  if (!/^[0-9a-f]{66}$/.test(value)) return undefined;
+  if (!/^[0-9a-f]{130}$/.test(value)) return undefined;
   const code = Number.parseInt(value.slice(0, 2), 16);
   for (const [suite, profile] of Object.entries(contactSuites)) {
     if (profile.id === code && isContactPqSuite(suite))
@@ -136,7 +136,7 @@ export function requireAllowedSigningSuite(suite: IdentitySigningSuite): void {
 
 export function signingSecretBytes(id: Uint8Array): number | undefined {
   if (id.length === 32) return 64;
-  if (id.length === 33)
+  if (id.length === 65)
     return Object.values(contactSuites).find((suite) => suite.id === id[0])
       ?.seed;
   return undefined;

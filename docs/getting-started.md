@@ -62,11 +62,11 @@ event.
 
 A new room has a two-word name and four independently generated PIN words. Send a guest the name and four words privately. A name-only link or QR code can prefill the guest’s name field. The guest derives and joins the same immediate hybrid ML-KEM-768 and CPace room. Run derivation in a dedicated worker in a browser interface. The p2party.com client does this for both creation and entry.
 
-Pass `createNamedRoom()` the desired two-word name, or omit it to generate one. For a guest, pass the shared name and four words to `deriveNamedRoom`, then pass the result to `joinNamedRoom`. Existing capability links and 24-word invitations can still be decoded.
+Pass `createNamedRoom()` the desired two-word name, or omit it to generate one. For a guest, pass the shared name and four words to `deriveNamedRoom`, then pass the result to `joinNamedRoom`. Current capability links and 24-word invitations start with `v3.`.
 
 An optional fifth word checks a spoken transcription. The four generated words provide 44 bits of entropy. Someone with the room name and a signaling locator can test guesses offline. Each guess runs Argon2id with two passes and 64 MiB. Wallet recovery uses a separate secret. [Argon2, RFC 9106](https://www.rfc-editor.org/rfc/rfc9106)
 
-Previously issued random capabilities may still be decoded and joined with their original policy. The compact encoding, versioned fragment and checksum-protected 24 words all encode the same legacy capability. A saved PIN room also requires its original PIN. PIN bytes stay in the in-memory room vault.
+The compact capability, current versioned fragment and checksum-protected 24 words encode the same 32 bytes. Ask a member for a fresh invitation when an old room link or phrase has retired. A PIN room also requires its PIN. PIN bytes stay in the in-memory room vault.
 
 The SDK retries an unexpectedly closed signaling socket with bounded backoff.
 Let that controller own recovery: do not call `connect()` on every disconnected

@@ -21,8 +21,8 @@ import type { OutboxCreate, OutboxLease } from "../../src/db/outboxTypes";
 import type { NewChunk } from "../../src/db/types";
 
 const sender = "11".repeat(32),
-  recipient = "01" + "22".repeat(32),
-  secondRecipient = "02" + "22".repeat(32);
+  recipient = "01" + "22".repeat(64),
+  secondRecipient = "02" + "22".repeat(64);
 const root = "aa".repeat(64),
   hash = "bb".repeat(64);
 const policyHex = uint8ArrayToHex(encodeRoomPolicyV1(DEFAULT_ROOM_POLICY_V1));

@@ -47,14 +47,17 @@ describe("room invite codec", () => {
     const capability = new Uint8Array(ROOM_CAPABILITY_BYTES).fill(0x42);
     const fragment = encodeRoomInviteFragment(capability);
 
-    expect(fragment).toStartWith("v1.");
+    expect(fragment).toStartWith("v3.");
     expectBytesEqual(decodeRoomInviteFragment(fragment), capability);
     expectBytesEqual(decodeRoomInviteFragment(`#${fragment}`), capability);
     expectBytesEqual(decodeRoomCapability(fragment), capability);
     expect(normalizeRoomCapability(`#${fragment}`)).toBe("42".repeat(32));
     expect(() =>
-      decodeRoomInviteFragment(fragment.replace("v1.", "v2.")),
+      decodeRoomInviteFragment(fragment.replace("v3.", "v2.")),
     ).toThrow("Unsupported room invite version");
+    expect(() => decodeRoomCapability(fragment.replace("v3.", "v1."))).toThrow(
+      "Ask a member",
+    );
   });
 
   test("rejects padded, malformed, and noncanonical compact aliases", () => {
@@ -78,13 +81,24 @@ describe("room invite codec", () => {
     const words = encoded.split(" ");
 
     expect(encoded).toBe(
-      "already capital fiscal warm mercy truly rotate lunch edit bright cherry interest leg ancient rice home mad bicycle warm vendor glimpse popular renew eager",
+      "v3.already capital fiscal warm mercy truly rotate lunch edit bright cherry interest leg ancient rice home mad bicycle warm vendor glimpse popular renew furnace",
     );
     expect(words).toHaveLength(ROOM_INVITE_WORDS);
     expectBytesEqual(await decodeRoomCapabilityWords(encoded), capability);
     expectBytesEqual(
       await decodeRoomCapabilityWords(`  ${encoded.toUpperCase()}  `),
       capability,
+    );
+    const legacy =
+      "already capital fiscal warm mercy truly rotate lunch edit bright cherry interest leg ancient rice home mad bicycle warm vendor glimpse popular renew eager";
+    await expect(decodeRoomCapabilityWords(legacy)).rejects.toThrow(
+      "Ask a member",
+    );
+    await expect(decodeRoomCapabilityWords("v3." + legacy)).rejects.toThrow(
+      "checksum",
+    );
+    await expect(decodeRoomCapabilityWords(encoded.slice(3))).rejects.toThrow(
+      "Ask a member",
     );
 
     const tampered = [...words];

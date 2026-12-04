@@ -3,11 +3,11 @@ import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_ROOM_POLICY_V1,
   ROOM_POLICY_V1_ENCODED_LEN,
-  ROOM_POLICY_V1_HASH_LEN,
+  ROOM_POLICY_V2_HASH_LEN,
   canonicalizeRoomPolicyV1,
   decodeRoomPolicyV1,
   encodeRoomPolicyV1,
-  hashRoomPolicyV1,
+  hashRoomPolicyV2,
   roomPoliciesEqualV1,
 } from "../src/roomPolicy";
 
@@ -24,10 +24,10 @@ describe("canonical room policy V1", () => {
       "5032525001040001000000000000000000000000000000000000000000000000",
     );
 
-    const hash = await hashRoomPolicyV1(DEFAULT_ROOM_POLICY_V1);
-    expect(hash.length).toBe(ROOM_POLICY_V1_HASH_LEN);
+    const hash = await hashRoomPolicyV2(DEFAULT_ROOM_POLICY_V1);
+    expect(hash.length).toBe(ROOM_POLICY_V2_HASH_LEN);
     expect(hex(hash)).toBe(
-      "9b0bf1033f93ae9b1b57f3771ca146ae13709c49d2d975d83a0adf2c311221fd",
+      "f52115dc12131c3509008c0062087f2cc754fa986b8b2b7e05e22dfd89399e406c43fbc63f663b72fd2a16d6704eeb7434e3b3e2be1518736d8ff56c9fb69b75",
     );
   });
 
@@ -60,8 +60,8 @@ describe("canonical room policy V1", () => {
     };
 
     expect(roomPoliciesEqualV1(DEFAULT_ROOM_POLICY_V1, pinPolicy)).toBe(false);
-    expect(hex(await hashRoomPolicyV1(DEFAULT_ROOM_POLICY_V1))).not.toBe(
-      hex(await hashRoomPolicyV1(pinPolicy)),
+    expect(hex(await hashRoomPolicyV2(DEFAULT_ROOM_POLICY_V1))).not.toBe(
+      hex(await hashRoomPolicyV2(pinPolicy)),
     );
   });
 

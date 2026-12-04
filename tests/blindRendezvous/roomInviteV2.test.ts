@@ -31,31 +31,32 @@ const capabilityBase64Url = encodeRoomCapabilityBase64Url(capability);
 const hex = (value: Uint8Array): string =>
   [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
-describe("deployed v1 invitation forms are untouched", () => {
-  test("every legacy form still decodes to the same capability", () => {
+describe("current signaling invitations", () => {
+  test("raw capability encodings and the current signaling invitation agree", () => {
     const compact = capabilityBase64Url;
-    const v1Fragment = encodeRoomInviteFragment(capability);
+    const currentFragment = encodeRoomInviteFragment(capability);
     const legacyHex = hex(capability);
 
-    expect(v1Fragment).toBe(`v1.${compact}`);
+    expect(currentFragment).toBe(`v3.${compact}`);
     expect(hex(decodeRoomCapability(compact))).toBe(legacyHex);
-    expect(hex(decodeRoomCapability(v1Fragment))).toBe(legacyHex);
-    expect(hex(decodeRoomCapability(`#${v1Fragment}`))).toBe(legacyHex);
+    expect(hex(decodeRoomCapability(currentFragment))).toBe(legacyHex);
+    expect(hex(decodeRoomCapability(`#${currentFragment}`))).toBe(legacyHex);
     expect(hex(decodeRoomCapability(legacyHex))).toBe(legacyHex);
-    expect(normalizeRoomCapability(v1Fragment)).toBe(legacyHex);
+    expect(normalizeRoomCapability(currentFragment)).toBe(legacyHex);
   });
 
-  test("parseRoomInvite classifies every legacy form as version 1", () => {
-    for (const form of [
-      capabilityBase64Url,
-      `v1.${capabilityBase64Url}`,
-      `#v1.${capabilityBase64Url}`,
-      hex(capability),
-    ]) {
-      const parsed = parseRoomInvite(form);
-      expect(parsed.version).toBe(1);
-      expect(hex(parsed.capability)).toBe(hex(capability));
+  test("parseRoomInvite requires an explicit current version for signaling invitations", () => {
+    for (const prefix of ["v3.", "#v3."]) {
+      const invite = parseRoomInvite(prefix + capabilityBase64Url);
+      expect(invite.version).toBe(3);
+      expect(hex(invite.capability)).toBe(hex(capability));
     }
+    for (const old of [
+      capabilityBase64Url,
+      "v1." + capabilityBase64Url,
+      hex(capability),
+    ])
+      expect(() => parseRoomInvite(old)).toThrow();
   });
 });
 
@@ -168,8 +169,8 @@ describe("cross-version safety", () => {
   });
 
   test("an unknown future version is rejected, not treated as legacy", () => {
-    expect(() => parseRoomInvite(`v3.${capabilityBase64Url}`)).toThrow(
-      'unsupported room invite version "v3"',
+    expect(() => parseRoomInvite(`v99.${capabilityBase64Url}`)).toThrow(
+      "Unsupported room invite version",
     );
   });
 
@@ -222,7 +223,7 @@ describe("typed errors carry their frozen codes", () => {
     const error = new LegacySignalingAdapterUnavailableError();
     expect(error.name).toBe("LegacySignalingAdapterUnavailableError");
     expect(error.code).toBe("legacy-signaling-adapter-unavailable");
-    expect(error.inviteVersion).toBe(1);
+    expect(error.inviteVersion).toBe(3);
   });
 
   test("the store alias error names the option it refused to guess", () => {

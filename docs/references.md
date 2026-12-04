@@ -26,8 +26,8 @@ extent of the relationship. Two unrelated encodings share it, and **neither
 uses BIP-39 checksum semantics**:
 
 - the 24-word room invite (`src/roomInvite.ts`), which encodes a 32-byte room
-  capability and checksums it with SHA-256 over the domain separator
-  `p2party/room-invite/checksum/v1\0`, under its own wordlist id
+  capability and checksums it with SHA-512 over the domain separator
+  `p2party/room-invite/checksum/v3\0`, under its own wordlist id
   `p2party-invite-en-v1`; and
 - the identity recovery phrase (`src/cryptography/mnemonic.ts`), which takes
   128–512 bits of entropy (12–48 words), checksums with the leading bits of

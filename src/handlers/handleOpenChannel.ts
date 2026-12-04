@@ -73,7 +73,7 @@ import {
 import { hexToUint8Array } from "../utils/uint8array";
 import { createChunkReceiptToken } from "../utils/receiptToken";
 import { getRoomPin } from "../roomPinVault";
-import { hashRoomPolicyV1 } from "../roomPolicy";
+import { hashRoomPolicyV2, ROOM_POLICY_V2_HASH_LEN } from "../roomPolicy";
 import {
   assertPinAttemptAllowed,
   recordPinFailure,
@@ -116,7 +116,7 @@ import type { PreAuthFrameDecision } from "./ratchetGateWait";
 
 export const MAX_MESSAGE_CHANNELS_PER_EDGE = 64;
 const ROOM_CHANNEL_CONTEXT_DOMAIN = new TextEncoder().encode(
-  "p2party/room-channel/v1\u0000",
+  "p2party/room-channel/v2\u0000",
 );
 
 const buildRoomChannelId = (
@@ -127,8 +127,8 @@ const buildRoomChannelId = (
   const roomCapability = hexToUint8Array(roomUrl);
   if (roomCapability.length !== 32)
     throw new Error("Room capability must be 32 bytes");
-  if (policyHash.length !== 32)
-    throw new Error("Room policy hash must be 32 bytes");
+  if (policyHash.length !== ROOM_POLICY_V2_HASH_LEN)
+    throw new Error("Room policy hash must be 64 bytes");
   const label = new TextEncoder().encode(channelLabel);
   const output = new Uint8Array(
     ROOM_CHANNEL_CONTEXT_DOMAIN.length +
@@ -872,7 +872,7 @@ export const handleOpenChannel = async (
           const peerFingerprint = parseFingerprintFromSdp(
             epc.remoteDescription?.sdp ?? "",
           );
-          const policyHash = await hashRoomPolicyV1(room.policy);
+          const policyHash = await hashRoomPolicyV2(room.policy);
           const channelInput = buildChannelInput({
             channelId: buildRoomChannelId(
               room.url,

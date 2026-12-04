@@ -17,9 +17,10 @@ describe("stable identity-edge role", () => {
   });
 
   test("different signing suites cannot alias or disagree on who opens the connection", () => {
-    const fingerprint = "ab".repeat(32);
+    const fingerprint = "ab".repeat(64);
+    const ed25519 = "ab".repeat(32);
     for (const [left, right] of [
-      [fingerprint, "01" + fingerprint],
+      [ed25519, "01" + fingerprint],
       ["01" + fingerprint, "02" + fingerprint],
     ]) {
       expect(isIdentityInitiator(left, right)).toBe(
@@ -29,9 +30,7 @@ describe("stable identity-edge role", () => {
         isIdentityInitiator(right, left),
       );
     }
-    expect(() =>
-      isIdentityInitiator(fingerprint, "03" + fingerprint),
-    ).toThrow();
+    expect(() => isIdentityInitiator(ed25519, "03" + fingerprint)).toThrow();
   });
 
   test("the opener rejects a duplicate remotely-created main while the receiver accepts it", () => {

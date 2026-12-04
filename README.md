@@ -15,7 +15,7 @@ The SDK uses native typed-array codecs for room hashes and transfer identifiers.
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-This release pairs **SDK 0.18.6** with signaling protocol **5**. The
+This release pairs **SDK 0.19.0** with signaling protocol **5**. The
 protocol between peers remains **4**. Upgrade a self-hosted signaling server
 to 0.2.0 or later before updating its clients. This SDK opens a keyless
 WebSocket URL, signs a challenge bound to the host, and joins with a hash of the
@@ -65,8 +65,8 @@ Applications with a peer-coordinated group can send attachments and voice record
   fragment invite, and an optional checksum-protected 24-word representation
   drawn from the
   [BIP-39 English wordlist](https://github.com/bitcoin/bips/blob/master/bip-0039/bip-0039-wordlists.md).
-  It borrows the words, not the format: the checksum is SHA-256 over p2party's
-  own domain separator, so a BIP-39 phrase is not a valid invite. See
+  The first word carries the version prefix `v3.`. The checksum uses SHA-512
+  over the project’s domain and the capability. See
   [docs/references.md](docs/references.md).
 - An identity created from a recovery phrase can be restored on another device:
   12 to 48 words drawn from the same wordlist, checksummed with SHA-512 and
@@ -107,7 +107,7 @@ Pass `{ hostedRelay: true }` to `joinNamedRoom` to try the room operator’s rel
 
 Create every new room with `await p2party.createNamedRoom()`. Its `name` and `words` are the invitation. A share link or QR code may carry the name alone. On both devices, `deriveNamedRoom(name, words)` produces a 32-byte capability and a separate 32-byte CPace PIN. Use the existing immediate PIN policy with hybrid ML-KEM-768. Browsers can import these functions from `p2party/session` inside a dedicated worker. Set the WASM source on that worker before derivation when self-hosting.
 
-Apps that used `generateRoomInvite`, `generateRandomRoomUrl` or `generateRoomCapability` to create a room must switch to `createNamedRoom()`. Display `name` and `words` to the creator. On a guest device call `deriveNamedRoom(name, words)`, then `joinNamedRoom`. The codecs still open existing links and 24-word invitations.
+Apps that used `generateRoomInvite`, `generateRandomRoomUrl` or `generateRoomCapability` to create a room must switch to `createNamedRoom()`. Display `name` and `words` to the creator. On a guest device call `deriveNamedRoom(name, words)`, then `joinNamedRoom`. Ask a member for a new invitation to replace a retired link or unversioned invitation phrase.
 
 The four words have 44 bits of randomly generated entropy. The signaling operator sees a room locator against which guesses can be checked offline. Each guess takes one Argon2id computation with 64 MiB and two passes. Existing random-capability invitations encode 256 bits. An optional fifth word checks spelling and adds no entropy. [RFC 9106, Argon2](https://www.rfc-editor.org/rfc/rfc9106) · [RFC 5869, HKDF](https://www.rfc-editor.org/rfc/rfc5869)
 
@@ -117,11 +117,11 @@ Capture the people on the selected channel with `p2party.channelRecipients(roomI
 
 ## Install
 
-The tagged GitHub release provides the checked 0.18.6 archive.
-[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.18.6)
+The tagged GitHub release provides the checked 0.19.0 archive.
+[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.19.0)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.18.6/p2party-0.18.6.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.19.0/p2party-0.19.0.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -129,8 +129,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 512 -c p2party-0.18.6.tgz.sha512
-npm install ./p2party-0.18.6.tgz
+shasum -a 512 -c p2party-0.19.0.tgz.sha512
+npm install ./p2party-0.19.0.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -139,8 +139,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.18.6 dist.integrity
-openssl dgst -sha512 -binary p2party-0.18.6.tgz | openssl base64 -A
+npm view p2party@0.19.0 dist.integrity
+openssl dgst -sha512 -binary p2party-0.19.0.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.
@@ -324,7 +324,7 @@ by size. Byte layouts, the handshake ladder and the healing exchange are in
 
 ## What a room invite looks like
 
-Every new room has a two-word name and four generated PIN words. A guest enters both on p2party.com. Existing 256-bit invites can still be decoded from their compact spelling, versioned URL fragment or 24-word encoding. Keep these legacy encodings with the room they belong to. Signaling v5 uses a SHA-512 digest of the canonical capability as a stable room locator and sees which identities join it.
+Every new room has a two-word name and four generated PIN words. A guest enters both on p2party.com. A `v3.` room link or a `v3.` 24-word invitation encodes a 256-bit capability. Retired invitation formats need a new room invitation. Signaling v5 uses a SHA-512 digest of the canonical capability as a stable room locator and sees which identities join it.
 
 To restrict a room to TURN relays, pass `{ relayOnly: true }` as the fourth
 argument to `connect`. The SDK applies the relay ICE policy and forwards only
@@ -745,7 +745,7 @@ that they really are about to join the same room:
 const policy = { ...p2party.DEFAULT_ROOM_POLICY_V1 } satisfies RoomPolicyV1;
 
 const encoded = p2party.encodeRoomPolicyV1(policy); // canonical bytes
-const digest = await p2party.hashRoomPolicyV1(policy); // stable identifier
+const digest = await p2party.hashRoomPolicyV2(policy); // stable identifier
 p2party.validateRoomPolicyV1(policy); // throws with the offending field
 
 // Peers fail closed on a policy mismatch, so compare before you connect and
@@ -844,8 +844,8 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <title>p2party in one file</title>
 
 <script
-  src="https://cdn.p2party.com/@0.18.6/p2party.min.js"
-  integrity="sha512-lAldMTl9Xjb/89bnECG0HOYxJJ8F3Y7X5Wdb+OVQx5V5qEBylOc2XY4HWprYz1R0YLuZxu7fdaJX1AaBcp22Tg=="
+  src="https://cdn.p2party.com/@0.19.0/p2party.min.js"
+  integrity="sha512-yHmFK9aUhTj6r5l5Cg2SXMiEpTerjNfnkg10tRMbENTBX44xNKJmKXXhiP3R6Aug6bx9TsfEGtstRQxFpLqu8A=="
   crossorigin="anonymous"
 ></script>
 
@@ -887,7 +887,7 @@ https://cdn.p2party.com/@<version>/libcrypto.wasm  the cryptographic module
 The `integrity` value above is this release's bundle, and the release build
 fails if the README and the built artifact ever disagree — so it is safe to
 copy verbatim. The worker, if you host it yourself, is
-`integrity=sha512-mA9DhxvDmtTDcJOxselbXV5vXPIR9qKC5AkS27NiYY8oAUmKbeGb2BRiRL91vDJQlFqAT4VsFEXxT1IMAtf33g==`.
+`integrity=sha512-G6R0jra8pZ0VwJsDXFBcCC2PQstxfz1VsHnifxtNTfwBt2UvsDrx48OTa8d4eoyX8BjIIWJDJYMn5szCVl3LKw==`.
 
 The WASM is integrity-checked whether or not you pin the script: that hash is
 compiled into the bundle and cannot be turned off.

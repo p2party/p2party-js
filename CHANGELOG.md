@@ -4,6 +4,12 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.19.0
+
+- Compact room links and 24-word room invitations carry the `v3.` marker. The invitation checksum and the room policy digest use native SHA-512. Replace retired v1 links and unmarked words with a fresh room invitation. Use `hashRoomPolicyV2` for the 64-byte policy digest.
+- ML-DSA and SLH-DSA contact IDs contain the suite byte and the full SHA-512 commitment to the signing key. Restoring a saved seed reproduces the signing key and yields its new 130-character ID. The retired 66-character ID cannot log in or claim an existing account. Ed25519 public keys retain their 64-character representation.
+- Both endpoints must use the new handshake transcript. The contact policy uses SHA-512. The 32-byte recovery binding uses the first 32 bytes of a domain-separated SHA-512 digest.
+
 ## 0.18.6
 
 - The session API verifies signed server directories from the HTTPS origins selected for an invitation. Introduction selection prefers distinct operator signing keys.

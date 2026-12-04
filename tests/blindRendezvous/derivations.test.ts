@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { encodeRoomPolicyV1, hashRoomPolicyV1 } from "../../src/roomPolicy";
+import { encodeRoomPolicyV1, hashRoomPolicyV2 } from "../../src/roomPolicy";
 import {
   addressBookPresenceRank,
   authorityPresenceRank,
@@ -147,9 +147,9 @@ describe("the specification's published policy vector", () => {
     );
   });
 
-  test("its published v1 policy hash matches the shipped hash function", async () => {
-    expect(hex(await hashRoomPolicyV1(DEFAULT_BLIND_SESSION_POLICY_V1))).toBe(
-      "87456f93e509440102dbd4c77534963820c77a32d98a5b18de9af1dedfd704bb",
+  test("the current SHA-512 digest commits to the published policy encoding", async () => {
+    expect(hex(await hashRoomPolicyV2(DEFAULT_BLIND_SESSION_POLICY_V1))).toBe(
+      "dd1670173f7ff3a68902359ee168e1a1fe177e63a833c872fbd41a957444bf31b7c5fb91aa5ab02a6fb9369026c182e289fa80a91881b8e86ac77dbd10508175",
     );
   });
 

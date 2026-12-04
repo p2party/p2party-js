@@ -179,7 +179,7 @@ const pingPong = async (
 
 test("an algorithm-tagged contact has a separate fingerprint and routing namespace", () => {
   const route = "11".repeat(32);
-  const pin = { suite: "ML-DSA-65" as const, fingerprint: "22".repeat(32) };
+  const pin = { suite: "ML-DSA-65" as const, fingerprint: "22".repeat(64) };
   expect(readSigningIdentityId(signingIdentityId(pin))).toEqual({
     publicKey: pin.fingerprint,
     credential: pin,
@@ -187,6 +187,7 @@ test("an algorithm-tagged contact has a separate fingerprint and routing namespa
   expect(readSigningIdentityId(route)).toEqual({ publicKey: route });
   expect(readSigningIdentityId("ff" + route + pin.fingerprint)).toBeUndefined();
   expect(readSigningIdentityId("ff" + route)).toBeUndefined();
+  expect(readSigningIdentityId("01" + route)).toBeUndefined();
 });
 
 const nativeProviderPath = process.env.P2PARTY_CONTACT_PROVIDER;
@@ -220,7 +221,7 @@ test.skipIf(!nativeProviderPath)(
         verifyContactDigest(
           "group",
           proof,
-          { ...a, fingerprint: "00".repeat(32) },
+          { ...a, fingerprint: "00".repeat(64) },
           digest,
           provider,
         ),

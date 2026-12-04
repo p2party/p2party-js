@@ -4,7 +4,7 @@ export const ROOM_CAPABILITY_BYTES = 32;
 export const ROOM_CAPABILITY_HEX_CHARS = ROOM_CAPABILITY_BYTES * 2;
 export const ROOM_CAPABILITY_BASE64URL_CHARS = 43;
 export const ROOM_INVITE_WORDS = 24;
-export const ROOM_INVITE_VERSION = 1;
+export const ROOM_INVITE_VERSION = 3;
 export const ROOM_INVITE_PREFIX = `v${String(ROOM_INVITE_VERSION)}.`;
 export const ROOM_INVITE_WORDLIST_ID = "p2party-invite-en-v1";
 
@@ -13,7 +13,7 @@ const BASE64URL_ALPHABET =
 const HEX_PATTERN = /^[0-9a-fA-F]{64}$/u;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 const CHECKSUM_DOMAIN = new TextEncoder().encode(
-  "p2party/room-invite/checksum/v1\u0000",
+  "p2party/room-invite/checksum/v3\u0000",
 );
 
 if (wordlist.length !== 2048 || new Set(wordlist).size !== 2048)
@@ -114,11 +114,7 @@ export const decodeRoomCapabilityBase64Url = (encoded: string): Uint8Array => {
 export const decodeRoomCapability = (encoded: string): Uint8Array => {
   if (typeof encoded !== "string")
     throw new TypeError("Room capability must be a string");
-  if (
-    encoded.startsWith(ROOM_INVITE_PREFIX) ||
-    encoded.startsWith(`#${ROOM_INVITE_PREFIX}`)
-  )
-    return decodeRoomInviteFragment(encoded);
+  if (/^#?v[0-9]+\./u.test(encoded)) return decodeRoomInviteFragment(encoded);
   if (encoded.length === ROOM_CAPABILITY_HEX_CHARS) return hexToBytes(encoded);
   return decodeRoomCapabilityBase64Url(encoded);
 };
@@ -134,6 +130,10 @@ export const decodeRoomInviteFragment = (fragment: string): Uint8Array => {
   if (typeof fragment !== "string")
     throw new TypeError("Room invite fragment must be a string");
   const withoutHash = fragment.startsWith("#") ? fragment.slice(1) : fragment;
+  if (withoutHash.startsWith("v1."))
+    throw new Error(
+      "This room invitation has retired. Ask a member for a new invitation.",
+    );
   if (!withoutHash.startsWith(ROOM_INVITE_PREFIX))
     throw new Error("Unsupported room invite version");
   return decodeRoomCapabilityBase64Url(
@@ -143,7 +143,7 @@ export const decodeRoomInviteFragment = (fragment: string): Uint8Array => {
 
 const roomInviteChecksum = async (capability: Uint8Array): Promise<number> => {
   const digest = await globalThis.crypto.subtle.digest(
-    "SHA-256",
+    "SHA-512",
     concatenate(CHECKSUM_DOMAIN, capability),
   );
   return new Uint8Array(digest)[0];
@@ -197,7 +197,7 @@ export const encodeRoomCapabilityWords = async (
   const indexes = bytesToWordIndexes(withChecksum);
   if (indexes.length !== ROOM_INVITE_WORDS)
     throw new Error("Room invite word encoding has an unexpected length");
-  return indexes.map((index) => wordlist[index]).join(" ");
+  return ROOM_INVITE_PREFIX + indexes.map((index) => wordlist[index]).join(" ");
 };
 
 export const decodeRoomCapabilityWords = async (
@@ -206,7 +206,12 @@ export const decodeRoomCapabilityWords = async (
   if (typeof encoded !== "string")
     throw new TypeError("Room invite words must be a string");
   const normalized = encoded.normalize("NFKD").trim().toLowerCase();
-  const words = normalized.length === 0 ? [] : normalized.split(/\s+/u);
+  if (!normalized.startsWith(ROOM_INVITE_PREFIX))
+    throw new Error(
+      "These invitation words need a current version. Ask a member for a new invitation.",
+    );
+  const phrase = normalized.slice(ROOM_INVITE_PREFIX.length);
+  const words = phrase.length === 0 ? [] : phrase.split(/\s+/u);
   if (words.length !== ROOM_INVITE_WORDS)
     throw new Error("Room invite must contain exactly 24 words");
   const indexes = words.map((word) => {

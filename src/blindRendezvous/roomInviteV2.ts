@@ -1,22 +1,8 @@
-/**
- * Version-safe invitation parsing.
- *
- * REQ-001 keeps the user-facing flow identical — one capability, one `/r`
- * link, one QR code — while making the rendezvous version explicit in the
- * fragment. Every deployed form (compact, `v1.`, 24-word, legacy hex) keeps its
- * legacy-signaling meaning forever; blind rendezvous uses `v2.`.
- *
- * The two versions must never be silently interchangeable in either
- * direction: an old client rejects `v2.` as unsupported rather than joining a
- * different room, and a new client executes `v1.` only through the separately
- * installed legacy-signaling adapter.
- *
- * This module deliberately does not parse whole URLs. The page extracts
- * `location.hash` and passes the fragment in, exactly as today.
- */
+/** Parse named room and blind room invitations without crossing their transport namespaces. */
 
 import {
-  decodeRoomCapability,
+  decodeRoomInviteFragment,
+  ROOM_INVITE_VERSION,
   decodeRoomCapabilityBase64Url,
   encodeRoomCapabilityBase64Url,
 } from "../roomInvite";
@@ -41,8 +27,8 @@ export const BLIND_ROOM_INVITE_PREFIX = "v2.";
  */
 export const MAX_INVITE_POLICY_BYTES = 512;
 
-export type LegacyRoomInviteV1 = {
-  version: 1;
+export type SignalingRoomInviteV3 = {
+  version: typeof ROOM_INVITE_VERSION;
   capability: Uint8Array;
 };
 
@@ -55,7 +41,7 @@ export type BlindRoomInviteV2 =
       roomPolicy: RoomPolicyV4;
     };
 
-export type ParsedRoomInvite = LegacyRoomInviteV1 | BlindRoomInviteV2;
+export type ParsedRoomInvite = SignalingRoomInviteV3 | BlindRoomInviteV2;
 
 export class RoomInviteParseError extends Error {
   override readonly name = "RoomInviteParseError";
@@ -66,18 +52,18 @@ export class RoomInviteParseError extends Error {
 }
 
 /**
- * Thrown when a v1 invitation is executed in a build without the optional
+ * Thrown when a current signaling invitation is executed in a build without the optional
  * legacy-signaling adapter. It is raised before any adapter or network work
- * and before capability or identity disclosure, and it never maps v1 to v2.
+ * and before capability or identity disclosure, and it never reinterprets a signaling invitation as blind.
  */
 export class LegacySignalingAdapterUnavailableError extends Error {
   override readonly name = "LegacySignalingAdapterUnavailableError";
   readonly code = "legacy-signaling-adapter-unavailable";
-  readonly inviteVersion = 1;
+  readonly inviteVersion = ROOM_INVITE_VERSION;
 
   constructor() {
     super(
-      "This build has no legacy-signaling adapter, so a v1 invitation cannot be joined.",
+      "This build has no legacy-signaling adapter, so this signaling invitation cannot be joined.",
     );
   }
 }
@@ -124,22 +110,16 @@ export const parseRoomInvite = (fragment: string): ParsedRoomInvite => {
   if (value.startsWith(BLIND_ROOM_INVITE_PREFIX))
     return parseBlindRoomInviteV2(value);
 
-  // Everything else keeps its deployed legacy-signaling meaning. The legacy
-  // decoder owns those forms; this module does not restate them.
-  return {
-    version: 1,
-    capability: decodeLegacyCapability(value),
-  };
-};
-
-const decodeLegacyCapability = (value: string): Uint8Array => {
-  const separator = value.indexOf(".");
-  const version = separator > 0 ? value.slice(0, separator) : "";
-  if (/^v\d+$/u.test(version) && version !== "v1")
-    fail(`unsupported room invite version "${version}"`);
-  // Routed through the deployed decoder so v1, compact, and legacy-hex forms
-  // stay byte-identical.
-  return decodeRoomCapability(value);
+  try {
+    return {
+      version: ROOM_INVITE_VERSION,
+      capability: decodeRoomInviteFragment(value),
+    };
+  } catch (error) {
+    throw new RoomInviteParseError(
+      error instanceof Error ? error.message : "Unsupported room invitation",
+    );
+  }
 };
 
 const parseBlindRoomInviteV2 = (value: string): BlindRoomInviteV2 => {

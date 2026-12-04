@@ -27,7 +27,7 @@ import type { HandshakeTransport } from "../handlers/handshakeCore";
 
 const utf8 = new TextEncoder();
 const derivationDomain = utf8.encode("p2party/signing-identity/recovery/v1");
-const policyDomain = utf8.encode("p2party/session/contact-auth/v1\0");
+const policyDomain = utf8.encode("p2party/session/contact-auth/v2\0");
 const exporterDomain = utf8.encode("p2party/session/contact-exporter/v1\0");
 type ProviderSource =
   ContactSignatureProvider | (() => Promise<ContactSignatureProvider>);
@@ -213,7 +213,7 @@ const encodePin = (key?: ContactCredential) =>
         Uint8Array.of(contactSuites[key.suite].id),
         hexToUint8Array(key.fingerprint),
       )
-    : new Uint8Array(33);
+    : new Uint8Array(65);
 export async function bindContactPolicy(
   base: Uint8Array,
   local: ContactCredential | undefined,
@@ -223,7 +223,6 @@ export async function bindContactPolicy(
   // Encode the variable-length original input and both fixed-size pins explicitly.
   const length = new Uint8Array(4);
   new DataView(length.buffer).setUint32(0, base.length, false);
-  // Normal v4 channel inputs contain four 32-byte values and are longer than this digest.
   const policy = joinBytes(
     policyDomain,
     length,
@@ -231,7 +230,7 @@ export async function bindContactPolicy(
     encodePin(initiator ? local : peer),
     encodePin(initiator ? peer : local),
   );
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", policy));
+  return new Uint8Array(await crypto.subtle.digest("SHA-512", policy));
 }
 
 export async function signContactDigest(

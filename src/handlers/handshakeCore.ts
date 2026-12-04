@@ -1,3 +1,4 @@
+import { PQ_HEALING_BINDING_BYTES } from "../cryptography/pqHealing";
 import { requireAllowedSigningSuite } from "../contactIdentity";
 import type { SessionContactAuthentication } from "../contactIdentity";
 import {
@@ -108,7 +109,7 @@ export const buildChannelInput = (p: ChannelInputParams): Uint8Array => {
 
 // Key-confirmation domain separator (local to the handshake; only ever hashed
 // into the MAC input, never on the wire outside it).
-const HS_KC_DOMAIN = new TextEncoder().encode("p2party-v4-hs-kc-transcript-v4");
+const HS_KC_DOMAIN = new TextEncoder().encode("p2party-v4-hs-kc-transcript-v5");
 // The three chained confirmation flights authenticate progressively stronger
 // inputs. The responder must send before it knows the initiator's ratchet key;
 // the initiator proof binds that key plus the responder proof; the final
@@ -147,7 +148,7 @@ const PQ_HEALING_ROOT_INFO = new TextEncoder().encode(
   "p2party-v4-pq-healing-root-v1",
 );
 const PQ_HEALING_BINDING_DOMAIN = new TextEncoder().encode(
-  "p2party-v4-pq-healing-binding-v1\u0000",
+  "p2party-v4-pq-healing-binding-v2\u0000",
 );
 // CPace generator session-id (D1). The generator G = deriveGenerator(pin, sid,
 // CI) must be byte-identical on both legs, so both must feed the SAME sid. We
@@ -674,12 +675,12 @@ export const performHandshakeCore = async (
       mlKemCiphertextR,
     ]);
     try {
-      pqHealingBinding = new Uint8Array(
-        await crypto.subtle.digest(
-          "SHA-256",
-          pqBindingInput.slice().buffer as ArrayBuffer,
-        ),
+      // The fixed-width recovery record reserves 32 bytes for the edge binding.
+      const digest = await crypto.subtle.digest(
+        "SHA-512",
+        Uint8Array.from(pqBindingInput),
       );
+      pqHealingBinding = new Uint8Array(digest, 0, PQ_HEALING_BINDING_BYTES);
     } finally {
       pqBindingInput.fill(0);
     }

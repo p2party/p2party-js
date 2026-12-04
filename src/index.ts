@@ -1277,13 +1277,22 @@ const listPendingMessages = async (
   return (result.manifests ?? []).map(pendingMessageView);
 };
 
-const resumeAttempts = new Map<string, Promise<SendMessageResult[]>>();
+type ResumeAttempt = { full: boolean; work: Promise<SendMessageResult[]> };
+const resumeAttempts = new Map<string, ResumeAttempt>();
 /** Retry retained bytes on matching authenticated edges; never connects or supplies credentials. */
-const resumePendingMessages = (
+const resumePendingRecipients = (
   roomId: string,
+  directRecipients?: readonly string[],
 ): Promise<SendMessageResult[]> => {
   const active = resumeAttempts.get(roomId);
-  if (active) return active;
+  if (active) {
+    if (!directRecipients && active.full) return active.work;
+    // The attempt owns the transfer lease. Re-read all persisted receipts after
+    // it releases before retrying only the newly eligible recipients.
+    return active.work
+      .catch(() => [])
+      .then(() => resumePendingRecipients(roomId, directRecipients));
+  }
   const run = async (): Promise<SendMessageResult[]> => {
     if (!store.getState().signalingServer.isVerified) return [];
     const pending = await listPendingMessages(roomId);
@@ -1299,6 +1308,26 @@ const resumePendingMessages = (
       )
         break;
       if (!message.retryable || message.retryAfter > Date.now()) continue;
+      const eligible = directRecipients?.filter(
+        (key) =>
+          !message.relayOnly &&
+          message.remainingRecipients.some(
+            (r) =>
+              r.publicKey === key &&
+              r.pendingReason === "direct-connection-required",
+          ) &&
+          snapshotPeerConnections().some(
+            (pc) =>
+              pc.roomId === roomId &&
+              pc.withPeerPublicKey === key &&
+              pc.connectionState === "connected" &&
+              pc.relayPath &&
+              !pc.relayPath.acceptsRelay &&
+              room.handshakeStatusByPeer?.[pc.withPeerId]?.status ===
+                "authenticated",
+          ),
+      );
+      if (eligible && !eligible.length) continue;
       const hasRecipient = Object.values(room.handshakeStatusByPeer ?? {}).some(
         (status) =>
           status.status === "authenticated" &&
@@ -1319,6 +1348,7 @@ const resumePendingMessages = (
           webrtcApi.endpoints.sendMessage.initiate(
             {
               transferId: message.transferId,
+              directRecipients: eligible,
               roomId,
               label: message.channelLabel,
             },
@@ -1340,7 +1370,7 @@ const resumePendingMessages = (
   const work = run().finally(() => {
     resumeAttempts.delete(roomId);
   });
-  resumeAttempts.set(roomId, work);
+  resumeAttempts.set(roomId, { full: !directRecipients, work });
   return work;
 };
 
@@ -1365,9 +1395,13 @@ const cancelPendingMessage = async (
   );
 };
 
+const resumePendingMessages = (roomId: string) =>
+  resumePendingRecipients(roomId);
+
 const leaseRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
-registerOutboxResume(async (roomId) => {
-  await resumePendingMessages(roomId);
+registerOutboxResume(async (roomId, directRecipients) => {
+  await resumePendingRecipients(roomId, directRecipients);
+  if (directRecipients) return;
   // A reload may authenticate before the previous tab's lease expires. One
   // delayed claim follows this authentication event; failure never rearms it.
   if (leaseRetryTimers.has(roomId)) return;

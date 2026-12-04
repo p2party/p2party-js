@@ -119,6 +119,27 @@ describe("outbox authentication event coalescing", () => {
     expect(calls).toBe(2);
   });
 
+  test("overlapping direct proofs wake only the matching room recipients", async () => {
+    const clock = new Clock();
+    const coordinator = createOutboxResumeCoordinator(clock);
+    const calls: Array<[string, readonly string[] | undefined]> = [];
+    coordinator.register(async (room, recipients) => {
+      calls.push([room, recipients]);
+    });
+    await coordinator.resume("A", "B");
+    const a = coordinator.resume("A", "C");
+    const b = coordinator.resume("A", "D");
+    const duplicate = coordinator.resume("A", "C");
+    await coordinator.resume("other", "D");
+    await clock.advance(5000);
+    await Promise.all([a, b, duplicate]);
+    expect(calls).toEqual([
+      ["A", ["B"]],
+      ["other", ["D"]],
+      ["A", ["C", "D"]],
+    ]);
+  });
+
   test("rooms have independent event budgets", async () => {
     const clock = new Clock();
     const coordinator = createOutboxResumeCoordinator(clock);

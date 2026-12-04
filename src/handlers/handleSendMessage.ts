@@ -95,6 +95,8 @@ import {
   scheduledSendProgress,
   waitForScheduledDelivery,
 } from "./coverTransfer";
+import { DirectConnectionRequiredError } from "../api/webrtc/pathUpgrade";
+import { resumeRoomOutbox } from "./outboxCoordinator";
 import { advanceSendingRatchet } from "./ratchetPersist";
 import {
   claimTransfer,
@@ -1717,6 +1719,15 @@ export const sendWithReconcile = async (
   let messageKey: Uint8Array;
   let header: RatchetHeader;
   let pqContext: PqMessageKeyContext | null;
+  let releaseDirect: (() => void) | undefined;
+  try {
+    releaseDirect = epc.relayPath?.reservePayload(
+      message.plaintextBytes ?? Infinity,
+    );
+  } catch (error) {
+    closeTransferChannel(channel);
+    throw error;
+  }
   try {
     const stepped = await ratchetStep(epc, roomId, encryptionModule);
     if (signal?.aborted) {
@@ -1728,6 +1739,8 @@ export const sendWithReconcile = async (
     header = stepped.header;
     pqContext = stepped.pqContext;
   } catch (error) {
+    releaseDirect?.();
+    closeTransferChannel(channel);
     throw new Error("v3 send: ratchet advance failed", {
       cause: error,
     });
@@ -1735,15 +1748,10 @@ export const sendWithReconcile = async (
 
   let currentChannel = channel;
   let currentEpc = epc;
-  let releaseDirect: (() => void) | undefined;
   // v4: the combined key for this ratchet step, derived once and used for
   // every chunk of every pass. A re-bind that re-steps the ratchet replaces it.
   let chunkSealer = null as MessageChunkSealer | null;
   const runTransfer = async (): Promise<void> => {
-    if (currentEpc.relayPath)
-      releaseDirect = currentEpc.relayPath.reservePayload(
-        message.plaintextBytes ?? Infinity,
-      );
     let sealer = createMessageChunkSealer(
       messageKey,
       header,
@@ -1855,6 +1863,12 @@ export const sendWithReconcile = async (
         // over, so the old generation's secrets are wiped by the re-bind
         // instead of being dropped un-wiped when `pqContext` is reassigned.
         let rebound: TransferCipher;
+        const newReservation =
+          currentEpc !== resumed.epc
+            ? resumed.epc.relayPath?.reservePayload(
+                message.plaintextBytes ?? Infinity,
+              )
+            : undefined;
         try {
           rebound = await bindTransferCipherToConnection(
             {
@@ -1872,6 +1886,7 @@ export const sendWithReconcile = async (
             signal,
           );
         } catch (error) {
+          newReservation?.();
           if (!isResumableRebindFailure(error, signal)) throw error;
           // The generation we resumed onto never opened its gate — it was
           // replaced first. Nothing was re-derived, so the cipher is still the
@@ -1884,10 +1899,7 @@ export const sendWithReconcile = async (
           continue;
         }
         const restepped = rebound.messageKey !== messageKey;
-        if (currentEpc !== rebound.epc)
-          releaseDirect = rebound.epc.relayPath?.reservePayload(
-            message.plaintextBytes ?? Infinity,
-          );
+        if (currentEpc !== rebound.epc) releaseDirect = newReservation;
         currentEpc = rebound.epc;
         transportGateLease = rebound.lease;
         messageKey = rebound.messageKey;
@@ -2575,15 +2587,21 @@ export const handleSendMessage = async (
   metadataSchemaVersion = 1,
   relayRecipients?: readonly string[],
   resumeOnRelay = false,
+  directRecipients?: readonly string[],
 ): Promise<SendMessageResult | undefined> => {
   const transfer = claimTransfer(roomId, transferId);
   let session: OutboxSession | undefined;
   let prepared = false;
   let failure: unknown;
+  const waitingForDirect = new Map<string, IRTCPeerConnection>();
   try {
     const relayOnly = relayRecipients !== undefined || resumeOnRelay;
     // A restricted attempt can only open or re-open channels on these native
     // relay-only transports. A subsequent attempt takes a fresh snapshot.
+    if (directRecipients && (data !== undefined || relayOnly))
+      throw new Error(
+        "A direct path may only resume a pending direct-eligible transfer",
+      );
     const peerConnections = relayOnly
       ? allConnections.filter(isRelayTransport)
       : allConnections;
@@ -2759,7 +2777,14 @@ export const handleSendMessage = async (
     transfer.bindMerkleRoot(merkleRootHex);
     transfer.bindHash(hashHex);
     const targets: PeerSendTarget[] = manifest.recipients
-      .filter((r) => !r.delivered && !r.cancelled)
+      .filter(
+        (r) =>
+          !r.delivered &&
+          !r.cancelled &&
+          (!directRecipients ||
+            (r.pendingReason === "direct-connection-required" &&
+              directRecipients.includes(r.publicKey))),
+      )
       .map((recipient) => {
         const epc = peerConnections.find(
           (p) =>
@@ -2841,11 +2866,16 @@ export const handleSendMessage = async (
             ),
     );
     for (const outcome of fanout.outcomes) {
-      if (outcome.status !== "delivered") continue;
       const recipient = targets.find(
         (target) => target.peerId === outcome.peerId,
       );
-      if (recipient?.epc)
+      if (
+        recipient?.epc &&
+        outcome.status === "failed" &&
+        outcome.reason instanceof DirectConnectionRequiredError
+      )
+        waitingForDirect.set(recipient.epc.withPeerPublicKey, recipient.epc);
+      if (outcome.status === "delivered" && recipient?.epc)
         await persistOutboundReceipt({
           roomId,
           peerId: outcome.peerId,
@@ -2862,7 +2892,9 @@ export const handleSendMessage = async (
     )
       throw new MessageDeliveryError(
         result,
-        "Message is pending; no recipient confirmed delivery in this attempt",
+        waitingForDirect.size === targets.length
+          ? "This file is waiting for a direct connection"
+          : "Message is pending; no recipient confirmed delivery in this attempt",
       );
     return result;
   } catch (error) {
@@ -2882,6 +2914,7 @@ export const handleSendMessage = async (
           await outboxRequest({
             kind: "release",
             lease: session.lease,
+            waitingForDirect: [...waitingForDirect.keys()],
             lastError:
               failure instanceof Error
                 ? failure.message
@@ -2889,6 +2922,16 @@ export const handleSendMessage = async (
                   ? String(failure)
                   : undefined,
           });
+        // The proof can arrive before the first send has released its lease.
+        for (const [key, edge] of waitingForDirect) {
+          if (
+            allConnections.includes(edge) &&
+            edge.relayPath &&
+            !edge.relayPath.acceptsRelay &&
+            isResumableAuthenticatedTransport(edge, roomId, edge.withPeerId)
+          )
+            void resumeRoomOutbox(roomId, key).catch(debugLog);
+        }
       } catch (error) {
         debugLog(error);
       }

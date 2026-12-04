@@ -182,6 +182,8 @@ export interface RTCOpenChannelParams {
 }
 
 export interface RTCSendMessageParams {
+  /** Internal outbox wake following direct delivery on authenticated edges. */
+  directRecipients?: readonly string[];
   relayRecipients?: readonly string[];
   /** Random 32-byte lowercase-hex identity allocated by the public API. */
   transferId: string;

@@ -203,6 +203,24 @@ describe("durable outbox transactions across worker lifetimes", () => {
     db.close();
   });
 
+  test("a direct-only wait is retained for the identified recipient across ownership changes", async () => {
+    const lease = await prepare();
+    await executeOutbox({
+      kind: "release",
+      lease,
+      waitingForDirect: [recipient],
+    });
+    const pending = await claim(lease);
+    expect(pending.manifest!.recipients.map((r) => r.pendingReason)).toEqual([
+      "direct-connection-required",
+      undefined,
+    ]);
+    await executeOutbox({ kind: "release", lease: pending.lease! });
+    expect((await claim(lease)).manifest!.recipients[0].pendingReason).toBe(
+      "direct-connection-required",
+    );
+  });
+
   test("two independent IDB claim transactions admit exactly one tab", async () => {
     const lease = await prepare();
     now += OUTBOX_LEASE_MS + 1;

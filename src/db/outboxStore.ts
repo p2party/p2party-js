@@ -371,6 +371,15 @@ export async function executeOutbox(
         row.leaseUntil = 0;
         row.phase = "pending";
         row.lastError = request.lastError?.slice(0, 240);
+        const waiting = new Set(request.waitingForDirect);
+        for (const recipient of row.recipients) {
+          if (
+            waiting.has(recipient.publicKey) &&
+            !recipient.delivered &&
+            !recipient.cancelled
+          )
+            recipient.pendingReason = "direct-connection-required";
+        }
       } else row.leaseUntil = now + OUTBOX_LEASE_MS;
       row.updatedAt = now;
       if (row.recipients.every((r) => r.delivered || r.cancelled))

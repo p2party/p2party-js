@@ -1,6 +1,9 @@
 export { discardRoomOutbox } from "./outbox";
 
-type Resume = (roomId: string) => Promise<unknown>;
+type Resume = (
+  roomId: string,
+  directRecipients?: readonly string[],
+) => Promise<unknown>;
 interface Clock {
   now(): number;
   sleep(delayMs: number, signal: AbortSignal): Promise<void>;
@@ -9,6 +12,8 @@ interface Clock {
 interface PendingPass {
   controller: AbortController;
   requested: boolean;
+  fullPass: boolean;
+  directRecipients: Set<string>;
   scheduled: boolean;
   running: boolean;
   promise: Promise<void>;
@@ -56,11 +61,16 @@ export const createOutboxResumeCoordinator = (
       // Events before this pass starts are covered by this pass. Events during
       // its awaits request exactly one additional pass, including on failure.
       pass.requested = false;
+      const directRecipients = pass.fullPass
+        ? undefined
+        : [...pass.directRecipients];
+      pass.fullPass = false;
+      pass.directRecipients.clear();
       attemptedAt.set(roomId, clock.now());
       if (attemptedAt.size > 128)
         attemptedAt.delete(attemptedAt.keys().next().value!);
       try {
-        await resume?.(roomId);
+        await resume?.(roomId, directRecipients);
       } catch (error) {
         pass.failed = true;
         pass.error = error;
@@ -94,11 +104,13 @@ export const createOutboxResumeCoordinator = (
     register(handler: Resume): void {
       resume = handler;
     },
-    resume(roomId: string): Promise<void> {
+    resume(roomId: string, directRecipient?: string): Promise<void> {
       if (!resume) return Promise.resolve();
       const existing = pending.get(roomId);
       if (existing) {
         existing.requested = true;
+        if (directRecipient === undefined) existing.fullPass = true;
+        else existing.directRecipients.add(directRecipient);
         pump(roomId, existing);
         return existing.promise;
       }
@@ -111,6 +123,10 @@ export const createOutboxResumeCoordinator = (
       const pass: PendingPass = {
         controller: new AbortController(),
         requested: true,
+        fullPass: directRecipient === undefined,
+        directRecipients: new Set(
+          directRecipient === undefined ? [] : [directRecipient],
+        ),
         scheduled: false,
         running: false,
         failed: false,

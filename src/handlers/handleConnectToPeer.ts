@@ -3,6 +3,7 @@ import {
   observeNewRoomEdge,
   reportRelayStage,
 } from "../utils/roomConnectionObservation";
+import { resumeRoomOutbox } from "./outboxCoordinator";
 import { DirectFirstRelay } from "../api/webrtc/pathUpgrade";
 import { directIceConfiguration } from "../utils/directIce";
 import { isRatchetGateOpen } from "./ratchetGate";
@@ -223,6 +224,9 @@ export const handleConnectToPeer = async (
             authenticated: () =>
               peerConnections.includes(epc) &&
               isRatchetGateOpen(roomId, peerId, epc.ratchetGateLease),
+            onDirectDelivery: () => {
+              void resumeRoomOutbox(roomId, peerPublicKey).catch(debugLog);
+            },
             observe: (stage, reason) =>
               reportRelayStage(roomId, {
                 stage,

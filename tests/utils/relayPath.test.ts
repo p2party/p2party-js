@@ -75,6 +75,7 @@ function fixture(caller: RTCConfiguration = direct) {
   const pc = new Peer(),
     events: string[] = [],
     incoming: object[] = [];
+  let directProofs = 0;
   let requests = 0,
     returns = 0;
   const path = new DirectFirstRelay(
@@ -82,6 +83,9 @@ function fixture(caller: RTCConfiguration = direct) {
     {
       authenticated: () => pc.iceConnectionState === "connected",
       initiator: true,
+      onDirectDelivery: () => {
+        directProofs++;
+      },
       incomingSignal: async (frame) => {
         incoming.push(frame);
       },
@@ -98,7 +102,14 @@ function fixture(caller: RTCConfiguration = direct) {
     },
     caller,
   );
-  return { pc, path, events, incoming, counts: () => [requests, returns] };
+  return {
+    pc,
+    path,
+    events,
+    incoming,
+    directProofs: () => directProofs,
+    counts: () => [requests, returns],
+  };
 }
 describe("direct-first ICE", () => {
   test("keeps the existing relay in the answer to an authenticated direct-path retry", async () => {
@@ -210,7 +221,7 @@ describe("direct-first ICE", () => {
     }
   }, 10000);
   test("one fallback and a retry with the same grant until direct delivery is proved", async () => {
-    const { pc, path, counts, events } = fixture();
+    const { pc, path, counts, events, directProofs } = fixture();
     try {
       pc.iceConnectionState = "failed";
       pc.dispatchEvent(new Event("iceconnectionstatechange"));
@@ -243,12 +254,16 @@ describe("direct-first ICE", () => {
       await tick();
       const fresh = JSON.parse(pc.channel.sent.at(-1)!).ping;
       expect(fresh).not.toBe(ping);
+      expect(directProofs()).toBe(0);
       pc.channel.receive({ ping });
       await tick();
       expect(JSON.parse(pc.channel.sent.at(-1)!)).toEqual({ ack: ping });
       pc.channel.receive({ ack: fresh });
       await tick();
       expect(counts()).toEqual([1, 1]);
+      pc.channel.receive({ ack: fresh });
+      await tick();
+      expect(directProofs()).toBe(1);
       expect(pc.config.iceServers).toEqual(direct.iceServers);
       expect(events).toEqual([
         "relay-requested",

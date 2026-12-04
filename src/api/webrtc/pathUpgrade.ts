@@ -19,6 +19,14 @@ import {
 
 export const RELAY_CONTROL_CHANNEL = "p2party/ice-restart/v1";
 export const MAX_HOSTED_RELAY_FILE_BYTES = 1024 * 1024;
+export class DirectConnectionRequiredError extends Error {
+  readonly code = "direct-connection-required";
+  constructor() {
+    super("This file is waiting for a direct connection");
+    this.name = "DirectConnectionRequiredError";
+  }
+}
+
 type SignalFrame =
   | { description: RTCSessionDescriptionInit }
   | { candidate: RTCIceCandidateInit };
@@ -26,6 +34,7 @@ type PathOptions = {
   issuer: () => RelayIssuer;
   authenticated: () => boolean;
   initiator: boolean;
+  onDirectDelivery?: () => void;
   incomingSignal: (frame: SignalFrame) => Promise<void>;
   observe: (stage: RelayObservation["stage"], reason?: string) => void;
 };
@@ -135,8 +144,7 @@ export class DirectFirstRelay {
       totalBytes <= MAX_HOSTED_RELAY_FILE_BYTES
     )
       return;
-    if (this.#allowRelay)
-      throw new Error("This file is waiting for a direct connection");
+    if (this.#allowRelay) throw new DirectConnectionRequiredError();
     this.#directTransfers++;
     return () => {
       this.#directTransfers--;
@@ -340,6 +348,7 @@ export class DirectFirstRelay {
         this.#testingDirect = false;
         this.#appliedServers = undefined;
         if (this.#sawRelay) this.options.observe("path-upgraded");
+        this.options.onDirectDelivery?.();
       }
       await this.returnSlot();
     } else if (

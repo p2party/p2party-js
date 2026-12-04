@@ -34,6 +34,7 @@ const webrtcMessageQuery: BaseQueryFn<
 > = async (
   {
     data,
+    directRecipients,
     relayRecipients,
     transferId,
     label,
@@ -108,6 +109,7 @@ const webrtcMessageQuery: BaseQueryFn<
       metadataSchemaVersion,
       relayRecipients,
       pending?.relayOnly,
+      directRecipients,
     );
   }
 };

@@ -10,6 +10,7 @@ export interface OutboxRecipient {
   peerId: string;
   publicKey: string;
   delivered: boolean;
+  pendingReason?: "direct-connection-required";
   cancelled?: boolean;
 }
 
@@ -94,7 +95,12 @@ export type OutboxRequest =
   | { kind: "selfChunk"; lease: OutboxLease; chunk: Chunk }
   | { kind: "selfMessage"; lease: OutboxLease; message: MessageData }
   | { kind: "renew"; lease: OutboxLease }
-  | { kind: "release"; lease: OutboxLease; lastError?: string }
+  | {
+      kind: "release";
+      lease: OutboxLease;
+      lastError?: string;
+      waitingForDirect?: string[];
+    }
   | { kind: "receipt"; receipt: OutboxReceipt }
   | { kind: "list"; senderPublicKey: string; roomId?: string }
   | {

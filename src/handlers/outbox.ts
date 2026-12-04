@@ -24,7 +24,11 @@ export interface PendingMessage {
   updatedAt: number;
   expiresAt: number;
   phase: "staging" | "pending" | "sending";
-  remainingRecipients: Array<{ peerId: string; publicKey: string }>;
+  remainingRecipients: Array<{
+    peerId: string;
+    publicKey: string;
+    pendingReason?: "direct-connection-required";
+  }>;
   lastError?: string;
   retryable: boolean;
   retryAfter: number;
@@ -45,7 +49,11 @@ export const pendingMessageView = (row: OutboxManifest): PendingMessage => ({
   phase: row.phase,
   remainingRecipients: row.recipients
     .filter((r) => !r.delivered && !r.cancelled)
-    .map(({ peerId, publicKey }) => ({ peerId, publicKey })),
+    .map(({ peerId, publicKey, pendingReason }) => ({
+      peerId,
+      publicKey,
+      ...(pendingReason && { pendingReason }),
+    })),
   lastError: row.lastError,
   retryable: row.phase !== "staging" && row.expiresAt > Date.now(),
   retryAfter: row.leaseUntil,

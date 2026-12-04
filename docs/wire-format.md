@@ -12,18 +12,21 @@ For what these frames do and do not protect, read the
 
 One tag byte leads every frame on a data channel.
 
-| Tag | Name                    | Size on the wire | Carries                               |
-| --- | ----------------------- | ---------------- | ------------------------------------- |
-| 1   | `HANDSHAKE`             | step-dependent   | HELLO, CONFIRM, FINISH                |
-| 2   | `CHUNK`                 | 65,490 B         | one fixed application cell            |
-| 3   | `RECEIPT`               | 65 B             | SHA-512 acknowledgement token         |
-| 4   | `COVER`                 | 65,490 B         | scheduled dummy or encrypted control  |
-| 5   | `PQ_CONTROL`            | 65,490 B         | sparse-PQ OFFER / ADVANCE / ACK       |
-| 6   | `IMMEDIATE_DISPOSITION` | 66 B             | immediate resume capability or CANCEL |
+| Tag | Name                    | Size on the wire                         | Carries                                              |
+| --- | ----------------------- | ---------------------------------------- | ---------------------------------------------------- |
+| 1   | `HANDSHAKE`             | step-dependent                           | HELLO, CONFIRM, FINISH                               |
+| 2   | `CHUNK`                 | 65,490 B                                 | one fixed application cell                           |
+| 3   | `RECEIPT`               | 65 B                                     | SHA-512 acknowledgement token                        |
+| 4   | `COVER`                 | 65,490 B                                 | scheduled dummy or encrypted control                 |
+| 5   | `PQ_CONTROL`            | 65,490 B                                 | sparse-PQ OFFER / ADVANCE / ACK                      |
+| 6   | `IMMEDIATE_DISPOSITION` | 66 B                                     | immediate resume capability or CANCEL                |
+| 7   | `CONFIRMED_EXCHANGE`    | 16,413 B immediate or 65,490 B scheduled | next recipient-specific ML-KEM-1024 + HQC-5 exchange |
 
 Tags 2, 4, and 5 have equal payload lengths. The frame tags travel inside
 WebRTC's DTLS transport; packetization, timing and total traffic remain
 observable. Scheduled real data uses tag 2 in a scheduled lane slot.
+
+A named room commits to the confirmed suite in policy version 2. After pair authentication, one receiver-originated offer, one advance and one confirmation prepare a single outgoing message in one direction. Each encrypted exchange control is 16,412 bytes before the named carrier adds its tag. Scheduled rooms put these records in existing full-size cover slots. The per-recipient key contributes to the Double Ratchet message key. File chunks and authenticated retransmissions reuse the same transfer context. [Confirmed message API](session-api.md#confirmed-messages-and-room-controls)
 
 ## Chunk frame — 65,490 bytes
 

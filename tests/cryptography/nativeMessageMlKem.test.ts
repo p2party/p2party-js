@@ -9,6 +9,7 @@ test("native FIPS 203 and the pinned WASM backend agree in both directions for c
   const module = await loadTestModule(),
     native = selectMessageMlKem(module),
     wasm = createMlKemBackend(module, ML_KEM_1024_SUITE);
+  expect("deriveKeyPair" in native).toBe(false);
   const a = await native.generateKeyPair(),
     b = await wasm.generateKeyPair();
   try {

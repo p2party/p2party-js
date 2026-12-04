@@ -60,9 +60,9 @@ event.
 
 ## Invitations and authentication
 
-A new room has a two-word name and four independently generated PIN words. Send a guest the name and four words privately. A name-only link or QR code can prefill the guest’s name field. The guest derives and joins the same immediate hybrid ML-KEM-768 and CPace room. Run derivation in a dedicated worker in a browser interface. The p2party.com client does this for both creation and entry.
+A new room has a two-word name and four independently generated PIN words. Send a guest the name and four words privately. A name-only link or QR code can prefill the guest’s name field. The guest derives and joins the same immediate PIN room, with CPace, ML-KEM-1024 bootstrap and one freshly confirmed ML-KEM-1024 + HQC-5 exchange per message and recipient. Run derivation in a dedicated worker in a browser interface. The p2party.com client does this for both creation and entry.
 
-Pass `createNamedRoom()` the desired two-word name, or omit it to generate one. For a guest, pass the shared name and four words to `deriveNamedRoom`, then pass the result to `joinNamedRoom`. Current capability links and 24-word invitations start with `v3.`.
+Pass `createNamedRoom()` the desired two-word name, or omit it to generate one. For a guest, pass the shared name and four words to `deriveNamedRoom`, then pass the result to `joinNamedRoom`. Current capability links and 24-word invitations start with `v5.`. Signaling v7 requires the confirmed ML-KEM-1024 + HQC-5 message suite. Older saved rooms and links require a new invitation. Re-entering the same name and PIN on upgraded devices opens the same new room.
 
 An optional fifth word checks a spoken transcription. The four generated words provide 44 bits of entropy. Someone with the room name and a signaling locator can test guesses offline. Each guess runs Argon2id with two passes and 64 MiB. Wallet recovery uses a separate secret. [Argon2, RFC 9106](https://www.rfc-editor.org/rfc/rfc9106)
 
@@ -117,7 +117,7 @@ What remains:
 - **Reload against a hostile signaling server.** The same invite derives the same locator after a reload.
   The PIN failure window, identity backoff, and authenticated-peer record
   survive a change to the room UUID assigned by the server. Upgrading to
-  signaling v5 discards PIN records keyed by the former server room IDs.
+  the current room-storage epoch discards PIN records keyed by former room identifiers.
 
 Scheduled timing cover is wired as of 0.14: a policy may pin `coverMode:
 "scheduled"` with a cadence, lane count, and frames per cell, and every edge in

@@ -159,6 +159,11 @@ const validateCryptoProvenance = (provenance, wasmBytes) => {
   if (provenance.sources?.libsodium?.configuredBuild !== true)
     fail("crypto provenance does not attest a configured libsodium build");
   if (
+    provenance.sources?.hqc?.version !== "v5.1.0" ||
+    provenance.sources?.hqc?.parameterSet !== "HQC-5" ||
+    provenance.sources?.hqc?.backend !== "portable-c" ||
+    provenance.sources?.hqc?.wasm32Patch !==
+      "BITMASK uses UINT64_C(1) to shift by 37 bits" ||
     provenance.sources?.hqc?.commit !== cryptoSourcePins.HQC_COMMIT ||
     provenance.sources?.hqc?.sourceTreeSha512 !==
       cryptoSourcePins.HQC_SOURCE_TREE_SHA512 ||
@@ -429,6 +434,8 @@ const validateSessionSurface = async () => {
       "createSession",
       "restoreSession",
       "generateSessionIdentity",
+      "createConfirmedFileSender",
+      "openConfirmedFileReceiver",
       "SessionReplayError",
     ])
       if (typeof module[name] !== "function")

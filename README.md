@@ -8,27 +8,17 @@
 
 From **Start a blind chat** on the homepage, send one private invitation using the hosted pair or supply two store addresses. The SDK checks both signed profiles and lets the browsers join in either order. Local encrypted exchanges with delayed joins passed in Chromium, Firefox and WebKit. Two Chromium browsers using separate durable stores exchanged verified messages in **815–920 ms** across four local runs with the compact profile. Each store scan fell from 1,380,336 bytes to **141,296 bytes** per peer. At a simulated 20 Mbit/s, the 145 ms schedule missed read deadlines. A 500 ms interval passed. [Open a blind chat](https://p2party.com/blind-chat/) · [Run the one-tab trial](https://p2party.com/blind-chat/demo/) · [Timing study, earlier research and limits](examples/browser-rendezvous/compact-profile.md)
 
-The web client uses direct WebRTC connections for text, voice and files. STUN helps peers discover a reachable address. If both networks block direct connectivity, a connection cannot be established. SDK applications select this policy with the `directOnly` room option. [ICE connectivity checks](https://www.rfc-editor.org/rfc/rfc8445)
+Named rooms try direct WebRTC first. STUN can help peers discover a reachable address. When a room allows hosted TURN and a direct attempt fails, ordinary messages and files up to 1 MiB can use a short relay grant. [ICE connectivity checks](https://www.rfc-editor.org/rfc/rfc8445)
 
 The SDK uses native typed-array codecs for room hashes and transfer identifiers. File metadata is encoded directly into its fixed-size frame. You can repeat the measurements on your own machine. [Codec benchmark](scripts/bench-wire-codecs.ts) · [Field note](https://p2party.com/blog/recovering-transfers-and-verifying-ledger-moves/#reading-a-signed-payment-without-wasting-a-copy)
 
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-This release pairs **SDK 0.20.0** with signaling protocol **6**. The
-protocol between peers remains **4**. Upgrade a self-hosted signaling server
-to 0.2.0 or later before updating its clients. This SDK opens a keyless
-WebSocket URL, signs a challenge bound to the host, and joins with a hash of the
-room capability. The service can still associate a room with its participants.
+SDK **0.21.0** uses signaling protocol **7**, peer wire protocol **4**, and named room policy **2**. Upgrade the signaling server and clients together. The server verifies an account challenge and sees the room locator and participating identities. Current clients reject retired named invitations before connecting. Re-entering the same name and PIN words on two updated devices opens the same new room.
 [Web client](https://p2party.com) · [Web client source](https://github.com/p2party/p2party.com) · [Signaling server source](https://github.com/p2party/p2party-server) · [Signaling health](https://signaling.p2party.com/health) · [Release verification](docs/e2e/README.md)
 
-Contacts and blocks now follow the authenticated Ed25519 key across routing
-changes. The browser keeps older messages readable and only offers a contact
-action on a message with a proved sender key. A retained, prepared file can
-resume after sender reload. If deletion leaves a file on disk, the SDK reports
-it and can retry cleanup after restart. Protocol-v3 peer sessions and saved v3
-crypto state require a fresh handshake. Independent security review remains
-open. [Release notes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+Contacts and blocks follow the authenticated contact key across routing changes. Old named rooms, their transfers and their saved cryptographic state belong to their original protocol epoch. A prepared current-format transfer can resume after sender reload. If deletion leaves a file on disk, the SDK reports it and can retry cleanup after restart. Independent security review remains open. [Release notes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
 Hazel is P2Party’s public testnet for valueless native transfers. Its
 first funded unit was spent with ML-DSA-65 by ethers at height 2 and with
@@ -41,12 +31,8 @@ Applications with a peer-coordinated group can send attachments and voice record
 
 ## What is shipped
 
-- Every peer in a room connects to every other present peer through WebRTC;
-  the signaling service is not the message hub.
-- Every peer edge performs authenticated interactive 3DH plus an
-  authenticated, room-fixed [ML-KEM](https://csrc.nist.gov/pubs/fips/203/final)-512,
-  ML-KEM-768 (default), or ML-KEM-1024 bootstrap. PIN rooms additionally
-  authenticate with [CPace](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-cpace-21).
+- Named rooms use a WebRTC mesh. Each edge authenticates interactive 3DH and [ML-KEM-1024](https://csrc.nist.gov/pubs/fips/203/final). PIN rooms additionally authenticate with [CPace](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-cpace-21).
+- Each logical outgoing message or file spends one freshly confirmed ML-KEM-1024 and HQC-5 exchange per recipient. An active edge prepares the next exchange ahead of time. An authenticated retransmission of the original transfer can use its existing keys. The combined exchange is a p2party research construction. [Protocol and local measurements](docs/session-api.md#confirmed-messages-and-room-controls)
 - Three chained key-confirmation messages complete the application-layer
   cryptographic handshake. An `RTCDataChannel` becoming `open` establishes the
   transport; it is not a substitute for that confirmation.
@@ -65,7 +51,7 @@ Applications with a peer-coordinated group can send attachments and voice record
   fragment invite, and an optional checksum-protected 24-word representation
   drawn from the
   [BIP-39 English wordlist](https://github.com/bitcoin/bips/blob/master/bip-0039/bip-0039-wordlists.md).
-  The first word carries the version prefix `v3.`. The checksum uses SHA-512
+  The first word carries the version prefix `v5.`. The checksum uses SHA-512
   over the project’s domain and the capability. See
   [docs/references.md](docs/references.md).
 - An identity created from a recovery phrase can be restored on another device:
@@ -103,9 +89,9 @@ by themselves provide continuous traffic-analysis resistance.
 
 ### Meet using a room name and four words
 
-Pass `{ hostedRelay: true }` to `joinNamedRoom` to try the room operator’s relay after direct ICE fails or spends eight seconds checking. Ordinary messages and files up to 1 MiB can use the hosted grant. The relay sees addresses, timing and traffic volume. The browsers keep trying to reach each other directly and confirm delivery on the selected direct path before returning the grant. Scheduled-cover rooms require a direct path.
+Pass `{ hostedRelay: true }` to `joinNamedRoom` to try the room operator’s relay after direct ICE fails or spends eight seconds checking. Ordinary messages and files up to 1 MiB can use the hosted grant. The relay sees addresses, timing and traffic volume. The browsers keep trying to reach each other directly and confirm delivery on the selected direct path before returning the grant. Scheduled-cover rooms require a direct path. An oversized file waits in the sender’s outbox for its recipient; the SDK retries it automatically when both endpoints confirm direct delivery. `observePendingMessageResults(roomId, callback, signal)` reports the explicit per-recipient result to the UI.
 
-Create every new room with `await p2party.createNamedRoom()`. Its `name` and `words` are the invitation. A share link or QR code may carry the name alone. On both devices, `deriveNamedRoom(name, words)` produces a 32-byte capability and a separate 32-byte CPace PIN. Use the existing immediate PIN policy with hybrid ML-KEM-768. Browsers can import these functions from `p2party/session` inside a dedicated worker. Set the WASM source on that worker before derivation when self-hosting.
+Create every new room with `await p2party.createNamedRoom()`. Its `name` and `words` are the invitation. A share link or QR code may carry the name alone. On both devices, `deriveNamedRoom(name, words)` produces a 32-byte capability and a separate 32-byte CPace PIN. Named rooms use the immediate PIN policy with ML-KEM-1024 at bootstrap and a confirmed ML-KEM-1024 + HQC-5 exchange per message and recipient. Browsers can import these functions from `p2party/session` inside a dedicated worker. Set the WASM source on that worker before derivation when self-hosting.
 
 Apps that used `generateRoomInvite`, `generateRandomRoomUrl` or `generateRoomCapability` to create a room must switch to `createNamedRoom()`. Display `name` and `words` to the creator. On a guest device call `deriveNamedRoom(name, words)`, then `joinNamedRoom`. Ask a member for a new invitation to replace a retired link or unversioned invitation phrase.
 
@@ -117,11 +103,11 @@ Capture the people on the selected channel with `p2party.channelRecipients(roomI
 
 ## Install
 
-The tagged GitHub release provides the checked 0.20.0 archive.
-[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.20.0)
+The tagged GitHub release provides the checked 0.21.0 archive.
+[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.21.0)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.20.0/p2party-0.20.0.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.21.0/p2party-0.21.0.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -129,8 +115,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 512 -c p2party-0.20.0.tgz.sha512
-npm install ./p2party-0.20.0.tgz
+shasum -a 512 -c p2party-0.21.0.tgz.sha512
+npm install ./p2party-0.21.0.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -139,8 +125,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.20.0 dist.integrity
-openssl dgst -sha512 -binary p2party-0.20.0.tgz | openssl base64 -A
+npm view p2party@0.21.0 dist.integrity
+openssl dgst -sha512 -binary p2party-0.21.0.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.
@@ -324,7 +310,7 @@ by size. Byte layouts, the handshake ladder and the healing exchange are in
 
 ## What a room invite looks like
 
-Every new room has a two-word name and four generated PIN words. A guest enters both on p2party.com. A `v3.` room link or a `v3.` 24-word invitation encodes a 256-bit capability. Retired invitation formats need a new room invitation. Signaling v5 uses a SHA-512 digest of the canonical capability as a stable room locator and sees which identities join it.
+Every new named room has a two-word name and four generated PIN words. A guest enters both on p2party.com. A `v5.` room link or a `v5.` 24-word invitation encodes a 256-bit capability. Retired invitation formats need a new room invitation. Signaling v7 uses a domain-separated SHA-512 digest of the canonical capability as a stable room locator and sees which identities join it.
 
 To restrict a room to TURN relays, pass `{ relayOnly: true }` as the fourth
 argument to `connect`. The SDK applies the relay ICE policy and forwards only
@@ -344,13 +330,12 @@ the handshake instead of leaking a guess oracle.
 PIN mode is **in addition to** identity authentication, never instead of it:
 
 ```ts
-import p2party, { type RoomPolicyV1 } from "p2party";
+import p2party, { type RoomPolicyV2 } from "p2party";
 
 const policy = {
-  ...p2party.DEFAULT_ROOM_POLICY_V1,
+  ...p2party.DEFAULT_ROOM_POLICY_V2,
   authMode: "pin",
-  pqMode: "hybrid-mlkem1024", // 512 | 768 (default) | 1024, fixed up front
-} satisfies RoomPolicyV1;
+} satisfies RoomPolicyV2;
 
 // Both peers need these exact bytes, carried out of band — spoken aloud,
 // not sent through the same channel as the invite.
@@ -382,15 +367,15 @@ and real chunks are substituted into slots that were going to be sent anyway.
 
 ```ts
 const policy = {
-  ...p2party.DEFAULT_ROOM_POLICY_V1,
+  ...p2party.DEFAULT_ROOM_POLICY_V2,
   coverMode: "scheduled",
   coverCadenceMs: 10_000, // one cycle every 10s
   coverLanes: 2, // parallel schedules per edge
   coverFramesPerCell: 1, // 65,490-byte frames per slot
   coverDurationEpochs: 360,
-} satisfies RoomPolicyV1;
+} satisfies RoomPolicyV2;
 
-p2party.validateRoomPolicyV1(policy); // throws before you build a room on it
+p2party.validateRoomPolicyV2(policy); // throws before you build a room on it
 ```
 
 The bounds are exported — `MIN_COVER_CADENCE_MS`, `MAX_COVER_CADENCE_MS`,
@@ -742,17 +727,17 @@ validate before anything touches the network — useful for showing two peers
 that they really are about to join the same room:
 
 ```ts
-const policy = { ...p2party.DEFAULT_ROOM_POLICY_V1 } satisfies RoomPolicyV1;
+const policy = { ...p2party.DEFAULT_ROOM_POLICY_V2 } satisfies RoomPolicyV2;
 
-const encoded = p2party.encodeRoomPolicyV1(policy); // canonical bytes
-const digest = await p2party.hashRoomPolicyV2(policy); // stable identifier
-p2party.validateRoomPolicyV1(policy); // throws with the offending field
+const encoded = p2party.encodeRoomPolicyV2(policy); // canonical bytes
+const digest = await p2party.hashRoomPolicyV3(policy); // stable identifier
+p2party.validateRoomPolicyV2(policy); // throws with the offending field
 
 // Peers fail closed on a policy mismatch, so compare before you connect and
 // you can say *which* setting differs instead of surfacing a failed handshake.
 // `encoded` here stands in for the canonical bytes the other peer sent you.
-const theirs = p2party.decodeRoomPolicyV1(encoded);
-const agreed = p2party.roomPoliciesEqualV1(policy, theirs);
+const theirs = p2party.decodeRoomPolicyV2(encoded);
+const agreed = p2party.roomPoliciesEqualV2(policy, theirs);
 ```
 
 **The ratchet, step by step.** A `P2PartySession` exposes each operation
@@ -844,8 +829,8 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <title>p2party in one file</title>
 
 <script
-  src="https://cdn.p2party.com/@0.20.0/p2party.min.js"
-  integrity="sha512-QWoq1sJigHXfpS9X085InFAauuMNDP+3vv4r7a6Oj3/2/ASxXgvu9rfHB9rjop+4Qz/aSyqZxfpA4b2jq1J8Sw=="
+  src="https://cdn.p2party.com/@0.21.0/p2party.min.js"
+  integrity="sha512-P1FJ0zbzICrMYd3swgUrW5teKo2O8jaWDzT9IV3vb/yVaLy4dOxFrNn6BubkDAGBMkviOzfQF8TWpDicJfGLyw=="
   crossorigin="anonymous"
 ></script>
 
@@ -887,7 +872,7 @@ https://cdn.p2party.com/@<version>/libcrypto.wasm  the cryptographic module
 The `integrity` value above is this release's bundle, and the release build
 fails if the README and the built artifact ever disagree — so it is safe to
 copy verbatim. The worker, if you host it yourself, is
-`integrity=sha512-HC8UclRFFdBLTtxTb8trwbBfgWf8HbFp6khU+g3wjldlGdI3pBsMiRI0FbiAm4uhsLyVxHd3yUVESh5BfU/SUw==`.
+`integrity=sha512-TVer+d1tEB8Mdghje2KERMJexrAhJyO5Mc9yagQzB6faVB/5yFIAywSXa5mkF9mh9lJTg8mqiFGsvLqivHKuxw==`.
 
 The WASM is integrity-checked whether or not you pin the script: that hash is
 compiled into the bundle and cannot be turned off.

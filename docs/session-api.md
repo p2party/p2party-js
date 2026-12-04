@@ -42,9 +42,29 @@ The same entry point exports `solveAdmissionWork(challenge, { signal })`. It ret
 
 `pick(directory, "introduce")` selects up to two origins offering introductions. It prefers different signing keys and sets `sameOperator` when every selected entry uses one key. An operator can control several keys. Other roles default to one result. Pass `{ distinctOperators, prefer }` to change the requested count and origin preference. `readServerDescriptor(value, origin, now?)` verifies an individual descriptor and returns `undefined` when it fails verification.
 
+## Confirmed messages and room controls
+
+Start with an authenticated ML-KEM-1024 pair session. Call `session.createConfirmedMessageChannel(policy)` with the verified room anchor, policy digest, epoch and ordered local and remote member identifiers. Each identifier and digest is 64 bytes. Select `mlkem1024-hqc5-v510-v1`. A coordinator can forward messages between the logical pair. Each endpoint verifies membership and the current policy before creating the channel.
+
+Each receiver sends `await channel.prepare()` ahead of its peer’s next message. On receiving an exchange control, call `await channel.acceptControl(packet)` and forward its reply whenever it returns one. The sender’s `channel.seal(messageId, plaintext)` waits for confirmation and consumes one exchange for this recipient. The receiver calls `channel.open(packet)`, deduplicates the 64-byte message ID, and prepares the next exchange. Retain the original encrypted packet for delivery retries. Other room traffic uses `sealRoomControl(kind, bytes)` and `openRoomControl(packet)`. Dispatch on the authenticated kind. Adopting the confirmed channel disables the pair session’s raw message and snapshot operations. A new authenticated epoch requires new channels.
+
+The exchange binds both public keys, ciphertexts, shared secrets and the pair context using HKDF-SHA-512. ML-KEM-1024 is standardized in FIPS 203. HQC-5 uses the upstream v5.1.0 parameter revision. The combiner and confirmation protocol have no independent security review. A room’s identity signature provides its authentication strength. [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) · [NIST SP 800-227, §4.6.2](https://csrc.nist.gov/pubs/sp/800/227/final) · [HQC v5.1.0](https://gitlab.com/pqc-hqc/hqc/-/tags/v5.1.0)
+
+In the Linux arm64 local browser fixture, sixteen warmed exchanges with the HQC worker took the following times. One exchange used three encrypted controls totaling 49,236 bytes before transport framing. Seventeen separate exchanges would spend 837,012 control bytes. These measurements exclude real-network latency, ICE, mobile hardware and application delivery confirmation.
+
+| Browser engine        | Median | 95th percentile | Longest 16 ms UI timer interval |
+| --------------------- | -----: | --------------: | ------------------------------: |
+| Chromium 159.0.8154.6 | 526 ms |          536 ms |                           20 ms |
+| Firefox 159.0         | 331 ms |          373 ms |                           22 ms |
+| WebKit 27.2           | 250 ms |          257 ms |                           23 ms |
+
+The worker receives the pinned WASM bytes already loaded in the page. Active rooms share it. The message exchange uses native WebCrypto ML-KEM-1024 when the runtime advertises encapsulation and decapsulation. The compatibility implementation is pinned FIPS 203 C compiled to WASM.
+
 ## Files over an existing group connection
 
-Use `createRoomFileCodec({ wasmBinary })` with an authenticated, ordered carrier. Give each transfer its own receiver. Feed the writes from `codec.encode(file, signal)` to `codec.receiver()` in order. The receiver reports saved bytes and returns a completed `File` only after verifying its SHA-512. The sender and receiver share the named-room implementation of the padded file cells, metadata and chunk geometry. The carrier owns authorization, acknowledgments and duplicate suppression. This API keeps its partial file in the open session. Named rooms additionally have an IndexedDB outbox for recovery.
+Give each logical recipient a confirmed channel. Call `createConfirmedFileSender(channel, messageId)` once per recipient and send its encrypted `header`. The receiver calls `openConfirmedFileReceiver(channel, header)`. For each padded write produced by `createRoomFileCodec({ wasmBinary }).encode(file, signal)`, transmit `await sender.sealWrite(index, write)` in order, starting at index zero. On the other side, feed `await receiver.openWrite(index, packet)` to the file codec’s receiver. Destroy both handles after the transfer. Each write adds 28 bytes to the codec output. The file uses one confirmed exchange per recipient, even when it contains many writes.
+
+The codec checks the complete file’s SHA-512 and returns a browser `File` after verification. The carrier handles authorization, acknowledgments and duplicate suppression. Keep the original encrypted records while retransmission is possible. The group codec retains incomplete files in the open session. Named rooms additionally have an IndexedDB outbox.
 
 ## Complete Node/Bun example
 

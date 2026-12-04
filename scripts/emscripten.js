@@ -44,15 +44,19 @@ const libsodiumArchivePath = path.join(
 );
 const hqcSourceRoot = path.join(buildPath, "vendor", "hqc");
 const hqcRoot = path.join(stagingPath, "hqc-wasm32");
-fs.cpSync(hqcSourceRoot, hqcRoot, {recursive:true});
+fs.cpSync(hqcSourceRoot, hqcRoot, { recursive: true });
 // Upstream's LP64 literal shifts by 37 for HQC-5 (57637 % 64). On wasm32
 // unsigned long is 32 bits. Apply a single checked portability correction to
 // the staged copy; the committed upstream tree remains byte-for-byte intact.
-const hqcParameters = path.join(hqcRoot,"src","ref","hqc-5","parameters.h");
-const upstreamParameters=fs.readFileSync(hqcParameters,"utf8");
-const nativeMask="((1UL << (a % size)) - 1)";
-if(upstreamParameters.split(nativeMask).length!==2)throw new Error("HQC-5 upstream BITMASK changed");
-fs.writeFileSync(hqcParameters,upstreamParameters.replace(nativeMask,"((UINT64_C(1) << (a % size)) - 1)"));
+const hqcParameters = path.join(hqcRoot, "src", "ref", "hqc-5", "parameters.h");
+const upstreamParameters = fs.readFileSync(hqcParameters, "utf8");
+const nativeMask = "((1UL << (a % size)) - 1)";
+if (upstreamParameters.split(nativeMask).length !== 2)
+  throw new Error("HQC-5 upstream BITMASK changed");
+fs.writeFileSync(
+  hqcParameters,
+  upstreamParameters.replace(nativeMask, "((UINT64_C(1) << (a % size)) - 1)"),
+);
 const hqcIncludes = [
   "src/common",
   "src/common/hqc-5",

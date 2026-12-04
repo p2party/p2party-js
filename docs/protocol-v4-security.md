@@ -1,8 +1,6 @@
 # Protocol-v4 security boundary
 
-This document states what p2party 0.14's code path does, what observers still
-learn, and which adjacent mechanisms are not production properties. It is a
-developer threat-model summary, not an independent audit or a formal proof.
+This document describes peer wire protocol 4 and its named-room policy version 2. It records the implemented checks and their limits. Independent review of the combined message exchange remains open.
 
 Protocol v4 is a clean wire break. Missing, malformed, older, and mismatched
 wire versions fail closed; there is no legacy cryptographic fallback.
@@ -30,7 +28,7 @@ The handshake combines:
   dedicated long-term X25519 identity keys;
 - Ed25519-pinned identities cross-signing those X25519 identity keys with a
   domain-separated transcript;
-- one room-fixed ML-KEM-512, ML-KEM-768, or ML-KEM-1024 shared secret;
+- one ML-KEM-1024 shared secret for named rooms. The standalone session API also supports separately fixed ML-KEM-512 or ML-KEM-768 bootstrap policies;
 - draft-21 CPace in PIN rooms; and
 - HKDF/HMAC transcript binding and three chained key-confirmation flights.
 
@@ -53,13 +51,14 @@ message consumes one message-key step; its chunks share the authenticated
 ratchet header and use fresh nonces. Failed authentication rolls back the
 candidate receive state, and skipped-key storage is bounded.
 
+In named rooms, each logical message also consumes one confirmed ML-KEM-1024 + HQC-5 exchange for each recipient. The sender waits when no confirmed exchange is ready. Both algorithm outputs, public keys, ciphertexts, endpoints, room anchor, policy digest, epoch and direction enter the key schedule. The composite algorithm is a research construction. Authentication still depends on the identity credential used by each endpoint. [Message exchange details and measurements](session-api.md#confirmed-messages-and-room-controls)
+
 The browser keeps each connection’s ratchet roots, chain keys, skipped message
 keys, and sparse-PQ state in memory. A reload or replacement connection
 performs a fresh authenticated handshake. The database upgrade removes
 checkpoints created by older versions. Account identity keys and transfer
 history keep their existing storage lifetimes. Applications using the
-store-free `p2party/session` API can still explicitly export and restore a
-session and control how they protect the exported bytes.
+store-free `p2party/session` API can export and restore a generic pair session until they adopt a confirmed message channel. A replacement confirmed channel requires fresh authentication.
 
 Each chunk frame is exactly 65,490 bytes:
 

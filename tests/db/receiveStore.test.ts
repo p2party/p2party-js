@@ -1753,3 +1753,85 @@ describe("receive storage failure", () => {
     });
   });
 });
+
+describe("named-room files staged by the room planner", () => {
+  // The planner the room send path uses (namedFirstCell = true), its cells'
+  // own metadata, and the real worker store, in a shuffled order with a
+  // reload in the middle.
+  const stagedFile = async (totalSize: number, percentage = 0.9) => {
+    const { loadTestModule } =
+      await import("../../src/cryptography/testModule");
+    const { planRoomPayload, prepareRoomPayload } =
+      await import("../../src/utils/roomPayload");
+    const { deserializeMetadata } = await import("../../src/utils/metadata");
+    const bytes = Uint8Array.from({ length: totalSize }, (_, k) => k & 0xff);
+    const plan = await planRoomPayload(
+      new File([bytes], "f.bin"),
+      1,
+      CHUNK_LEN,
+      percentage,
+      true,
+    );
+    const { hash, cells } = await prepareRoomPayload(
+      plan,
+      await loadTestModule(),
+      new AbortController().signal,
+    );
+    const staged: Array<{ index: number; data: Uint8Array; realLen: number }> =
+      [];
+    for await (const cell of cells()) {
+      const metadata = deserializeMetadata(cell.metadata);
+      const realLen = metadata.chunkEndIndex - metadata.chunkStartIndex;
+      staged.push({
+        index: cell.index,
+        realLen,
+        data: cell.data.slice(metadata.chunkStartIndex, metadata.chunkEndIndex),
+      });
+    }
+    return {
+      bytes,
+      hash: Buffer.from(hash).toString("hex"),
+      staged,
+      totalChunks: plan.totalChunks,
+    };
+  };
+
+  for (const totalSize of [300 * 1024, 1_200_000])
+    test(`a ${String(totalSize)}-byte file arrives in any order, survives a reload and verifies`, async () => {
+      const root = (totalSize === 1_200_000 ? "8b" : "8a").repeat(64);
+      const files = new Map<string, Uint8Array>();
+      installOpfs(files);
+      const { bytes, hash, staged, totalChunks } = await stagedFile(totalSize);
+      expect(staged).toHaveLength(totalChunks);
+      // Every cell but the last carries the same number of real bytes.
+      const lengths = staged.map((cell) => cell.realLen);
+      expect(new Set(lengths.slice(0, -1)).size).toBe(1);
+      const order = [...staged].reverse();
+      [order[0], order[order.length - 1]] = [order[order.length - 1], order[0]];
+      let result: ReceiveChunkStoreResult | string | undefined;
+      for (const [position, cell] of order.entries()) {
+        if (position === Math.floor(order.length / 2))
+          await callWorker("closeReceiveFile", [root]);
+        const chunk: ReceiveChunk = {
+          ...chunkOf(root, cell.index, totalSize, 1),
+          hash,
+          messageType: 2,
+          filename: "f.bin",
+          mimeType: "application/octet-stream",
+          storage: "opfs",
+          realLen: cell.realLen,
+          data: Uint8Array.from(cell.data).buffer,
+        };
+        result =
+          position === order.length - 1
+            ? await storeAndSettle(chunk)
+            : await store(chunk);
+        if (position < order.length - 1)
+          expect(result).toMatchObject({ stored: true });
+      }
+      expect(result).toBe("complete");
+      expect(Buffer.from(files.get(root)!).equals(Buffer.from(bytes))).toBe(
+        true,
+      );
+    }, 60_000);
+});

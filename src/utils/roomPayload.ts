@@ -27,6 +27,22 @@ const cellCapacity = (
     ? Math.min(chunkSize, CHUNK_LEN - NAMED_PREKEY_START_BYTES)
     : chunkSize;
 
+/**
+ * Real bytes in every cell but the last. Receivers place chunk i at
+ * i × this size and require it of every non-final chunk (receiveManifest.ts),
+ * so it must be one size for the whole message, small enough for a named
+ * message's shorter first cell.
+ */
+const uniformRealBytes = (
+  chunkSize: number,
+  percentageFilledChunk: number,
+  namedFirstCell: boolean,
+): number =>
+  Math.min(
+    Math.ceil(chunkSize * percentageFilledChunk),
+    cellCapacity(0, chunkSize, namedFirstCell),
+  );
+
 export const planMessageChunkCount = (
   totalSize: number,
   minChunks = 1,
@@ -50,12 +66,10 @@ export const planMessageChunkCount = (
       `Message exceeds the ${String(MAX_MESSAGE_SIZE)} byte protocol limit`,
     );
 
-  const maxRealBytesPerChunk = Math.ceil(chunkSize * percentageFilledChunk);
-  const firstBytes = Math.ceil(
-    cellCapacity(0, chunkSize, namedFirstCell) * percentageFilledChunk,
+  const realChunks = Math.ceil(
+    totalSize /
+      uniformRealBytes(chunkSize, percentageFilledChunk, namedFirstCell),
   );
-  const realChunks =
-    1 + Math.ceil(Math.max(0, totalSize - firstBytes) / maxRealBytesPerChunk);
 
   return Math.max(minChunks, realChunks);
 };
@@ -150,16 +164,21 @@ export async function prepareRoomPayload(
     let offset = 0;
 
     const chunk = new Uint8Array(chunkSize);
+    // One real size for every cell but the last, so the receiver's uniform
+    // layout holds; each cell's random offset keeps its data inside the
+    // cell's own capacity (the first cell's zero capsule tail stays zero).
+    const maxBytesToCopy = uniformRealBytes(
+      chunkSize,
+      percentageFilledChunk,
+      namedFirstCell,
+    );
     for (let i = 0; i < totalChunks; i++) {
       if (signal.aborted) break;
 
       const capacity = cellCapacity(i, chunkSize, namedFirstCell);
       globalThis.crypto.getRandomValues(chunk.subarray(0, capacity));
       chunk.fill(0, capacity);
-      const maxChunkStartIndex = Math.floor(
-        capacity * (1 - percentageFilledChunk),
-      );
-      const maxBytesToCopy = Math.ceil(capacity * percentageFilledChunk);
+      const maxChunkStartIndex = capacity - maxBytesToCopy;
       const chunkStartIndex = await randomNumberInRange(0, maxChunkStartIndex);
       const remainingBytes = totalSize - offset;
       const bytesToCopy = Math.min(Math.max(remainingBytes, 0), maxBytesToCopy);

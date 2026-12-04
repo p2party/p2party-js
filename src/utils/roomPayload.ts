@@ -4,15 +4,35 @@ import {
   randomNumberInRange,
 } from "../cryptography/utils";
 import type { LibCrypto } from "../cryptography/libcrypto";
-import { CHUNK_LEN, CHUNK_SIZE_FLOOR, MAX_MESSAGE_SIZE } from "./constants";
+import {
+  CHUNK_LEN,
+  CHUNK_SIZE_FLOOR,
+  MAX_MESSAGE_SIZE,
+  NAMED_PREKEY_START_BYTES,
+} from "./constants";
 import { getMessageType } from "./messageTypes";
 import { serializeMetadata } from "./metadata";
+
+/**
+ * Usable bytes of a cell. A named message's first cell keeps its last
+ * NAMED_PREKEY_START_BYTES as zero padding: that is where each recipient's
+ * sealed prekey capsule travels, outside the common Merkle leaf.
+ */
+const cellCapacity = (
+  index: number,
+  chunkSize: number,
+  namedFirstCell: boolean,
+): number =>
+  namedFirstCell && index === 0
+    ? Math.min(chunkSize, CHUNK_LEN - NAMED_PREKEY_START_BYTES)
+    : chunkSize;
 
 export const planMessageChunkCount = (
   totalSize: number,
   minChunks = 1,
   chunkSize = CHUNK_LEN,
   percentageFilledChunk = 0.9,
+  namedFirstCell = false,
 ): number => {
   if (minChunks < 1) throw new Error("Need at least one chunk.");
   if (percentageFilledChunk < 0.0001 || percentageFilledChunk > 0.99)
@@ -31,7 +51,11 @@ export const planMessageChunkCount = (
     );
 
   const maxRealBytesPerChunk = Math.ceil(chunkSize * percentageFilledChunk);
-  const realChunks = Math.ceil(totalSize / maxRealBytesPerChunk);
+  const firstBytes = Math.ceil(
+    cellCapacity(0, chunkSize, namedFirstCell) * percentageFilledChunk,
+  );
+  const realChunks =
+    1 + Math.ceil(Math.max(0, totalSize - firstBytes) / maxRealBytesPerChunk);
 
   return Math.max(minChunks, realChunks);
 };
@@ -42,6 +66,7 @@ export async function planRoomPayload(
   minChunks = 1,
   chunkSize = CHUNK_LEN,
   percentageFilledChunk = 0.9,
+  namedFirstCell = false,
 ) {
   const messageType = getMessageType(message);
   const name =
@@ -58,6 +83,7 @@ export async function planRoomPayload(
     minChunks,
     chunkSize,
     percentageFilledChunk,
+    namedFirstCell,
   );
   return {
     file,
@@ -67,6 +93,7 @@ export async function planRoomPayload(
     totalChunks,
     chunkSize,
     percentageFilledChunk,
+    namedFirstCell,
   };
 }
 
@@ -84,6 +111,7 @@ export async function prepareRoomPayload(
     totalChunks,
     chunkSize,
     percentageFilledChunk,
+    namedFirstCell,
   } = plan;
   const date = new Date();
 
@@ -122,14 +150,16 @@ export async function prepareRoomPayload(
     let offset = 0;
 
     const chunk = new Uint8Array(chunkSize);
-    const maxChunkStartIndex = Math.floor(
-      chunkSize * (1 - percentageFilledChunk),
-    );
-    const maxBytesToCopy = Math.ceil(chunkSize * percentageFilledChunk);
     for (let i = 0; i < totalChunks; i++) {
       if (signal.aborted) break;
 
-      globalThis.crypto.getRandomValues(chunk);
+      const capacity = cellCapacity(i, chunkSize, namedFirstCell);
+      globalThis.crypto.getRandomValues(chunk.subarray(0, capacity));
+      chunk.fill(0, capacity);
+      const maxChunkStartIndex = Math.floor(
+        capacity * (1 - percentageFilledChunk),
+      );
+      const maxBytesToCopy = Math.ceil(capacity * percentageFilledChunk);
       const chunkStartIndex = await randomNumberInRange(0, maxChunkStartIndex);
       const remainingBytes = totalSize - offset;
       const bytesToCopy = Math.min(Math.max(remainingBytes, 0), maxBytesToCopy);

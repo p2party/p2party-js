@@ -95,6 +95,22 @@ export const FRAME_TYPE_RECEIPT = 3;
 export const FRAME_TYPE_COVER = 4;
 export const FRAME_TYPE_PQ_CONTROL = 5;
 export const FRAME_TYPE_CONFIRMED_EXCHANGE = 7;
+// Named-room per-message prekeys (byte-matched in utils.h). The FIRST cell of
+// a named message has this outer type and carries its recipient-specific
+// sealed KEM capsule in the last NAMED_PREKEY_START_BYTES of the cell. The
+// capsule replaces zero padding of the staged plaintext, so the cell keeps the
+// uniform 65,490-byte geometry and the common Merkle leaf. Later cells are
+// ordinary FRAME_TYPE_CHUNK cells under the same key.
+export const FRAME_TYPE_PREKEY_CHUNK = 8;
+// Prekey adverts, abandons and recovery starts:
+//   FRAME_TYPE_PREKEY_CONTROL(1) ‖ length(u32 BE) ‖ packet ‖ zero padding,
+// unpadded on the immediate-mode `main` channel and padded to one 65,490-byte
+// cell on a scheduled-cover lane.
+export const FRAME_TYPE_PREKEY_CONTROL = 9;
+// ML-KEM-1024 ciphertext (1,568) ‖ HQC-5 v5.1.0 ciphertext (14,421), sealed
+// with AES-256-GCM under the authenticated control direction: 12-byte nonce
+// and 16-byte tag.
+export const NAMED_PREKEY_START_BYTES = 1568 + 14421 + 12 + 16; // 16,017
 // Receipts are protocol frames, not bare SHA-512 values. Both ordinary
 // chunk acknowledgements and the terminal content-hash acknowledgement use
 // this exact tagged geometry.

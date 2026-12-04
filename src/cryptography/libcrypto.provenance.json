@@ -47,8 +47,8 @@
   },
   "artifact": {
     "file": "libcrypto.wasm",
-    "bytes": 262932,
-    "sha512": "5b590b61a259d36e733f2ee8a9286d3e7f3df85eb802a16bc339c50c8b1a4d7baca5ab0c5dffe3e15dbd703b037b4d6805b36c94b61257b8c027924437f5a891",
-    "sri": "sha512-W1kLYaJZ025zPy7oqShtPn89+F64AqFrwznFDIsaTXuspasMXf/j4V29cDsDe01oBbNslLYSV7jAJ5JEN/WokQ=="
+    "bytes": 262990,
+    "sha512": "09579414511c139a2355cac05d59a5791be844e52a455a6e196cecf43ae8e9f141cf37b6e10c7e03b76977322a015cf394acaffc60328f0cdd18b57d70c42e5f",
+    "sri": "sha512-CVeUFFEcE5ojVcrAXVmleRvoROUqRVpuGWzs9Dro6fFBzze24Qx+A7dpdzIqAVzzlKyv/GAyjwzdGLV9cMQuXw=="
   }
 }

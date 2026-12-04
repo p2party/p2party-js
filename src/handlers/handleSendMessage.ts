@@ -2838,6 +2838,7 @@ export const handleSendMessage = async (
         minChunks,
         chunkSize,
         percentageFilledChunk,
+        true,
       );
       const created = await outboxRequest({
         kind: "create",

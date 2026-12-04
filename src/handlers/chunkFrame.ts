@@ -1,5 +1,6 @@
 import {
   FRAME_TYPE_CHUNK,
+  FRAME_TYPE_PREKEY_CHUNK,
   FRAME_TYPE_LEN,
   RATCHET_DHPUB_LEN,
   RATCHET_N_LEN,
@@ -104,8 +105,8 @@ export interface ParsedChunkFrame {
 export const parseChunkFrameHeader = (frame: Uint8Array): ParsedChunkFrame => {
   if (frame.length < CHUNK_FRAME_HEADER_LEN)
     throw new Error("chunkFrame: frame shorter than the header");
-  if (frame[0] !== FRAME_TYPE_CHUNK)
-    throw new Error("chunkFrame: leading byte is not FRAME_TYPE_CHUNK");
+  if (frame[0] !== FRAME_TYPE_CHUNK && frame[0] !== FRAME_TYPE_PREKEY_CHUNK)
+    throw new Error("chunkFrame: leading byte is not a chunk frame type");
   return {
     header: {
       dhPub: frame.subarray(DHPUB_OFF, DHPUB_OFF + RATCHET_DHPUB_LEN),

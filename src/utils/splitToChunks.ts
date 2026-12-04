@@ -103,6 +103,7 @@ export const splitToChunks = async (
     minChunks,
     chunkSize,
     percentageFilledChunk,
+    true,
   );
   const { name, totalSize, messageType, totalChunks } = plan;
   const storage = await navigator.storage.estimate();

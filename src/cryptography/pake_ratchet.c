@@ -134,13 +134,22 @@ receive_message_with_key(
    * per-message key. NPUBBYTES == RATCHET_NONCE_LEN (both 12). */
   const uint8_t *nonce = message + CHUNK_AAD_HEADER_LEN;
 
-  unsigned long long DATA_LEN = DECRYPTED_LEN;
+  /* A named message's first cell (FRAME_TYPE_PREKEY_CHUNK, authenticated as
+   * part of the AAD) carries its recipient-specific KEM capsule in place of
+   * the staged plaintext's last NAMED_PREKEY_START_BYTES, which are canonical
+   * zero padding. Only the shorter prefix is encrypted; the zero tail is
+   * restored before the leaf is hashed, so every recipient proves the same
+   * common Merkle leaf and the capsule stays outside the tree. */
+  const unsigned int capsule_len
+      = message[0] == FRAME_TYPE_PREKEY_CHUNK ? NAMED_PREKEY_START_BYTES : 0U;
+  const unsigned int sealed_len = DECRYPTED_LEN - capsule_len;
+  unsigned long long plain_len = 0;
   int d = crypto_aead_chacha20poly1305_ietf_decrypt(
-      decrypted, &DATA_LEN, NULL, message + MESSAGE_START,
-      (unsigned long long)(DECRYPTED_LEN
-                           + crypto_aead_chacha20poly1305_ietf_ABYTES),
+      decrypted, &plain_len, NULL, message + MESSAGE_START,
+      (unsigned long long)sealed_len + crypto_aead_chacha20poly1305_ietf_ABYTES,
       aad, sizeof aad, nonce, message_key);
-  if (d != 0) return -2;
+  if (d != 0 || plain_len != sealed_len) return -2;
+  if (capsule_len != 0) memset(decrypted + sealed_len, 0, capsule_len);
 
   /* Verify the authenticated plaintext's Merkle proof and derive its receipt.
    */

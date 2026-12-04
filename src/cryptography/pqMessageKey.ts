@@ -20,8 +20,18 @@ export interface PqMessageKeyContext {
   readonly binding: Uint8Array;
   readonly rootSuite: RatchetRootSuite;
   readonly epoch: bigint;
-  /** A cancelled confirmed send releases the recipient's unused epoch. */
+  /** A cancelled named send releases the recipient's unused prekey. */
   readonly abandon?: () => void;
+  /** A named message's sealed KEM ciphertexts, carried by its first cell. */
+  readonly capsule?: Uint8Array;
+  /** The prekey control packet that reintroduces `capsule` without index 0. */
+  readonly recovery?: Uint8Array;
+  /**
+   * Set on a receiver's not-yet-consumed named prekey candidate. A cell under
+   * it commits only when its AEAD and Merkle proof both pass, so a malformed
+   * cell never consumes the prekey.
+   */
+  readonly firstUse?: true;
 }
 
 export const PQ_MESSAGE_KEY_BYTES = crypto_aead_chacha20poly1305_ietf_KEYBYTES;

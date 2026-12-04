@@ -70,6 +70,7 @@ const webrtcMessageQuery: BaseQueryFn<
       effectiveMinChunks,
       effectiveChunkSize,
       effectivePercentageFilledChunk,
+      true,
     );
   const encryptionModule = await wasmLoader(cryptoMemory.protocolV3Memory());
   // Streaming file hashes and sliced Merkle trees keep only the hash state

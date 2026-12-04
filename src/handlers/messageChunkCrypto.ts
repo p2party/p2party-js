@@ -8,8 +8,10 @@ import { packChunkFrameHeader, parseChunkFrameHeader } from "./chunkFrame";
 import { zeroFree } from "../utils/zeroFree";
 import {
   CHUNK_AAD_HEADER_LEN,
-  MESSAGE_LEN,
   DECRYPTED_LEN,
+  FRAME_TYPE_PREKEY_CHUNK,
+  MESSAGE_LEN,
+  NAMED_PREKEY_START_BYTES,
 } from "../utils/constants";
 import {
   combinePqMessageKey,
@@ -231,6 +233,13 @@ const receiveWithKey = (
 
 // Seal one chunk under `aeadKey` with a fresh random nonce, framed as
 // FRAME_TYPE_CHUNK ‖ dhPub ‖ N ‖ PN ‖ pqEpoch ‖ nonce ‖ ciphertext‖tag.
+//
+// A named message's first cell is FRAME_TYPE_PREKEY_CHUNK instead. Its staged
+// plaintext ends in NAMED_PREKEY_START_BYTES of canonical zero padding. Only
+// the prefix is encrypted, and the recipient-specific capsule takes the
+// padding's place on the wire after the tag, so the cell keeps its uniform
+// size and every recipient proves the same Merkle leaf. The outer type is
+// authenticated as AAD.
 const sealUnderKey = (
   aeadKey: Uint8Array,
   header: RatchetHeader,
@@ -239,15 +248,32 @@ const sealUnderKey = (
   merkleRoot: Uint8Array,
   module: LibCrypto,
   nonce = randomNonce(),
+  capsule?: Uint8Array,
 ): Uint8Array => {
   if (merkleRoot.length !== crypto_hash_sha512_BYTES)
     throw new Error("messageChunkCrypto: merkleRoot must be 64 bytes");
   const frameHeader = packChunkFrameHeader(header, nonce, pqEpoch);
+  let sealed = chunk;
+  if (capsule) {
+    if (
+      capsule.length !== NAMED_PREKEY_START_BYTES ||
+      chunk.length !== DECRYPTED_LEN ||
+      chunk.subarray(DECRYPTED_LEN - NAMED_PREKEY_START_BYTES).some(Boolean)
+    )
+      throw new Error(
+        "messageChunkCrypto: a named first cell lacks its reserved capsule padding",
+      );
+    frameHeader[0] = FRAME_TYPE_PREKEY_CHUNK;
+    sealed = chunk.subarray(0, DECRYPTED_LEN - NAMED_PREKEY_START_BYTES);
+  }
   const aad = buildAad(merkleRoot, frameHeader);
-  const ciphertext = aeadSeal(module, aeadKey, nonce, chunk, aad);
-  const frame = new Uint8Array(frameHeader.length + ciphertext.length);
+  const ciphertext = aeadSeal(module, aeadKey, nonce, sealed, aad);
+  const frame = new Uint8Array(
+    frameHeader.length + ciphertext.length + (capsule?.length ?? 0),
+  );
   frame.set(frameHeader, 0);
   frame.set(ciphertext, frameHeader.length);
+  if (capsule) frame.set(capsule, frameHeader.length + ciphertext.length);
   return frame;
 };
 
@@ -315,6 +341,13 @@ export interface TransferChunkSealer {
     index: number,
   ) => Uint8Array | Promise<Uint8Array>;
   readonly wipe: () => void;
+  /**
+   * A named message whose index 0 the recipient already acknowledged under an
+   * earlier generation cannot carry this generation's capsule in a first
+   * cell. Returns the recovery start (a prekey control packet) once, before
+   * any missing cell is sent, or null when none is needed.
+   */
+  readonly recoveryStart?: () => Uint8Array | null;
 }
 
 /**
@@ -369,6 +402,7 @@ export function createMessageChunkSealer(
     chunk: Uint8Array,
     merkleRoot: Uint8Array,
     nonce?: Uint8Array<ArrayBuffer>,
+    capsule?: Uint8Array,
   ) => {
     if (wiped) throw new Error("messageChunkCrypto: message sealer was wiped");
     return sealUnderKey(
@@ -379,24 +413,41 @@ export function createMessageChunkSealer(
       merkleRoot,
       module,
       nonce,
+      capsule,
     );
   };
   const wipe = () => {
     wiped = true;
     combinedKey.fill(0);
   };
-  if (!bindings)
+  if (!bindings) {
+    // A capsule belongs to a staged transfer's index 0.
+    if (pqContext.capsule)
+      throw new Error("messageChunkCrypto: a named message needs its staging");
     return {
       seal: (chunk: Uint8Array, root: Uint8Array) => seal(chunk, root),
       wipe,
     };
+  }
   // Keep the latest full frame, plus one occupancy byte and a random nonce
   // per cell. Rebuild evicted frames from verified immutable staging. This
   // avoids a second copy of a multi-gigabyte file for each recipient.
   bindings.retain();
+  // The capsule rides index 0 exactly once per sealer: in a first cell, or in
+  // a recovery start when index 0 was acknowledged under an earlier key.
+  const capsule = pqContext.capsule ? Uint8Array.from(pqContext.capsule) : null;
+  const recovery = pqContext.recovery
+    ? Uint8Array.from(pqContext.recovery)
+    : null;
+  let startHandled = capsule === null;
   let nonces = new Uint8Array(bindings.count * (1 + AEAD_NONCE_LEN));
   let last: { index: number; frame: Uint8Array } | undefined;
   return {
+    recoveryStart: () => {
+      if (wiped || startHandled || !recovery) return null;
+      startHandled = true;
+      return Uint8Array.from(recovery);
+    },
     seal: async (chunk: Uint8Array, root: Uint8Array, index: number) => {
       const owned = Uint8Array.from(chunk);
       const boundRoot = Uint8Array.from(root);
@@ -411,7 +462,13 @@ export function createMessageChunkSealer(
           crypto.getRandomValues(nonce);
           nonces[start] = 1;
         }
-        const frame = seal(owned, boundRoot, nonce);
+        const frame = seal(
+          owned,
+          boundRoot,
+          nonce,
+          index === 0 && capsule ? capsule : undefined,
+        );
+        if (index === 0) startHandled = true;
         last = { index, frame: Uint8Array.from(frame) };
         return frame;
       } finally {
@@ -659,7 +716,9 @@ const decryptChunk = (
     messageKey,
   );
 
-  if (code === -2) {
+  // A named prekey candidate is consumed only by a cell whose AEAD AND Merkle
+  // proof both pass: a malformed first cell must never spend the prekey.
+  if (code === -2 || (pqContext?.firstUse === true && code !== 0)) {
     // AEAD auth failed → ROLLBACK: discard the clone + key, live state unadvanced.
     messageKey.fill(0);
     wipeRatchet(clone);

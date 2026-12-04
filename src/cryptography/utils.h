@@ -35,6 +35,12 @@ const unsigned int CHUNK_LEN = DECRYPTED_LEN - METADATA_LEN - PROOF_LEN;
 #define FRAME_TYPE_RECEIPT 3U
 #define FRAME_TYPE_COVER 4U
 #define FRAME_TYPE_PQ_CONTROL 5U
+/* A named message's first cell carries its recipient-specific sealed KEM
+ * capsule (ML-KEM-1024 ct 1,568 || HQC-5 ct 14,421 under AES-GCM: 12-byte
+ * nonce, 16-byte tag) in place of the staged plaintext's last
+ * NAMED_PREKEY_START_BYTES, which are canonical zero padding. */
+#define FRAME_TYPE_PREKEY_CHUNK 8U
+#define NAMED_PREKEY_START_BYTES (1568U + 14421U + 12U + 16U)
 #define PQ_TAG_LEN 1U
 
 /* v4 large-cell clear header:
@@ -59,6 +65,8 @@ _Static_assert(
             + crypto_aead_chacha20poly1305_ietf_ABYTES
         == WIRE_CHUNK_FRAME_LEN,
     "protocol-v4 chunk cell geometry must remain exactly 65,490 bytes");
+_Static_assert(NAMED_PREKEY_START_BYTES < CHUNK_PLAINTEXT_LEN / 2,
+               "a named prekey capsule replaces only first-cell padding");
 
 typedef struct
 {

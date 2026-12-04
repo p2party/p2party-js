@@ -41,6 +41,11 @@ export {
   type IceObservation,
 } from "./utils/iceObservation";
 import { wasmLoader } from "./cryptography/wasmLoader";
+import {
+  openGroupEnvelopes,
+  type GroupEnvelopes,
+  type GroupEnvelopeScope,
+} from "./groupEnvelopes";
 import { roomFileCodec } from "./sessionRoomFiles";
 export { MAX_ROOM_FILE_WRITE, type RoomFileProgress } from "./sessionRoomFiles";
 import { secureRandomUint32 } from "./cryptography/random";
@@ -1652,5 +1657,24 @@ export {
   generateNamedRoomPin,
 } from "./namedRoom";
 export { setWasmSourceUrl } from "./cryptography/wasmLoader";
+
+/**
+ * End-to-end envelopes for peer-hosted groups: a fresh X25519 + ML-KEM-1024 +
+ * HQC-5 secret per message and recipient, under single-use prekeys each
+ * member advertises in batches signed with its certified group identity.
+ */
+export const createGroupEnvelopes = async (
+  scope: GroupEnvelopeScope,
+): Promise<GroupEnvelopes> =>
+  openGroupEnvelopes(await loadSessionCrypto(), scope);
+export {
+  GROUP_ENVELOPE_SUITE,
+  GroupEnvelopeUnknownKey,
+} from "./groupEnvelopes";
+export type {
+  GroupContentKey,
+  GroupEnvelopes,
+  GroupEnvelopeScope,
+} from "./groupEnvelopes";
 
 export { directIceConfiguration, hasRelayCandidate } from "./utils/directIce";

@@ -437,9 +437,19 @@ const validateSessionSurface = async () => {
       "createConfirmedFileSender",
       "openConfirmedFileReceiver",
       "SessionReplayError",
+      "createGroupEnvelopes",
+      "GroupEnvelopeUnknownKey",
     ])
       if (typeof module[name] !== "function")
         fail(`${format} session export is missing ${name}`);
+  for (const [format, module] of [
+    ["ESM", esm],
+    ["CommonJS", cjs],
+  ])
+    if (
+      module.GROUP_ENVELOPE_SUITE !== "x25519-mlkem1024-hqc5-v510-envelope-v1"
+    )
+      fail(`${format} session export has the wrong GROUP_ENVELOPE_SUITE`);
 
   for (const [format, module] of [
     ["ESM", esm],

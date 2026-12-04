@@ -1,0 +1,891 @@
+import { selectMessageMlKem } from "./cryptography/nativeMessageMlKem";
+import { acquireMessageHqc } from "./cryptography/messageKemWorker";
+import {
+  concatBytes,
+  hkdfSha512Expand,
+  hkdfSha512Extract,
+  sha512,
+} from "./cryptography/webCryptoSha512";
+import { AsyncMutex } from "./utils/mutex";
+
+import type { LibCrypto } from "./cryptography/libcrypto";
+import type {
+  MlKemDecapsulation,
+  MlKemEncapsulation,
+  MlKemKeyPair,
+} from "./cryptography/mlkem";
+import type { NamedPrekeyKem } from "./cryptography/namedPrekeys";
+
+/**
+ * End-to-end envelopes for peer-hosted groups.
+ *
+ * Every member keeps, for each other member, a pool of single-use prekeys:
+ * X25519, ML-KEM-1024 and HQC-5 v5.1.0 public keys, advertised in a batch the
+ * advertiser signs with its certified group identity. A sender draws one
+ * random 32-byte content key per message or file, encrypts the content once
+ * and wraps the content key separately for each recipient under one unused
+ * prekey of that recipient. A forwarder carries capsules it cannot open. The
+ * recipient erases the prekey secret after the first successful open.
+ */
+export const GROUP_ENVELOPE_SUITE = "x25519-mlkem1024-hqc5-v510-envelope-v1";
+
+export interface GroupEnvelopeScope {
+  /** 64 bytes: the certified genesis anchor. */
+  groupAnchor: Uint8Array;
+  /** 64 bytes: SHA-512 of the certified message policy encoding. */
+  policyDigest: Uint8Array;
+  /** 64 bytes: SHA-512 digest identifying this member in the group. */
+  self: Uint8Array;
+  /** This member's certified group signing identity. */
+  sign(message: Uint8Array): Promise<Uint8Array>;
+}
+
+export interface GroupContentKey {
+  /** AES-256-GCM. Nonce = 4 zero bytes || u64 big-endian index; AAD = domain || id || u64(index). */
+  seal(index: number, plaintext: Uint8Array): Promise<Uint8Array>;
+  open(index: number, ciphertext: Uint8Array): Promise<Uint8Array>;
+  wipe(): void;
+}
+
+/** The capsule names a prekey this browser no longer holds. */
+export class GroupEnvelopeUnknownKey extends Error {
+  constructor(
+    message = "The capsule names a prekey this browser no longer holds",
+  ) {
+    super(message);
+    this.name = "GroupEnvelopeUnknownKey";
+  }
+}
+
+export interface GroupEnvelopes {
+  /** A signed batch of fresh prekeys addressed to `peer`, enough to bring its unused stock to `target` (2 or 7).
+   *  Returns null when the peer already holds at least `target` unused ones. At most 7 outstanding per peer. */
+  advertise(peer: Uint8Array, target: 2 | 7): Promise<Uint8Array | null>;
+  /** Verify (via `verify`, the sender's certified identity) and store an advertisement addressed to this member.
+   *  Rejects: wrong scope or addressee, replayed or older identifiers, more than 7 unused, bad sizes. A batch from a
+   *  new generation (the peer reloaded) replaces that peer's older unused prekeys. */
+  acceptAdvert(
+    from: Uint8Array,
+    advert: Uint8Array,
+    verify: (message: Uint8Array, signature: Uint8Array) => Promise<boolean>,
+  ): Promise<void>;
+  available(peer: Uint8Array): number;
+  /** Draw a content key and wrap it for every recipient, consuming one unused prekey of each.
+   *  Waits (abortable) while any recipient's pool is empty. `id` (64 bytes) is bound into every capsule. */
+  sealKey(
+    id: Uint8Array,
+    recipients: readonly Uint8Array[],
+    signal?: AbortSignal,
+  ): Promise<{
+    key: GroupContentKey;
+    /** Keyed by the lowercase hex member digest. */
+    capsules: Map<string, Uint8Array>;
+  }>;
+  /** Unwrap this member's capsule. Wipes the prekey secret on success. The same (from, id) opened again
+   *  returns the cached key until `release(from, id)`; cache bounded (256 entries, oldest dropped). */
+  openKey(
+    from: Uint8Array,
+    id: Uint8Array,
+    capsule: Uint8Array,
+  ): Promise<GroupContentKey>;
+  release(from: Uint8Array, id: Uint8Array): void;
+  /** Left or removed: wipe everything about that peer. */
+  dropPeer(peer: Uint8Array): void;
+  /** Wipe all secrets. */
+  destroy(): void;
+}
+
+const text = new TextEncoder();
+const DOMAIN = text.encode("p2party/group-envelope/v1");
+const WRAP = text.encode("wrap");
+const VERSION = 1;
+const DIGEST_BYTES = 64;
+const GENERATION_BYTES = 16;
+const ID_BYTES = 8;
+const X25519_BYTES = 32;
+const AES_NONCE_BYTES = 12;
+const CONTENT_KEY_BYTES = 32;
+const WRAPPED_BYTES = CONTENT_KEY_BYTES + 16;
+const MAX_STOCK = 7;
+const OPEN_CACHE = 256;
+/** Replay floors kept for members dropped from this instance. */
+const MAX_FLOORS = 1024;
+const MAX_SIGNATURE_BYTES = 0xffff;
+/** version ‖ groupAnchor ‖ policyDigest ‖ from ‖ to ‖ generation ‖ count. */
+const ADVERT_HEADER_BYTES = 1 + 4 * DIGEST_BYTES + GENERATION_BYTES + 1;
+
+const hex = (bytes: Uint8Array): string =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+const equal = (a: Uint8Array, b: Uint8Array): boolean =>
+  a.length === b.length && a.every((byte, i) => byte === b[i]);
+const u64 = (value: bigint | number): Uint8Array => {
+  const bytes = new Uint8Array(8);
+  new DataView(bytes.buffer).setBigUint64(0, BigInt(value));
+  return bytes;
+};
+const readU64 = (bytes: Uint8Array, offset: number): bigint =>
+  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(
+    offset,
+  );
+const digestOf = (value: unknown, name: string): Uint8Array<ArrayBuffer> => {
+  if (!(value instanceof Uint8Array) || value.length !== DIGEST_BYTES)
+    throw new TypeError(`${name} must be a 64-byte digest`);
+  return Uint8Array.from(value);
+};
+const requireIndex = (index: number): void => {
+  if (!Number.isSafeInteger(index) || index < 0)
+    throw new RangeError("Invalid group content index");
+};
+
+/**
+ * A content key. Every index has one plaintext: a second, different
+ * plaintext under the same index would reuse its AES-GCM nonce, so the
+ * sender's key refuses it. A received key only opens.
+ */
+const contentKey = async (
+  raw: Uint8Array,
+  id: Uint8Array,
+  sender: boolean,
+): Promise<GroupContentKey> => {
+  let key: CryptoKey | null = await crypto.subtle.importKey(
+    "raw",
+    Uint8Array.from(raw),
+    "AES-GCM",
+    false,
+    ["encrypt", "decrypt"],
+  );
+  const messageId = Uint8Array.from(id);
+  const sealed = new Map<number, Uint8Array>();
+  const params = (index: number): AesGcmParams => {
+    requireIndex(index);
+    const iv = new Uint8Array(AES_NONCE_BYTES);
+    new DataView(iv.buffer).setBigUint64(4, BigInt(index));
+    return {
+      name: "AES-GCM",
+      iv,
+      additionalData: concatBytes(DOMAIN, messageId, u64(index)),
+    };
+  };
+  const active = (): CryptoKey => {
+    if (!key) throw new Error("This group content key was wiped");
+    return key;
+  };
+  return {
+    async seal(index, plaintext) {
+      if (!sender) throw new Error("A received group content key cannot seal");
+      const iv = params(index);
+      const body = Uint8Array.from(plaintext);
+      const fingerprint = new Uint8Array(
+        await crypto.subtle.digest("SHA-512", body),
+        0,
+        32,
+      );
+      const previous = sealed.get(index);
+      if (previous && !equal(previous, fingerprint))
+        throw new Error("This index already sealed different content");
+      // Recorded before the encryption yields: a concurrent seal of other
+      // content under this index is refused, never encrypted.
+      sealed.set(index, fingerprint);
+      try {
+        return new Uint8Array(await crypto.subtle.encrypt(iv, active(), body));
+      } finally {
+        body.fill(0);
+      }
+    },
+    async open(index, ciphertext) {
+      const iv = params(index);
+      return new Uint8Array(
+        await crypto.subtle.decrypt(iv, active(), Uint8Array.from(ciphertext)),
+      );
+    },
+    wipe() {
+      key = null;
+      sealed.clear();
+    },
+  };
+};
+
+const x25519 = { name: "X25519" } as const;
+const x25519Agree = async (
+  secret: CryptoKey,
+  publicKey: Uint8Array,
+): Promise<Uint8Array> => {
+  const peer = await crypto.subtle.importKey(
+    "raw",
+    Uint8Array.from(publicKey),
+    x25519,
+    true,
+    [],
+  );
+  const shared = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "X25519", public: peer },
+      secret,
+      256,
+    ),
+  );
+  // RFC 7748 §6.1: an all-zero result means a low-order public key.
+  if (!shared.some(Boolean)) throw new Error("Invalid X25519 public key");
+  return shared;
+};
+const x25519Pair = async (): Promise<{
+  secret: CryptoKey;
+  publicKey: Uint8Array;
+}> => {
+  const pair = (await crypto.subtle.generateKey(x25519, false, [
+    "deriveBits",
+  ])) as CryptoKeyPair;
+  return {
+    secret: pair.privateKey,
+    publicKey: new Uint8Array(
+      await crypto.subtle.exportKey("raw", pair.publicKey),
+    ),
+  };
+};
+
+interface OwnPrekey {
+  readonly id: bigint;
+  x25519: CryptoKey | null;
+  readonly pairs: MlKemKeyPair[];
+  /** x25519 ‖ ML-KEM-1024 ‖ HQC-5 public keys, as advertised. */
+  publicKeys: Uint8Array;
+}
+interface HeldPrekey {
+  readonly id: bigint;
+  readonly generation: Uint8Array;
+  readonly publicKeys: Uint8Array;
+}
+interface PeerState {
+  readonly digest: Uint8Array;
+  /** Prekeys this browser advertised to the peer and has not consumed. */
+  readonly mine: Map<bigint, OwnPrekey>;
+  /** The peer's unused prekeys, oldest first. */
+  held: HeldPrekey[];
+  heldGeneration?: Uint8Array;
+  heldHighest: bigint;
+}
+interface Waiter {
+  readonly names: readonly string[];
+  wake(): void;
+  fail(reason: unknown): void;
+}
+
+export interface GroupEnvelopeOptions {
+  /** ML-KEM-1024 then HQC-5. Production omits this and selects both. */
+  readonly kems?: readonly [NamedPrekeyKem, NamedPrekeyKem];
+}
+
+const generationTime = (generation: Uint8Array): bigint =>
+  readU64(generation, 0);
+
+/**
+ * Envelopes for one member of one group over an already-loaded WASM module.
+ * `createGroupEnvelopes` in `p2party/session` loads the pinned module.
+ */
+export async function openGroupEnvelopes(
+  module: LibCrypto,
+  scope: GroupEnvelopeScope,
+  options: GroupEnvelopeOptions = {},
+): Promise<GroupEnvelopes> {
+  if (!scope || typeof scope !== "object" || typeof scope.sign !== "function")
+    throw new TypeError("A group envelope scope with sign() is required");
+  const anchor = digestOf(scope.groupAnchor, "groupAnchor");
+  const policy = digestOf(scope.policyDigest, "policyDigest");
+  const self = digestOf(scope.self, "self");
+  const selfName = hex(self);
+  const sign = scope.sign.bind(scope);
+
+  let release = (): void => {};
+  let kems: readonly NamedPrekeyKem[];
+  if (options.kems) kems = options.kems;
+  else {
+    const hqc = await acquireMessageHqc(module);
+    release = hqc.release;
+    kems = [selectMessageMlKem(module), hqc.backend];
+  }
+  const kemPublicBytes = kems.map((kem) => kem.suite.publicKeyBytes);
+  const kemCiphertextBytes = kems.map((kem) => kem.suite.ciphertextBytes);
+  if (
+    kemPublicBytes.join() !== "1568,7237" ||
+    kemCiphertextBytes.join() !== "1568,14421"
+  ) {
+    release();
+    throw new Error("Group envelopes require ML-KEM-1024 and HQC-5");
+  }
+  const publicBytes = X25519_BYTES + 1568 + 7237;
+  const entryBytes = ID_BYTES + publicBytes;
+  const ciphertextBytes = X25519_BYTES + 1568 + 14421;
+  const capsuleBytes =
+    ID_BYTES + ciphertextBytes + AES_NONCE_BYTES + WRAPPED_BYTES;
+
+  // A sortable generation: milliseconds, then random bytes. A reload makes a
+  // newer one, so a peer can tell its replacement from a replay.
+  const startedAt = Date.now();
+  const generation = concatBytes(
+    u64(startedAt),
+    crypto.getRandomValues(new Uint8Array(8)),
+  );
+  const peers = new Map<string, PeerState>();
+  const floors = new Map<string, { generation: Uint8Array; highest: bigint }>();
+  const cache = new Map<string, GroupContentKey>();
+  const opening = new Map<string, AsyncMutex>();
+  const waiters = new Set<Waiter>();
+  // Adverts, outgoing batches and capsule opens use separate locks: a burst
+  // of HQC decapsulations never holds an incoming or outgoing advert.
+  const accepting = new AsyncMutex();
+  const advertising = new AsyncMutex();
+  // Identifiers rise from the generation's millisecond time, 65,536 per
+  // millisecond: a capsule sealed to an earlier instance of this member can
+  // never name one of this instance's prekeys, so it reads as an unknown key
+  // (re-seal), not as a capsule that fails to authenticate.
+  let nextId = BigInt(startedAt) << 16n;
+  let closed = false;
+
+  const requireOpen = (): void => {
+    if (closed) throw new Error("The group envelopes were destroyed");
+  };
+  const peerName = (value: unknown, name: string): string => {
+    const bytes = digestOf(value, name);
+    const peer = hex(bytes);
+    if (peer === selfName) throw new Error("A member cannot address itself");
+    return peer;
+  };
+  const stateFor = (name: string): PeerState => {
+    let state = peers.get(name);
+    if (!state) {
+      const digest = new Uint8Array(DIGEST_BYTES);
+      for (let i = 0; i < DIGEST_BYTES; i++)
+        digest[i] = parseInt(name.slice(2 * i, 2 * i + 2), 16);
+      state = { digest, mine: new Map(), held: [], heldHighest: 0n };
+      peers.set(name, state);
+    }
+    return state;
+  };
+  const wipeOwn = (prekey: OwnPrekey): void => {
+    for (const pair of prekey.pairs) pair.destroy();
+    prekey.x25519 = null;
+  };
+  const wakeAll = (): void => {
+    for (const waiter of [...waiters]) waiter.wake();
+  };
+  const failWaiters = (error: Error, name?: string): void => {
+    for (const waiter of [...waiters])
+      if (name === undefined || waiter.names.includes(name)) waiter.fail(error);
+  };
+  const lockFor = (name: string): AsyncMutex => {
+    let lock = opening.get(name);
+    if (!lock) opening.set(name, (lock = new AsyncMutex()));
+    return lock;
+  };
+
+  /**
+   * The wrap key for one capsule (spec "Wire formats"):
+   * HKDF-SHA-512(salt = 64 zero bytes, ikm = ssX25519 ‖ ssMlkem ‖ ssHqc,
+   * info = domain ‖ "wrap" ‖ SHA-512(groupAnchor ‖ policyDigest ‖ from ‖ to ‖
+   * generation ‖ id ‖ messageId ‖ three public keys ‖ three ciphertexts), 32).
+   */
+  const wrapKey = async (
+    secrets: readonly Uint8Array[],
+    from: Uint8Array,
+    to: Uint8Array,
+    prekeyGeneration: Uint8Array,
+    prekeyId: bigint,
+    messageId: Uint8Array,
+    publicKeys: Uint8Array,
+    ciphertexts: Uint8Array,
+  ): Promise<CryptoKey> => {
+    const transcript = await sha512(
+      concatBytes(
+        anchor,
+        policy,
+        from,
+        to,
+        prekeyGeneration,
+        u64(prekeyId),
+        messageId,
+        publicKeys,
+        ciphertexts,
+      ),
+    );
+    const ikm = concatBytes(...secrets);
+    let prk: Uint8Array | undefined;
+    let okm: Uint8Array | undefined;
+    try {
+      prk = await hkdfSha512Extract(new Uint8Array(64), ikm);
+      okm = await hkdfSha512Expand(
+        prk,
+        concatBytes(DOMAIN, WRAP, transcript),
+        32,
+      );
+      return await crypto.subtle.importKey(
+        "raw",
+        Uint8Array.from(okm),
+        "AES-GCM",
+        false,
+        ["encrypt", "decrypt"],
+      );
+    } finally {
+      ikm.fill(0);
+      prk?.fill(0);
+      okm?.fill(0);
+    }
+  };
+
+  /** Wrap `raw` for one recipient under one of its held prekeys. */
+  const wrapFor = async (
+    to: Uint8Array,
+    prekey: HeldPrekey,
+    messageId: Uint8Array,
+    raw: Uint8Array,
+  ): Promise<Uint8Array> => {
+    const ephemeral = await x25519Pair();
+    const secrets: Uint8Array[] = [];
+    const encapsulations: MlKemEncapsulation[] = [];
+    try {
+      secrets.push(
+        await x25519Agree(
+          ephemeral.secret,
+          prekey.publicKeys.subarray(0, X25519_BYTES),
+        ),
+      );
+      let offset = X25519_BYTES;
+      for (const [index, kem] of kems.entries()) {
+        const end = offset + kemPublicBytes[index];
+        const encapsulation = await kem.encapsulate(
+          prekey.publicKeys.subarray(offset, end),
+        );
+        encapsulations.push(encapsulation);
+        secrets.push(encapsulation.sharedSecret);
+        offset = end;
+      }
+      const ciphertexts = concatBytes(
+        ephemeral.publicKey,
+        ...encapsulations.map((encapsulation) => encapsulation.ciphertext),
+      );
+      const key = await wrapKey(
+        secrets,
+        self,
+        to,
+        prekey.generation,
+        prekey.id,
+        messageId,
+        prekey.publicKeys,
+        ciphertexts,
+      );
+      const nonce = crypto.getRandomValues(new Uint8Array(AES_NONCE_BYTES));
+      const wrapped = new Uint8Array(
+        await crypto.subtle.encrypt(
+          {
+            name: "AES-GCM",
+            iv: nonce,
+            additionalData: concatBytes(DOMAIN, messageId),
+          },
+          key,
+          Uint8Array.from(raw),
+        ),
+      );
+      return concatBytes(u64(prekey.id), ciphertexts, nonce, wrapped);
+    } finally {
+      secrets[0]?.fill(0);
+      for (const encapsulation of encapsulations) encapsulation.destroy();
+    }
+  };
+
+  /**
+   * Check an advert's identifiers and stock against the current state,
+   * without changing it. Returns whether it replaces the held generation.
+   */
+  const admit = (
+    name: string,
+    batch: Uint8Array,
+    ids: readonly bigint[],
+  ): { replace: boolean } => {
+    const state = peers.get(name);
+    let floor = 0n;
+    let kept = 0;
+    let replace = true;
+    const current = state?.heldGeneration;
+    if (current) {
+      if (equal(current, batch)) {
+        floor = state.heldHighest;
+        kept = state.held.length;
+        replace = false;
+      } else if (generationTime(batch) < generationTime(current))
+        throw new Error("The advertisement is from an older generation");
+    } else {
+      // After dropPeer the replay floor of the last held generation remains.
+      const dropped = floors.get(name);
+      if (dropped && equal(dropped.generation, batch)) floor = dropped.highest;
+    }
+    if (ids[0] <= floor)
+      throw new Error("The advertisement replays older prekey identifiers");
+    if (kept + ids.length > MAX_STOCK)
+      throw new Error("The advertisement exceeds seven unused prekeys");
+    return { replace };
+  };
+
+  return {
+    async advertise(peer, target) {
+      requireOpen();
+      if (target !== 2 && target !== 7)
+        throw new RangeError("The prekey target must be 2 or 7");
+      const name = peerName(peer, "peer");
+      return advertising.runExclusive(async () => {
+        requireOpen();
+        const state = stateFor(name);
+        if (state.mine.size >= target) return null;
+        const count = target - state.mine.size;
+        const fresh: OwnPrekey[] = [];
+        try {
+          for (let i = 0; i < count; i++) {
+            const x = await x25519Pair();
+            const prekey: OwnPrekey = {
+              id: ++nextId,
+              x25519: x.secret,
+              pairs: [],
+              publicKeys: new Uint8Array(0),
+            };
+            fresh.push(prekey);
+            for (const kem of kems) {
+              requireOpen();
+              prekey.pairs.push(await kem.generateKeyPair());
+            }
+            prekey.publicKeys = concatBytes(
+              x.publicKey,
+              ...prekey.pairs.map((pair) => pair.publicKey),
+            );
+          }
+          const message = concatBytes(
+            Uint8Array.of(VERSION),
+            anchor,
+            policy,
+            self,
+            state.digest,
+            generation,
+            Uint8Array.of(count),
+            ...fresh.map((prekey) =>
+              concatBytes(u64(prekey.id), prekey.publicKeys),
+            ),
+          );
+          const signature = await sign(Uint8Array.from(message));
+          if (
+            !(signature instanceof Uint8Array) ||
+            signature.length < 1 ||
+            signature.length > MAX_SIGNATURE_BYTES
+          )
+            throw new Error("The group signature has an invalid size");
+          requireOpen();
+          if (peers.get(name) !== state)
+            throw new Error("The member was dropped during advertisement");
+          for (const prekey of fresh) state.mine.set(prekey.id, prekey);
+          fresh.length = 0;
+          const length = new Uint8Array(2);
+          new DataView(length.buffer).setUint16(0, signature.length);
+          return concatBytes(message, length, signature);
+        } finally {
+          for (const prekey of fresh) wipeOwn(prekey);
+        }
+      });
+    },
+
+    async acceptAdvert(from, advert, verify) {
+      requireOpen();
+      const name = peerName(from, "from");
+      const sender = digestOf(from, "from");
+      if (typeof verify !== "function")
+        throw new TypeError("A signature verifier is required");
+      if (!(advert instanceof Uint8Array))
+        throw new TypeError("The advertisement must be bytes");
+      const bytes = Uint8Array.from(advert);
+      if (bytes.length < ADVERT_HEADER_BYTES + entryBytes + 2)
+        throw new Error("The advertisement has an invalid size");
+      const count = bytes[ADVERT_HEADER_BYTES - 1];
+      const end = ADVERT_HEADER_BYTES + count * entryBytes;
+      if (count < 1 || count > MAX_STOCK || bytes.length < end + 3)
+        throw new Error("The advertisement has an invalid size");
+      const signatureBytes = new DataView(
+        bytes.buffer,
+        bytes.byteOffset + end,
+        2,
+      ).getUint16(0);
+      if (signatureBytes < 1 || bytes.length !== end + 2 + signatureBytes)
+        throw new Error("The advertisement has an invalid size");
+      const field = (offset: number, length = DIGEST_BYTES) =>
+        bytes.subarray(offset, offset + length);
+      if (
+        bytes[0] !== VERSION ||
+        !equal(field(1), anchor) ||
+        !equal(field(65), policy) ||
+        !equal(field(129), sender) ||
+        !equal(field(193), self)
+      )
+        throw new Error("The advertisement belongs to another scope");
+      const batch = field(257, GENERATION_BYTES).slice();
+      const ids: bigint[] = [];
+      const entries: HeldPrekey[] = [];
+      for (let i = 0; i < count; i++) {
+        const offset = ADVERT_HEADER_BYTES + i * entryBytes;
+        const id = readU64(bytes, offset);
+        if (id === 0n || (ids.length && id <= ids[ids.length - 1]))
+          throw new Error("Prekey identifiers must rise strictly");
+        ids.push(id);
+        entries.push({
+          id,
+          generation: batch,
+          publicKeys: bytes.slice(offset + ID_BYTES, offset + entryBytes),
+        });
+      }
+      const message = bytes.slice(0, end);
+      const signature = bytes.slice(end + 2);
+      await accepting.runExclusive(async () => {
+        requireOpen();
+        admit(name, batch, ids);
+        if ((await verify(message, signature)) !== true)
+          throw new Error("The advertisement signature is invalid");
+        requireOpen();
+        // The state may have moved while the signature was checked.
+        const { replace } = admit(name, batch, ids);
+        const state = stateFor(name);
+        state.held = replace ? entries : [...state.held, ...entries];
+        state.heldGeneration = batch;
+        state.heldHighest = ids[ids.length - 1];
+        floors.delete(name);
+      });
+      wakeAll();
+    },
+
+    available(peer) {
+      requireOpen();
+      return peers.get(peerName(peer, "peer"))?.held.length ?? 0;
+    },
+
+    async sealKey(id, recipients, signal) {
+      requireOpen();
+      const messageId = digestOf(id, "id");
+      if (!Array.isArray(recipients) || recipients.length === 0)
+        throw new Error("Choose at least one recipient");
+      const names = recipients.map((recipient) =>
+        peerName(recipient, "recipient"),
+      );
+      if (new Set(names).size !== names.length)
+        throw new Error("Duplicate group recipient");
+      for (;;) {
+        requireOpen();
+        signal?.throwIfAborted();
+        if (names.every((name) => (peers.get(name)?.held.length ?? 0) > 0))
+          break;
+        await new Promise<void>((resolve, reject) => {
+          const abort = (): void => waiter.fail(signal?.reason);
+          const settle = (): void => {
+            waiters.delete(waiter);
+            signal?.removeEventListener("abort", abort);
+          };
+          const waiter: Waiter = {
+            names,
+            wake: () => {
+              settle();
+              resolve();
+            },
+            fail: (error) => {
+              settle();
+              reject(error);
+            },
+          };
+          waiters.add(waiter);
+          signal?.addEventListener("abort", abort, { once: true });
+        });
+      }
+      // Reserve one prekey of every recipient before any await, so two
+      // concurrent seals never share one.
+      const states = names.map((name) => peers.get(name)!);
+      const drawn = states.map((state) => state.held.shift()!);
+      const raw = crypto.getRandomValues(new Uint8Array(CONTENT_KEY_BYTES));
+      try {
+        const wrapped = await Promise.all(
+          states.map((state, i) =>
+            wrapFor(state.digest, drawn[i], messageId, raw),
+          ),
+        );
+        requireOpen();
+        const capsules = new Map<string, Uint8Array>();
+        names.forEach((name, i) => capsules.set(name, wrapped[i]));
+        const key = await contentKey(raw, messageId, true);
+        drawn.length = 0;
+        return { key, capsules };
+      } finally {
+        raw.fill(0);
+        // Nothing left this call: an unused reservation goes back.
+        let returned = false;
+        drawn.forEach((prekey, i) => {
+          const state = states[i];
+          if (
+            !closed &&
+            peers.get(names[i]) === state &&
+            state.heldGeneration &&
+            equal(state.heldGeneration, prekey.generation)
+          ) {
+            state.held.unshift(prekey);
+            returned = true;
+          }
+        });
+        if (returned) wakeAll();
+      }
+    },
+
+    async openKey(from, id, capsule) {
+      requireOpen();
+      const name = peerName(from, "from");
+      const sender = digestOf(from, "from");
+      const messageId = digestOf(id, "id");
+      const cacheName = name + hex(messageId);
+      const hit = cache.get(cacheName);
+      if (hit) return hit;
+      if (!(capsule instanceof Uint8Array) || capsule.length !== capsuleBytes)
+        throw new Error("The group capsule has an invalid size");
+      const bytes = Uint8Array.from(capsule);
+      const prekeyId = readU64(bytes, 0);
+      // Opens from one sender run one at a time, so one prekey can never
+      // open two messages. Adverts and seals do not wait for them.
+      return lockFor(name).runExclusive(async () => {
+        requireOpen();
+        const again = cache.get(cacheName);
+        if (again) return again;
+        const state = peers.get(name);
+        const prekey = state?.mine.get(prekeyId);
+        if (!state || !prekey?.x25519) throw new GroupEnvelopeUnknownKey();
+        const ciphertexts = bytes.subarray(
+          ID_BYTES,
+          ID_BYTES + ciphertextBytes,
+        );
+        const nonce = bytes.subarray(
+          ID_BYTES + ciphertextBytes,
+          ID_BYTES + ciphertextBytes + AES_NONCE_BYTES,
+        );
+        const wrapped = bytes.subarray(capsuleBytes - WRAPPED_BYTES);
+        const secrets: Uint8Array[] = [];
+        const decapsulations: MlKemDecapsulation[] = [];
+        let raw: Uint8Array | undefined;
+        try {
+          try {
+            secrets.push(
+              await x25519Agree(
+                prekey.x25519,
+                ciphertexts.subarray(0, X25519_BYTES),
+              ),
+            );
+            let offset = X25519_BYTES;
+            for (const [index, kem] of kems.entries()) {
+              const end = offset + kemCiphertextBytes[index];
+              const decapsulation = await kem.decapsulate(
+                ciphertexts.subarray(offset, end),
+                prekey.pairs[index].secretKey,
+              );
+              decapsulations.push(decapsulation);
+              secrets.push(decapsulation.sharedSecret);
+              offset = end;
+            }
+            const key = await wrapKey(
+              secrets,
+              sender,
+              self,
+              generation,
+              prekeyId,
+              messageId,
+              prekey.publicKeys,
+              ciphertexts,
+            );
+            raw = new Uint8Array(
+              await crypto.subtle.decrypt(
+                {
+                  name: "AES-GCM",
+                  iv: Uint8Array.from(nonce),
+                  additionalData: concatBytes(DOMAIN, messageId),
+                },
+                key,
+                Uint8Array.from(wrapped),
+              ),
+            );
+          } catch {
+            requireOpen();
+            if (
+              peers.get(name) !== state ||
+              state.mine.get(prekeyId) !== prekey
+            )
+              throw new GroupEnvelopeUnknownKey();
+            // A capsule that fails to authenticate leaves the prekey unused.
+            throw new Error("The group capsule failed to authenticate");
+          }
+          requireOpen();
+          if (peers.get(name) !== state || state.mine.get(prekeyId) !== prekey)
+            throw new GroupEnvelopeUnknownKey();
+          if (raw.length !== CONTENT_KEY_BYTES)
+            throw new Error("The group capsule failed to authenticate");
+          // Single use: the secret is gone after the first successful open.
+          state.mine.delete(prekeyId);
+          wipeOwn(prekey);
+          const opened = await contentKey(raw, messageId, false);
+          cache.set(cacheName, opened);
+          while (cache.size > OPEN_CACHE) {
+            const oldest = cache.keys().next().value;
+            if (oldest === undefined) break;
+            cache.delete(oldest);
+          }
+          return opened;
+        } finally {
+          secrets[0]?.fill(0);
+          for (const decapsulation of decapsulations) decapsulation.destroy();
+          raw?.fill(0);
+        }
+      });
+    },
+
+    release(from, id) {
+      const name = peerName(from, "from");
+      cache.delete(name + hex(digestOf(id, "id")));
+    },
+
+    dropPeer(peer) {
+      const name = peerName(peer, "peer");
+      if (closed) return;
+      const state = peers.get(name);
+      if (state) {
+        for (const prekey of state.mine.values()) wipeOwn(prekey);
+        state.mine.clear();
+        if (state.heldGeneration) {
+          floors.delete(name);
+          floors.set(name, {
+            generation: state.heldGeneration,
+            highest: state.heldHighest,
+          });
+          while (floors.size > MAX_FLOORS) {
+            const oldest = floors.keys().next().value;
+            if (oldest === undefined) break;
+            floors.delete(oldest);
+          }
+        }
+        state.held = [];
+        peers.delete(name);
+      }
+      opening.delete(name);
+      for (const key of [...cache.keys()])
+        if (key.startsWith(name)) cache.delete(key);
+      failWaiters(new Error("The member left the group"), name);
+    },
+
+    destroy() {
+      if (closed) return;
+      closed = true;
+      for (const state of peers.values()) {
+        for (const prekey of state.mine.values()) wipeOwn(prekey);
+        state.mine.clear();
+        state.held = [];
+      }
+      peers.clear();
+      floors.clear();
+      cache.clear();
+      opening.clear();
+      release();
+      failWaiters(new Error("The group envelopes were destroyed"));
+    },
+  };
+}

@@ -1,0 +1,552 @@
+import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+
+import { loadTestModule } from "../src/cryptography/testModule";
+import { selectMessageMlKem } from "../src/cryptography/nativeMessageMlKem";
+import { createHqc5Backend } from "../src/cryptography/mlkem";
+import {
+  GROUP_ENVELOPE_SUITE,
+  GroupEnvelopeUnknownKey,
+  openGroupEnvelopes,
+  type GroupEnvelopeOptions,
+  type GroupEnvelopes,
+} from "../src/groupEnvelopes";
+import * as session from "../src/session";
+
+import type { LibCrypto } from "../src/cryptography/libcrypto";
+import type { MlKemKeyPair } from "../src/cryptography/mlkem";
+import type { NamedPrekeyKem } from "../src/cryptography/namedPrekeys";
+
+let module: LibCrypto;
+beforeAll(async () => {
+  module = await loadTestModule();
+});
+
+const text = new TextEncoder();
+const sha512 = async (bytes: Uint8Array): Promise<Uint8Array> =>
+  new Uint8Array(await crypto.subtle.digest("SHA-512", Uint8Array.from(bytes)));
+const hex = (bytes: Uint8Array): string =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+const filled = (byte: number): Uint8Array => new Uint8Array(64).fill(byte);
+const messageId = (n: number): Uint8Array => {
+  const id = new Uint8Array(64);
+  new DataView(id.buffer).setUint32(0, n + 1);
+  id[63] = 0x1d;
+  return id;
+};
+
+// Sizes from the spec's "Wire formats".
+const HEADER = 1 + 64 + 64 + 64 + 64 + 16 + 1;
+const ENTRY = 8 + 32 + 1568 + 7237;
+const CAPSULE = 8 + 32 + 1568 + 14421 + 12 + 32 + 16;
+
+const ANCHOR = filled(0xa1);
+const POLICY = filled(0xb2);
+
+interface Member {
+  name: string;
+  keys: CryptoKeyPair;
+  self: Uint8Array;
+  env: GroupEnvelopes;
+  verify: (message: Uint8Array, signature: Uint8Array) => Promise<boolean>;
+}
+
+const created: GroupEnvelopes[] = [];
+afterEach(() => {
+  for (const env of created.splice(0)) env.destroy();
+});
+
+const member = async (
+  name: string,
+  options: GroupEnvelopeOptions & {
+    policy?: Uint8Array;
+    keys?: CryptoKeyPair;
+  } = {},
+): Promise<Member> => {
+  const keys =
+    options.keys ??
+    ((await crypto.subtle.generateKey({ name: "Ed25519" }, false, [
+      "sign",
+      "verify",
+    ])) as CryptoKeyPair);
+  const self = await sha512(text.encode(`member/${name}`));
+  const env = await openGroupEnvelopes(
+    module,
+    {
+      groupAnchor: ANCHOR,
+      policyDigest: options.policy ?? POLICY,
+      self,
+      sign: async (message) =>
+        new Uint8Array(
+          await crypto.subtle.sign(
+            "Ed25519",
+            keys.privateKey,
+            Uint8Array.from(message),
+          ),
+        ),
+    },
+    options,
+  );
+  created.push(env);
+  return {
+    name,
+    keys,
+    self,
+    env,
+    verify: (message, signature) =>
+      crypto.subtle.verify(
+        "Ed25519",
+        keys.publicKey,
+        Uint8Array.from(signature),
+        Uint8Array.from(message),
+      ),
+  };
+};
+
+/** `owner` advertises its prekeys to `holder`, which may then seal to it. */
+const stock = async (owner: Member, holder: Member, target: 2 | 7 = 2) => {
+  const advert = await owner.env.advertise(holder.self, target);
+  if (advert) await holder.env.acceptAdvert(owner.self, advert, owner.verify);
+  return advert;
+};
+
+/** Real ML-KEM-1024 and HQC-5 that remember their key pairs, with a gate on decapsulation. */
+const instrumentedKems = () => {
+  const real = [selectMessageMlKem(module), createHqc5Backend(module)];
+  const pairs: MlKemKeyPair[] = [];
+  let gate: Promise<void> | undefined;
+  const wrap = (kem: (typeof real)[number]): NamedPrekeyKem => ({
+    suite: kem.suite,
+    async generateKeyPair() {
+      const pair = await kem.generateKeyPair();
+      pairs.push(pair);
+      return pair;
+    },
+    encapsulate: (publicKey) => kem.encapsulate(publicKey),
+    async decapsulate(ciphertext, secretKey) {
+      await gate;
+      return kem.decapsulate(ciphertext, secretKey);
+    },
+  });
+  return {
+    pairs,
+    hold(): () => void {
+      const held = Promise.withResolvers<void>();
+      gate = held.promise;
+      return () => {
+        gate = undefined;
+        held.resolve();
+      };
+    },
+    kems: [wrap(real[0]), wrap(real[1])] as [NamedPrekeyKem, NamedPrekeyKem],
+  };
+};
+
+const rejection = async (promise: Promise<unknown>): Promise<unknown> =>
+  promise.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+
+describe("group envelopes", () => {
+  test("the session entry exports the specified surface", async () => {
+    expect(session.GROUP_ENVELOPE_SUITE).toBe(
+      "x25519-mlkem1024-hqc5-v510-envelope-v1",
+    );
+    expect(GROUP_ENVELOPE_SUITE).toBe(session.GROUP_ENVELOPE_SUITE);
+    expect(new session.GroupEnvelopeUnknownKey()).toBeInstanceOf(Error);
+    expect(typeof session.createGroupEnvelopes).toBe("function");
+    const env = await session.createGroupEnvelopes({
+      groupAnchor: ANCHOR,
+      policyDigest: POLICY,
+      self: filled(0x31),
+      sign: async () => new Uint8Array(64).fill(7),
+    });
+    created.push(env);
+    const advert = await env.advertise(filled(0x32), 2);
+    expect(advert?.length).toBe(HEADER + 2 * ENTRY + 2 + 64);
+    expect(await env.advertise(filled(0x32), 2)).toBeNull();
+  }, 60_000);
+
+  test("wire sizes and fields match the specification", async () => {
+    const a = await member("a");
+    const b = await member("b");
+    const advert = (await a.env.advertise(b.self, 7))!;
+    expect(advert.length).toBe(HEADER + 7 * ENTRY + 2 + 64);
+    expect(advert[0]).toBe(1);
+    expect(advert.subarray(1, 65)).toEqual(ANCHOR);
+    expect(advert.subarray(65, 129)).toEqual(POLICY);
+    expect(advert.subarray(129, 193)).toEqual(a.self);
+    expect(advert.subarray(193, 257)).toEqual(b.self);
+    expect(advert[273]).toBe(7);
+    const view = new DataView(advert.buffer, advert.byteOffset);
+    const ids = Array.from({ length: 7 }, (_, i) =>
+      view.getBigUint64(HEADER + i * ENTRY),
+    );
+    for (let i = 1; i < ids.length; i++)
+      expect(ids[i]).toBeGreaterThan(ids[i - 1]);
+    expect(view.getUint16(HEADER + 7 * ENTRY)).toBe(64);
+    // The signature covers everything before its length.
+    expect(
+      await a.verify(
+        advert.slice(0, HEADER + 7 * ENTRY),
+        advert.slice(HEADER + 7 * ENTRY + 2),
+      ),
+    ).toBe(true);
+    await b.env.acceptAdvert(a.self, advert, a.verify);
+    expect(b.env.available(a.self)).toBe(7);
+
+    const { key, capsules } = await b.env.sealKey(messageId(0), [a.self]);
+    expect([...capsules.keys()]).toEqual([hex(a.self)]);
+    const capsule = capsules.get(hex(a.self))!;
+    expect(capsule.length).toBe(CAPSULE);
+    expect(new DataView(capsule.buffer).getBigUint64(0)).toBe(ids[0]);
+    const body = await key.seal(0, text.encode("hello"));
+    expect(body.length).toBe(5 + 16);
+    const opened = await a.env.openKey(b.self, messageId(0), capsule);
+    expect(new TextDecoder().decode(await opened.open(0, body))).toBe("hello");
+  }, 60_000);
+
+  test("a prekey opens one message once; the cached key lasts until release", async () => {
+    const a = await member("a");
+    const b = await member("b");
+    await stock(a, b, 2);
+    const first = await b.env.sealKey(messageId(1), [a.self]);
+    const second = await b.env.sealKey(messageId(2), [a.self]);
+    expect(b.env.available(a.self)).toBe(0);
+    const capsule = first.capsules.get(hex(a.self))!;
+    const key = await a.env.openKey(b.self, messageId(1), capsule);
+    // The same (from, id) returns the cached key, without the prekey.
+    expect(await a.env.openKey(b.self, messageId(1), capsule)).toBe(key);
+    // The consumed prekey cannot open the same capsule under another id.
+    expect(
+      await rejection(a.env.openKey(b.self, messageId(9), capsule)),
+    ).toBeInstanceOf(GroupEnvelopeUnknownKey);
+    a.env.release(b.self, messageId(1));
+    expect(
+      await rejection(a.env.openKey(b.self, messageId(1), capsule)),
+    ).toBeInstanceOf(GroupEnvelopeUnknownKey);
+    expect(
+      await a.env.openKey(
+        b.self,
+        messageId(2),
+        second.capsules.get(hex(a.self))!,
+      ),
+    ).toBeDefined();
+
+    // An empty pool waits; the wait is abortable.
+    const abort = new AbortController();
+    const waiting = b.env.sealKey(messageId(3), [a.self], abort.signal);
+    abort.abort(new Error("stop waiting"));
+    expect(((await rejection(waiting)) as Error).message).toBe("stop waiting");
+    // A waiting seal continues when the next batch arrives.
+    const later = b.env.sealKey(messageId(4), [a.self]);
+    await stock(a, b, 2);
+    expect((await later).capsules.size).toBe(1);
+  }, 60_000);
+
+  test("a new generation replaces older prekeys, and an old capsule names an unknown key", async () => {
+    const before = await member("a");
+    const b = await member("b");
+    await stock(before, b, 2);
+    const oldAdvert = (await before.env.advertise(filled(0x77), 2))!;
+    const sealed = await b.env.sealKey(messageId(1), [before.self]);
+    expect(b.env.available(before.self)).toBe(1);
+
+    // "a" reloads: the same member and identity, a fresh instance and
+    // generation.
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    const after = await member("a", { keys: before.keys });
+    const reloaded = (await after.env.advertise(b.self, 2))!;
+    await b.env.acceptAdvert(after.self, reloaded, after.verify);
+    // The new generation replaced the one unused older prekey.
+    expect(b.env.available(after.self)).toBe(2);
+    expect(
+      await rejection(
+        after.env.openKey(
+          b.self,
+          messageId(1),
+          sealed.capsules.get(hex(before.self))!,
+        ),
+      ),
+    ).toBeInstanceOf(GroupEnvelopeUnknownKey);
+    // A batch from the older generation is refused.
+    const older = (await before.env.advertise(b.self, 7))!;
+    await expect(
+      b.env.acceptAdvert(before.self, older, before.verify),
+    ).rejects.toThrow("older generation");
+    expect(b.env.available(after.self)).toBe(2);
+    // A batch addressed to someone else is refused.
+    await expect(
+      b.env.acceptAdvert(before.self, oldAdvert, before.verify),
+    ).rejects.toThrow("another scope");
+    const fresh = await b.env.sealKey(messageId(2), [after.self]);
+    const key = await after.env.openKey(
+      b.self,
+      messageId(2),
+      fresh.capsules.get(hex(after.self))!,
+    );
+    expect(
+      await key.open(0, await fresh.key.seal(0, Uint8Array.of(1, 2, 3))),
+    ).toEqual(Uint8Array.of(1, 2, 3));
+  }, 60_000);
+
+  test("replayed or older identifiers, a full stock and bad sizes are refused without changing state", async () => {
+    const a = await member("a");
+    const b = await member("b");
+    const first = (await a.env.advertise(b.self, 2))!;
+    await b.env.acceptAdvert(a.self, first, a.verify);
+    await expect(b.env.acceptAdvert(a.self, first, a.verify)).rejects.toThrow(
+      "replays",
+    );
+    const second = (await a.env.advertise(b.self, 7))!;
+    expect(second[273]).toBe(5);
+    await b.env.acceptAdvert(a.self, second, a.verify);
+    expect(b.env.available(a.self)).toBe(7);
+    await expect(b.env.acceptAdvert(a.self, first, a.verify)).rejects.toThrow(
+      "replays",
+    );
+    // "a" forgets its stock at "b" and makes two more: eight would be unused.
+    a.env.dropPeer(b.self);
+    const surplus = (await a.env.advertise(b.self, 2))!;
+    await expect(b.env.acceptAdvert(a.self, surplus, a.verify)).rejects.toThrow(
+      "seven",
+    );
+    expect(b.env.available(a.self)).toBe(7);
+
+    let verified = 0;
+    const counting = async (message: Uint8Array, signature: Uint8Array) => {
+      verified++;
+      return a.verify(message, signature);
+    };
+    for (const bad of [
+      surplus.slice(0, surplus.length - 1),
+      Uint8Array.of(...surplus, 0),
+      surplus.slice(0, HEADER),
+      new Uint8Array(0),
+    ])
+      await expect(b.env.acceptAdvert(a.self, bad, counting)).rejects.toThrow(
+        "size",
+      );
+    const zeroCount = surplus.slice();
+    zeroCount[273] = 0;
+    await expect(
+      b.env.acceptAdvert(a.self, zeroCount, counting),
+    ).rejects.toThrow("size");
+    expect(verified).toBe(0);
+    expect(b.env.available(a.self)).toBe(7);
+  }, 60_000);
+
+  test("a wrong addressee, sender, scope or signature is refused", async () => {
+    const a = await member("a");
+    const b = await member("b");
+    const c = await member("c");
+    const stranger = await member("d", { policy: filled(0xc3) });
+    const toC = (await a.env.advertise(c.self, 2))!;
+    await expect(b.env.acceptAdvert(a.self, toC, a.verify)).rejects.toThrow(
+      "another scope",
+    );
+    const toB = (await a.env.advertise(b.self, 2))!;
+    await expect(b.env.acceptAdvert(c.self, toB, c.verify)).rejects.toThrow(
+      "another scope",
+    );
+    await expect(
+      b.env.acceptAdvert(a.self, toB, async () => false),
+    ).rejects.toThrow("signature");
+    const tampered = toB.slice();
+    tampered[HEADER + 100] ^= 1;
+    await expect(
+      b.env.acceptAdvert(a.self, tampered, a.verify),
+    ).rejects.toThrow("signature");
+    const foreign = (await stranger.env.advertise(b.self, 2))!;
+    await expect(
+      b.env.acceptAdvert(stranger.self, foreign, stranger.verify),
+    ).rejects.toThrow("another scope");
+    expect(b.env.available(a.self)).toBe(0);
+    await b.env.acceptAdvert(a.self, toB, a.verify);
+    expect(b.env.available(a.self)).toBe(2);
+    await expect(a.env.advertise(a.self, 2)).rejects.toThrow("itself");
+    await expect(a.env.advertise(b.self, 3 as unknown as 2)).rejects.toThrow(
+      "2 or 7",
+    );
+  }, 60_000);
+
+  test("X25519, ML-KEM-1024 and HQC-5 are each required, and a failed open consumes nothing", async () => {
+    const a = await member("a");
+    const b = await member("b");
+    await stock(a, b, 2);
+    const { key, capsules } = await b.env.sealKey(messageId(5), [a.self]);
+    const capsule = capsules.get(hex(a.self))!;
+    const body = await key.seal(0, text.encode("secret"));
+    const at = {
+      x25519: 8 + 1,
+      mlkem: 8 + 32 + 100,
+      hqc: 8 + 32 + 1568 + 5000,
+      nonce: CAPSULE - 48 - 3,
+      wrapped: CAPSULE - 5,
+    };
+    for (const [part, offset] of Object.entries(at)) {
+      const bad = capsule.slice();
+      bad[offset] ^= 1;
+      const error = (await rejection(
+        a.env.openKey(b.self, messageId(5), bad),
+      )) as Error;
+      expect(error).toBeInstanceOf(Error);
+      expect(error.message, part).toBe(
+        "The group capsule failed to authenticate",
+      );
+    }
+    // Bound to the message ID.
+    expect(
+      ((await rejection(a.env.openKey(b.self, messageId(6), capsule))) as Error)
+        .message,
+    ).toBe("The group capsule failed to authenticate");
+    expect(
+      await rejection(a.env.openKey(b.self, messageId(5), capsule.slice(1))),
+    ).toBeInstanceOf(Error);
+    // Still unused: the genuine capsule opens.
+    const opened = await a.env.openKey(b.self, messageId(5), capsule);
+    expect(new TextDecoder().decode(await opened.open(0, body))).toBe("secret");
+    await expect(opened.open(1, body)).rejects.toThrow();
+  }, 60_000);
+
+  test("content keys bind the index, never reuse a nonce for other content, and wipe", async () => {
+    const a = await member("a");
+    const b = await member("b");
+    await stock(a, b, 2);
+    const { key, capsules } = await b.env.sealKey(messageId(7), [a.self]);
+    const zero = await key.seal(0, Uint8Array.of(1));
+    expect(await key.seal(0, Uint8Array.of(1))).toEqual(zero);
+    await expect(key.seal(0, Uint8Array.of(2))).rejects.toThrow(
+      "already sealed",
+    );
+    const one = await key.seal(1, Uint8Array.of(2));
+    await expect(key.seal(-1, Uint8Array.of(2))).rejects.toThrow("index");
+    const received = await a.env.openKey(
+      b.self,
+      messageId(7),
+      capsules.get(hex(a.self))!,
+    );
+    expect(await received.open(1, one)).toEqual(Uint8Array.of(2));
+    await expect(received.open(0, one)).rejects.toThrow();
+    await expect(received.seal(2, Uint8Array.of(3))).rejects.toThrow(
+      "cannot seal",
+    );
+    key.wipe();
+    received.wipe();
+    await expect(key.seal(2, Uint8Array.of(3))).rejects.toThrow("wiped");
+    await expect(received.open(0, zero)).rejects.toThrow("wiped");
+  }, 60_000);
+
+  test("dropPeer and destroy wipe secrets and reject pending waits", async () => {
+    const instrumented = instrumentedKems();
+    const a = await member("a", { kems: instrumented.kems });
+    const b = await member("b");
+    const c = await member("c");
+    await stock(a, b, 2);
+    await stock(a, c, 2);
+    expect(instrumented.pairs.length).toBe(8);
+    const sealed = await b.env.sealKey(messageId(1), [a.self]);
+    const waitingOnB = c.env.sealKey(messageId(2), [b.self]);
+
+    a.env.dropPeer(b.self);
+    for (const pair of instrumented.pairs.slice(0, 4)) {
+      expect(pair.destroyed).toBe(true);
+      expect(pair.secretKey.some(Boolean)).toBe(false);
+    }
+    expect(instrumented.pairs[4].destroyed).toBe(false);
+    expect(
+      await rejection(
+        a.env.openKey(b.self, messageId(1), sealed.capsules.get(hex(a.self))!),
+      ),
+    ).toBeInstanceOf(GroupEnvelopeUnknownKey);
+
+    c.env.dropPeer(b.self);
+    expect(((await rejection(waitingOnB)) as Error).message).toBe(
+      "The member left the group",
+    );
+
+    const waitingOnC = a.env.sealKey(messageId(3), [c.self]);
+    a.env.destroy();
+    expect(((await rejection(waitingOnC)) as Error).message).toContain(
+      "destroyed",
+    );
+    for (const pair of instrumented.pairs) {
+      expect(pair.destroyed).toBe(true);
+      expect(pair.secretKey.some(Boolean)).toBe(false);
+    }
+    expect(() => a.env.available(b.self)).toThrow("destroyed");
+    await expect(a.env.advertise(b.self, 2)).rejects.toThrow("destroyed");
+  }, 60_000);
+
+  test("adverts and seals never wait behind a slow decapsulation", async () => {
+    const instrumented = instrumentedKems();
+    const a = await member("a", { kems: instrumented.kems });
+    const b = await member("b");
+    await stock(a, b, 2);
+    const sealed = await b.env.sealKey(messageId(1), [a.self]);
+    const release = instrumented.hold();
+    const opening = a.env.openKey(
+      b.self,
+      messageId(1),
+      sealed.capsules.get(hex(a.self))!,
+    );
+    let opened = false;
+    void opening.then(() => (opened = true));
+    // While "a" is stuck decapsulating, it still accepts and makes adverts
+    // with the same member, and seals to it.
+    await stock(b, a, 7);
+    expect(a.env.available(b.self)).toBe(7);
+    const out = await a.env.sealKey(messageId(2), [b.self]);
+    expect(out.capsules.size).toBe(1);
+    expect(opened).toBe(false);
+    release();
+    await opening;
+    expect(opened).toBe(true);
+  }, 60_000);
+
+  test("three members: a forwarder that is not a recipient cannot open what it relays", async () => {
+    const a = await member("a");
+    const b = await member("b");
+    const c = await member("c");
+    // C and B both stock A; B also holds prekeys with the same identifiers.
+    await stock(c, a, 2);
+    await stock(b, a, 2);
+    const plaintext = text.encode("A to C through B, end to end");
+    const { key, capsules } = await a.env.sealKey(messageId(10), [c.self]);
+    const body = await key.seal(0, plaintext);
+    key.wipe();
+    // What B forwards: the body and C's capsule, never plaintext.
+    const relayed = { body, capsule: capsules.get(hex(c.self))! };
+    const contains = (haystack: Uint8Array, needle: Uint8Array) =>
+      hex(haystack).includes(hex(needle));
+    expect(contains(relayed.body, plaintext.subarray(0, 12))).toBe(false);
+    expect(contains(relayed.capsule, plaintext.subarray(0, 12))).toBe(false);
+    expect(capsules.has(hex(b.self))).toBe(false);
+    // B holds its own prekey under the same identifier; it cannot open the
+    // capsule, and the attempt spends nothing (B opens with it below).
+    const attempt = (await rejection(
+      b.env.openKey(a.self, messageId(10), relayed.capsule),
+    )) as Error;
+    expect(attempt.message).toBe("The group capsule failed to authenticate");
+    // C reads it.
+    const opened = await c.env.openKey(a.self, messageId(10), relayed.capsule);
+    expect(await opened.open(0, relayed.body)).toEqual(plaintext);
+
+    // With B also a recipient, B opens only its own capsule.
+    const both = await a.env.sealKey(messageId(11), [b.self, c.self]);
+    const toB = both.capsules.get(hex(b.self))!;
+    expect(new DataView(toB.buffer).getBigUint64(0)).toBe(
+      new DataView(relayed.capsule.buffer).getBigUint64(0),
+    );
+    const toC = both.capsules.get(hex(c.self))!;
+    expect(
+      ((await rejection(b.env.openKey(a.self, messageId(11), toC))) as Error)
+        .message,
+    ).toBe("The group capsule failed to authenticate");
+    const atB = await b.env.openKey(a.self, messageId(11), toB);
+    const atC = await c.env.openKey(a.self, messageId(11), toC);
+    const shared = await both.key.seal(0, plaintext);
+    expect(await atB.open(0, shared)).toEqual(plaintext);
+    expect(await atC.open(0, shared)).toEqual(plaintext);
+  }, 120_000);
+});

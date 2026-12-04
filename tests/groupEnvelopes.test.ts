@@ -1,8 +1,12 @@
-import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 
 import { loadTestModule } from "../src/cryptography/testModule";
 import { selectMessageMlKem } from "../src/cryptography/nativeMessageMlKem";
-import { createHqc5Backend } from "../src/cryptography/mlkem";
+import {
+  createHqc5Backend,
+  createMlKemBackend,
+  ML_KEM_1024_SUITE,
+} from "../src/cryptography/mlkem";
 import {
   GROUP_ENVELOPE_SUITE,
   GroupEnvelopeUnknownKey,
@@ -13,7 +17,10 @@ import {
 import * as session from "../src/session";
 
 import type { LibCrypto } from "../src/cryptography/libcrypto";
-import type { MlKemKeyPair } from "../src/cryptography/mlkem";
+import type {
+  MlKemEncapsulation,
+  MlKemKeyPair,
+} from "../src/cryptography/mlkem";
 import type { NamedPrekeyKem } from "../src/cryptography/namedPrekeys";
 
 let module: LibCrypto;
@@ -750,4 +757,286 @@ describe("group envelopes", () => {
     expect(await atB.open(0, shared)).toEqual(plaintext);
     expect(await atC.open(0, shared)).toEqual(plaintext);
   }, 120_000);
+});
+
+const until = async (condition: () => boolean, ms = 10_000): Promise<void> => {
+  const deadline = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error("condition timed out");
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+};
+
+/**
+ * Real ML-KEM-1024 and HQC-5 whose encapsulation coins come from the public
+ * key, recording every encapsulation. `hold` gates and `slow` delays them.
+ */
+const deterministicKems = () => {
+  const backends = [
+    createMlKemBackend(module, ML_KEM_1024_SUITE),
+    createHqc5Backend(module),
+  ] as const;
+  const encapsulations: MlKemEncapsulation[] = [];
+  let gate: Promise<void> | undefined;
+  let delayMs = 0;
+  const wrap = (
+    kem: (typeof backends)[number],
+    index: number,
+  ): NamedPrekeyKem => ({
+    suite: kem.suite,
+    generateKeyPair: () => kem.generateKeyPair(),
+    async encapsulate(publicKey) {
+      await gate;
+      if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+      const input = new Uint8Array(1 + publicKey.length);
+      input[0] = index;
+      input.set(publicKey, 1);
+      const coins = await sha512(input);
+      const result = await kem.encapsulateDeterministically(
+        publicKey,
+        coins.subarray(0, kem.suite.encapsRandomBytes),
+      );
+      encapsulations.push(result);
+      return result;
+    },
+    decapsulate: (ciphertext, secretKey) =>
+      kem.decapsulate(ciphertext, secretKey),
+  });
+  return {
+    kems: [wrap(backends[0], 0), wrap(backends[1], 1)] as [
+      NamedPrekeyKem,
+      NamedPrekeyKem,
+    ],
+    encapsulations,
+    hold(): () => void {
+      const held = Promise.withResolvers<void>();
+      gate = held.promise;
+      return () => {
+        gate = undefined;
+        held.resolve();
+      };
+    },
+    slow(ms: number): void {
+      delayMs = ms;
+    },
+  };
+};
+const wipedCount = (list: readonly MlKemEncapsulation[]): number =>
+  list.filter(
+    (result) => result.destroyed && !result.sharedSecret.some(Boolean),
+  ).length;
+
+describe("precomputed group encapsulations", () => {
+  test("precomputed and inline encapsulations produce the same capsule", async () => {
+    const a = await member("a");
+    const early = deterministicKems();
+    const inline = deterministicKems();
+    const precomputing = await member("b", {
+      kems: early.kems,
+      precompute: true,
+    });
+    const computing = await member("b", {
+      kems: inline.kems,
+      precompute: false,
+      keys: precomputing.keys,
+    });
+    const advert = (await a.env.advertise(precomputing.self, 2))!;
+
+    // One fixed ephemeral X25519 pair and fixed random bytes (content key,
+    // AES-GCM nonce) make the two senders' capsules comparable.
+    const ephemeral = (await crypto.subtle.generateKey(
+      { name: "X25519" },
+      false,
+      ["deriveBits"],
+    )) as CryptoKeyPair;
+    const generateKey = crypto.subtle.generateKey.bind(crypto.subtle);
+    const x25519 = spyOn(crypto.subtle, "generateKey").mockImplementation(((
+      algorithm: AlgorithmIdentifier,
+      ...rest: [boolean, KeyUsage[]]
+    ) =>
+      (algorithm as { name?: string }).name === "X25519"
+        ? Promise.resolve(ephemeral)
+        : generateKey(
+            algorithm as AlgorithmIdentifier,
+            ...rest,
+          )) as unknown as typeof crypto.subtle.generateKey);
+    const random = spyOn(crypto, "getRandomValues").mockImplementation(
+      <T extends ArrayBufferView | null>(array: T): T => {
+        if (array)
+          new Uint8Array(array.buffer, array.byteOffset, array.byteLength).fill(
+            0x5a,
+          );
+        return array;
+      },
+    );
+    let sealed: Awaited<ReturnType<GroupEnvelopes["sealKey"]>>[];
+    try {
+      await precomputing.env.acceptAdvert(a.self, advert, a.verify);
+      await computing.env.acceptAdvert(a.self, advert, a.verify);
+      await until(() => early.encapsulations.length === 2 * 2);
+      expect(inline.encapsulations.length).toBe(0);
+      sealed = [
+        await precomputing.env.sealKey(messageId(1), [a.self]),
+        await computing.env.sealKey(messageId(1), [a.self]),
+      ];
+    } finally {
+      random.mockRestore();
+      x25519.mockRestore();
+    }
+    const capsule = sealed[0].capsules.get(hex(a.self))!;
+    expect(capsule.length).toBe(CAPSULE);
+    expect(capsule).toEqual(sealed[1].capsules.get(hex(a.self))!);
+    expect(inline.encapsulations.length).toBe(2);
+    const opened = await a.env.openKey(
+      precomputing.self,
+      messageId(1),
+      capsule,
+    );
+    const body = await sealed[1].key.seal(0, text.encode("same bytes"));
+    expect(await opened.open(0, body)).toEqual(text.encode("same bytes"));
+    // The used shared secrets are wiped; the second prekey's wait.
+    expect(wipedCount(early.encapsulations)).toBe(2);
+    expect(wipedCount(inline.encapsulations)).toBe(2);
+  }, 60_000);
+
+  test("precomputed secrets are wiped on use, replacement, dropPeer and destroy, also when they finish late", async () => {
+    const kems = deterministicKems();
+    const b = await member("b", { kems: kems.kems });
+    const a = await member("a");
+    await stock(a, b, 2);
+    await until(() => kems.encapsulations.length === 4);
+    await b.env.sealKey(messageId(1), [a.self]);
+    expect(wipedCount(kems.encapsulations)).toBe(2);
+
+    // A newer generation of "a" replaces the held prekey it had prepared.
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    const reloaded = await member("a", { keys: a.keys });
+    await stock(reloaded, b, 2);
+    expect(wipedCount(kems.encapsulations)).toBe(4);
+    await until(() => kems.encapsulations.length === 8);
+
+    b.env.dropPeer(a.self);
+    expect(wipedCount(kems.encapsulations)).toBe(8);
+
+    // Encapsulations still running when the instance is destroyed are wiped
+    // as soon as they finish.
+    const release = kems.hold();
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    const newer = await member("a", { keys: a.keys });
+    await stock(newer, b, 7);
+    b.env.destroy();
+    release();
+    await until(() => kems.encapsulations.length === 8 + 2 * 7);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(wipedCount(kems.encapsulations)).toBe(kems.encapsulations.length);
+  }, 60_000);
+
+  test("a seal that fails wipes what it used and prepares its returned prekeys again", async () => {
+    const kems = deterministicKems();
+    const b = await member("b", { kems: kems.kems });
+    const a = await member("a");
+    const c = await member("c");
+    await stock(a, b, 2);
+    // c's first prekey carries a low-order X25519 key: no seal can use it.
+    const advert = (await c.env.advertise(b.self, 2))!;
+    const bad = await resign(c, advert, (message) =>
+      message.fill(0, HEADER + 8, HEADER + 8 + 32),
+    );
+    await b.env.acceptAdvert(c.self, bad, c.verify);
+    await until(() => kems.encapsulations.length === 2 * 3);
+    const error = await rejection(
+      b.env.sealKey(messageId(1), [a.self, c.self]),
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(b.env.available(a.self)).toBe(2);
+    // a's prepared encapsulation was used, wiped once its wrap finished, and
+    // made again for the returned prekey.
+    await until(() => wipedCount(kems.encapsulations) === 2);
+    await until(() => kems.encapsulations.length === 2 * 4);
+    const sealed = await b.env.sealKey(messageId(2), [a.self]);
+    expect(
+      await a.env.openKey(
+        b.self,
+        messageId(2),
+        sealed.capsules.get(hex(a.self))!,
+      ),
+    ).toBeDefined();
+    expect(wipedCount(kems.encapsulations)).toBe(4);
+  }, 60_000);
+
+  test("once precomputed, a seal only derives and encrypts", async () => {
+    const a = await member("a");
+    const early = deterministicKems();
+    const inline = deterministicKems();
+    early.slow(150);
+    inline.slow(150);
+    const precomputing = await member("b1", {
+      kems: early.kems,
+      precompute: true,
+    });
+    const computing = await member("b2", {
+      kems: inline.kems,
+      precompute: false,
+    });
+    await stock(a, precomputing, 2);
+    await stock(a, computing, 2);
+    await until(() => early.encapsulations.length === 4);
+    const latency = async (sender: Member, n: number) => {
+      const started = performance.now();
+      await sender.env.sealKey(messageId(n), [a.self]);
+      return performance.now() - started;
+    };
+    expect(await latency(precomputing, 1)).toBeLessThan(100);
+    expect(await latency(computing, 1)).toBeGreaterThanOrEqual(2 * 150 - 5);
+
+    // The production backends, real HQC-5 included.
+    const real = [
+      await member("c1", { precompute: true }),
+      await member("c2", { precompute: false }),
+    ];
+    for (const sender of real) await stock(a, sender, 7);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const samples = [[], []] as number[][];
+    for (let i = 0; i < 7; i++)
+      for (const [k, sender] of real.entries())
+        samples[k].push(await latency(sender, 10 + i));
+    const median = (values: number[]) =>
+      values.sort((x, y) => x - y)[values.length >> 1];
+    console.log(
+      `sealKey median, one recipient, real HQC-5: precomputed ${median(samples[0]).toFixed(2)} ms, ` +
+        `inline ${median(samples[1]).toFixed(2)} ms`,
+    );
+    expect(median(samples[0])).toBeLessThan(median(samples[1]));
+  }, 60_000);
+
+  test("at most 64 encapsulations are precomputed at once", async () => {
+    let encapsulated = 0;
+    const real = [selectMessageMlKem(module), createHqc5Backend(module)];
+    const counting: [NamedPrekeyKem, NamedPrekeyKem] = [
+      {
+        suite: real[0].suite,
+        generateKeyPair: () => real[0].generateKeyPair(),
+        encapsulate: (publicKey) => {
+          encapsulated++;
+          return real[0].encapsulate(publicKey);
+        },
+        decapsulate: (ciphertext, secretKey) =>
+          real[0].decapsulate(ciphertext, secretKey),
+      },
+      real[1],
+    ];
+    const b = await member("b", { kems: counting });
+    const peers: Member[] = [];
+    for (let i = 0; i < 10; i++) {
+      const peer = await member(`peer-${String(i)}`);
+      await stock(peer, b, 7);
+      peers.push(peer);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(encapsulated).toBe(64);
+    // A seal uses prepared material and frees its place for a held prekey.
+    await b.env.sealKey(messageId(1), [peers[0].self]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(encapsulated).toBe(65);
+  }, 60_000);
 });

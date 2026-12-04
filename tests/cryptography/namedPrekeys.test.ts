@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 
 import { loadTestModule } from "../../src/cryptography/testModule";
 import {
@@ -15,9 +15,11 @@ import {
 import { selectMessageMlKem } from "../../src/cryptography/nativeMessageMlKem";
 import {
   createHqc5Backend,
+  createMlKemBackend,
   makeDecapsulation,
   makeEncapsulation,
   makeKeyPair,
+  ML_KEM_1024_SUITE,
 } from "../../src/cryptography/mlkem";
 import { concatBytes, sha512 } from "../../src/cryptography/webCryptoSha512";
 import { encodePrekeyControlFrame } from "../../src/handlers/prekeyControlFrame";
@@ -28,7 +30,10 @@ import {
 
 import type { ConfirmedMessagePolicy } from "../../src/cryptography/confirmedMessageChannel";
 import type { LibCrypto } from "../../src/cryptography/libcrypto";
-import type { MlKemKeyPair } from "../../src/cryptography/mlkem";
+import type {
+  MlKemEncapsulation,
+  MlKemKeyPair,
+} from "../../src/cryptography/mlkem";
 
 let module: LibCrypto;
 beforeAll(async () => {
@@ -98,8 +103,8 @@ const recordingKems = () => {
 
 /**
  * HQC-5 v5.1.0 sizes without its cost: a timing stand-in for protocol tests.
- * Under Bun the real WASM HQC-5 takes about 36 ms per key pair, 72 ms per
- * encapsulation and 143 ms per decapsulation, all on the test's one thread,
+ * Under Bun the real WASM HQC-5 takes about 1.7 ms per key pair, 3.3 ms per
+ * encapsulation and 7.2 ms per decapsulation, all on the test's one thread,
  * which would measure this machine's CPU rather than the pool. The real
  * algorithm runs in every other test here.
  */
@@ -304,34 +309,26 @@ describe("named per-message prekeys", () => {
     [NAMED_PREKEY_POOL_DIRECT, 10],
   ] as const)
     test(`twenty messages sent within one second all deliver and none waits longer than one pool refill (pool ${String(target)})`, async () => {
-      // Reservation happens synchronously before the first encapsulation, and
-      // waiting senders are served in the order they asked.
-      const reservations: number[] = [];
+      // Encapsulations to advertised pairs are precomputed, so a send is ready
+      // once it holds a prekey; waiting senders are served in the order they
+      // asked.
       const hqc = standInHqc();
       const mlKem = selectMessageMlKem(module);
-      const reserving: NamedPrekeyKem = {
-        suite: mlKem.suite,
-        generateKeyPair: () => mlKem.generateKeyPair(),
-        decapsulate: (ciphertext, secretKey) =>
-          mlKem.decapsulate(ciphertext, secretKey),
-        encapsulate(publicKey) {
-          reservations.push(performance.now());
-          return mlKem.encapsulate(publicKey);
-        },
-      };
       const edge = await link(
         () => target,
         () => target,
-        { kemsA: [reserving, hqc], kemsB: [mlKem, hqc], delayMs },
+        { kemsA: [mlKem, hqc], kemsB: [mlKem, hqc], delayMs },
       );
       const commits: number[] = [];
       const requests: number[] = [];
+      const served: number[] = [];
       const started = performance.now();
       const results = await Promise.all(
         Array.from({ length: 20 }, async (_, index) => {
           await new Promise((resolve) => setTimeout(resolve, index * 50));
-          requests.push(performance.now());
+          requests[index] = performance.now();
           const sent = await edge.a.takeSend(undefined, rootFor(index));
+          served[index] = performance.now();
           // The first cell crosses the link before the receiver commits.
           await new Promise((resolve) => setTimeout(resolve, delayMs));
           const context = await receive(
@@ -357,7 +354,7 @@ describe("named per-message prekeys", () => {
         return trigger === undefined ? 0 : arrival - trigger;
       });
       const oneRefill = Math.max(...refills, 0);
-      const waits = requests.map((asked, k) => reservations[k] - asked);
+      const waits = requests.map((asked, k) => served[k] - asked);
       for (const wait of waits) expect(wait).toBeLessThanOrEqual(oneRefill + 5);
       console.log(
         `pool ${String(target)}, one-way ${String(delayMs)} ms: 20 sends in ${requestedWithin.toFixed(0)} ms; ` +
@@ -849,4 +846,216 @@ describe("bytes on the wire per short message", () => {
     expect(direct.advertBytesPerMessage).toBe(advert(4) / 4);
     console.log(JSON.stringify({ relay, direct }));
   }, 120_000);
+});
+
+/**
+ * Real ML-KEM-1024 and HQC-5 made deterministic: key pairs from a counter, and
+ * encapsulation coins from the public key, so the order in which a sender
+ * encapsulates does not change its output. `gate` holds encapsulations back.
+ */
+const deterministicKems = (tag: number) => {
+  const backends = [
+    createMlKemBackend(module, ML_KEM_1024_SUITE),
+    createHqc5Backend(module),
+  ] as const;
+  const encapsulations: MlKemEncapsulation[] = [];
+  let counter = 0;
+  let gate: Promise<void> | undefined;
+  let delayMs = 0;
+  const wrap = (
+    kem: (typeof backends)[number],
+    index: number,
+  ): NamedPrekeyKem => ({
+    suite: kem.suite,
+    async generateKeyPair() {
+      const seed = await sha512(Uint8Array.of(tag, index, ++counter));
+      return kem.deriveKeyPair(seed.subarray(0, kem.suite.keyPairRandomBytes));
+    },
+    async encapsulate(publicKey) {
+      await gate;
+      if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+      const coins = await sha512(concatBytes(Uint8Array.of(index), publicKey));
+      const result = await kem.encapsulateDeterministically(
+        publicKey,
+        coins.subarray(0, kem.suite.encapsRandomBytes),
+      );
+      encapsulations.push(result);
+      return result;
+    },
+    decapsulate: (ciphertext, secretKey) =>
+      kem.decapsulate(ciphertext, secretKey),
+  });
+  return {
+    kems: [wrap(backends[0], 0), wrap(backends[1], 1)] as [
+      NamedPrekeyKem,
+      NamedPrekeyKem,
+    ],
+    encapsulations,
+    hold(): () => void {
+      const held = Promise.withResolvers<void>();
+      gate = held.promise;
+      return () => {
+        gate = undefined;
+        held.resolve();
+      };
+    },
+    slow(ms: number): void {
+      delayMs = ms;
+    },
+  };
+};
+
+/** One responder B and senders A that accept B's first advert. */
+const senders = async (
+  configs: ReadonlyArray<{
+    precompute: boolean;
+    kems?: [NamedPrekeyKem, NamedPrekeyKem];
+  }>,
+) => {
+  const exporter = digest(8);
+  const b = await createNamedPrekeys(module, exporter, false, policy(false), {
+    kems: deterministicKems(2).kems,
+  });
+  opened.push(b);
+  const adverts: Uint8Array[] = [];
+  await b.start(
+    (packet) => adverts.push(packet),
+    () => NAMED_PREKEY_POOL_DIRECT,
+  );
+  const a: NamedPrekeys[] = [];
+  for (const { precompute, kems } of configs) {
+    const sender = await createNamedPrekeys(
+      module,
+      exporter,
+      true,
+      policy(true),
+      { precompute, ...(kems && { kems }) },
+    );
+    opened.push(sender);
+    await sender.start(
+      () => {},
+      () => NAMED_PREKEY_POOL_RELAY,
+    );
+    await sender.accept(adverts[0]);
+    a.push(sender);
+  }
+  return { b, a };
+};
+
+describe("precomputed encapsulations", () => {
+  test("precomputed and inline encapsulations put the same bytes on the wire", async () => {
+    const early = deterministicKems(1);
+    const inline = deterministicKems(1);
+    const edge = await senders([
+      { precompute: true, kems: early.kems },
+      { precompute: false, kems: inline.kems },
+    ]);
+    // On arrival of the advert: one encapsulation per KEM and pair.
+    await until(
+      () => early.encapsulations.length === 2 * NAMED_PREKEY_POOL_DIRECT,
+    );
+    expect(inline.encapsulations.length).toBe(0);
+
+    // Fixed AES-GCM nonces make the two senders' capsules comparable.
+    const nonces = spyOn(crypto, "getRandomValues").mockImplementation(
+      <T extends ArrayBufferView | null>(array: T): T => {
+        if (array)
+          new Uint8Array(array.buffer, array.byteOffset, array.byteLength).fill(
+            0x5a,
+          );
+        return array;
+      },
+    );
+    let sent: Awaited<ReturnType<NamedPrekeys["takeSend"]>>[][];
+    try {
+      sent = [];
+      for (const sender of edge.a) {
+        const out = [];
+        for (let i = 0; i < 3; i++)
+          out.push(await sender.takeSend(undefined, rootFor(i)));
+        sent.push(out);
+      }
+    } finally {
+      nonces.mockRestore();
+    }
+    const [precomputed, computed] = sent;
+    for (let i = 0; i < 3; i++) {
+      expect(precomputed[i].epoch).toBe(computed[i].epoch);
+      expect(precomputed[i].capsule).toEqual(computed[i].capsule);
+      expect(precomputed[i].recovery).toEqual(computed[i].recovery);
+      expect(precomputed[i].rootKey).toEqual(computed[i].rootKey);
+      expect(precomputed[i].binding).toEqual(computed[i].binding);
+      const context = await receive(
+        edge.b,
+        precomputed[i].epoch,
+        rootFor(i),
+        precomputed[i].capsule,
+        `wire-${String(i)}`,
+      );
+      expect(context?.rootKey).toEqual(precomputed[i].rootKey);
+    }
+    expect(inline.encapsulations.length).toBe(2 * 3);
+
+    // Used shared secrets are wiped; the four unused pairs' wait for a send.
+    const wiped = (list: MlKemEncapsulation[]) =>
+      list.filter(
+        (result) => result.destroyed && !result.sharedSecret.some(Boolean),
+      ).length;
+    expect(wiped(early.encapsulations)).toBe(2 * 3);
+    expect(wiped(inline.encapsulations)).toBe(2 * 3);
+    edge.a[0].destroy();
+    expect(wiped(early.encapsulations)).toBe(2 * NAMED_PREKEY_POOL_DIRECT);
+  }, 60_000);
+
+  test("destroy wipes precomputed secrets, also those that finish afterwards", async () => {
+    const kems = deterministicKems(1);
+    const release = kems.hold();
+    const edge = await senders([{ precompute: true, kems: kems.kems }]);
+    // The first ML-KEM encapsulation of every pair is waiting at the gate.
+    edge.a[0].destroy();
+    release();
+    await until(() => kems.encapsulations.length >= NAMED_PREKEY_POOL_DIRECT);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(kems.encapsulations.length).toBeGreaterThan(0);
+    for (const result of kems.encapsulations) {
+      expect(result.destroyed).toBe(true);
+      expect(result.sharedSecret.some(Boolean)).toBe(false);
+    }
+  }, 60_000);
+
+  test("once precomputed, a send only derives and seals", async () => {
+    const early = deterministicKems(1);
+    const inline = deterministicKems(1);
+    early.slow(150);
+    inline.slow(150);
+    const edge = await senders([
+      { precompute: true, kems: early.kems },
+      { precompute: false, kems: inline.kems },
+    ]);
+    await until(
+      () => early.encapsulations.length === 2 * NAMED_PREKEY_POOL_DIRECT,
+    );
+    const latency = async (sender: NamedPrekeys, index: number) => {
+      const started = performance.now();
+      await sender.takeSend(undefined, rootFor(index));
+      return performance.now() - started;
+    };
+    expect(await latency(edge.a[0], 0)).toBeLessThan(100);
+    expect(await latency(edge.a[1], 0)).toBeGreaterThanOrEqual(2 * 150 - 5);
+
+    // The production backends, real HQC-5 included.
+    const real = await senders([{ precompute: true }, { precompute: false }]);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const samples = [[], []] as number[][];
+    for (let i = 0; i < NAMED_PREKEY_POOL_DIRECT; i++)
+      for (const [k, sender] of real.a.entries())
+        samples[k].push(await latency(sender, i));
+    const median = (values: number[]) =>
+      values.sort((x, y) => x - y)[values.length >> 1];
+    console.log(
+      `takeSend median with real HQC-5: precomputed ${median(samples[0]).toFixed(2)} ms, ` +
+        `inline ${median(samples[1]).toFixed(2)} ms`,
+    );
+    expect(median(samples[0])).toBeLessThan(median(samples[1]));
+  }, 60_000);
 });

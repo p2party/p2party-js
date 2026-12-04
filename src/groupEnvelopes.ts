@@ -1,5 +1,6 @@
 import { selectMessageMlKem } from "./cryptography/nativeMessageMlKem";
 import { acquireMessageHqc } from "./cryptography/messageKemWorker";
+import { prepareWork, type PreparedWork } from "./cryptography/preparedWork";
 import {
   concatBytes,
   hkdfSha512Expand,
@@ -36,6 +37,12 @@ import type { NamedPrekeyKem } from "./cryptography/namedPrekeys";
  * with a hash of the whole object. A relay that knows a recipient's advertised
  * public keys can spend that recipient's prekeys with bogus capsules; that
  * equals dropping the messages and is recovered by the caller's re-seal path.
+ *
+ * A sender encapsulates to each held prekey (an ephemeral X25519 agreement,
+ * ML-KEM-1024 and HQC-5) as soon as it arrives, so sealKey only derives the
+ * wrap key and encrypts. At most MAX_PREPARED of these, about 1 MiB, exist at
+ * once, oldest prekey of every peer first. They are wiped when used, when
+ * their prekey is replaced by a newer generation, on dropPeer and on destroy.
  *
  * Generations are totally ordered: a 6-byte millisecond time, then 10 random
  * bytes, compared as time first. A member accepts from a peer only the newest
@@ -124,6 +131,8 @@ const CONTENT_KEY_BYTES = 32;
 const WRAPPED_BYTES = CONTENT_KEY_BYTES + 16;
 const MAX_STOCK = 7;
 const OPEN_CACHE = 256;
+/** Precomputed encapsulations held at once, each about 16 KiB. */
+const MAX_PREPARED = 64;
 /** A generation more than five minutes ahead of this clock is refused. */
 const MAX_GENERATION_SKEW_MS = 5 * 60_000;
 const MAX_SIGNATURE_BYTES = 0xffff;
@@ -272,7 +281,23 @@ interface HeldPrekey {
   readonly id: bigint;
   readonly generation: Uint8Array;
   readonly publicKeys: Uint8Array;
+  /** Encapsulations to these public keys, computed in the background. */
+  prepared?: PreparedWork<Encapsulated>;
 }
+/** An ephemeral X25519 agreement and the two KEM encapsulations to one prekey. */
+interface Encapsulated {
+  readonly x25519Secret: Uint8Array;
+  readonly encapsulations: MlKemEncapsulation[];
+  /** Ephemeral X25519 public key ‖ ML-KEM ciphertext ‖ HQC ciphertext. */
+  readonly ciphertexts: Uint8Array;
+}
+const wipeEncapsulated = ({
+  x25519Secret,
+  encapsulations,
+}: Encapsulated): void => {
+  x25519Secret.fill(0);
+  for (const encapsulation of encapsulations) encapsulation.destroy();
+};
 interface PeerState {
   readonly digest: Uint8Array;
   /** Prekeys this browser advertised to the peer and has not consumed. */
@@ -297,6 +322,8 @@ interface Waiter {
 export interface GroupEnvelopeOptions {
   /** ML-KEM-1024 then HQC-5. Production omits this and selects both. */
   readonly kems?: readonly [NamedPrekeyKem, NamedPrekeyKem];
+  /** Tests: false encapsulates inside sealKey instead of on arrival. */
+  readonly precompute?: boolean;
 }
 
 /** 6-byte big-endian milliseconds. */
@@ -391,6 +418,8 @@ export async function openGroupEnvelopes(
   // (re-seal), not as a capsule that fails to authenticate.
   let nextId = BigInt(startedAt) << 16n;
   let closed = false;
+  const precompute = options.precompute ?? true;
+  let preparedCount = 0;
 
   const requireOpen = (): void => {
     if (closed) throw new Error("The group envelopes were destroyed");
@@ -422,6 +451,20 @@ export async function openGroupEnvelopes(
   const failWaiters = (error: Error, name?: string): void => {
     for (const waiter of [...waiters])
       if (name === undefined || waiter.names.includes(name)) waiter.fail(error);
+  };
+  /** Take a held prekey's precomputed work, if any, out of the count. */
+  const detach = (
+    prekey: HeldPrekey,
+  ): PreparedWork<Encapsulated> | undefined => {
+    const work = prekey.prepared;
+    if (work) {
+      prekey.prepared = undefined;
+      preparedCount--;
+    }
+    return work;
+  };
+  const discard = (prekeys: readonly HeldPrekey[]): void => {
+    for (const prekey of prekeys) detach(prekey)?.cancel();
   };
   const lockFor = (name: string): AsyncMutex => {
     let lock = opening.get(name);
@@ -482,6 +525,56 @@ export async function openGroupEnvelopes(
     }
   };
 
+  /** The message-independent half of a capsule: every shared secret. */
+  const encapsulate = async (publicKeys: Uint8Array): Promise<Encapsulated> => {
+    const ephemeral = await x25519Pair();
+    let x25519Secret: Uint8Array | undefined;
+    const encapsulations: MlKemEncapsulation[] = [];
+    try {
+      x25519Secret = await x25519Agree(
+        ephemeral.secret,
+        publicKeys.subarray(0, X25519_BYTES),
+      );
+      let offset = X25519_BYTES;
+      for (const [index, kem] of kems.entries()) {
+        const end = offset + kemPublicBytes[index];
+        encapsulations.push(
+          await kem.encapsulate(publicKeys.subarray(offset, end)),
+        );
+        offset = end;
+      }
+      return {
+        x25519Secret,
+        encapsulations,
+        ciphertexts: concatBytes(
+          ephemeral.publicKey,
+          ...encapsulations.map((encapsulation) => encapsulation.ciphertext),
+        ),
+      };
+    } catch (error) {
+      x25519Secret?.fill(0);
+      for (const encapsulation of encapsulations) encapsulation.destroy();
+      throw error;
+    }
+  };
+
+  /** Precompute for held prekeys up to MAX_PREPARED, oldest of every peer first. */
+  const topUp = (): void => {
+    if (closed || !precompute) return;
+    for (let depth = 0; depth < MAX_STOCK; depth++)
+      for (const state of peers.values()) {
+        if (preparedCount >= MAX_PREPARED) return;
+        const prekey = state.held.at(depth);
+        if (!prekey || prekey.prepared) continue;
+        const { publicKeys } = prekey;
+        prekey.prepared = prepareWork(
+          () => encapsulate(publicKeys),
+          wipeEncapsulated,
+        );
+        preparedCount++;
+      }
+  };
+
   /** Wrap `raw` for one recipient under one of its held prekeys. */
   const wrapFor = async (
     to: Uint8Array,
@@ -489,32 +582,20 @@ export async function openGroupEnvelopes(
     messageId: Uint8Array,
     raw: Uint8Array,
   ): Promise<Uint8Array> => {
-    const ephemeral = await x25519Pair();
-    const secrets: Uint8Array[] = [];
-    const encapsulations: MlKemEncapsulation[] = [];
+    // Detached before the first await: only this capsule can use it.
+    const ready = detach(prekey);
+    let material: Encapsulated | null = null;
     try {
-      secrets.push(
-        await x25519Agree(
-          ephemeral.secret,
-          prekey.publicKeys.subarray(0, X25519_BYTES),
-        ),
-      );
-      let offset = X25519_BYTES;
-      for (const [index, kem] of kems.entries()) {
-        const end = offset + kemPublicBytes[index];
-        const encapsulation = await kem.encapsulate(
-          prekey.publicKeys.subarray(offset, end),
-        );
-        encapsulations.push(encapsulation);
-        secrets.push(encapsulation.sharedSecret);
-        offset = end;
-      }
-      const ciphertexts = concatBytes(
-        ephemeral.publicKey,
-        ...encapsulations.map((encapsulation) => encapsulation.ciphertext),
-      );
+      material =
+        (await ready?.take()) ?? (await encapsulate(prekey.publicKeys));
+      const { ciphertexts } = material;
       const key = await wrapKey(
-        secrets,
+        [
+          material.x25519Secret,
+          ...material.encapsulations.map(
+            (encapsulation) => encapsulation.sharedSecret,
+          ),
+        ],
         self,
         to,
         prekey.generation,
@@ -537,8 +618,7 @@ export async function openGroupEnvelopes(
       );
       return concatBytes(u64(prekey.id), ciphertexts, nonce, wrapped);
     } finally {
-      secrets[0]?.fill(0);
-      for (const encapsulation of encapsulations) encapsulation.destroy();
+      if (material) wipeEncapsulated(material);
     }
   };
 
@@ -708,6 +788,7 @@ export async function openGroupEnvelopes(
           for (const prekey of state.mine.values()) wipeOwn(prekey);
           state.mine.clear();
         }
+        if (replace) discard(state.held);
         state.held = replace ? entries : [...state.held, ...entries];
         records.set(name, {
           generation: batch,
@@ -715,6 +796,7 @@ export async function openGroupEnvelopes(
           dropped: false,
         });
       });
+      topUp();
       wakeAll();
     },
 
@@ -777,6 +859,8 @@ export async function openGroupEnvelopes(
         drawn.length = 0;
         return { key, capsules };
       } finally {
+        // The drawn prekeys' slots go to the next held ones.
+        topUp();
         raw.fill(0);
         // Nothing left this call: an unused reservation goes back.
         let returned = false;
@@ -794,7 +878,10 @@ export async function openGroupEnvelopes(
             returned = true;
           }
         });
-        if (returned) wakeAll();
+        if (returned) {
+          topUp();
+          wakeAll();
+        }
       }
     },
 
@@ -917,8 +1004,10 @@ export async function openGroupEnvelopes(
       if (state) {
         for (const prekey of state.mine.values()) wipeOwn(prekey);
         state.mine.clear();
+        discard(state.held);
         state.held = [];
         peers.delete(name);
+        topUp();
       }
       // The floor stays: from now on only a strictly newer generation of
       // this peer is accepted. This side starts a newer one toward it, so
@@ -938,6 +1027,7 @@ export async function openGroupEnvelopes(
       for (const state of peers.values()) {
         for (const prekey of state.mine.values()) wipeOwn(prekey);
         state.mine.clear();
+        discard(state.held);
         state.held = [];
       }
       peers.clear();

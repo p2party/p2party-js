@@ -1,6 +1,7 @@
 import { selectMessageMlKem } from "./nativeMessageMlKem";
 import { acquireMessageHqc } from "./messageKemWorker";
 import { aesOpen, aesSeal, importAes } from "./messageControlAead";
+import { prepareWork, type PreparedWork } from "./preparedWork";
 import {
   concatBytes,
   hkdfSha512Expand,
@@ -39,6 +40,11 @@ import type { PqMessageKeyContext } from "./pqMessageKey";
  * handshake transcript and into every key below. Every key also depends on
  * the handshake exporter of this edge generation, so a capsule never opens
  * in another generation even if pools or control keys were ever kept.
+ *
+ * A sender encapsulates to each advertised pair as soon as the advert arrives,
+ * so takeSend only derives the key and seals. The precomputed shared secrets
+ * are wiped when used, on destroy, and if they arrive after destroy. There is
+ * at most one per unused advertised pair, so at most seven per edge.
  *
  * Liveness: a sender abandons every reservation whose capsule never left; a
  * receiver ages out candidates that no cell consumes; a starved sender
@@ -105,6 +111,8 @@ export interface NamedPrekeyOptions {
   readonly stockReportMs?: number;
   /** Tests: identifiers this side advertises start after this one. */
   readonly firstPrekeyId?: bigint;
+  /** Tests: false encapsulates inside takeSend instead of on arrival. */
+  readonly precompute?: boolean;
 }
 
 /** The context of one outgoing message, owned by its sender. */
@@ -131,6 +139,15 @@ const readId = (bytes: Uint8Array, offset: number): bigint =>
 const equal = (a: Uint8Array, b: Uint8Array): boolean =>
   a.length === b.length && a.every((byte, i) => byte === b[i]);
 const label = (name: string): Uint8Array => text.encode(name);
+
+/** The KEM ciphertexts and shared secrets for one advertised pair. */
+interface Encapsulated {
+  readonly results: MlKemEncapsulation[];
+  readonly ciphertexts: Uint8Array;
+}
+const wipeEncapsulated = ({ results }: Encapsulated): void => {
+  for (const result of results) result.destroy();
+};
 
 interface Candidate {
   readonly root: Uint8Array;
@@ -249,6 +266,7 @@ export async function createNamedPrekeys(
   );
   const candidateTtlMs = options.candidateTtlMs ?? CANDIDATE_TTL_MS;
   const stockReportMs = options.stockReportMs ?? STOCK_REPORT_MS;
+  const precompute = options.precompute ?? true;
 
   let release = (): void => {};
   let kems: readonly NamedPrekeyKem[];
@@ -277,6 +295,8 @@ export async function createNamedPrekeys(
   const local = new Map<bigint, Slot>();
   /** The peer's advertised public keys this side has not used. */
   const remote = new Map<bigint, Uint8Array>();
+  /** Encapsulations to `remote` pairs, started when their advert arrived. */
+  const prepared = new Map<bigint, PreparedWork<Encapsulated>>();
   /** Bindings of committed messages while their cached key lives. */
   const received = new Map<
     string,
@@ -321,6 +341,24 @@ export async function createNamedPrekeys(
     requireOpen();
     if (!transmit) throw new Error("Named prekey transport not started");
     transmit(wire);
+  };
+  const encapsulate = async (publicKeys: Uint8Array): Promise<Encapsulated> => {
+    const results: MlKemEncapsulation[] = [];
+    try {
+      let offset = 0;
+      for (const kem of kems) {
+        const end = offset + kem.suite.publicKeyBytes;
+        results.push(await kem.encapsulate(publicKeys.subarray(offset, end)));
+        offset = end;
+      }
+      return {
+        results,
+        ciphertexts: concatBytes(...results.map((result) => result.ciphertext)),
+      };
+    } catch (error) {
+      for (const result of results) result.destroy();
+      throw error;
+    }
   };
   const sealControl = async (kind: number, body: Uint8Array) => {
     const kindByte = Uint8Array.of(kind);
@@ -661,6 +699,11 @@ export async function createNamedPrekeys(
         for (const [id, publicKeys] of fresh) {
           markAdvert(id);
           remote.set(id, publicKeys);
+          if (precompute)
+            prepared.set(
+              id,
+              prepareWork(() => encapsulate(publicKeys), wipeEncapsulated),
+            );
         }
         if (fresh.length) {
           stockDelay = stockReportMs;
@@ -699,6 +742,8 @@ export async function createNamedPrekeys(
         }
         const [id, publicKeys] = next.value;
         remote.delete(id);
+        const ready = prepared.get(id);
+        prepared.delete(id);
         let abandoned = false;
         const abandon = (): void => {
           if (abandoned || closed()) return;
@@ -709,26 +754,19 @@ export async function createNamedPrekeys(
               /* The peer's pair dies with this generation. */
             });
         };
-        const results: MlKemEncapsulation[] = [];
+        let encapsulated: Encapsulated | null = null;
         let material: { rootKey: Uint8Array; binding: Uint8Array } | undefined;
         try {
-          let offset = 0;
-          for (const kem of kems) {
-            const end = offset + kem.suite.publicKeyBytes;
-            results.push(
-              await kem.encapsulate(publicKeys.subarray(offset, end)),
-            );
-            offset = end;
-          }
+          // Taken synchronously above, so no other send can use it.
+          encapsulated =
+            (await ready?.take()) ?? (await encapsulate(publicKeys));
           const context = concatBytes(
             outgoing,
             Uint8Array.of(START),
             u64(id),
             ownedRoot,
           );
-          const ciphertexts = concatBytes(
-            ...results.map((result) => result.ciphertext),
-          );
+          const { results, ciphertexts } = encapsulated;
           material = await deriveMessageRoot(
             rootSalt,
             context,
@@ -759,7 +797,7 @@ export async function createNamedPrekeys(
           abandon();
           throw error;
         } finally {
-          for (const result of results) result.destroy();
+          if (encapsulated) wipeEncapsulated(encapsulated);
           material?.rootKey.fill(0);
         }
       }
@@ -849,8 +887,10 @@ export async function createNamedPrekeys(
       edgeId.fill(0);
       release();
       for (const slot of local.values()) wipeSlot(slot);
+      for (const work of prepared.values()) work.cancel();
       local.clear();
       remote.clear();
+      prepared.clear();
       received.clear();
       opening.clear();
       notify();

@@ -95,7 +95,9 @@ function fixture(caller: RTCConfiguration = direct) {
           requests++;
           return grant;
         },
-        returnRelay: async () => {
+        returnRelay: async (issued) => {
+          // Both HTTP issuers capture the returned handle and refuse lookalikes.
+          if (issued !== grant) throw new Error("Unrecognized grant handle");
           returns++;
         },
       }),

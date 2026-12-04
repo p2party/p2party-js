@@ -196,11 +196,14 @@ export class DirectFirstRelay {
       if (!servers.length) {
         this.options.observe("relay-requested");
         this.#grantIssuer = this.options.issuer();
-        this.#grant = readRelayGrant(
-          await this.#grantIssuer.requestRelay({ signal: this.#stop.signal }),
-        );
+        const handle = await this.#grantIssuer.requestRelay({
+          signal: this.#stop.signal,
+        });
+        servers = [readRelayGrant(handle)];
+        // HTTP issuers bind a return to the exact handle they supplied. Only
+        // the validated ICE configuration copy belongs in RTCPeerConnection.
+        this.#grant = handle;
         this.#issuedAt = performance.now();
-        servers = [this.#grant];
       }
       if (this.closed) return;
       this.options.observe("relay-granted");

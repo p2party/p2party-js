@@ -1,3 +1,4 @@
+import { MAX_ROOM_FILE_WRITE } from "../sessionRoomFiles";
 import { AsyncMutex } from "../utils/mutex";
 import { snapshotByteInput } from "./byteInput";
 import type { LibCrypto } from "./libcrypto";
@@ -214,7 +215,7 @@ class MessageChannel implements ConfirmedMessageChannel {
       createHqc5Backend(module),
     ];
   }
-  #requireOpen() {
+  requireOpen() {
     if (this.#closed)
       throw new Error("message channel closed; authenticate the pair again");
   }
@@ -237,7 +238,7 @@ class MessageChannel implements ConfirmedMessageChannel {
     if (type < 0) throw new Error("unsupported room control kind");
     const payload = snapshotByteInput(bytes, "room control payload");
     return this.#mutex.runExclusive(async () => {
-      this.#requireOpen();
+      this.requireOpen();
       const seq = this.#roomControlCounter + 1n;
       const body = concatBytes(Uint8Array.of(type), u64(seq), payload);
       try {
@@ -246,7 +247,7 @@ class MessageChannel implements ConfirmedMessageChannel {
           this.#outgoing,
           body,
         );
-        this.#requireOpen();
+        this.requireOpen();
         this.#roomControlCounter = seq;
         return packet;
       } finally {
@@ -258,9 +259,9 @@ class MessageChannel implements ConfirmedMessageChannel {
   async openRoomControl(packet: Uint8Array) {
     const wire = snapshotByteInput(packet, "room control packet");
     return this.#mutex.runExclusive(async () => {
-      this.#requireOpen();
+      this.requireOpen();
       const body = await aesOpen(this.#roomControlIn, this.#incoming, wire);
-      this.#requireOpen();
+      this.requireOpen();
       if (body.length < 9 || body[0] >= ROOM_CONTROL_KINDS.length)
         throw new Error("invalid authenticated room control");
       const seq = new DataView(body.buffer).getBigUint64(1);
@@ -285,14 +286,14 @@ class MessageChannel implements ConfirmedMessageChannel {
   }
   async prepare() {
     return this.#mutex.runExclusive(async () => {
-      this.#requireOpen();
+      this.requireOpen();
       if (this.#receive) return this.#receive.reply.slice();
       const pairs: MlKemKeyPair[] = [];
       try {
         for (const kem of this.#kems) pairs.push(await kem.generateKeyPair());
         const publicKeys = concatBytes(...pairs.map((pair) => pair.publicKey));
         const reply = await this.#control(OFFER, this.#nextReceive, publicKeys);
-        this.#requireOpen();
+        this.requireOpen();
         this.#receive = { pairs, publicKeys, reply };
         return reply.slice();
       } catch (error) {
@@ -304,7 +305,7 @@ class MessageChannel implements ConfirmedMessageChannel {
   async acceptControl(frame: Uint8Array) {
     const wire = exact(frame, "message control", CONTROL_BODY_BYTES + 28);
     return this.#mutex.runExclusive(async () => {
-      this.#requireOpen();
+      this.requireOpen();
       const plain = await aesOpen(this.#controlIn, this.#incoming, wire);
       const kind = plain[0];
       const counter = new DataView(plain.buffer).getBigUint64(1);
@@ -348,7 +349,7 @@ class MessageChannel implements ConfirmedMessageChannel {
         ))
       )
         throw new Error("peer did not confirm the message exchange");
-      this.#requireOpen();
+      this.requireOpen();
       slot.ready = true;
       this.#notify();
       return null;
@@ -387,7 +388,7 @@ class MessageChannel implements ConfirmedMessageChannel {
         counter,
         concatBytes(cts, mac),
       );
-      this.#requireOpen();
+      this.requireOpen();
       this.#send = { keys, reply, offer: offer.slice(), ready: false };
       return reply.slice();
     } finally {
@@ -433,7 +434,7 @@ class MessageChannel implements ConfirmedMessageChannel {
         ),
       );
       const reply = await this.#control(CONFIRM, counter, mac);
-      this.#requireOpen();
+      this.requireOpen();
       for (const pair of slot.pairs) pair.destroy();
       slot.pairs = [];
       slot.keys = keys;
@@ -444,21 +445,28 @@ class MessageChannel implements ConfirmedMessageChannel {
       for (const r of results) r.destroy();
     }
   }
-  async seal(messageId: Uint8Array, plaintext: Uint8Array) {
+  seal(messageId: Uint8Array, plaintext: Uint8Array) {
+    return this.sealMessage("message", messageId, plaintext);
+  }
+  async sealMessage(
+    kind: "message" | "file-header",
+    messageId: Uint8Array,
+    plaintext: Uint8Array,
+  ) {
     const id = exact(messageId, "message identifier", 64);
     const body = concatBytes(id, snapshotByteInput(plaintext, "message"));
     try {
       for (;;) {
         const next = await this.#mutex.runExclusive(async () => {
-          this.#requireOpen();
+          this.requireOpen();
           if (!this.#send?.ready) return { wait: this.#wake.promise };
           const slot = this.#send;
           const bytes = await aesSeal(
             slot.keys.payload,
-            slot.keys.transcript,
+            concatBytes(slot.keys.transcript, text(kind)),
             body,
           );
-          this.#requireOpen();
+          this.requireOpen();
           this.#send = null;
           this.#nextSend++;
           return { bytes };
@@ -470,16 +478,19 @@ class MessageChannel implements ConfirmedMessageChannel {
       body.fill(0);
     }
   }
-  async open(packet: Uint8Array) {
+  open(packet: Uint8Array) {
+    return this.openMessage("message", packet);
+  }
+  async openMessage(kind: "message" | "file-header", packet: Uint8Array) {
     const wire = snapshotByteInput(packet, "encrypted message");
     return this.#mutex.runExclusive(async () => {
-      this.#requireOpen();
+      this.requireOpen();
       const slot = this.#receive;
       if (!slot?.keys)
         throw new Error("no confirmed message exchange for this recipient");
       const plain = await aesOpen(
         slot.keys.payload,
-        slot.keys.transcript,
+        concatBytes(slot.keys.transcript, text(kind)),
         wire,
       );
       if (plain.length < 64) {
@@ -488,7 +499,11 @@ class MessageChannel implements ConfirmedMessageChannel {
       }
       if (this.#closed) {
         plain.fill(0);
-        this.#requireOpen();
+        this.requireOpen();
+      }
+      if (kind === "file-header" && plain.length !== 96) {
+        plain.fill(0);
+        throw new Error("Invalid confirmed file header");
       }
       this.#receive = null;
       this.#nextReceive++;
@@ -559,3 +574,125 @@ export const openConfirmedMessageChannel = async (
     keys.fill(0);
   }
 };
+
+export interface ConfirmedFileSender {
+  header: Uint8Array;
+  /** Call once per padded write, in ascending order. Retain the encrypted
+   * result for retransmission until the recipient acknowledges this write. */
+  sealWrite(index: number, write: Uint8Array): Promise<Uint8Array>;
+  destroy(): void;
+}
+export interface ConfirmedFileReceiver {
+  messageId: Uint8Array;
+  openWrite(
+    index: number,
+    packet: Uint8Array,
+  ): Promise<Uint8Array<ArrayBuffer>>;
+  destroy(): void;
+}
+export const CONFIRMED_FILE_WRITE_OVERHEAD = 28;
+const fileDomain = text("p2party/confirmed-message/file-write/v1");
+const fileAad = (id: Uint8Array, index: number) => {
+  if (!Number.isSafeInteger(index) || index < 0 || index > 0xffffffff)
+    throw new RangeError("Invalid confirmed file write index");
+  return concatBytes(fileDomain, id, u64(BigInt(index)));
+};
+function fileChannel(channel: ConfirmedMessageChannel): MessageChannel {
+  if (!(channel instanceof MessageChannel))
+    throw Error("Expected an authenticated confirmed message channel");
+  channel.requireOpen();
+  return channel;
+}
+function fileKeyHandle(channel: MessageChannel, initial: CryptoKey) {
+  let key: CryptoKey | null = initial;
+  return {
+    active() {
+      channel.requireOpen();
+      if (!key) throw Error("Confirmed file closed");
+      return key;
+    },
+    destroy() {
+      key = null;
+    },
+  };
+}
+
+/** A file is one logical message for each recipient. A fresh key for that
+ * recipient encrypts all its writes. The header uses a separate AEAD domain
+ * and consumes exactly one freshly confirmed exchange. */
+export async function createConfirmedFileSender(
+  channel: ConfirmedMessageChannel,
+  messageId: Uint8Array,
+): Promise<ConfirmedFileSender> {
+  const edge = fileChannel(channel);
+  const id = exact(messageId, "message identifier", 64);
+  const secret = new Uint8Array(32);
+  fillRandomBytesInto(secret);
+  try {
+    const key = fileKeyHandle(edge, await importAes(secret));
+    const header = await edge.sealMessage("file-header", id, secret);
+    let next = 0;
+    return {
+      header,
+      async sealWrite(index, write) {
+        const aes = key.active();
+        const aad = fileAad(id, index);
+        if (index !== next)
+          throw Error("Expected the next confirmed file write");
+        const plain = snapshotByteInput(write, "padded file write", {
+          maximumLength: MAX_ROOM_FILE_WRITE,
+        });
+        if (!plain.length) throw Error("Empty confirmed file write");
+        next++;
+        try {
+          const packet = await aesSeal(aes, aad, plain);
+          key.active();
+          return packet;
+        } finally {
+          plain.fill(0);
+        }
+      },
+      destroy: key.destroy,
+    };
+  } finally {
+    secret.fill(0);
+  }
+}
+
+export async function openConfirmedFileReceiver(
+  channel: ConfirmedMessageChannel,
+  header: Uint8Array,
+): Promise<ConfirmedFileReceiver> {
+  const edge = fileChannel(channel);
+  const { messageId, plaintext } = await edge.openMessage(
+    "file-header",
+    header,
+  );
+  try {
+    const key = fileKeyHandle(edge, await importAes(plaintext));
+    const id = messageId.slice();
+    return {
+      messageId,
+      async openWrite(index, packet) {
+        const aes = key.active();
+        const aad = fileAad(id, index);
+        const wire = snapshotByteInput(packet, "encrypted file write", {
+          maximumLength: MAX_ROOM_FILE_WRITE + CONFIRMED_FILE_WRITE_OVERHEAD,
+        });
+        if (wire.length <= CONFIRMED_FILE_WRITE_OVERHEAD)
+          throw Error("Empty confirmed file write");
+        const plain = await aesOpen(aes, aad, wire);
+        try {
+          key.active();
+          return plain;
+        } catch (error) {
+          plain.fill(0);
+          throw error;
+        }
+      },
+      destroy: key.destroy,
+    };
+  } finally {
+    plaintext.fill(0);
+  }
+}

@@ -2,6 +2,8 @@ import { beforeAll, expect, test } from "bun:test";
 import { loadTestModule } from "../../src/cryptography/testModule";
 import {
   openConfirmedMessageChannel,
+  createConfirmedFileSender,
+  openConfirmedFileReceiver,
   type ConfirmedMessagePolicy,
 } from "../../src/cryptography/confirmedMessageChannel";
 import type { LibCrypto } from "../../src/cryptography/libcrypto";
@@ -113,3 +115,55 @@ test("opposite directions can prepare simultaneously and a new pair cannot repla
   await expect(newA.acceptControl(offerB)).rejects.toThrow();
   await Promise.all([newA.destroy(), b.destroy()]);
 });
+
+test("one confirmed exchange protects all file writes, rejects other payload types and invalidates outstanding handles on teardown", async () => {
+  const a = await openConfirmedMessageChannel(
+    module,
+    digest(8),
+    true,
+    policy(true),
+  );
+  const b = await openConfirmedMessageChannel(
+    module,
+    digest(8),
+    false,
+    policy(false),
+  );
+  const offer = await b.prepare();
+  await a.acceptControl(
+    (await b.acceptControl((await a.acceptControl(offer))!))!,
+  );
+  const originalId = digest(90);
+  const sender = await createConfirmedFileSender(a, originalId);
+  await expect(b.open(sender.header)).rejects.toThrow();
+  await expect(b.openRoomControl(sender.header)).rejects.toThrow();
+  const receiver = await openConfirmedFileReceiver(b, sender.header);
+  expect(receiver.messageId).toEqual(originalId);
+  await expect(openConfirmedFileReceiver(b, sender.header)).rejects.toThrow();
+  receiver.messageId.fill(1);
+  const [first, second] = await Promise.all([
+    sender.sealWrite(0, digest(2)),
+    sender.sealWrite(1, digest(3)),
+  ]);
+  expect(first).toHaveLength(92);
+  await expect(sender.sealWrite(1, digest(5))).rejects.toThrow();
+  await expect(receiver.openWrite(0, second)).rejects.toThrow();
+  const damaged = first.slice();
+  damaged[32] ^= 1;
+  await expect(receiver.openWrite(0, damaged)).rejects.toThrow();
+  expect(await receiver.openWrite(0, first)).toEqual(digest(2));
+  expect(await receiver.openWrite(1, second)).toEqual(digest(3));
+  const next = await b.prepare();
+  await a.acceptControl(
+    (await b.acceptControl((await a.acceptControl(next))!))!,
+  );
+  const chat = await a.seal(digest(71), digest(9));
+  await expect(openConfirmedFileReceiver(b, chat)).rejects.toThrow();
+  expect((await b.open(chat)).plaintext).toEqual(digest(9));
+  sender.destroy();
+  await expect(sender.sealWrite(2, digest(4))).rejects.toThrow("closed");
+  await b.destroy();
+  await expect(receiver.openWrite(1, second)).rejects.toThrow("closed");
+  receiver.destroy();
+  await a.destroy();
+}, 30000);

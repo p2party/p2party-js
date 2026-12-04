@@ -11,6 +11,13 @@ import {
   type ConfirmedMessagePolicy,
   type ConfirmedMessageChannel,
 } from "./cryptography/confirmedMessageChannel";
+export {
+  createConfirmedFileSender,
+  openConfirmedFileReceiver,
+  CONFIRMED_FILE_WRITE_OVERHEAD,
+  type ConfirmedFileSender,
+  type ConfirmedFileReceiver,
+} from "./cryptography/confirmedMessageChannel";
 export type {
   AuthenticatedRoomControl,
   RoomControlKind,

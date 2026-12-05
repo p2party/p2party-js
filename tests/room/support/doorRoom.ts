@@ -41,8 +41,10 @@ import type {
 } from "../../../src/room/dynamicGroupTransport";
 import { member, randomHex, type Device } from "./rollingGroup";
 import {
+  headOf,
   signDoorFreshness,
-  type DoorAttestation,
+  statementDigest,
+  type DoorHeadStatement,
 } from "../../../src/room/doorFreshness";
 
 export type Connect = (
@@ -98,19 +100,31 @@ export class Room {
     room.devices.set(room.founder.card.identity, room.founder);
     return room;
   }
-  /** Every member's signature that the current head is current. */
-  async attest(at = Date.now()): Promise<DoorAttestation> {
+  /** The current head's statement, signed by every member at `at`. */
+  async attest(at = Date.now()): Promise<DoorHeadStatement> {
     const view = this.view;
     const signers = [...this.devices.values()].filter((d) =>
       view.members.some((m) => m.identity === d.card.identity),
     );
     return {
-      head: view.head,
-      epoch: view.epoch,
-      door: view.door?.epoch ?? 0,
+      ...headOf(view),
       signatures: await Promise.all(
         signers.map((d) => signDoorFreshness(view, d.signer, at)),
       ),
+    };
+  }
+  /** A statement the coordinator will deliver, and what the arrival's
+   * completed door session establishes about it. */
+  async sessionProof() {
+    const statement = await this.attest();
+    return {
+      statement,
+      proof: {
+        locatorCommitment: this.words.locatorCommitment,
+        doorKey: this.view.door!.doorKey!,
+        epoch: this.view.door!.epoch,
+        statement: await statementDigest(statement),
+      },
     };
   }
   secrets(): DoorSecrets {
@@ -232,14 +246,7 @@ export class Room {
           signer: this.founder.signer,
           knockId,
           door: this.view.door!.epoch,
-          history: (head) =>
-            this.view.head === head
-              ? {
-                  genesis: this.chain.genesis,
-                  certificates: [...this.chain.certificates],
-                }
-              : undefined,
-          freshness: () => this.attest(),
+          statement: () => this.attest(),
           wasmBinary,
           signal,
         }),

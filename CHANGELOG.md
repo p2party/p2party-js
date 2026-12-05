@@ -4,6 +4,10 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased (fix/door-review)
+
+- **Wire break at the door.** The coordinator's invitation carries a head statement instead of the certified chain: room id, anchor, head, epoch, door record, members and coordinator, signed by at least half of the head's members in the last three minutes. The holder's hello (`p2party/door-hello/v2`) covers its digest. An arrival accepts it only from the session it completed, with a door record committing to its own locator and, when known, the room's anchor (`readClaimedHead`). It fits one cell whatever the members sign with, so rooms with post-quantum identities no longer fail at the door; `DoorHistoryTooLong` and the chain proof are gone. [Who admits the arrival](docs/one-room.md#who-admits-the-arrival)
+
 ## 0.24.0-room.2 (pre-release)
 
 Fixes for the independent security review of the words-and-PIN door (5 December 2026). **Wire, storage and API breaks** against 0.24.0-room.1: the door exchange, invitation links and the room checkpoint changed, and `createOneRoomDoor` takes no name. [What changed and why](docs/one-room.md#after-the-door-review-0240-room2)

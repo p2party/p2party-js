@@ -1082,8 +1082,8 @@ export async function createDynamicGroup(
       due ? 0 : DOOR_FRESH_EVERY_MS,
     );
   }
-  /** The coordinator's attestation of `head`, once enough members sent it. */
-  function currentAttestation(head: string, signal: AbortSignal) {
+  /** The coordinator's statement of `head`, once enough members signed it. */
+  function currentStatement(head: string, signal: AbortSignal) {
     const v = view;
     if (!v || v.head !== head)
       return Promise.reject(Error("The room changed during this admission."));
@@ -1096,16 +1096,15 @@ export async function createDynamicGroup(
   /** door-fresh: a member's signature over its head, for the coordinator. */
   async function onDoorFresh(from: string, f: DynamicFrame) {
     const v = view;
-    if (!v || v.host !== self || f.member !== from || f.head !== v.head) return;
+    if (
+      !v ||
+      v.host !== self ||
+      v.door?.state !== "on" ||
+      f.member !== from ||
+      f.head !== v.head
+    )
+      return;
     await freshBook.add(v, f);
-  }
-  /** The certified chain up to `head`, while it is the room's head. */
-  function chainAt(head: string): RollingChain | undefined {
-    if (!chain || !view || view.head !== head) return undefined;
-    return {
-      genesis: chain.genesis,
-      certificates: chain.certificates.slice(0, view.epoch),
-    };
   }
   /** Only one admission runs at a time: the room has one sponsor. */
   let admissions: Promise<unknown> = Promise.resolve();
@@ -1148,8 +1147,7 @@ export async function createDynamicGroup(
           signer,
           knockId,
           door,
-          history: chainAt,
-          freshness: currentAttestation,
+          statement: currentStatement,
           wasmBinary,
           signal,
         }),
@@ -1249,8 +1247,7 @@ export async function createDynamicGroup(
         signer,
         knockId: knock,
         door,
-        history: chainAt,
-        freshness: currentAttestation,
+        statement: currentStatement,
         wasmBinary,
         signal,
       }),

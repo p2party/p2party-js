@@ -259,33 +259,30 @@ flight, 3 a session message (`root(64) ‖ frames`). `more` is 1 when the record
 continues in the next frame. A session message is JSON, in this order:
 
 1. arrival: `{t: "request", kind: "join"}` or `{kind: "return", seat}`;
-2. holder: `{t: "hello", anchor, door, sig, m}`: an Ed25519 door-key
-   signature over the session binding and the door record, with the
-   coordinator's first message in `m` (a JSON object; other bytes go in `d`
-   as base64url). It may take two cells, and is sent only if one more cell
-   still fits the knock's budget;
+2. holder: `{t: "hello", anchor, door, statement, sig, m}`: an Ed25519
+   door-key signature over the session binding, then the JSON
+   `["p2party/door-hello/v2", anchor, door epoch, locator commitment, door
+key, opener, statement]`, where `statement` is the hex SHA-512 of the
+   JSON of the head statement the coordinator's first message carries. That
+   message is in `m` (a JSON object; other bytes go in `d` as base64url).
+   The record is sent only if one more cell still fits the knock's budget;
 3. arrival: `{t: "carry", m}` with the sealed answer;
-4. holder: `{t: "carry", m}` with the outcome, or `{t: "refuse", reason?}`
-   where `reason: "history"` means the coordinator's proof did not fit.
+4. holder: `{t: "carry", m}` with the outcome, or `{t: "refuse"}`.
 
-The coordinator's first message is `{invite, prekey, chain, fresh}`: the
-invitation link, the one-time admission prekey, its certified chain up to the
-invitation's head, as base64url of raw DEFLATE (RFC 1951) of the chain's JSON
-(at most 16 MiB inflated), and an attestation
-`{head, epoch, door, signatures: [{member, at, signature}, …]}`. Each
-signature is a member's, with its certified group identity, over
-`["door-fresh", anchor, head, epoch, door epoch, member, at]`; members send
+The coordinator's first message is `{invite, prekey, statement}`: the
+invitation link, the one-time admission prekey and the head statement
+`{roomId, anchor, head, epoch, door, members, coordinator, signatures:
+[{member, at, signature}, …]}`. Each signature is a listed member's, with
+its certified group identity, over `["door-head", roomId, anchor, head,
+epoch, door fields, members, coordinator fields, member, at]`; members send
 theirs to the coordinator as `door-fresh {head, member, at, signature}` when
 their head changes and every minute while the door is on. The arrival needs
-signatures from at least half the head's members, rounded up, each at most
-three minutes old, five minutes of clock difference allowed. The arrival verifies the chain from the hello's
-anchor to that head, checks that the certified coordinator there has the
-invitation's identity, connection certificate and name, and that the head's
-door record is open with its locator commitment, the hello's door key and
-epoch, before it makes a description. Between a holder and the coordinator
-the same exchange travels as `door-admit` and `door-reply` records
-(`{knock, seq}` and bytes, at most 64 records and 1 MiB each way) and
-`door-cancel`.
+the digest the hello covers, a door record committing to its own locator,
+the room's anchor when it knows it, and signatures from at least half the
+listed members, rounded up, each at most three minutes old with five minutes
+of clock difference allowed. Between a holder and the coordinator the same
+exchange travels as `door-admit` and `door-reply` records (`{knock, seq}`
+and bytes, at most 64 records and 1 MiB each way) and `door-cancel`.
 
 An invitation link names, after its lookup field (or `null`), the origins of
 the signed directory where the room's door was served (or `null`): a newcomer

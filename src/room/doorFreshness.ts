@@ -1,20 +1,23 @@
 /**
- * Freshness of a room behind a door.
+ * The room behind a door, as an arrival checks it: a head statement.
  *
- * A chain proof shows a coordinator certified at some head, but an old
- * prefix of a room's chain stays validly signed after the room moved on. A
- * member that was removed and kept an old door's words and key could show an
- * arrival that prefix, where it still belonged and its door was current.
+ * An arrival that knows only a door's words cannot check a room's anchor,
+ * so a certified chain would prove no more to it than this, and it would
+ * not fit a knock once members sign with post-quantum keys. The coordinator's
+ * invitation carries instead one statement of its head:
  *
- * So the coordinator's invitation also carries an attestation: members of
- * the room at the invitation's head each signed, with their certified group
- * identities, that this head and door epoch are current at a time `at`.
- * Members sign their current head when it changes and every minute while the
- * door is on, and send the signature to the coordinator over the room's own
- * links. An arrival accepts the attestation only from at least half of the
- * head's members (rounded up) and only when every signature is at most three
- * minutes old, allowing five minutes of clock difference. Members never sign
- * a head they have left behind, so a removed member cannot gather them.
+ *   room id, anchor, head, epoch, the door record, the head's members (their
+ *   identities) and its coordinator (identity, connection certificate, name)
+ *
+ * signed by members of that head with their certified group identities, each
+ * at a time `at`. Members sign their current head when it changes and every
+ * minute while the door is on, and send the signature to the coordinator over
+ * the room's own links. An arrival accepts the statement from at least half
+ * of its listed members (rounded up), every counted signature at most three
+ * minutes old, allowing five minutes of clock difference; the door record's
+ * commitment must be its own locator's and the coordinator must be a listed
+ * member. Members never sign a head they left behind, so a member removed
+ * since cannot gather a current statement for an old head.
  *
  * Half rounded up, not a majority: one offline member of two, or two of
  * five, never closes the door. A party that alone formed that quorum at a
@@ -28,7 +31,17 @@ import {
   verifyRollingSignature,
   type RollingSigner,
 } from "./rollingGroupKeys";
-import type { RollingView } from "./rollingGroupRecords";
+import {
+  doorFields,
+  doorRecord,
+  memberFields,
+  rollingMember,
+  validRollingRoomId,
+  type DoorRecord,
+  type RollingMember,
+  type RollingView,
+} from "./rollingGroupRecords";
+import { isRollingDigest } from "./rollingGroupProtocol";
 
 /** How old a member's signature may be when an arrival checks it. */
 export const DOOR_FRESH_MS = 3 * 60_000;
@@ -36,34 +49,58 @@ export const DOOR_FRESH_MS = 3 * 60_000;
 export const DOOR_SKEW_MS = 5 * 60_000;
 /** How often a member signs its head again while the door is on. */
 export const DOOR_FRESH_EVERY_MS = 60_000;
+/** The most members a statement lists. */
+const MAX_MEMBERS = 256;
 
-/** One member's signature: this head and door epoch are current at `at`. */
+/** One member's signature over its head's statement, at `at`. */
 export type DoorFreshness = {
   member: string;
   at: number;
   signature: string;
 };
-/** What an arrival checks: signatures of members at one head. */
-export type DoorAttestation = {
+/** What an arrival checks: one head, signed by members of it. */
+export type DoorHeadStatement = {
+  roomId: string;
+  anchor: string;
   head: string;
   epoch: number;
-  door: number;
+  door: DoorRecord;
+  members: string[];
+  coordinator: RollingMember;
   signatures: DoorFreshness[];
 };
+type Head = Omit<DoorHeadStatement, "signatures">;
 
-const freshBytes = (view: RollingView, member: string, at: number) =>
-  rollingBytes("door-fresh", [
-    view.anchor,
-    view.head,
-    view.epoch,
-    view.door?.epoch ?? 0,
+/** The statement of a member's view, unsigned. */
+export function headOf(view: RollingView): Head {
+  const coordinator = view.members.find((m) => m.identity === view.host);
+  if (!view.door || !coordinator) throw Error("This head has no open door.");
+  return {
+    roomId: view.roomId,
+    anchor: view.anchor,
+    head: view.head,
+    epoch: view.epoch,
+    door: view.door,
+    members: view.members.map((m) => m.identity),
+    coordinator,
+  };
+}
+const headBytes = (h: Head, member: string, at: number) =>
+  rollingBytes("door-head", [
+    h.roomId,
+    h.anchor,
+    h.head,
+    h.epoch,
+    doorFields(h.door),
+    h.members,
+    memberFields(h.coordinator),
     member,
     at,
   ]);
 
-/** Signatures an attestation needs at a head: half its members, rounded up. */
-export const doorQuorum = (view: RollingView) =>
-  Math.max(1, Math.ceil(view.members.length / 2));
+/** Signatures a statement needs: half its members, rounded up. */
+export const doorQuorum = (members: number) =>
+  Math.max(1, Math.ceil(members / 2));
 
 /** This member's signature over its current head. */
 export async function signDoorFreshness(
@@ -74,7 +111,7 @@ export async function signDoorFreshness(
   return {
     member: signer.identity,
     at,
-    signature: await signer.sign(freshBytes(view, signer.identity, at)),
+    signature: await signer.sign(headBytes(headOf(view), signer.identity, at)),
   };
 }
 
@@ -84,18 +121,17 @@ const fresh = (at: unknown, now: number): at is number =>
   at <= now + DOOR_SKEW_MS &&
   at >= now - DOOR_FRESH_MS - DOOR_SKEW_MS;
 
-/** A member's signature, checked against the head it names. */
-export async function readDoorFreshness(
-  view: RollingView,
+/** A member's signature over `head`, if it verifies and is recent. */
+async function readSignature(
+  head: Head,
   value: unknown,
-  now = Date.now(),
+  now: number,
 ): Promise<DoorFreshness | undefined> {
   const f = value as Partial<DoorFreshness> | undefined;
   if (
     !f ||
-    typeof f.member !== "string" ||
     !isGroupIdentity(f.member) ||
-    !view.members.some((m) => m.identity === f.member) ||
+    !head.members.includes(f.member) ||
     !fresh(f.at, now) ||
     !isSignature(f.signature)
   )
@@ -103,7 +139,7 @@ export async function readDoorFreshness(
   try {
     await verifyRollingSignature(
       f.member,
-      freshBytes(view, f.member, f.at),
+      headBytes(head, f.member, f.at),
       f.signature,
     );
   } catch {
@@ -112,32 +148,92 @@ export async function readDoorFreshness(
   return { member: f.member, at: f.at, signature: f.signature };
 }
 
-/**
- * The arrival's check: an attestation of the proof's head and door epoch by
- * at least `doorQuorum` distinct members of that head, each recent.
- */
-export async function verifyDoorAttestation(
-  view: RollingView,
-  value: unknown,
-  now = Date.now(),
-): Promise<void> {
-  const a = value as Partial<DoorAttestation> | undefined;
+/** Read an untrusted statement's fields, strictly. */
+function readHead(value: unknown): Head {
+  const s = value as Partial<DoorHeadStatement> | undefined;
   if (
-    !a ||
-    a.head !== view.head ||
-    a.epoch !== view.epoch ||
-    a.door !== view.door?.epoch ||
-    !Array.isArray(a.signatures) ||
-    a.signatures.length > view.members.length
+    !s ||
+    !validRollingRoomId(s.roomId) ||
+    !isRollingDigest(s.anchor) ||
+    !isRollingDigest(s.head) ||
+    !Number.isSafeInteger(s.epoch) ||
+    !Array.isArray(s.members) ||
+    !s.members.length ||
+    s.members.length > MAX_MEMBERS ||
+    !s.members.every(isGroupIdentity) ||
+    new Set(s.members).size !== s.members.length
   )
-    throw Error("The room did not show that its door is current.");
-  const signers = new Set<string>();
-  for (const signature of a.signatures) {
-    const read = await readDoorFreshness(view, signature, now);
-    if (read) signers.add(read.member);
+    throw Error("The room's statement is malformed.");
+  const coordinator = rollingMember(s.coordinator);
+  if (!s.members.includes(coordinator.identity))
+    throw Error("The statement's coordinator is not one of its members.");
+  return {
+    roomId: s.roomId!,
+    anchor: s.anchor!,
+    head: s.head!,
+    epoch: s.epoch!,
+    door: doorRecord(s.door),
+    members: s.members,
+    coordinator,
+  };
+}
+
+/** What an arrival holds independently of the door: its own locator's
+ * commitment always, and the room's anchor when a link named it. */
+export type DoorKnowledge = { locatorCommitment: string; anchor?: string };
+/**
+ * The room a door claims, as an arrival accepts it: what a recent quorum of
+ * the head's declared members signed, at a door whose record commits to the
+ * arrival's own locator (and, by link, under the anchor the link named).
+ *
+ * What this proves: the declared members agree on this head and signed it
+ * in the last minutes. It does not authenticate the room to someone who
+ * knows none of its members: that comes from the secret the arrival holds,
+ * the words and PIN or the link's secret, through the completed session in
+ * which the door's holder delivered this statement (doorAdmission.ts).
+ */
+export type ClaimedHead = DoorHeadStatement;
+
+/**
+ * Accept a door's statement as a claimed head: well-formed, its door record
+ * committing to the arrival's locator, its anchor the expected one when the
+ * arrival knows it, and signed recently by at least `doorQuorum` of the
+ * members it lists. There is no check without the arrival's knowledge.
+ */
+export async function readClaimedHead(
+  value: unknown,
+  knowledge: DoorKnowledge,
+  now = Date.now(),
+): Promise<ClaimedHead> {
+  const head = readHead(value);
+  if (
+    head.door.state !== "on" ||
+    head.door.locatorCommitment !== knowledge.locatorCommitment ||
+    (knowledge.anchor !== undefined && head.anchor !== knowledge.anchor)
+  )
+    throw Error("The statement is not of this door's room.");
+  const signatures = (value as DoorHeadStatement).signatures;
+  if (!Array.isArray(signatures) || signatures.length > head.members.length)
+    throw Error("The room's statement is malformed.");
+  const counted: DoorFreshness[] = [];
+  for (const signature of signatures) {
+    const read = await readSignature(head, signature, now);
+    if (read && !counted.some((c) => c.member === read.member))
+      counted.push(read);
   }
-  if (signers.size < doorQuorum(view))
+  if (counted.length < doorQuorum(head.members.length))
     throw Error("Too few of the room's members confirmed it recently.");
+  return { ...head, signatures: counted };
+}
+
+/** The SHA-512 of a statement as carried, which the holder's hello signs. */
+export async function statementDigest(statement: unknown): Promise<string> {
+  return new Uint8Array(
+    await crypto.subtle.digest(
+      "SHA-512",
+      new TextEncoder().encode(JSON.stringify(statement ?? null)),
+    ),
+  ).toHex();
 }
 
 /**
@@ -149,9 +245,9 @@ export class DoorFreshnessBook {
   private readonly signatures = new Map<string, DoorFreshness>();
   private waiters: (() => void)[] = [];
 
-  /** Keep a member's signature for `view`, once it verifies. */
+  /** Keep a member's signature over `view`'s head, once it verifies. */
   async add(view: RollingView, value: unknown, now = Date.now()) {
-    const read = await readDoorFreshness(view, value, now);
+    const read = await readSignature(headOf(view), value, now);
     if (!read) return false;
     if (this.head !== view.head) {
       this.head = view.head;
@@ -162,31 +258,26 @@ export class DoorFreshnessBook {
     for (const wake of this.waiters.splice(0)) wake();
     return true;
   }
-  /** An attestation of `view`, if enough members signed it recently. */
-  attestation(
+  /** The statement of `view`, if enough members signed it recently. */
+  statement(
     view: RollingView,
     now = Date.now(),
-  ): DoorAttestation | undefined {
+  ): DoorHeadStatement | undefined {
     if (this.head !== view.head) return undefined;
     const signatures = [...this.signatures.values()].filter((s) =>
       fresh(s.at, now),
     );
-    if (signatures.length < doorQuorum(view)) return undefined;
-    return {
-      head: view.head,
-      epoch: view.epoch,
-      door: view.door?.epoch ?? 0,
-      signatures,
-    };
+    if (signatures.length < doorQuorum(view.members.length)) return undefined;
+    return { ...headOf(view), signatures };
   }
-  /** Wait until an attestation of `view` is at hand. */
+  /** Wait until a statement of `view` is at hand. */
   async ready(
     view: RollingView,
     signal: AbortSignal,
-  ): Promise<DoorAttestation> {
+  ): Promise<DoorHeadStatement> {
     for (;;) {
-      const attestation = this.attestation(view);
-      if (attestation) return attestation;
+      const statement = this.statement(view);
+      if (statement) return statement;
       signal.throwIfAborted();
       await new Promise<void>((resolve, reject) => {
         this.waiters.push(resolve);

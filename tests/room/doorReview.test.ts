@@ -27,15 +27,18 @@ import {
   LinkCarrier,
   LINK_CARRIER_RECORDS,
   memoryCarriers,
-  packChainProof,
-  verifyInvitationProof,
+  readHello,
+  signHello,
+  verifyInvitationStatement,
   type DoorInstance,
 } from "../../src/room/doorAdmission";
 import {
   DoorFreshnessBook,
   doorQuorum,
+  headOf,
+  readClaimedHead,
   signDoorFreshness,
-  verifyDoorAttestation,
+  statementDigest,
 } from "../../src/room/doorFreshness";
 import {
   BASE64URL,
@@ -44,6 +47,7 @@ import {
 } from "../../src/room/doorSignaling";
 import { doorRank, iceUrlHost, operatorHosts } from "../../src/room/doorKeeper";
 import { FakeDoorServers } from "./support/doorFakes";
+import type { DoorChannel } from "../../src/room/doorSession";
 import { Room } from "./support/doorRoom";
 import { member, randomHex } from "./support/rollingGroup";
 
@@ -164,6 +168,7 @@ describe("finding 3: an unasked replacement under the certified key", () => {
     const knock = crypto
       .getRandomValues(new Uint8Array(16))
       .toBase64(BASE64URL);
+    const session = await room.sessionProof();
     await Promise.all([
       admitThroughCarrier(
         host,
@@ -176,11 +181,7 @@ describe("finding 3: an unasked replacement under the certified key", () => {
           signer: room.founder.signer,
           knockId: knock,
           door: room.view.door!.epoch,
-          freshness: () => room.attest(),
-          history: () => ({
-            genesis: room.chain.genesis,
-            certificates: [...room.chain.certificates],
-          }),
+          statement: async () => session.statement,
           wasmBinary,
           signal: AbortSignal.timeout(30_000),
         },
@@ -190,6 +191,7 @@ describe("finding 3: an unasked replacement under the certified key", () => {
         module: sdk,
         anchor: room.view.anchor,
         knockId: knock,
+        door: session.proof,
         wasmBinary,
         signal: AbortSignal.timeout(30_000),
       }),
@@ -463,6 +465,7 @@ describe("finding 6: the arrival checks who admits it before it seals anything",
     const knock = crypto
       .getRandomValues(new Uint8Array(16))
       .toBase64(BASE64URL);
+    const session = await room.sessionProof();
     let created = false;
     const results = await Promise.allSettled([
       admitThroughCarrier(
@@ -476,11 +479,7 @@ describe("finding 6: the arrival checks who admits it before it seals anything",
           signer: room.founder.signer,
           knockId: knock,
           door: room.view.door!.epoch,
-          freshness: () => room.attest(),
-          history: () => ({
-            genesis: room.chain.genesis,
-            certificates: [...room.chain.certificates],
-          }),
+          statement: async () => session.statement,
           wasmBinary,
           signal: AbortSignal.timeout(5000),
           answerMs: 2000,
@@ -494,11 +493,7 @@ describe("finding 6: the arrival checks who admits it before it seals anything",
         module: sdk,
         anchor: room.view.anchor,
         knockId: knock,
-        door: {
-          locatorCommitment: room.words.locatorCommitment,
-          doorKey: room.view.door!.doorKey!,
-          epoch: room.view.door!.epoch,
-        },
+        door: session.proof,
         wasmBinary,
         signal: AbortSignal.timeout(5000),
       }),
@@ -518,6 +513,7 @@ describe("finding 6: the arrival checks who admits it before it seals anything",
     const knock = crypto
       .getRandomValues(new Uint8Array(16))
       .toBase64(BASE64URL);
+    const session = await room.sessionProof();
     const results = await Promise.allSettled([
       admitThroughCarrier(
         host,
@@ -530,11 +526,7 @@ describe("finding 6: the arrival checks who admits it before it seals anything",
           signer: room.founder.signer,
           knockId: knock,
           door: room.view.door!.epoch,
-          freshness: () => room.attest(),
-          history: () => ({
-            genesis: room.chain.genesis,
-            certificates: [...room.chain.certificates],
-          }),
+          statement: async () => session.statement,
           wasmBinary,
           signal: AbortSignal.timeout(5000),
           answerMs: 2000,
@@ -545,11 +537,7 @@ describe("finding 6: the arrival checks who admits it before it seals anything",
         module: sdk,
         anchor: room.view.anchor,
         knockId: knock,
-        door: {
-          locatorCommitment: "0".repeat(128),
-          doorKey: room.view.door!.doorKey!,
-          epoch: room.view.door!.epoch,
-        },
+        door: { ...session.proof, locatorCommitment: "0".repeat(128) },
         wasmBinary,
         signal: AbortSignal.timeout(5000),
       }),
@@ -603,7 +591,7 @@ describe("finding 9: ICE hosts", () => {
   });
 });
 
-describe("freshness: an old prefix of the chain needs today's quorum", () => {
+describe("the head statement: a recent quorum of the head's members", () => {
   /** A room of `size` members with the door on. */
   async function sized(size: number) {
     const room = await Room.create();
@@ -628,21 +616,19 @@ describe("freshness: an old prefix of the chain needs today's quorum", () => {
     }
     return room;
   }
-  const check = async (room: Room, attestation: unknown) =>
-    verifyInvitationProof(
+  /** An arrival's check of `statement`, which its completed session's
+   * hello covered (or `covered`, when the hello covered another). */
+  const check = async (room: Room, statement: unknown, covered = statement) =>
+    verifyInvitationStatement(
       await room.group.createInvite(undefined, undefined, false, undefined, {
         door: room.view.door!.epoch,
       }),
-      await packChainProof({
-        genesis: room.chain.genesis,
-        certificates: [...room.chain.certificates],
-      }),
-      room.view.anchor,
+      statement,
       {
         locatorCommitment: room.words.locatorCommitment,
         doorKey: room.view.door!.doorKey!,
         epoch: room.view.door!.epoch,
-        attestation,
+        statement: await statementDigest(covered),
       },
     );
   const signedBy = async (room: Room, count: number, at = Date.now()) => {
@@ -650,9 +636,9 @@ describe("freshness: an old prefix of the chain needs today's quorum", () => {
     return { ...full, signatures: full.signatures.slice(0, count) };
   };
 
-  test("an honest holder's hello passes; none, or a stale one, is refused", async () => {
+  test("an honest statement passes; none, or a stale one, is refused", async () => {
     const room = await sized(3);
-    expect(doorQuorum(room.view)).toBe(2);
+    expect(doorQuorum(room.view.members.length)).toBe(2);
     await check(room, await room.attest());
     await expect(check(room, undefined)).rejects.toBeInstanceOf(
       DoorCoordinatorUnproven,
@@ -663,48 +649,28 @@ describe("freshness: an old prefix of the chain needs today's quorum", () => {
     ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
   });
 
-  test("a removed member's old prefix has no fresh quorum", async () => {
+  test("a removed member cannot gather a current quorum for its old head", async () => {
     const room = await sized(3);
     const removed = [...room.devices.values()].find(
       (d) => d.card.identity !== room.founder.card.identity,
     )!;
-    // The old prefix, where the removed member still belonged: it signs it
-    // itself today, but the others moved on and sign only their new head.
-    const old = {
-      genesis: room.chain.genesis,
-      certificates: [...room.chain.certificates],
+    // It signs the old head itself today; the others moved on and sign only
+    // their new head, so one signature of three is all it has.
+    const statement = {
+      ...headOf(room.view),
+      signatures: [await signDoorFreshness(room.view, removed.signer)],
     };
-    const oldView = room.view;
-    const own = await signDoorFreshness(oldView, removed.signer);
-    const attestation = {
-      head: oldView.head,
-      epoch: oldView.epoch,
-      door: oldView.door!.epoch,
-      signatures: [own],
-    };
-    await expect(
-      verifyInvitationProof(
-        await room.group.createInvite(undefined, undefined, false, undefined, {
-          door: oldView.door!.epoch,
-        }),
-        await packChainProof(old),
-        oldView.anchor,
-        {
-          locatorCommitment: room.words.locatorCommitment,
-          doorKey: oldView.door!.doorKey!,
-          epoch: oldView.door!.epoch,
-          attestation,
-        },
-      ),
-    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+    await expect(check(room, statement)).rejects.toBeInstanceOf(
+      DoorCoordinatorUnproven,
+    );
   });
 
   test("one member offline closes no door, in a room of two or of five", async () => {
     const two = await sized(2);
-    expect(doorQuorum(two.view)).toBe(1);
+    expect(doorQuorum(2)).toBe(1);
     await check(two, await signedBy(two, 1));
     const five = await sized(5);
-    expect(doorQuorum(five.view)).toBe(3);
+    expect(doorQuorum(5)).toBe(3);
     await check(five, await signedBy(five, 4));
     await check(five, await signedBy(five, 3));
     await expect(check(five, await signedBy(five, 2))).rejects.toBeInstanceOf(
@@ -712,17 +678,88 @@ describe("freshness: an old prefix of the chain needs today's quorum", () => {
     );
   });
 
+  test("an altered statement, or a coordinator outside it, is refused", async () => {
+    const room = await sized(3);
+    const honest = await room.attest();
+    // Members listed differently: their signatures no longer verify.
+    await expect(
+      check(room, { ...honest, members: [...honest.members].reverse() }),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+    const outsider = await member("Outsider");
+    await expect(
+      readClaimedHead(
+        { ...honest, coordinator: outsider.card },
+        { locatorCommitment: room.words.locatorCommitment },
+      ),
+    ).rejects.toThrow("not one of its members");
+  });
+
+  test("a self-made statement with invented members is refused at another locator", async () => {
+    const room = await sized(1);
+    // Anyone can found a room and sign its statement with members of its
+    // own: it passes only for a door whose locator it commits to.
+    const forged = await room.attest();
+    await expect(
+      readClaimedHead(forged, { locatorCommitment: "0".repeat(128) }),
+    ).rejects.toThrow("not of this door's room");
+  });
+
+  test("a statement the session's hello does not cover is refused", async () => {
+    const room = await sized(3);
+    const honest = await room.attest();
+    const other = await room.attest(Date.now() - 1000);
+    await expect(check(room, honest, other)).rejects.toBeInstanceOf(
+      DoorCoordinatorUnproven,
+    );
+    // Delivered outside a completed session: nothing covers it.
+    await expect(check(room, honest, null)).rejects.toBeInstanceOf(
+      DoorCoordinatorUnproven,
+    );
+  });
+
+  test("a hello signed over one statement does not cover another", async () => {
+    const room = await sized(2);
+    const channel = {
+      binding: crypto.getRandomValues(new Uint8Array(64)),
+    } as DoorChannel;
+    const covered = await statementDigest(await room.attest());
+    const hello = await signHello(
+      channel,
+      room.view.anchor,
+      room.view.door!,
+      room.doorKey,
+      covered,
+    );
+    expect(
+      (await readHello(channel, hello, room.words.locatorCommitment)).statement,
+    ).toBe(covered);
+    const swapped = { ...hello, statement: "0".repeat(128) };
+    await expect(
+      readHello(channel, swapped, room.words.locatorCommitment),
+    ).rejects.toBeInstanceOf(DoorSquatted);
+  });
+
+  test("a link arrival refuses a statement for another anchor", async () => {
+    const room = await sized(2);
+    const honest = await room.attest();
+    const knowledge = { locatorCommitment: room.words.locatorCommitment };
+    await readClaimedHead(honest, { ...knowledge, anchor: room.view.anchor });
+    await expect(
+      readClaimedHead(honest, { ...knowledge, anchor: "a".repeat(128) }),
+    ).rejects.toThrow("not of this door's room");
+  });
+
   test("the coordinator's book keeps the newest signature of each member of its head", async () => {
     const room = await sized(3);
     const book = new DoorFreshnessBook();
     const devices = [...room.devices.values()];
-    expect(book.attestation(room.view)).toBeUndefined();
+    expect(book.statement(room.view)).toBeUndefined();
     await book.add(
       room.view,
       await signDoorFreshness(room.view, devices[0].signer),
     );
-    expect(book.attestation(room.view)).toBeUndefined();
-    // A forged signature, or one by a non-member, counts for nothing.
+    expect(book.statement(room.view)).toBeUndefined();
+    // One by a non-member counts for nothing.
     const outsider = await member("Outsider");
     expect(
       await book.add(
@@ -735,9 +772,9 @@ describe("freshness: an old prefix of the chain needs today's quorum", () => {
       room.view,
       await signDoorFreshness(room.view, devices[1].signer),
     );
-    const attestation = await ready;
-    expect(attestation.signatures.length).toBe(2);
-    await verifyDoorAttestation(room.view, attestation);
+    const statement = await ready;
+    expect(statement.signatures.length).toBe(2);
+    await check(room, statement);
   });
 });
 

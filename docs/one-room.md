@@ -422,15 +422,27 @@ A member with `allowDirect: false` never becomes coordinator or a two-member sta
 
 ### Who admits the arrival
 
-The coordinator's invitation carries its certified chain up to the invitation's head (raw DEFLATE of the JSON). The arrival verifies it before it makes a description or seals anything: the chain from the hello's anchor to the head, the coordinator it certifies there (identity, certificate and name), and the head's door record (open, this locator's commitment, the hello's door key and epoch). A holder that names another coordinator inside the room's history is caught before anything leaves the arrival. The arrival sends its request first and the holder's hello travels with the coordinator's first message, so a proof up to about two cells fits the knock's 256 KiB; a longer one ends the knock with `DoorHistoryTooLong`.
+**What authenticates the room to a newcomer is the secret the newcomer holds**: the words and PIN (66 bits, shared by everyone who was given them) or, at a link door, the link's secret (256 bits). The door session is keyed by that secret, so only a holder that knows it completes the session, and only a holder with the certified door key signs a hello the arrival accepts. Anyone who holds the current words and PIN can present a room at that door. That is why the words rotate on every permanent departure, and why a second holder at any rank is treated as a squat.
 
-**Freshness.** An old prefix of a room's chain stays validly signed after the room moves on, so a removed member that kept an old door's words and key could show it to an arrival. The invitation therefore also carries an attestation: members of the invitation's head each signed, with their certified identities, `["door-fresh", anchor, head, epoch, door epoch, member, at]`. Members sign their current head when it changes and every minute while the door is on, and send it to the coordinator over the room's links; the coordinator waits up to 10 s for enough of them. The arrival needs signatures from at least half the head's members, rounded up, each at most three minutes old with five minutes of clock difference allowed. Half rounded up, not a majority, so one offline member of two, or two of five, closes no door. Members never sign a head they left behind, and every permanent departure rotates the door, so an old door key cannot produce an accepted hello once the room moved on.
+**What the head statement adds.** The coordinator's invitation carries one statement of its head: room id, anchor, head, epoch, the door record, the head's members (identities) and its coordinator (identity, connection certificate and name). Members of that head sign it, each with its certified identity and a time `at`, when their head changes and every minute while the door is on, and send it to the coordinator over the room's links; the coordinator waits up to 10 s for enough of them. The holder's hello, signed with the door key inside the completed session, covers the statement's SHA-512.
+
+The arrival accepts the statement as a _claimed head_ (`readClaimedHead`) only:
+
+- delivered in the session it completed, with the digest the hello covers;
+- with a door record committing to its own locator, with the hello's door key and epoch;
+- with the room's anchor, when a link named it;
+- signed by at least half of the members it lists, rounded up, each at most three minutes old with five minutes of clock difference allowed;
+- naming the invitation's room, head and coordinator, a listed member.
+
+The quorum shows that the declared members agree on this head now. It does not authenticate the room to someone who knows none of its members: anyone can found a room and sign its statement with members of its own. Without a known anchor this is exactly as strong as the certified chain was for an arrival who knows only the words, since such an arrival could not check the chain's anchor either. It fits one cell whatever the members sign with, where a chain of four members with ML-DSA-65 identities already took 64 KB compressed. Members never sign a head they left behind, so a member removed since cannot gather a current statement for an old head.
+
+Half rounded up, not a majority: one offline member of two, or two of five, closes no door.
 
 Limits that stay:
 
 - **Words authenticate a room only among people who keep them.** A party that alone formed that quorum at some past head (a room of one or two, or a removed member with enough removed accomplices) and kept that door's words and key can still pass for that past room to someone who holds only those old words.
-- **A proof is only as good as its anchor.** An eligible holder has the words and the door key, so it can found a look-alike room whose genesis carries the same door record and prove that room perfectly. An arrival cannot tell it from the real one, as it cannot tell a squatter's room (section 4.2).
-- **Size.** Chains signed with Ed25519 take about 700 bytes a change, compressed. With ML-DSA-65 or SLH-DSA-SHA2-192s member identities a room of four already takes 64 KB or 233 KB, so their doors stop admitting after a few changes until the server's knock budget grows; the SDK reads the budget from `DOOR_BYTES_PER_DIRECTION`.
+- **An eligible holder can present a room of its own.** It has the words and the door key, so it can found a look-alike room whose door record commits to the same locator. An arrival cannot tell it from the real one, as it cannot tell a squatter's room (section 4.2).
+- **A link arrival** knows the room's anchor, so a statement for another anchor is refused. Proving from the anchor that the coordinator and door record belong to it would need the certified chain, which does not fit a knock for rooms with post-quantum member identities; a link door (planned) checks the anchor only.
 
 ### R1, for every member and every link
 

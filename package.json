@@ -84,7 +84,8 @@
       "types": "./lib/room.d.ts",
       "import": "./lib/room.mjs"
     },
-    "./docs/room-api.md": "./docs/room-api.md"
+    "./docs/room-api.md": "./docs/room-api.md",
+    "./docs/one-room.md": "./docs/one-room.md"
   },
   "sideEffects": [
     "./lib/index.js",
@@ -116,6 +117,7 @@
     "docs/wire-format.md",
     "docs/references.md",
     "docs/room-api.md",
+    "docs/one-room.md",
     "docs/assets/p2party-cat.svg",
     "examples/standalone-e2ee.ts",
     "THIRD_PARTY_NOTICES.md"

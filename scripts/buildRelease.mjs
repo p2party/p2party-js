@@ -562,6 +562,7 @@ const validatePackList = (packResult, declarationPaths) => {
     "docs/references.md",
     "docs/wire-format.md",
     "docs/room-api.md",
+    "docs/one-room.md",
     "docs/assets/p2party-cat.svg",
     "examples/standalone-e2ee.ts",
     "lib/index.js",

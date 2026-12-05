@@ -89,13 +89,16 @@ export function canonicalIp(value: string): string | undefined {
 
 /**
  * Whether a link that may not use a relay runs through one, from its
- * selected pair: a relayed candidate at either end, or a remote address
- * among the operators' relay addresses this browser knows (canonicalIp).
- * When it cannot tell (no relay address known, or a remote address in no
- * IP form), it fails closed: a peer-reflexive remote this browser was not
- * told of (`signalled`) counts as relayed, since that is how a peer that
- * reaches it from a relay without naming the relay shows. Addresses are
- * compared here and never reported.
+ * selected pair. Each rule alone makes it relayed:
+ * - a relayed candidate at either end;
+ * - a remote address among the operators' relay addresses this browser
+ *   knows (canonicalIp), whatever type the peer claimed for it;
+ * - a peer-reflexive remote the peer never named (`signalled`): that is how
+ *   a peer that reaches this browser from a relay without naming it shows.
+ * A browser cannot tell a relay's address from any other it does not know:
+ * a peer that names its allocation's address as a host or server-reflexive
+ * candidate passes unless that address is known. Addresses are compared
+ * here and never reported.
  */
 export function throughRelay(
   stats: RTCStatsReport,
@@ -111,9 +114,9 @@ export function throughRelay(
       return true;
     const raw: unknown = remote.address ?? remote.ip;
     const address = typeof raw === "string" ? canonicalIp(raw) : undefined;
-    if (address && relayAddresses.size) return relayAddresses.has(address);
     return (
-      remote.candidateType === "prflx" && !(address && signalled.has(address))
+      (!!address && relayAddresses.has(address)) ||
+      (remote.candidateType === "prflx" && !(address && signalled.has(address)))
     );
   } catch {
     return undefined;

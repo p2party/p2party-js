@@ -60,13 +60,31 @@ describe("a link that may not use a relay (M3)", () => {
       expect(
         await relayed(report(host, { type: "prflx", address }), relays),
       ).toBe(true);
-    // Known relays, and the peer's own address: direct.
+    // Whatever type the peer claimed for a relay's address.
+    for (const type of ["host", "srflx"])
+      expect(
+        await relayed(
+          report(host, { type, address: "203.0.113.9" }),
+          relays,
+          new Set(["203.0.113.9"]),
+        ),
+      ).toBe(true);
+    // Known relays, and an address the peer named: direct.
+    expect(
+      await relayed(
+        report(host, { type: "prflx", address: "198.51.100.4" }),
+        relays,
+        new Set(["198.51.100.4"]),
+      ),
+    ).toBe(false);
+    // Known relays do not excuse a peer-reflexive address nobody named:
+    // another operator's relay looks the same.
     expect(
       await relayed(
         report(host, { type: "prflx", address: "198.51.100.4" }),
         relays,
       ),
-    ).toBe(false);
+    ).toBe(true);
     // A relayed candidate at either end.
     expect(
       await relayed(
@@ -79,7 +97,7 @@ describe("a link that may not use a relay (M3)", () => {
     ).toBe(true);
   });
 
-  test("when it cannot tell, a peer-reflexive remote nobody named fails closed", async () => {
+  test("a peer-reflexive remote nobody named fails closed", async () => {
     const prflx = report(host, { type: "prflx", address: "203.0.113.50" });
     // No relay address known (a directory that names its relays by name).
     expect(await relayed(prflx, new Set())).toBe(true);

@@ -4,6 +4,7 @@ import { deriveNamedRoom } from "../src/namedRoom";
 import {
   createOneRoomDoor,
   deriveOneRoomDoor,
+  ONE_ROOM_KEY_DOMAIN,
   oneRoomLocatorCommitment,
 } from "../src/oneRoomKeys";
 
@@ -55,6 +56,26 @@ describe("one-room door keys", () => {
     );
     expect(Buffer.from(named.pin)).not.toEqual(Buffer.from(door.pin));
     expect(named.checkWord).toBe(door.checkWord);
+  });
+
+  test("the door's keys match a vector computed outside the SDK", async () => {
+    // Node 26's OpenSSL Argon2id (64 MiB, two passes, one lane, 32 bytes)
+    // and HKDF-SHA-512 over the spec's inputs: salt = SHA-512("p2party/
+    // one-room/v1\0amber-tiger")[0..16], password "abandonabilityableabout"
+    // + check word; HKDF salt "p2party/one-room/v1", info "capability" and
+    // "pin". A changed domain, label, salt or Argon2id parameter fails here.
+    const door = await deriveOneRoomDoor(
+      "Amber Tiger",
+      "abandon ability able about",
+    );
+    expect(ONE_ROOM_KEY_DOMAIN).toBe("p2party/one-room/v1");
+    expect(door.checkWord).toBe("slogan");
+    expect(Buffer.from(door.capability).toString("hex")).toBe(
+      "3caa3a13441e50c0e4000670a067c1cc1860d391bb7feee01962eda0a32b8054",
+    );
+    expect(Buffer.from(door.pin).toString("hex")).toBe(
+      "1f7e353160964921eab44b9fd3519edf31dff6c627caf1067cb493f8c3181128",
+    );
   });
 
   test("a door turned on gets fresh words", async () => {

@@ -1793,15 +1793,56 @@ describe("a seat is taken only by a member that learned it was added", () => {
       expect(added.invitationGuest).toBe(silent.card.identity);
       return { devices, chain, added, silent };
     };
-    // Another newcomer spends the link, as any addition did before: the
-    // first guest keeps its seat to take and loses its way back.
+    // Another newcomer meanwhile, here through the words-and-PIN door,
+    // leaves the link to its guest, which can still return by it; the
+    // guest's seat then spends it.
     {
       const { devices, chain, added, silent } = await waiting(),
+        [host] = devices,
         next = await member("Next");
-      const both = await admit(chain, added, devices, next);
+      const fields = {
+        state: "on" as const,
+        locatorCommitment: randomHex(64),
+        doorKey: Buffer.from(
+          crypto.getRandomValues(new Uint8Array(32)),
+        ).toString("base64url"),
+        by: host.card.identity,
+      };
+      const open = await certify(
+        chain,
+        added,
+        devices,
+        await rollingDoor(
+          added,
+          fields,
+          await signDoorConsent(added, nextDoor(added, fields), host.signer),
+        ),
+      );
+      expect(open.invitationGuest).toBe(silent.card.identity);
+      const grant = await authorizeRollingJoin(
+        open,
+        next.card,
+        host.signer,
+        open.door!.epoch,
+      );
+      const both = await certify(
+        chain,
+        open,
+        devices,
+        await proveRollingJoin(open, grant, next.signer),
+      );
       expect(both.arriving).toEqual([silent.card, next.card]);
-      expect(both).not.toHaveProperty("invitation");
-      expect(both).not.toHaveProperty("invitationGuest");
+      expect(both.invitation).toBe(added.invitation);
+      expect(both.invitationGuest).toBe(silent.card.identity);
+      // So does a newcomer added any other way.
+      const third = await member("Third");
+      const three = await admit(chain, both, devices, third);
+      expect(three.invitationGuest).toBe(silent.card.identity);
+      const seated = await seat(chain, three, devices, silent);
+      expect(seated).not.toHaveProperty("invitation");
+      expect(seated).not.toHaveProperty("invitationGuest");
+      expect(seated.arriving).toEqual([next.card, third.card]);
+      expect(await verifyRollingChain(chain)).toEqual(seated);
     }
     // A new link while the guest is arriving is a new link, with no guest.
     {

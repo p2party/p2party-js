@@ -122,7 +122,7 @@ describe("the room's certified door record", () => {
 
   test("turning the door on, rotating it and off; members validate each record", async () => {
     const { chain, view: start, devices } = await group(3);
-    const opener = devices[1];
+    const opener = devices[0];
     const on = await opened(start, opener);
     expect(on.door.epoch).toBe(1);
     let view = await certify(chain, start, devices, on);
@@ -134,10 +134,10 @@ describe("the room's certified door record", () => {
         locatorCommitment: view.door!.locatorCommitment,
       }),
     ).rejects.toThrow();
-    const rotated = await opened(view, devices[2]);
+    const rotated = await opened(view, opener);
     view = await certify(chain, view, devices, rotated);
     expect(view.door?.epoch).toBe(2);
-    expect(doorHolders(view)).toEqual([devices[2].card.identity]);
+    expect(doorHolders(view)).toEqual([opener.card.identity]);
     const off = await rollingDoor(view, { state: "off" });
     view = await certify(chain, view, devices, off);
     expect(view.door).toEqual({
@@ -176,7 +176,7 @@ describe("the room's certified door record", () => {
 
   test("an open door needs the consent of the member it names", async () => {
     const { chain, view, devices } = await group(3);
-    const [coordinator, named] = [devices[0], devices[1]];
+    const [named, other] = [devices[0], devices[1]];
     const door = {
       state: "on" as const,
       locatorCommitment: randomHex(64),
@@ -184,12 +184,12 @@ describe("the room's certified door record", () => {
       by: named.card.identity,
     };
     // Nobody can open the door in another member's name: no consent, or
-    // the coordinator's signature, or a forged one.
+    // another member's signature, or a forged one.
     await expect(rollingDoor(view, door)).rejects.toThrow();
     await expect(
-      signDoorConsent(view, nextDoor(view, door), coordinator.signer),
+      signDoorConsent(view, nextDoor(view, door), other.signer),
     ).rejects.toThrow();
-    const forged = await coordinator.signer.sign(
+    const forged = await other.signer.sign(
       new TextEncoder().encode("not the named member's consent"),
     );
     await expect(rollingDoor(view, door, forged)).rejects.toThrow();
@@ -229,6 +229,52 @@ describe("the room's certified door record", () => {
     // Properly signed, it passes.
     const again = await opened(closed, named);
     expect((await certify(chain, closed, devices, again)).door?.epoch).toBe(3);
+  });
+
+  test("only the coordinator turns the door on, holding it; any member's request closes it", async () => {
+    const { chain, view, devices } = await group(3);
+    const member = devices[1];
+    expect(view.host).toBe(devices[0].card.identity);
+    // A member that is not the coordinator cannot open the door, even in its
+    // own name and with its own consent: the proposal is refused, and so is
+    // a vote on one someone built anyway.
+    const fields = {
+      state: "on" as const,
+      locatorCommitment: randomHex(64),
+      doorKey: key(),
+      by: member.card.identity,
+    };
+    const record = nextDoor(view, fields);
+    const consent = await signDoorConsent(view, record, member.signer);
+    const only = "Only the coordinator turns the door on, and holds it.";
+    await expect(rollingDoor(view, fields, consent)).rejects.toThrow(only);
+    const built = {
+      type: "door",
+      roomId: view.roomId,
+      parent: view.head,
+      epoch: view.epoch + 1,
+      door: record,
+      consent,
+      state: randomHex(64),
+    };
+    await expect(verifyRollingProposal(view, built)).rejects.toThrow(only);
+    await expect(
+      devices[2].voter.vote(view, built as RollingProposal),
+    ).rejects.toThrow(only);
+    // The coordinator opens it; closing needs no holder's consent.
+    const open = await certify(
+      chain,
+      view,
+      devices,
+      await opened(view, devices[0]),
+    );
+    const closed = await certify(
+      chain,
+      open,
+      devices,
+      await rollingDoor(open, { state: "off" }),
+    );
+    expect(closed.door?.state).toBe("off");
   });
 
   test("a PIN entrant holds the door only with its own signed consent", async () => {

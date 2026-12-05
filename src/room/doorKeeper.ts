@@ -136,6 +136,10 @@ export type DoorKeeperHost = {
   admitting?(): boolean;
   /** How often a holder looks at the other top-ranked instances. */
   probeMs?: number;
+  /** The door's refusals: a window of guesses at the words-and-PIN door;
+   * only the bound on knocks in flight at a link's door, whose secret is
+   * not guessed. */
+  refusals?: DoorRefusals;
 };
 
 const DOWN_MS = 10 * 60_000;
@@ -203,7 +207,7 @@ export class DoorKeeper {
   private opening?: Promise<void>;
   private readonly down = new Map<string, number>();
   private readonly ranks = new Map<string, string>();
-  private readonly refusals = new DoorRefusals();
+  private readonly refusals: DoorRefusals;
   private readonly heard = new Map<string, DoorHeld>();
   private timer?: ReturnType<typeof setTimeout>;
   private retryAt = 0;
@@ -221,7 +225,9 @@ export class DoorKeeper {
   private readonly unanswered = new Map<string, number>();
   private probeTimer?: ReturnType<typeof setTimeout>;
   private closed = false;
-  constructor(private readonly host: DoorKeeperHost) {}
+  constructor(private readonly host: DoorKeeperHost) {
+    this.refusals = host.refusals ?? new DoorRefusals();
+  }
 
   /** The door this browser holds now, if any. */
   get held(): { origin: string; epoch: number } | undefined {

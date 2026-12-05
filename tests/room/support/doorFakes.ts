@@ -16,10 +16,8 @@ export function knockPair(
   locator = "ab".repeat(64),
   /** Sees every frame either end hands the server, as the operator does. */
   tap?: (frame: Record<string, unknown>) => void,
+  knockId = crypto.getRandomValues(new Uint8Array(16)).toBase64(BASE64URL),
 ) {
-  const knockId = crypto
-    .getRandomValues(new Uint8Array(16))
-    .toBase64(BASE64URL);
   const accepted: string[] = [];
   const ends: { arrival?: DoorKnock; holder?: DoorKnock } = {};
   const socket = (other: () => DoorKnock): DoorSignaling =>

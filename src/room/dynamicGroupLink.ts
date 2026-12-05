@@ -37,6 +37,7 @@ import {
 import { GROUP_SESSION_POLICY } from "./groupMessagePolicy";
 import { ControlLane } from "./controlLane";
 import { selectedIcePair } from "../session";
+import { selectedRemoteAddress } from "../utils/iceObservation";
 const encoder = new TextEncoder();
 /** How long a link that looks at its own candidates first waits for them. */
 const SCOUT_MS = 1500;
@@ -406,11 +407,30 @@ export class DynamicGroupLink {
       this.queuedBytes -= bytes.length;
     }
   }
-  /** Whether the connection's selected path runs through a relay;
-   * undefined while the browser reports none. */
-  async relayed(): Promise<boolean | undefined> {
-    const pair = selectedIcePair(await this.link.pc.getStats());
-    return pair && (pair.localType === "relay" || pair.remoteType === "relay");
+  /** The link was closed. */
+  get ended() {
+    return this.stopped.signal.aborted;
+  }
+  /** Whether this link may run through an operator's relay. */
+  get relayAllowed() {
+    return this.path.allowRelay === true;
+  }
+  /**
+   * Whether the connection's selected path runs through a relay; undefined
+   * while the browser reports none. A peer can reach this browser from an
+   * operator's relay without offering a relay candidate: the browser then
+   * learns the relay's address as a peer-reflexive one. `relayHosts` are
+   * the operators' relay addresses this browser knows.
+   */
+  async relayed(
+    relayHosts: ReadonlySet<string> = new Set(),
+  ): Promise<boolean | undefined> {
+    const stats = await this.link.pc.getStats();
+    const pair = selectedIcePair(stats);
+    if (!pair) return undefined;
+    if (pair.localType === "relay" || pair.remoteType === "relay") return true;
+    const remote = relayHosts.size ? selectedRemoteAddress(stats) : undefined;
+    return !!remote && relayHosts.has(remote.replace(/^\[|\]$/gu, ""));
   }
   close(why = "The peer left.") {
     if (this.stopped.signal.aborted) return;

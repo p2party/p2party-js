@@ -14,7 +14,9 @@
  * failure); through the words-and-PIN door, `enterThroughDoor` knocks
  * again by itself. Each time the guest ends up in exactly one seat, every
  * member holds the same roster with nobody arriving, and messages flow.
- * A seat nobody took keeps nobody else out of a room of two.
+ * A seat nobody took keeps nobody else out of a room of two. A reply that
+ * names a member whose link the coordinator is setting up again is refused
+ * at once, and leaves that link alone.
  */
 import assert from "node:assert/strict";
 import process from "node:process";
@@ -217,6 +219,99 @@ async function pastUntakenSeat() {
   return { thirdAdmittedPastUntakenSeat: true };
 }
 
+/**
+ * Anyone the coordinator offers a link to at a door can answer with the card of a member that is reconnecting:
+ * every member knows every card. The answer's description names that
+ * member's certificate, which the answerer does not hold, so its link would
+ * never authenticate; but before the fix it replaced the coordinator's link
+ * being set up to that member, held the coordinator's one invitation, and
+ * repeated, kept the member away. Now it is refused before anything is
+ * touched.
+ */
+async function pendingLinkAttack() {
+  const { id, host } = await room(2, { door: { ...door, open: true } });
+  // The member with the lower identity sets a lost link up again, so the
+  // victim's is the higher: then the coordinator holds the pending link.
+  let victim;
+  while (!victim) {
+    const candidate = await harness.newPeer(id, "Victim");
+    if (candidate.card.identity > host.card.identity) victim = candidate;
+    else await candidate.context.close();
+  }
+  await invite(host, victim);
+  const bridge = await harness.newPeer(id, "Bridge");
+  await invite(host, bridge);
+  await ready([host, victim, bridge]);
+  const attacker = await harness.newPeer(id, "Attacker");
+  // The offer the coordinator makes a guest at its words-and-PIN door (a
+  // guest that already holds a seat may answer it to return to that seat),
+  // answered in the victim's name.
+  const epoch = await host.p.evaluate(() => window.current.door.epoch);
+  const offer = await call(
+    host,
+    "createInvite",
+    undefined,
+    undefined,
+    false,
+    undefined,
+    { door: epoch },
+  );
+  const forged = await attacker.p.evaluate(
+    async ({ offer, host, victim }) => {
+      const reply = await window.room.answerInvite(offer, host);
+      const pin = victim.fingerprint.toUpperCase().match(/../g).join(":");
+      return {
+        ...reply,
+        member: victim,
+        description: {
+          ...reply.description,
+          sdp: reply.description.sdp.replace(
+            /^a=fingerprint:sha-256 .*$/gmu,
+            "a=fingerprint:sha-256 " + pin,
+          ),
+        },
+      };
+    },
+    { offer, host: host.card, victim: victim.card },
+  );
+  // The victim's link to the coordinator drops, and the room sets it up
+  // again through the third member; the victim's browser cannot finish any
+  // link for now, so that one stays pending.
+  await wait(
+    victim,
+    (id) => window.current?.connected.includes(id),
+    bridge.card.identity,
+  );
+  await victim.p.evaluate(() => (window.blockLinks = true));
+  await host.p.evaluate((id) => window.dropLink(id), victim.card.identity);
+  await wait(host, (id) => window.pendingLink(id), victim.card.identity);
+  const outcome = await host.p.evaluate(
+    ({ forged, card }) =>
+      Promise.race([
+        window.room.acceptAnswer(forged, card).then(
+          () => "accepted",
+          (error) => "refused: " + String(error?.message ?? error),
+        ),
+        new Promise((resolve) => setTimeout(() => resolve("waiting"), 3000)),
+      ]),
+    { forged, card: victim.card },
+  );
+  assert.match(outcome, /^refused: This reply does not match/u);
+  await call(host, "cancelInvite");
+  // The victim's own link comes up once its browser can finish it.
+  await victim.p.evaluate(() => (window.blockLinks = false));
+  await wait(
+    host,
+    (id) => window.current?.connected.includes(id),
+    victim.card.identity,
+    90_000,
+  );
+  await ready([host, victim, bridge]);
+  for (const peer of [host, victim, bridge, attacker])
+    await peer.context.close();
+  return { outcome, reconnected: true };
+}
+
 // SEAT_CASES=door:3:proof,untaken runs only those cases.
 const only = process.env.SEAT_CASES?.split(",");
 const runs = (name) => !only || only.some((c) => name.startsWith(c));
@@ -271,6 +366,7 @@ try {
   if (runs("vault"))
     report.introduction.push(await introduced(2, "proof", true));
   if (runs("untaken")) report.untaken = await pastUntakenSeat();
+  if (runs("pending")) report.pendingLink = await pendingLinkAttack();
   if (runs("expiry")) report.expiry = await expiredSeat();
   console.log(JSON.stringify(report, null, 2));
 } catch (error) {

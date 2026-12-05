@@ -15,11 +15,14 @@
  * on desktop and with 4x CPU throttling, and with stores that never answer
  * (the door then starts after the introduction's 6 s head start). Then the link is revoked: a guest
  * with the old link finds no door. A guest whose first link to the room is
- * cut as it is added knocks again and returns to the same seat.
+ * cut as it is added knocks again and returns to the same seat. A member
+ * opened without a door service learns the link from the room and keeps the
+ * link's operator out of its lookup servers: with no signed directory to
+ * name that operator's hosts, it uses none (R1).
  */
 import assert from "node:assert/strict";
 import process from "node:process";
-import { cut, openHarness, ready } from "./roomHarness.mjs";
+import { cut, invite, openHarness, ready } from "./roomHarness.mjs";
 
 const signal = process.env.P2PARTY_DOOR_SIGNAL ?? "ws://127.0.0.1:55601/ws";
 const operatorKey = "ed25519." + "A".repeat(43);
@@ -58,11 +61,12 @@ const report = {};
 const wait = (peer, predicate, arg, timeout = 60_000) =>
   peer.p.waitForFunction(predicate, arg, { timeout });
 
-/** A room of one whose coordinator made a reusable link and holds its
- * door. */
-async function linkedRoom() {
+/** A room whose coordinator made a reusable link and holds its door;
+ * `before` brings members in first. */
+async function linkedRoom(before) {
   const id = crypto.randomUUID().replaceAll("-", "");
   const host = await harness.newPeer(id, "Host", true, true, { door });
+  const members = (await before?.(id, host)) ?? [];
   const link = await host.p.evaluate(async (operators) => {
     const api = await import("/room.js");
     const room = window.room;
@@ -81,7 +85,7 @@ async function linkedRoom() {
     return api.groupEntryLink(entry);
   }, operators);
   await wait(host, () => window.current?.linkDoor?.holding === true);
-  return { id, host, hash: new URL(link).hash };
+  return { id, host, members, hash: new URL(link).hash };
 }
 
 /** A guest that opens the link. */
@@ -166,7 +170,30 @@ async function cutAtAdd() {
   return { recovered: true, path: result.path };
 }
 
+/** R1 for a member opened without `door`: the room's link names its
+ * operator, so the member uses no lookup server once it knows the link. */
+async function withoutDoor() {
+  const {
+    host,
+    members: [member],
+  } = await linkedRoom(async (id, host) => {
+    const member = await harness.newPeer(id, "Member", false, true, {
+      useStun: true,
+    });
+    await invite(host, member);
+    await ready([host, member]);
+    return [member];
+  });
+  const lookup = await member.p.evaluate(() =>
+    window.room.filterLookup(["stun:127.0.0.1:3478", "stun:localhost:3478"]),
+  );
+  assert.deepEqual(lookup, []);
+  await Promise.all([host.context.close(), member.context.close()]);
+  return { lookup };
+}
+
 try {
+  report.withoutDoor = await withoutDoor();
   report.desktop = await arrive("desktop");
   report.cpu4 = await arrive("cpu4", 4);
   // Stores that never answer: the door is tried after the introduction's

@@ -20,8 +20,10 @@
  * - R1: L and R open no socket to the door's operator, send its STUN servers
  *   no request, and none of their peer connections names its host; L does
  *   use the other operator's STUN, so the check can fail;
- * - R2: no description or candidate R made is applied by P1 or P2, and P1
- *   holds no link to R.
+ * - R2: no description or candidate R made is applied by any member but the
+ *   coordinator (L, P1), and none of them holds a link to R;
+ * - a newcomer learns who holds the door once it takes its seat, though the
+ *   holder announced it while the newcomer was arriving.
  */
 import assert from "node:assert/strict";
 import process from "node:process";
@@ -86,6 +88,15 @@ try {
   const r = await harness.newPeer(groupId, "R", false, false, peer("R"));
   await invite(h, r);
   await ready([h, l, r]);
+  // H announced that it holds the door before L and R arrived: each hears
+  // it once it is seated.
+  for (const member of [l, r])
+    await wait(
+      member,
+      (hId) => window.current?.door?.holder === hId,
+      h.card.identity,
+      10_000,
+    );
 
   // P1 arrives through the door with the words and PIN.
   const t1 = performance.now();
@@ -166,7 +177,8 @@ try {
       String(urls),
     );
 
-  // R2: nothing R made reaches P1, and P1 holds no link to R.
+  // R2: nothing R made reaches a member other than the coordinator, and
+  // none of them holds a link to R.
   const rFingerprint = r.card.fingerprint.toUpperCase().match(/../g).join(":");
   const rPorts = await r.p.evaluate(() =>
     window.local
@@ -182,20 +194,25 @@ try {
         text.toUpperCase().includes(rFingerprint) ||
         rPorts.some((port) => new RegExp(` ${port} typ `, "u").test(text)),
     );
-  report.r2 = {
-    rPorts: rPorts.length,
-    appliedByP1: fromR(await appliedBy(p1)).length,
-    ...(await p1.p.evaluate((rId) => {
-      const s = window.current;
-      return {
-        linkedToR: s.connected.includes(rId),
-        relayedR: s.relayed.includes(rId),
-      };
-    }, r.card.identity)),
-  };
+  report.r2 = { rPorts: rPorts.length };
+  for (const member of [l, p1])
+    report.r2[member.name] = {
+      applied: fromR(await appliedBy(member)).length,
+      ...(await member.p.evaluate((rId) => {
+        const s = window.current;
+        return {
+          linkedToR: s.connected.includes(rId),
+          relayedR: s.relayed.includes(rId),
+        };
+      }, r.card.identity)),
+    };
   assert.ok(rPorts.length > 0, "R made candidates.");
-  assert.equal(report.r2.appliedByP1, 0);
-  assert.equal(report.r2.linkedToR, false);
+  for (const name of ["L", "P1"]) {
+    assert.equal(report.r2[name].applied, 0, name);
+    assert.equal(report.r2[name].linkedToR, false, name);
+  }
+  // The check can fail: the coordinator did apply what R made.
+  assert.ok(fromR(await appliedBy(h)).length > 0, "H applied R's link.");
 
   // P1 consented to hold the door and holds its key now.
   await wait(p1, () => window.current?.door?.key === true);

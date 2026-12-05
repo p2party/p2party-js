@@ -11,6 +11,7 @@ import {
   admissionPrekey,
   sealAdmission,
   sealedAnswering,
+  sealedLane,
   sealedOffering,
   type AdmissionPrekey,
 } from "../../src/room/doorAdmission";
@@ -307,6 +308,42 @@ describe("a door's channel is sealed both ways", () => {
     forged.arrival.close();
     k.arrival.close();
   });
+});
+
+test("an arrival takes no confirmation of an offer it was not shown, even from the coordinator", async () => {
+  const k = await knock();
+  // The test plays the coordinator: it offers the real invitation with the
+  // prekey, opens the arrival's capsule, and confirms another offer.
+  const [coordinatorEnd, arrivalEnd] = memoryCarriers();
+  const arrival = sealedAnswering(arrivalEnd, {
+    module: sdk,
+    knockId: k.bound.knockId,
+    wasmBinary,
+  });
+  const offered = arrival.receive(signal())[Symbol.asyncIterator]();
+  const reading = offered.next();
+  await coordinatorEnd.send(
+    exchangeMessage({
+      ...readExchangeMessage(k.offer),
+      prekey: k.made.advert.toBase64(BASE64URL),
+    }),
+  );
+  const replies = coordinatorEnd.receive(signal())[Symbol.asyncIterator]();
+  const capsule = readExchangeMessage(
+    (await replies.next()).value as Uint8Array,
+  );
+  const secret = await k.made.open(
+    capsule.envelope as string,
+    Uint8Array.fromBase64(capsule.capsule as string, BASE64URL),
+  );
+  const lane = await sealedLane(secret, k.bound, false);
+  await coordinatorEnd.send(
+    await lane.seal(exchangeMessage({ offer: "00".repeat(64) })),
+  );
+  await expect(reading).rejects.toThrow("another offer");
+  arrival.close();
+  coordinatorEnd.close();
+  secret.wipe();
 });
 
 describe("a holder that forwards cannot steer an arrival", () => {

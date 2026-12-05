@@ -22,39 +22,62 @@ export type PairTypes = {
 type PairListener = (pair: PairTypes) => void;
 const selectedPairs = new WeakMap<RTCPeerConnection, Set<PairListener>>();
 
+/** The candidate pair the connection uses, from a getStats() report. */
+function selectedPairRow(stats: RTCStatsReport) {
+  const selectedIds = new Set<string>();
+  const nominatedIds = new Set<string>();
+  stats.forEach((row) => {
+    if (row.type === "transport" && row.selectedCandidatePairId)
+      selectedIds.add(row.selectedCandidatePairId);
+    if (
+      row.type === "candidate-pair" &&
+      row.state === "succeeded" &&
+      row.nominated
+    )
+      nominatedIds.add(row.id);
+  });
+  // Both ICE generations may still have nominated pairs during a restart.
+  // Iteration order cannot show which pair carries the data channel.
+  const ids = selectedIds.size ? selectedIds : nominatedIds;
+  if (ids.size !== 1) return;
+  const [id] = ids;
+  const pair = stats.get(id);
+  return pair ? { id: String(id), pair } : undefined;
+}
+
 /** An early diagnostic getStats() can leave Chromium's certificate check with a
  * cached pre-DTLS snapshot. Read the report already taken by the handshake. */
 export function selectedIcePair(stats: RTCStatsReport) {
   try {
-    const selectedIds = new Set<string>();
-    const nominatedIds = new Set<string>();
-    stats.forEach((row) => {
-      if (row.type === "transport" && row.selectedCandidatePairId)
-        selectedIds.add(row.selectedCandidatePairId);
-      if (
-        row.type === "candidate-pair" &&
-        row.state === "succeeded" &&
-        row.nominated
-      )
-        nominatedIds.add(row.id);
-    });
-    // Both ICE generations may still have nominated pairs during a restart.
-    // Iteration order cannot show which pair carries the data channel.
-    const ids = selectedIds.size ? selectedIds : nominatedIds;
-    if (ids.size !== 1) return;
-    const [id] = ids;
-    const pair = stats.get(id);
-    if (!pair) return;
+    const selected = selectedPairRow(stats);
+    if (!selected) return;
+    const { id, pair } = selected;
     const localType: unknown = stats.get(pair.localCandidateId)?.candidateType;
     const remoteType: unknown = stats.get(
       pair.remoteCandidateId,
     )?.candidateType;
     if (candidateType(localType) && candidateType(remoteType))
-      return { id: String(id), localType, remoteType };
+      return { id, localType, remoteType };
   } catch {
     /* Optional observations cannot interrupt certificate verification. */
   }
   return undefined;
+}
+
+/**
+ * The remote address of the selected pair, lowercase, for the room's check
+ * that a link which may not use a relay reaches no operator's relay. It is
+ * compared on this device and never reported.
+ */
+export function selectedRemoteAddress(stats: RTCStatsReport) {
+  try {
+    const selected = selectedPairRow(stats);
+    const row = selected && stats.get(selected.pair.remoteCandidateId);
+    const address: unknown = row?.address ?? row?.ip;
+    return typeof address === "string" ? address.toLowerCase() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Hear every selected pair a getStats() sample of this connection reports. */

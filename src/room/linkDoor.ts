@@ -136,10 +136,28 @@ export const sameDoorRecord = (a: DoorRecord, b: DoorRecord) =>
 /** The part of an invitation that says who runs its introductions. */
 type IntroducedBy = {
   service?:
-    | { kind: "operators"; operators: readonly { key: string }[] }
+    | {
+        kind: "operators";
+        operators: readonly { key: string; origin: string }[];
+      }
     | { kind: "custom"; origins: readonly string[] }
     | { kind: "reserved" };
 };
+/**
+ * The origin an invitation names for the operator that holds its door: the
+ * first operator's, or that of the stores it uses (its first custom store,
+ * or the hosted stores). Every member that knows the invitation keeps that
+ * operator out of its lookup servers from the invitation alone (R1), before
+ * or without the signed directory.
+ */
+export function linkDoorOrigin(entry: IntroducedBy): string | undefined {
+  const { service } = entry;
+  return service?.kind === "operators"
+    ? service.operators[0]?.origin
+    : service?.kind === "custom"
+      ? service.origins[0]
+      : hostedStores()[0];
+}
 /**
  * Where a link's door is held: the signal instances of the operator that
  * runs the link's introductions, found in the signed directory by that
@@ -158,13 +176,8 @@ export function linkDoorInstances<
   const key =
     service?.kind === "operators"
       ? service.operators[0]?.key
-      : directory.find(
-          (instance) =>
-            instance.origin ===
-            (service?.kind === "custom"
-              ? service.origins[0]
-              : hostedStores()[0]),
-        )?.operator.key;
+      : directory.find((instance) => instance.origin === linkDoorOrigin(entry))
+          ?.operator.key;
   return key === undefined
     ? []
     : directory.filter(

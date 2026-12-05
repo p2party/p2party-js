@@ -9,6 +9,10 @@ import {
   type DoorRequest,
 } from "../../src/room/doorAdmission";
 import { memoryCarriers } from "../../src/room/linkExchange";
+import {
+  admissionCharged,
+  DoorUnanswered,
+} from "../../src/room/admissionLanes";
 import { doorHolders } from "../../src/room/rollingGroupMembership";
 import { Room } from "./support/doorRoom";
 
@@ -29,6 +33,32 @@ const coordinate = (room: Room, knock: string) => ({
 });
 
 describe("the door as an introduction carrier", () => {
+  test("an arrival offered a link that gives no valid answer is charged; one the room never offered is not", async () => {
+    const room = await Room.create();
+    // The arrival reads the offer and answers nonsense.
+    const [host, guest] = memoryCarriers();
+    const knock = knockId();
+    const unanswered = admitThroughCarrier(
+      host,
+      { t: "request", kind: "join" },
+      { ...coordinate(room, knock), answerMs: 2000 },
+    );
+    const offers = guest.receive(signal())[Symbol.asyncIterator]();
+    await offers.next();
+    guest.close();
+    const cause = await unanswered.catch((error: unknown) => error);
+    expect(cause).toBeInstanceOf(DoorUnanswered);
+    expect(admissionCharged(cause)).toBe(true);
+    // A door that cannot make an offer at all is the room's failure.
+    const [closed] = memoryCarriers();
+    const refused = await admitThroughCarrier(
+      closed,
+      { t: "request", kind: "join" },
+      { ...coordinate(room, knockId()), door: undefined },
+    ).catch((error: unknown) => error);
+    expect(admissionCharged(refused)).toBe(false);
+  });
+
   test("conformance: invitation, sealed answer and joined over a plain carrier", async () => {
     const room = await Room.create();
     const arrival = await room.arrival("Arrival");

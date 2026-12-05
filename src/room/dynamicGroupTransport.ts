@@ -1,3 +1,5 @@
+import { AdmissionLanes } from "./admissionLanes";
+import { DoorRefusals } from "./doorSession";
 import { isRollingDigest } from "./rollingGroupProtocol";
 import { connectionAttempt } from "./connectionTimeline";
 import type { RoomFileProgress } from "../session";
@@ -74,7 +76,7 @@ import type { OperatorRelay } from "./operatorRelay";
 import { ControlQueue, EarlyRecords } from "./groupControlQueue";
 import {
   DoorKeeper,
-  doorRank,
+  iceUrlHost,
   type DoorHeld,
   type DoorNotice,
   type DoorSecrets,
@@ -88,7 +90,7 @@ import {
   type DoorRequest,
 } from "./doorAdmission";
 import type { IntroductionCarrier } from "./linkExchange";
-import { deriveLinkDoor, linkDoorInstances } from "./linkDoor";
+import { deriveLinkDoor, linkDoorInstances, linkDoorOrigin } from "./linkDoor";
 import { newLinkCertificate } from "./joinSeat";
 import {
   exportDoorKey,
@@ -1209,23 +1211,9 @@ export async function createDynamicGroup(
       return;
     await freshBook.add(v, f);
   }
-  /** Only one admission runs at a time: the room has one sponsor. */
-  let admissions: Promise<unknown> = Promise.resolve();
-  // Door admissions queued or running; more are turned away as busy.
-  let queuedAdmissions = 0;
-  const MAX_QUEUED_ADMISSIONS = 4;
-  function queueAdmission(task: () => Promise<void>) {
-    if (queuedAdmissions >= MAX_QUEUED_ADMISSIONS)
-      return Promise.reject(Error("The room is busy admitting others."));
-    queuedAdmissions++;
-    const run = admissions.then(task, task).finally(() => {
-      queuedAdmissions--;
-    });
-    admissions = run.catch(() => {});
-    return run;
-  }
-  // Holders whose forwarded admission stalled, until when they wait.
-  const stalledHolders = new Map<string, number>();
+  // The coordinator's door admissions: one at a time, the room has one
+  // sponsor; each door, and each holder that forwards for it, queues apart.
+  const admissionLanes = new AdmissionLanes();
   // Door sessions this browser forwards (holder) or answers (coordinator).
   const doorLinks = new Map<string, LinkCarrier>();
   /** The coordinator's side of one door arrival. A newcomer is offered a
@@ -1325,7 +1313,7 @@ export async function createDynamicGroup(
     if (!v || v.door?.state !== "on" || !localMember())
       throw Error("The door is closed.");
     if (v.host === self) {
-      await queueAdmission(() =>
+      await admissionLanes.run("door", () =>
         admitAtDoor(carrier, request, knockId, signal, true),
       );
       return;
@@ -1378,12 +1366,12 @@ export async function createDynamicGroup(
       return;
     }
     // One forwarded admission per holder at a time, none from a holder
-    // whose last one stalled, and a few in all.
+    // whose last arrival gave no answer, and a few in all.
     if (
       f.seq !== 0 ||
       doorLinks.size >= 4 ||
       [...forwarders.values()].includes(from) ||
-      (stalledHolders.get(from) ?? 0) > Date.now() ||
+      admissionLanes.penalized("door:" + from) ||
       !coordinatorAdmits()
     )
       return;
@@ -1406,12 +1394,15 @@ export async function createDynamicGroup(
       lifetime.signal,
       AbortSignal.timeout(58_000),
     ]);
-    void queueAdmission(() => admitAtDoor(link, request, knock, signal))
-      .catch((cause: unknown) => {
-        // The sealed answer never came: the holder, or the arrival behind
-        // it, held the room's admissions up. Its next ones wait a minute.
-        if (cause instanceof Error && cause.name === "TimeoutError")
-          stalledHolders.set(from, Date.now() + 60_000);
+    // An arrival that gives no valid answer held the room's admissions
+    // up, through this holder: the holder's next ones wait a minute.
+    void admissionLanes
+      .run(
+        "door:" + from,
+        () => admitAtDoor(link, request, knock, signal),
+        true,
+      )
+      .catch(() => {
         if (doorLinks.get(knock) === link) link.close();
       })
       .finally(() => {
@@ -1445,10 +1436,7 @@ export async function createDynamicGroup(
           rankDoorOperators();
           changed();
           // Announcements that arrived before the directory did.
-          const waiting = [...pendingHeld.values()];
-          pendingHeld.clear();
-          for (const { edge, from, f } of waiting)
-            void onDoorHeld(edge, from, f).catch(() => {});
+          replayHeld();
         },
       )
     : undefined;
@@ -1457,6 +1445,13 @@ export async function createDynamicGroup(
     string,
     { edge: DynamicGroupLink; from: string; f: DynamicFrame }
   >();
+  /** Read again the announcements kept until they could be checked. */
+  function replayHeld() {
+    const waiting = [...pendingHeld.values()];
+    pendingHeld.clear();
+    for (const { edge, from, f } of waiting)
+      void onDoorHeld(edge, from, f).catch(() => {});
+  }
   // The latest verified door-held of each holder at the current door epoch:
   // the coordinator gives them to every member whose link opens (R1 for
   // members admitted after the announcement).
@@ -1518,6 +1513,20 @@ export async function createDynamicGroup(
         if (other !== edge && other.ready && member(id))
           void other.send(f).catch(() => {});
     changed();
+  }
+  /**
+   * A member whose link opens, or a newcomer that takes its seat, learns who
+   * holds the door: from the holder itself, and from the coordinator, which
+   * passes on every verified announcement of the current door epoch (R1).
+   * A newcomer hears none while it is arriving.
+   */
+  function tellHeld(edge: DynamicGroupLink, id: string) {
+    if (!edge.ready || !member(id)) return;
+    if (lastHeld && keeper?.held) void edge.send(lastHeld).catch(() => {});
+    if (view?.host === self)
+      for (const frame of heldFrames.values())
+        if (frame.epoch === view.door?.epoch && frame !== lastHeld)
+          void edge.send(frame).catch(() => {});
   }
   /** door-pass: the holder asks the first-ranked member to take over. */
   function passDoor(to: string) {
@@ -1693,12 +1702,9 @@ export async function createDynamicGroup(
         setTimeout(attempt, 1000);
         return;
       }
-      void api
-        .setDoor(true)
-        .then(() => options.door?.onNotice?.("rotated"))
-        .catch(() => {
-          if (++tries < 8) setTimeout(attempt, retryDelay(1000, tries));
-        });
+      void rotateDoor().catch(() => {
+        if (++tries < 8) setTimeout(attempt, retryDelay(1000, tries));
+      });
     };
     attempt();
   }
@@ -1716,12 +1722,7 @@ export async function createDynamicGroup(
       serialized = task.catch(() => {});
       await task;
     } else
-      await route(v.host, {
-        kind: "door-request",
-        head: v.head,
-        door: fields,
-        ...(consent && { consent }),
-      });
+      await route(v.host, { kind: "door-request", head: v.head, door: fields });
     const waiting = AbortSignal.any([
       lifetime.signal,
       AbortSignal.timeout(45_000),
@@ -1731,20 +1732,44 @@ export async function createDynamicGroup(
     if (view?.door?.epoch !== target || view.door.state !== fields.state)
       throw Error("The room did not confirm the door change.");
   }
-  async function onDoorRequest(from: string, f: DynamicFrame) {
+  async function onDoorRequest(f: DynamicFrame) {
     const v = view;
     if (!v || v.host !== self || f.head !== v.head) return;
-    const fields = f.door as Parameters<typeof rollingDoor>[1];
-    if (!fields || typeof fields !== "object") return;
-    // Anyone may close the door; an open door names its own requester.
-    if (fields.state === "on" && fields.by !== from) return;
-    await begin(
-      await rollingDoor(
-        v,
-        fields,
-        typeof f.consent === "string" ? f.consent : undefined,
-      ),
-    );
+    const fields = f.door as { state?: unknown; epoch?: unknown } | undefined;
+    // Any member may close the door, or ask for new words for the open door
+    // it found squatted; only the coordinator opens it (rotateDoor).
+    if (fields?.state === "off")
+      await begin(await rollingDoor(v, { state: "off" }));
+    else if (
+      fields?.state === "rotate" &&
+      v.door?.state === "on" &&
+      fields.epoch === v.door.epoch &&
+      !doorChanging
+    )
+      await rotateDoor();
+  }
+  /**
+   * New words for the open door, after a squat or after a member that knew
+   * them left for good. Turning a door on exposes the coordinator to
+   * everyone who enters by it, so only the coordinator does it: when it is
+   * one of the door's holders, which reached the operator for it already,
+   * it turns the door on again; otherwise it closes the door. A member that
+   * found a squat asks the coordinator.
+   */
+  async function rotateDoor() {
+    const v = view;
+    if (!v || v.door?.state !== "on") return;
+    if (v.host !== self) {
+      await route(v.host, {
+        kind: "door-request",
+        head: v.head,
+        door: { state: "rotate", epoch: v.door.epoch },
+      });
+      return;
+    }
+    const again = doorHolders(v).includes(self);
+    await api.setDoor(again);
+    options.door?.onNotice?.(again ? "rotated" : "closed");
   }
   /** R1: ICE servers without the door operator's hosts unless this browser
    * contacted that operator for this room. */
@@ -1816,12 +1841,18 @@ export async function createDynamicGroup(
       ticket = v?.invitation,
       known = ticket ? contacts.get(ticket)?.entry : undefined;
     // R1: the operator of the link's door served this room's door. A member
-    // that did not contact it keeps it out of its lookup servers.
+    // that did not contact it keeps it out of its lookup servers: the origin
+    // the invitation names at once, and no lookup server until the signed
+    // directory names its hosts (never, for a room opened without one).
     const directory = doorDirectory?.value;
-    if (known && directory)
-      for (const instance of linkDoorInstances(known, directory))
-        doorOperators.servedAt(instance.origin, directory);
-    else if (known) doorDirectory?.ensure();
+    if (known) {
+      const origin = linkDoorOrigin(known);
+      if (origin) doorOperators.servedAt(origin, directory);
+      if (directory)
+        for (const instance of linkDoorInstances(known, directory))
+          doorOperators.servedAt(instance.origin, directory);
+      else doorDirectory?.ensure();
+    }
     const wanted =
       options.door &&
       !closed &&
@@ -1863,7 +1894,7 @@ export async function createDynamicGroup(
           instances: () => linkInstances(known),
           connect: options.door!.connect,
           admit: (request, carrier, knockId, signal) =>
-            queueAdmission(() =>
+            admissionLanes.run("link", () =>
               admitAtLinkDoor(wanted, known, carrier, request, knockId, signal),
             ),
           // One eligible holder, the coordinator: nothing to tell the room.
@@ -1879,6 +1910,9 @@ export async function createDynamicGroup(
           changed: () => changed(),
           admitting: coordinatorAdmits,
           probeMs: options.door!.probeMs,
+          // The link's secret is not guessed: no window of refusals, only
+          // the bound on knocks in flight.
+          refusals: new DoorRefusals(Infinity),
         });
         linkKeeper = { ticket: wanted, keeper };
         keeper.schedule(0);
@@ -1890,10 +1924,9 @@ export async function createDynamicGroup(
   }
   /**
    * A member left for good while the door was on (`doorStale`): it knew the
-   * words, and perhaps the key. The first-ranked eligible holder online
-   * turns the door on again with new words and a new key; the next ones
-   * take their turn if it does not. With no eligible holder left, the
-   * coordinator closes the door.
+   * words, and perhaps the key. The coordinator gives the door new words or
+   * closes it (rotateDoor), retrying with backoff until the room certifies
+   * one or the other.
    */
   let rotationTimer: ReturnType<typeof setTimeout> | undefined;
   let rotationTries = 0;
@@ -1904,64 +1937,38 @@ export async function createDynamicGroup(
       closed ||
       leaveToken ||
       rotationTimer !== undefined ||
-      !v ||
+      v?.host !== self ||
       !localMember() ||
       checkingReturnHead ||
       v.door?.state !== "on" ||
       !v.doorStale
     )
       return;
-    const holders = doorHolders(v);
-    if (!holders.length && v.host !== self) return;
-    if (holders.length && !holders.includes(self)) return;
-    void (async () => {
-      let turn = 0;
-      if (holders.length) {
-        const present = holders.filter(
-          (id) =>
-            id === self ||
-            online(id) ||
-            (online(v.host) && viaCoordinator.has(id)),
-        );
-        const ranks = await Promise.all(
-          present.map(async (id) => ({
-            id,
-            rank: await doorRank(v.anchor, v.door!.epoch, id),
-          })),
-        );
-        ranks.sort((a, b) => (a.rank < b.rank ? -1 : 1));
-        turn = ranks.findIndex((r) => r.id === self);
-      }
-      if (rotationTimer !== undefined || closed || view !== v) return;
-      rotationTimer = setTimeout(
-        () => {
-          rotationTimer = undefined;
-          const current = view;
-          if (
-            closed ||
-            !current ||
-            current.door?.state !== "on" ||
-            !current.doorStale ||
-            doorChanging
-          ) {
-            if (current?.doorStale) scheduleDoorRotation();
-            return;
-          }
-          const task = doorHolders(current).length
-            ? api.setDoor(true).then(() => options.door?.onNotice?.("rotated"))
-            : api.setDoor(false).then(() => options.door?.onNotice?.("closed"));
-          void task
-            .then(() => {
-              rotationTries = 0;
-            })
-            .catch(() => {
-              rotationTries++;
-              scheduleDoorRotation();
-            });
-        },
-        turn * 15_000 + (rotationTries ? retryDelay(1000, rotationTries) : 0),
-      );
-    })().catch(() => {});
+    rotationTimer = setTimeout(
+      () => {
+        rotationTimer = undefined;
+        const current = view;
+        if (
+          closed ||
+          current?.host !== self ||
+          current.door?.state !== "on" ||
+          !current.doorStale ||
+          doorChanging
+        ) {
+          if (current?.doorStale) scheduleDoorRotation();
+          return;
+        }
+        void rotateDoor()
+          .then(() => {
+            rotationTries = 0;
+          })
+          .catch(() => {
+            rotationTries++;
+            scheduleDoorRotation();
+          });
+      },
+      rotationTries ? retryDelay(1000, rotationTries) : 0,
+    );
   }
   function snapshot(): DynamicGroupState {
     const voters = view?.members ?? [];
@@ -2176,6 +2183,47 @@ export async function createDynamicGroup(
   function holdRelay(edge: DynamicGroupLink, relay: OperatorRelay) {
     releaseRelay();
     heldRelay = { relay, edge };
+    for (const server of relay.servers)
+      for (const url of [server.urls].flat()) {
+        const host = iceUrlHost(url);
+        if (host) grantRelayHosts.add(host);
+      }
+  }
+  // The relay hosts of grants this browser was given (M3).
+  const grantRelayHosts = new Set<string>();
+  /** Operators' relay hosts this browser knows: the signed directory's and
+   * its grants'. */
+  function relayHosts() {
+    const hosts = new Set(grantRelayHosts);
+    for (const entry of doorDirectory?.value ?? [])
+      for (const url of entry.roles.relay?.urls ?? []) {
+        const host = iceUrlHost(url);
+        if (host) hosts.add(host);
+      }
+    return hosts;
+  }
+  /**
+   * A link that may not use a relay runs through none: no relay candidate
+   * of its own, and no operator's relay the peer reaches it from (learned
+   * as a peer-reflexive address, which candidate filtering cannot stop).
+   * Such a link closes, and the room links again or routes through the
+   * coordinator. Checked when the link is up and from time to time after,
+   * since the peer may move the selected pair.
+   */
+  function watchPath(edge: DynamicGroupLink) {
+    let wait = RELAY_CHECK_MS;
+    const check = async () => {
+      if (edge.ended || closed) return;
+      const relayed = await edge.relayed(relayHosts()).catch(() => undefined);
+      if (edge.ended) return;
+      if (relayed) {
+        edge.close("The link ran through an operator's relay.");
+        return;
+      }
+      setTimeout(() => void check(), wait);
+      wait = Math.min(wait * 2, 60_000);
+    };
+    void check();
   }
   /** Return the grant and close its socket: the link it was for is
    * direct, ended, or (without `edge`) the room closed. */
@@ -2238,6 +2286,7 @@ export async function createDynamicGroup(
           const remote = edge.peer!;
           verifiedLinks.add(edge);
           if (heldRelay?.edge === edge) watchRelay(heldRelay);
+          if (!edge.relayAllowed) watchPath(edge);
           if (
             roomRecovery &&
             member(remote.identity) &&
@@ -2294,15 +2343,7 @@ export async function createDynamicGroup(
               head: view.head,
             });
           }
-          // A member that joins learns who holds the door: from the holder
-          // itself, and from the coordinator, which passes on every
-          // verified announcement of the current door epoch (R1).
-          if (lastHeld && keeper?.held && member(remote.identity))
-            void edge.send(lastHeld).catch(() => {});
-          if (view?.host === self && member(remote.identity))
-            for (const frame of heldFrames.values())
-              if (frame.epoch === view.door?.epoch && frame !== lastHeld)
-                void edge.send(frame).catch(() => {});
+          tellHeld(edge, remote.identity);
           if (view && localMember()) {
             void announceOptions();
             if (
@@ -2986,12 +3027,10 @@ export async function createDynamicGroup(
       recoveryContact = undefined;
     syncRecoveryListener();
     // Someone took a seat: this browser, or a member it has just learned of.
-    if (
-      verified.members.some(
-        (m) => !previous.members.some((p) => p.identity === m.identity),
-      )
-    )
-      report.record("admitted");
+    const seated = verified.members.filter(
+      (m) => !previous.members.some((p) => p.identity === m.identity),
+    );
+    if (seated.length) report.record("admitted");
     for (const ticket of contacts.keys())
       if (ticket !== verified.invitation) contacts.delete(ticket);
     if (
@@ -3093,6 +3132,12 @@ export async function createDynamicGroup(
       pendingHeld.clear();
     }
     queueMicrotask(() => void shareDoorSecrets());
+    for (const m of seated) {
+      const edge = edges.get(m.identity);
+      if (edge) tellHeld(edge, m.identity);
+    }
+    // Who holds the door, told while this browser's seat was on its way.
+    if (seated.some((m) => m.identity === self)) replayHeld();
     if (localMember() && guestInvite) {
       admittedInviteId = guestInvite.id;
       guestInvite = undefined;
@@ -3960,7 +4005,19 @@ export async function createDynamicGroup(
       }
       return;
     }
-    if (!localMember()) return;
+    if (!localMember()) {
+      // Told who holds the door before its own seat arrived: read once it
+      // is seated (install).
+      if (
+        f.kind === "door-held" &&
+        arriving(self) &&
+        typeof f.holder === "string"
+      ) {
+        pendingHeld.delete(f.holder);
+        pendingHeld.set(f.holder, { edge, from, f });
+      }
+      return;
+    }
     if (
       f.kind === "invitation-request" &&
       view.invitation &&
@@ -4084,7 +4141,7 @@ export async function createDynamicGroup(
       return;
     }
     if (f.kind === "door-request") {
-      await onDoorRequest(from, f);
+      await onDoorRequest(f);
       return;
     }
 
@@ -5422,7 +5479,11 @@ export async function createDynamicGroup(
                 (p) =>
                   p.identity === m.identity || p.fingerprint === m.fingerprint,
               ))) ||
-        fingerprint(reply.description, "answer") !== m.fingerprint
+        fingerprint(reply.description, "answer") !== m.fingerprint ||
+        // A link to this identity is being set up already. A reply that
+        // names it (a card anyone in the room knows) must not replace that
+        // link before the handshake proves the key.
+        (edges.has(m.identity) && edges.get(m.identity) !== active.edge)
       )
         throw new Error(
           "This reply does not match the outstanding invitation and trusted contact.",
@@ -5597,6 +5658,10 @@ export async function createDynamicGroup(
         throw Error("Wait until the room is connected to change its door.");
       if (!options.door)
         throw Error("This room was opened without a door service.");
+      // Its coordinator is exposed to everyone who enters by the door, and
+      // holds it: only the coordinator turns it on (rollingGroupMembership).
+      if (on && v.host !== self)
+        throw Error("Only the room's coordinator can turn its door on.");
       doorChanging = true;
       changed();
       try {

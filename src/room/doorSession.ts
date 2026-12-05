@@ -375,6 +375,11 @@ export class DoorRefusals {
     this.flying++;
     return at;
   }
+  /** An admission after a confirmed PIN gave no valid answer: it counts
+   * as a refusal after all (admissionLanes.ts). */
+  charge() {
+    if (Number.isFinite(this.limit)) this.times.push(this.now());
+  }
   /** The attempt ended: its place stays counted unless its PIN was confirmed. */
   settle(at: number, confirmed: boolean) {
     this.flying = Math.max(0, this.flying - 1);

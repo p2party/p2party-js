@@ -158,7 +158,8 @@ export async function openHarness() {
 async function start(a) {
   // Every connection this page makes, and whether it had a TURN server.
   // `relayOnly`: this browser's network lets nothing through but a relay,
-  // so a connection gathers relay candidates or none at all.
+  // so a connection gathers relay candidates or none at all. A test sets
+  // `window.blockLinks` to make every new connection that way for a while.
   window.pcs = [];
   const NativePeerConnection = RTCPeerConnection;
   // `turn`: a TURN server of the test's own, added to every connection
@@ -170,7 +171,9 @@ async function start(a) {
       const extra = window.testTurn;
       super({
         ...config,
-        ...(a.relayOnly && { iceTransportPolicy: "relay" }),
+        ...((a.relayOnly || window.blockLinks) && {
+          iceTransportPolicy: "relay",
+        }),
         ...(extra && { iceServers: [...(config.iceServers ?? []), extra] }),
       });
       const turn = (config.iceServers ?? []).some((server) =>
@@ -249,6 +252,20 @@ async function start(a) {
     edges.add(this);
     return accept.apply(this, args);
   };
+  // Drop this page's open link to a member, or ask whether one to it is
+  // being set up.
+  window.dropLink = (identity) => {
+    for (const edge of edges)
+      if (edge.peer?.identity === identity && edge.ready)
+        edge.close("The test dropped this link.");
+  };
+  window.pendingLink = (identity) =>
+    [...edges].some(
+      (edge) =>
+        edge.peer?.identity === identity &&
+        !edge.ready &&
+        !edge.ended,
+    );
   /** Bytes sent so far: in total, per member at the other end, by kind. */
   window.wireSnapshot = () => {
     for (const edge of edges) {

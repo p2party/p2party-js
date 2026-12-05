@@ -551,8 +551,11 @@ async function checkDoorChange(
   const door = p.door;
   if (door.state === "on") {
     if (!p.consent) throw Error("An open door needs its opener's consent.");
-    if (!history(view).active.has(door.by!))
-      throw Error("A current member opens the door.");
+    // Turning the door on exposes its holder to the operator and the
+    // coordinator to everyone who enters by it: the coordinator proposes
+    // it, holds it and signs its consent. Anyone may close it.
+    if (door.by !== view.host)
+      throw Error("Only the coordinator turns the door on, and holds it.");
     await verifyRollingSignature(
       door.by!,
       openDoorBytes(view, door),
@@ -965,7 +968,9 @@ function after(view: RollingView, p: RollingChange): RoomState {
   // A one-use invitation admits one guest. It stays certified until that
   // guest takes its seat, so a guest whose admission never reached it
   // returns by the same link. It is spent when the seat is taken or
-  // retired, and by any other addition, as before.
+  // retired; another addition meanwhile (through a door, or a paused member
+  // returning) leaves it to its guest. Before it has a guest, any addition
+  // spends it, as before.
   const guest =
     p.type === "add" &&
     p.grant.door === undefined &&
@@ -982,7 +987,11 @@ function after(view: RollingView, p: RollingChange): RoomState {
   const invitation =
     p.type === "invitation"
       ? p.ticket
-      : spent || (p.type === "add" && !view.reusableInvitation && !guest)
+      : spent ||
+          (p.type === "add" &&
+            !view.reusableInvitation &&
+            !guest &&
+            !view.invitationGuest)
         ? undefined
         : view.invitation;
   const invitationGuest =

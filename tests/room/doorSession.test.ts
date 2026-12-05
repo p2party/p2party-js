@@ -73,6 +73,60 @@ describe("the door's PIN session", () => {
     await Promise.all([a.destroy(), h!.destroy()]);
   });
 
+  test("an admission with no valid answer is charged after all; a link's door keeps no window", () => {
+    let now = 1_000_000;
+    const typed = new DoorRefusals(2, 300_000, () => now);
+    for (const refusals of [typed, typed]) {
+      const at = refusals.reserve();
+      expect(at).not.toBe(false);
+      // The PIN was confirmed: its place is given back...
+      refusals.settle(at as number, true);
+      // ...and the admission behind it got no valid answer.
+      refusals.charge();
+    }
+    expect(typed.busy).toBe(true);
+    now += 300_001;
+    expect(typed.busy).toBe(false);
+    // The link's door: only the bound on knocks in flight.
+    const link = new DoorRefusals(Infinity, 300_000, () => now, 2);
+    for (let i = 0; i < 100; i++) {
+      const at = link.reserve();
+      expect(at).not.toBe(false);
+      link.settle(at as number, false);
+      link.charge();
+    }
+    expect(link.busy).toBe(false);
+    const a = link.reserve(),
+      b = link.reserve();
+    expect(a).not.toBe(false);
+    expect(b).not.toBe(false);
+    expect(link.reserve()).toBe(false);
+  });
+
+  test("a session's binding names both of its keys, not only the knock", async () => {
+    // Two sessions on the same knock and locator (one relayed by someone in
+    // the middle, say) have the same channel id; a hello signed inside one
+    // must not verify inside the other.
+    const bindings: string[] = [];
+    const first = knockPair();
+    for (const pair of [
+      first,
+      knockPair(undefined, undefined, first.knockId),
+    ]) {
+      const [a, h] = await Promise.all([
+        openDoorSession(pair.arrival, options()),
+        holdDoorSession(pair.holder, {
+          ...options(),
+          refusals: new DoorRefusals(),
+        }),
+      ]);
+      expect(Buffer.from(a.binding)).toEqual(Buffer.from(h!.binding));
+      bindings.push(Buffer.from(a.binding).toString("hex"));
+      await Promise.all([a.destroy(), h!.destroy()]);
+    }
+    expect(bindings[0]).not.toBe(bindings[1]);
+  });
+
   test("a wrong PIN ends the knock as refused and counts against the door", async () => {
     const { arrival, holder, accepted } = knockPair();
     const refusals = new DoorRefusals(1);

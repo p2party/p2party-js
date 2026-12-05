@@ -10,6 +10,7 @@ import {
   deriveLinkDoor,
   LINK_DOOR_DOMAIN,
   linkDoorInstances,
+  linkDoorOrigin,
   sameDoorRecord,
 } from "../../src/room/linkDoor";
 import { BASE64URL, signDoor, verifyDoor } from "../../src/room/doorSignaling";
@@ -158,7 +159,10 @@ describe("a link's door is held at the operator of its introductions", () => {
         {
           service: {
             kind: "operators",
-            operators: [{ key: "ed25519.other" }, { key: "ed25519.ours" }],
+            operators: [
+              { key: "ed25519.other", origin: "https://other.test" },
+              { key: "ed25519.ours", origin: "https://ours.test" },
+            ],
           },
         },
         directory,
@@ -178,11 +182,32 @@ describe("a link's door is held at the operator of its introductions", () => {
       ).map((i) => i.origin),
     ).toEqual(["https://other.test"]);
   });
+  test("the origin every member keeps out of its lookup, from the invitation alone (R1)", () => {
+    expect(
+      linkDoorOrigin({
+        service: {
+          kind: "operators",
+          operators: [{ key: "ed25519.x", origin: "https://x.test" }],
+        },
+      }),
+    ).toBe("https://x.test");
+    expect(
+      linkDoorOrigin({
+        service: { kind: "custom", origins: ["https://b.test"] },
+      }),
+    ).toBe("https://b.test");
+    expect(linkDoorOrigin({})).toBe(hostedStores()[0]);
+  });
   test("an operator the directory does not list has no door", () => {
     expect(linkDoorInstances({}, [directory[3]])).toEqual([]);
     expect(
       linkDoorInstances(
-        { service: { kind: "operators", operators: [{ key: "ed25519.x" }] } },
+        {
+          service: {
+            kind: "operators",
+            operators: [{ key: "ed25519.x", origin: "https://x.test" }],
+          },
+        },
         directory,
       ),
     ).toEqual([]);

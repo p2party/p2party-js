@@ -22,6 +22,7 @@
  * `from = SHA-512(knockId)`: the holder relays them but cannot read them
  * (R2).
  */
+import { admissionCharged, DoorUnanswered } from "./admissionLanes";
 import type { OneRoomDoorKeys, ServerDescriptor } from "../session";
 import type { DynamicGroup, DynamicGroupInvite } from "./dynamicGroupTransport";
 import type { GroupEnvelopeModule } from "./groupEnvelopeApi";
@@ -407,9 +408,10 @@ type SealedBinding = { knockId: string; anchor: string; coordinator: string };
  * anchor and both ends' identities. Each lane counts its own records, and
  * a receiver accepts only the next: a holder in between can drop a record,
  * which ends the channel, but cannot read, alter, insert, reorder or
- * replay one in either direction.
+ * replay one in either direction. Exported for the tests, which play a
+ * coordinator that confirms another offer than the arrival was shown.
  */
-async function sealedLane(
+export async function sealedLane(
   secret: AdmissionSecret,
   bound: SealedBinding,
   arrival: boolean,
@@ -724,13 +726,16 @@ export async function admitThroughCarrier(
     throw Error("This door does not answer that request.");
   const prekey = await admissionPrekey(options.module, options);
   let sealed: IntroductionCarrier | undefined;
+  // Offered a link, the arrival owes the room a valid answer.
+  let offered = false,
+    answered = false;
   try {
     const { knows } = request;
     sealed = sealedOffering(carrier, prekey, options);
     await offerLink(sealed, {
       group: options.group,
-      invite: () =>
-        link
+      invite: async () => {
+        const invite = await (link
           ? options.group.createInvite(
               undefined,
               link.ticket,
@@ -744,7 +749,11 @@ export async function admitThroughCarrier(
               false,
               returning ? "door" : undefined,
               { door: options.door, relay: options.relay },
-            ),
+            ));
+        offered = true;
+        return invite;
+      },
+      onAnswer: () => (answered = true),
       ...(link && { verify: link.verify }),
       ...(knows &&
         knows.coordinator !== options.coordinator && {
@@ -755,6 +764,8 @@ export async function admitThroughCarrier(
       signal: options.signal,
       answerMs: options.answerMs,
     });
+  } catch (cause) {
+    throw offered && !answered ? new DoorUnanswered({ cause }) : cause;
   } finally {
     // The channel's keys go with the knock; the carrier is the caller's.
     sealed?.close();
@@ -1013,7 +1024,10 @@ export async function serveKnock(
       knock.ended,
       new Promise((resolve) => (timer = setTimeout(resolve, 15_000))),
     ]).finally(() => clearTimeout(timer));
-  } catch {
+  } catch (cause) {
+    // Past its PIN, the arrival held the room's one admission and gave no
+    // valid answer: that counts against the door's window.
+    if (admissionCharged(cause)) holding.refusals.charge();
     holding.onStep?.("failed");
     await carrier
       .send(

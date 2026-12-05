@@ -249,14 +249,49 @@ Signaling protocol 8 frames (JSON, `protocolVersion: 8`, byte fields unpadded
 base64url, the locator 128 hex) are those of
 [the one-room specification](one-room.md#22-frames), plus the server's
 `doorRefused {requestId, locator, reason}` and `doorAccept {knockId}`, which
-the holder sends once the PIN handshake confirmed its key.
+the holder sends once the PIN handshake confirmed its key. `doorReplaced`
+carries `doorKey`, the key of the socket that took the door: a holder treats
+any key but the room's certified one as a squat.
 
 A knock's `doorFrame` data is `kind(1) ‖ more(1) ‖ piece`: kind 1 is an
 introduction (`signaling key(32) ‖ session identity(32)`), 2 a handshake
 flight, 3 a session message (`root(64) ‖ frames`). `more` is 1 when the record
-continues in the next frame. Session messages are JSON: the holder's
-`hello {anchor, door, sig}` (an Ed25519 door-key signature over the session
-binding and the door record), the arrival's `request {kind}`, then `carry`
-records with the invitation, the sealed answer and the outcome. Between a
-holder and the coordinator the same exchange travels as `door-admit` and
-`door-reply` records (`{knock, seq}` and bytes) and `door-cancel`.
+continues in the next frame. A session message is JSON, in this order:
+
+1. arrival: `{t: "request", kind: "join"}` or `{kind: "return", seat}`;
+2. holder: `{t: "hello", anchor, door, sig, m}`: an Ed25519 door-key
+   signature over the session binding and the door record, with the
+   coordinator's first message in `m` (a JSON object; other bytes go in `d`
+   as base64url). It may take two cells, and is sent only if one more cell
+   still fits the knock's budget;
+3. arrival: `{t: "carry", m}` with the sealed answer;
+4. holder: `{t: "carry", m}` with the outcome, or `{t: "refuse", reason?}`
+   where `reason: "history"` means the coordinator's proof did not fit.
+
+The coordinator's first message is `{invite, prekey, chain, fresh}`: the
+invitation link, the one-time admission prekey, its certified chain up to the
+invitation's head, as base64url of raw DEFLATE (RFC 1951) of the chain's JSON
+(at most 16 MiB inflated), and an attestation
+`{head, epoch, door, signatures: [{member, at, signature}, …]}`. Each
+signature is a member's, with its certified group identity, over
+`["door-fresh", anchor, head, epoch, door epoch, member, at]`; members send
+theirs to the coordinator as `door-fresh {head, member, at, signature}` when
+their head changes and every minute while the door is on. The arrival needs
+signatures from at least half the head's members, rounded up, each at most
+three minutes old, five minutes of clock difference allowed. The arrival verifies the chain from the hello's
+anchor to that head, checks that the certified coordinator there has the
+invitation's identity, connection certificate and name, and that the head's
+door record is open with its locator commitment, the hello's door key and
+epoch, before it makes a description. Between a holder and the coordinator
+the same exchange travels as `door-admit` and `door-reply` records
+(`{knock, seq}` and bytes, at most 64 records and 1 MiB each way) and
+`door-cancel`.
+
+An invitation link names, after its lookup field (or `null`), the origins of
+the signed directory where the room's door was served (or `null`): a newcomer
+keeps their operators out of ICE from its first link on.
+
+A `door-held {holder, epoch, origin, at, signature}` counts only from an
+eligible holder of the current door epoch and only at an origin the signed
+directory lists, or with an empty origin (the holder stopped). The
+coordinator passes each verified one to the members whose links open later.

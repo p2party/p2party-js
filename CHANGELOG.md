@@ -4,6 +4,22 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.24.0-room.2 (pre-release)
+
+Fixes for the independent security review of the words-and-PIN door (5 December 2026). **Wire, storage and API breaks** against 0.24.0-room.1: the door exchange, invitation links and the room checkpoint changed, and `createOneRoomDoor` takes no name. [What changed and why](docs/one-room.md#after-the-door-review-0240-room2)
+
+- **Squats.** A `doorReplaced` under any key but the room's certified one is a squat at once, and so is a door taken under the certified key that no eligible holder announced after a replacement nobody asked for; the holder stands aside and the room rotates its words. A holder looks for squatters at the other top-three ranks. An arrival never falls past a rank that answers, asks a busy one again with backoff, and stops with `DoorSquatted` when two ranks answer.
+- **Rotation.** A member that leaves for good while the door is on makes its words stale (`RollingView.doorStale`): no grant through it, and an eligible holder turns it on again with new words and a new key, or the coordinator closes it.
+- **Who admits an arrival.** The coordinator's invitation carries its certified chain and a recent attestation of its head by at least half of that head's members (`door-fresh`). The arrival verifies both before it makes a description (`DoorCoordinatorUnproven`, `DoorHistoryTooLong`). The arrival asks first and the hello travels with the invitation.
+- **R1.** Every ICE configuration passes the room's filter (`DynamicGroup.filterLookup`), including recovery, returns and introductions. Only directory-verified origins are excluded, with their hosts kept in the checkpoint. Late members get every verified `door-held` from the coordinator, invitations name the operators that served the door, and `door-held` counts only at a directory origin. IPv6 STUN hosts parse.
+- **R2.** A member with `allowDirect: false` coordinates only when no member that allows direct links is online, and then admits nobody new and closes the door.
+- **Door words** are always generated (66 bits). The locator is an offline verifier for them to operators; Argon2id stays at 64 MiB and two passes after measurement (289–303 ms in Chromium, 1.25–1.28 s at 4× CPU throttling).
+- **Files.** Keyed by author and file id; manifests above 64 GiB refused; at most 16 files in flight, two per author; the stored copy is deleted once the `onFile` promise for the complete file settles, a room's directory is cleaned at startup and removed when it retires the membership; one OPFS writable per file (56.6 MiB in 0.39 s instead of 39.9 s); a linear have-list.
+- **Limits.** In-band door sessions carry at most 64 records and 1 MiB; four door admissions queue; a sealed answer must come within 20 s, and a stalling holder waits a minute.
+- **Startup.** The crypto policy's signing suites apply after every `configureRoom`; a failed start of the envelope session is reported and retried.
+- **One content layer.** The shared-body sealing helpers are removed; `GroupEnvelopeSession` seals for one recipient only.
+- The browser door test uses STUN from two operators and fails if a private member sends the door's operator one request; R2 checks every description and candidate a PIN entrant applies.
+
 ## 0.24.0-room.1 (pre-release)
 
 - **The words-and-PIN door (one room, stage 4).** A room's members may open a door that people enter by typing two words and a PIN. One member holds it on a signaling server that speaks protocol 8; the server keeps that member's socket and never the member list. [Room API](docs/room-api.md#the-words-and-pin-door) · [Design and wire](docs/one-room.md)

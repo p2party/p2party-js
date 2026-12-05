@@ -84,10 +84,11 @@ import * as session from "p2party/session";
 const door = { instances: async () => signalEntries };
 
 // Create with the door on, or turn it on later with room.setDoor(true).
+// Its words are always generated.
 const room = await createDynamicGroup({
   groupId,
   founder: true,
-  door: { ...door, open: {} },
+  door: { ...door, open: true },
   onState,
 });
 // state.door: { state, epoch, name, words, holding, key?, holder?, pending? }
@@ -108,16 +109,20 @@ const entry = await enterThroughDoor({
       onState,
     }),
   signal,
-  onStep, // "finding", "checking", "confirming", "waiting"
+  onStep, // "finding", "checking", "confirming", "waiting", "retrying"
 });
 ```
 
-- **Keys.** `deriveOneRoomDoor(name, pin, { wasmBinary })` gives the PIN key, the locator and its commitment. The locator depends on the PIN, so a wrong PIN finds no door (`DoorAbsent`); a right locator with a wrong PIN key ends as `DoorPinRefused`.
-- **Instances.** `pickForRoom(entries, "signal", locator)` ranks instances by SHA-512 rendezvous hashing, highest score first. The holder opens at the first rank and moves to the next when one fails; an arrival knocks at the top three and keeps trying every 30 s for ten minutes.
-- **Admission.** The holder signs a hello with the door key; the arrival checks it against its locator's commitment. The coordinator's invitation carries a one-time admission prekey, and the arrival seals its answer, with its WebRTC description, to it. A holder that is not the coordinator forwards the exchange in-band (`door-admit`, `door-reply`) and cannot read the answer. The grant names the door's epoch; the arrival checks the certified chain with `verifyDoorAdmission`, ends the knock and closes its socket.
-- **Who holds it.** The member that turned the door on, and PIN entrants of this door epoch that consented (`holdDoor`). Each consent is a signature in the certified member list. Among those online, the lowest SHA-512(anchor, epoch, identity) holds the door. A holder that is no longer first passes it (`door-pass`); after a lost socket the next one reopens it within the server's 120 s grace; a door held under another key is a squatter, and the room turns its door on again with new words (`onNotice("squatted")`, then `"rotated"`).
-- **Limits.** The holder refuses after 30 unconfirmed attempts in five minutes and runs at most two PIN handshakes at once; the server adds its own per-source and per-door limits.
-- **R1.** A member that did not enter through an operator keeps every operator that served the room's door out of its lookup servers for the life of the room, and uses none until the signed directory names that operator's hosts.
+Pass `door` (at least `instances`) to every room, also one entered by link: a member that must keep the door's operator out of ICE (R1) uses no lookup server until the signed directory names that operator's hosts.
+
+- **Keys.** `deriveOneRoomDoor(name, pin, { wasmBinary })` gives the PIN key, the locator and its commitment; `createOneRoomDoor({ wasmBinary })` generates fresh words (66 bits). The locator depends on the PIN, so a wrong PIN finds no door (`DoorAbsent`); a right locator with a wrong PIN key ends as `DoorPinRefused`. The locator is an offline verifier for the words to any operator that sees it. [What the locator gives away](one-room.md#what-the-locator-gives-away)
+- **Instances.** `pickForRoom(entries, "signal", locator)` ranks instances by SHA-512 rendezvous hashing, highest score first. The holder opens at the first rank and moves to the next when one fails. An arrival knocks at the top three; it moves on only when a rank says nobody holds the door there or cannot be reached, asks a busy rank again with backoff, and keeps trying every 30 s for ten minutes. Answers from two ranks end the entry with `DoorSquatted`.
+- **Admission.** The arrival asks first. The holder's hello, signed with the door key, comes with the coordinator's invitation, its one-time admission prekey and its certified chain. The arrival checks the hello against its locator's commitment and verifies the chain before it makes a description: the invitation's coordinator must be the certified one at the invitation's head, whose door record is this door, and at least half of that head's members must have signed in the last three minutes that it is current (`DoorCoordinatorUnproven` otherwise; `DoorHistoryTooLong` when the chain does not fit the knock). It seals its answer to the prekey. A holder that is not the coordinator forwards the exchange in-band (`door-admit`, `door-reply`) and cannot read the answer. The grant names the door's epoch; the arrival checks the certified chain with `verifyDoorAdmission`, ends the knock and closes its socket.
+- **Who holds it.** The member that turned the door on, and PIN entrants of this door epoch that consented (`holdDoor`). Each consent is a signature in the certified member list. Among those online, the lowest SHA-512(anchor, epoch, identity) holds the door. A holder that is no longer first passes it (`door-pass`); after a lost socket the next one reopens it within the server's 120 s grace. A door held or taken under another key, or taken under the room's key without a pass and announced by nobody in the room, is a squat: `onNotice("squatted")`, then the room turns its door on again with new words (`"rotated"`). A holder also looks for squatters at the other top-three ranks.
+- **Departures.** A member that leaves for good while the door is on makes its words stale: the door admits nobody until an eligible holder turns it on again with new words (`"rotated"`), or, with none left, the coordinator closes it (`"closed"`).
+- **R2 and coordinators.** A member with `allowDirect: false` coordinates only when no member that allows direct links is online; while it does, it admits nobody new and the door closes.
+- **Limits.** The holder refuses after 30 unconfirmed attempts in five minutes and runs at most two PIN handshakes at once; the coordinator queues four door admissions, waits 20 s for a sealed answer and turns a stalling holder away for a minute; the server adds its own per-source and per-door limits.
+- **R1.** A member that did not enter through an operator keeps every operator that served the room's door, and the three that rank first for a locator it knows, out of its lookup servers for the life of the room, and uses none until the signed directory names their hosts. Every ICE configuration of the room and its introductions passes this filter (`filterLookup`).
 
 Lower layers are exported for tools and tests: `DoorSignaling`, `openDoorSession`, `holdDoorSession`, `DoorRefusals`, `admitThroughCarrier`, `joinThroughCarrier`, `LinkCarrier`, `forwardAdmission`, `memoryCarriers`, the `IntroductionCarrier` interface, `DoorKeeper`, `doorRank`, `DoorOperators`, `signDoorHeld`, `readDoorHeld`, `signDoorPass` and `readDoorPass`.
 
@@ -127,7 +132,8 @@ Every text is sealed for each recipient under that recipient's own content key, 
 
 - **Texts.** One cell per recipient on a direct link; through the coordinator, one record with each relayed recipient's part. The receipt is `GroupContentKey.receipt` over the text's id: only that recipient and the author can make it.
 - **Files.** The author signs a manifest: file id, name, type, size, chunk size (59,392 bytes) and the SHA-512 Merkle root over the plaintext chunks, each leaf salted with a random per-file value. Each recipient receives the manifest at index 0 and chunk i at index i + 1, with its Merkle path inside the encryption, and checks every chunk against the signed root after decryption, whoever delivered it. It answers with what it misses, acknowledges runs with key tokens and signs a receipt over the root once the file verifies whole.
-- **Stores and resume.** Chunks are stored by (file id, chunk index): at their offsets in the origin-private file system when the browser offers it, otherwise in the room's reload store. After a reload on either side the sender seals a fresh key and sends only the chunks the recipient misses.
+- **Stores and resume.** Chunks are stored by (author, file id, chunk index): at their offsets in the origin-private file system when the browser offers it, under one directory per room, otherwise in the room's reload store. After a reload on either side the sender seals a fresh key and sends only the chunks the recipient misses. Files above 64 GiB are refused, and at most 16 arrive at once, two per author.
+- **Handing a file over.** `onFile` receives the complete file once; the stored copy is deleted when the promise it returns settles, so copy or store the file before that. A room's directory is cleaned of leftovers at startup and removed when the room retires the membership.
 - **The swarm path.** A chunk is accepted from any member that sealed it to this recipient under its own key with the author's signed manifest. A later scheduler can therefore let a member that holds chunk i decrypt and verify it, seal it again for one other recipient, and spare the author that upload.
 
 In a room of three, a 39-byte text costs 76,369 bytes per recipient on the wire, refills and receipts included; a member reached through the coordinator, 66,153 and 65,856 bytes on its two hops. A 1 MiB file to two recipients costs its sender 2,491,198 bytes: two copies of 1,245,599 (`tests/browser/roomBytes.browser.mjs`).

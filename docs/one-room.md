@@ -1,6 +1,6 @@
 # One room: design note and wire specification
 
-Stage 2 of `research/plans/2026-12-02/08-one-room.md`. Written on 5 December 2026 against SDK `791aabe` (0.23.0), server `d86e42f` (signaling protocol 7) and site `bcfb015`. SDK 0.24.0-room.1 builds the SDK half of stage 4 and the content layer; [how the implementation refines this text](#implementation-notes-0240-room1) is at the end.
+Stage 2 of `research/plans/2026-12-02/08-one-room.md`. Written on 5 December 2026 against SDK `791aabe` (0.23.0), server `d86e42f` (signaling protocol 7) and site `bcfb015`. SDK 0.24.0-room.1 builds the SDK half of stage 4 and the content layer; [how the implementation refines this text](#implementation-notes-0240-room1) is at the end, with [the changes after the independent review](#after-the-door-review-0240-room2).
 
 There is one kind of room, and its members keep it. A room has several doors, and every door leads to the same certified member list. The words-and-PIN door is off by default. When it is on, one member holds it on a signaling server. The server stores that member's socket, and it never stores the member list.
 
@@ -147,7 +147,7 @@ An unknown suite makes the member leave with an explanation, with no fallback.
 
 **Turning the door on or off.** Any member may propose it.
 
-- **On:** creates a fresh `doorKey`. The words default to the previous words (open question 2). The private key goes only to eligible holders, in a sealed `door-key` control record.
+- **On:** creates a fresh `doorKey` and freshly generated words, every time (open question 2; [what the locator gives away](#what-the-locator-gives-away)). The private key goes only to eligible holders, in a sealed `door-key` control record.
 - **Off:** once it is certified, the holder sends `doorClose`.
 
 ### 4.2 Who may hold the door, and handoff
@@ -293,10 +293,7 @@ There is no backward compatibility.
 - **Server.** Protocol 8 drops the v7 mesh frames. Its migration drops `Room` and the named membership tables, with their retention sweep.
 - **Old links.** The one room uses chain version 6. Links to v5 groups and to named rooms show the existing retired notice before any network request.
 - **History.** Old message history stays in the browser, unread, until the person chooses Delete local data.
-- **Words (owner recommendation pending: keep them).** People who type the same words and PIN knock at the new door.
-  - Opening an old named room from Your rooms knocks too.
-  - If no door answers, that browser creates a one room with the door on and the same words. Concurrent creators race; the first `doorOpen` wins, and the others knock.
-  - A typed name never creates a room.
+- **Words.** A door never reuses the words of an old named room, and a typed name never creates a room. Every door gets freshly generated words when it is turned on (decided 5 December, after the door review).
 
 ## 11. Site views after the cutover
 
@@ -396,3 +393,58 @@ Where the SDK refines or departs from the text above, as built on branch `feat/r
 - **Holder limit.** An attempt reserves its place in the five-minute window before the handshake and gives it back only after key confirmation; at most two handshakes run at once.
 - **Content layer.** The owner's rule of 5 December replaces section 7's shared body: every text and file is sealed per recipient, a file chunk by chunk with a signed, salted plaintext Merkle root. Receipt tokens derive from the recipient's content key rather than the capsule's wrap input (with one key per recipient they have the same holders). Texts stay signed by the member's group identity, not by a per-message ML-DSA delegate. Chunks are 59,392 bytes and are stored by file id and index in the origin-private file system or the reload store. Prekey batches carry one signature, the record's.
 - **Paths.** A member that hears another through the coordinator while it holds a live link to it probes the link; a direct answer keeps it direct for 30 s.
+
+## After the door review (0.24.0-room.2)
+
+An independent review of the door (research report `2026-12-05-door-security-review`) found thirteen problems. The SDK half is fixed as follows; the server fixes the day rollover and the limits it found on its side.
+
+### What the locator gives away
+
+The locator is `SHA-512` of a capability that Argon2id (64 MiB, two passes, salted by the name) derives from the name and the PIN. Every operator that sees it, by holding a door, receiving a knock or probing a rank, holds an **offline verifier for the name and the PIN**: it can test guesses without asking anyone.
+
+- Generated words carry 66 bits: 22 for the two-word name and 44 for the four PIN words. An operator that knows nothing tries about 3.7 × 10¹⁹ guesses on average; one that knows the name, 8.8 × 10¹² (half of 2⁴⁴), each an Argon2id run of 64 MiB.
+- Door words are therefore always generated, never typed or carried over from a named room.
+- Raising the Argon2id cost was measured and not done. One derivation takes 289–303 ms in headless Chromium 159 on an Apple M2 Max and 1.25–1.28 s with the CPU throttled four times, a stand-in for a mid-range phone; two passes more would put a phone past two seconds before the first knock. More memory would need a new `libcrypto.wasm`. The words' 66 bits are the defence.
+
+### Squats and handoffs
+
+- **Day rollover and other keys.** `doorReplaced` names the key of the socket that took the door. Any key but the room's certified one is a squat at once: the holder stands aside, announces that it stopped, and the room rotates (below). A `doorOpen` met by another key is a squat, as before.
+- **Replacements nobody asked for.** The only handoff is a `doorReplaced` under the certified key after this holder sent `door-pass` (within a minute). Any other replacement makes the holder look again after three seconds: if the certified key holds the door and no eligible holder in the room announced it, someone that kept the key took it, and that is a squat. A holder never retries such a door in a loop; with no announcement and no recent replacement it uses `replace` at most twice.
+- **Lower ranks.** An arrival moves to the next rank only when a rank answers `absent` or cannot be reached (an instance's death); `busy`, the server's `doorBusy` and a knock that ends early are asked again at the same rank, from 1 s doubling to 15 s. Answers from two ranks within two minutes end the entry with `DoorSquatted`. A holder opens the door at each other top-three rank two seconds after it opens and then every three minutes (±20 %), and closes it there at once; a door held there under another key is a squat. Holding at two ranks was the alternative; probing was chosen because it keeps one socket per room.
+
+### Rotation on departure
+
+A member that leaves for good (a `remove` or `handoff` without `retain`) while the door is on knew its words, and perhaps its key. The certified chain marks the door stale from that change on (`doorStale`, derived, never carried): no grant through it is valid and holders close it. The first-ranked eligible holder online turns it on again with new words and a new key at a new epoch; the next eligible holders take their turn 15 s apart if it does not. With no eligible holder left, the coordinator closes the door. A pause does not rotate the door.
+
+### Coordinators and R2
+
+A member with `allowDirect: false` never becomes coordinator or a two-member standby while a member that allows direct links is online: a leaving coordinator names a direct member first, elections and standby grants skip it, and members do not vote for a handoff to it. If it coordinates anyway (no other choice, or as the founder), it admits nobody new, the door closes, and returns of paused seats still work. Its admissions resume when a member that allows direct links coordinates again.
+
+### Who admits the arrival
+
+The coordinator's invitation carries its certified chain up to the invitation's head (raw DEFLATE of the JSON). The arrival verifies it before it makes a description or seals anything: the chain from the hello's anchor to the head, the coordinator it certifies there (identity, certificate and name), and the head's door record (open, this locator's commitment, the hello's door key and epoch). A holder that names another coordinator inside the room's history is caught before anything leaves the arrival. The arrival sends its request first and the holder's hello travels with the coordinator's first message, so a proof up to about two cells fits the knock's 256 KiB; a longer one ends the knock with `DoorHistoryTooLong`.
+
+**Freshness.** An old prefix of a room's chain stays validly signed after the room moves on, so a removed member that kept an old door's words and key could show it to an arrival. The invitation therefore also carries an attestation: members of the invitation's head each signed, with their certified identities, `["door-fresh", anchor, head, epoch, door epoch, member, at]`. Members sign their current head when it changes and every minute while the door is on, and send it to the coordinator over the room's links; the coordinator waits up to 10 s for enough of them. The arrival needs signatures from at least half the head's members, rounded up, each at most three minutes old with five minutes of clock difference allowed. Half rounded up, not a majority, so one offline member of two, or two of five, closes no door. Members never sign a head they left behind, and every permanent departure rotates the door, so an old door key cannot produce an accepted hello once the room moved on.
+
+Limits that stay:
+
+- **Words authenticate a room only among people who keep them.** A party that alone formed that quorum at some past head (a room of one or two, or a removed member with enough removed accomplices) and kept that door's words and key can still pass for that past room to someone who holds only those old words.
+- **A proof is only as good as its anchor.** An eligible holder has the words and the door key, so it can found a look-alike room whose genesis carries the same door record and prove that room perfectly. An arrival cannot tell it from the real one, as it cannot tell a squatter's room (section 4.2).
+- **Size.** Chains signed with Ed25519 take about 700 bytes a change, compressed. With ML-DSA-65 or SLH-DSA-SHA2-192s member identities a room of four already takes 64 KB or 233 KB, so their doors stop admitting after a few changes until the server's knock budget grows; the SDK reads the budget from `DOOR_BYTES_PER_DIRECTION`.
+
+### R1, for every member and every link
+
+- Every ICE configuration goes through the room's R1 filter: links, coordinator recovery, member returns, the coordinator's listener and every introduction (`DynamicGroup.filterLookup`).
+- Only an origin the signed directory lists can be excluded. Its hosts are taken from the directory when it is first verified and kept in the room's checkpoint, so an operator that served the door and later left the directory stays filtered, across reloads. An origin named before the directory is here (in an invitation or an announcement) waits, and no lookup server is used meanwhile; the directory then admits or drops it, and an unlisted one changes nothing.
+- A room whose door is on uses no lookup server until the signed directory loads. `door-held` counts only at an origin the directory lists.
+- The coordinator passes every verified `door-held` of the current epoch to each member whose link opens, so a member admitted later keeps the door's operator out too. Invitations name the origins that served the door, so a newcomer keeps them out from its first link, before it holds the chain.
+- A member that knows the door's words also keeps out the operators of the three instances that rank first for its locator, since a holder probes them.
+- Applications pass `door.instances` to every room, including rooms entered by link: without the signed directory a member that must keep an operator out uses no lookup server at all.
+
+### Limits
+
+An in-band door session carries at most 64 records and 1 MiB each way and buffers eight. The coordinator queues four door admissions at most, waits 20 s for a sealed answer, runs one forwarded admission per holder at a time, and turns a holder whose admission stalled away for a minute.
+
+### Files
+
+A recipient keys an incoming file by its author and file id, so no member can take another's file over by reusing its id; receipts go to the true author. A manifest above 64 GiB is refused before anything is allocated. Received files live in one origin-private directory per room and identity, are deleted once the page's `onFile` promise for the complete file settles, and are cleaned at startup and when the room retires the membership. One writable per file, committed at half the written size (8 MiB at least): 56.6 MiB took 0.39 s instead of 39.9 s in Chromium.

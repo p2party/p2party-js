@@ -10,8 +10,10 @@ import {
   DOOR_RECORD_SUITE,
   DoorSuiteUnknown,
   foundingDoor,
+  nextDoor,
   proveRollingJoin,
   rollingDoor,
+  signDoorConsent,
   verifyDoorAdmission,
   verifyRollingChain,
   verifyRollingProposal,
@@ -43,12 +45,35 @@ async function admitThroughDoor(
   view: RollingView,
   devices: Device[],
   guest: Device,
-  door = view.door?.epoch,
+  holdDoor = true,
 ) {
   const host = devices.find((d) => d.card.identity === view.host)!;
-  const grant = await authorizeRollingJoin(view, guest.card, host.signer, door);
-  const p = await proveRollingJoin(view, grant, guest.signer);
+  const grant = await authorizeRollingJoin(
+    view,
+    guest.card,
+    host.signer,
+    view.door?.epoch,
+  );
+  const p = await proveRollingJoin(view, grant, guest.signer, holdDoor);
   return certify(chain, view, devices, p);
+}
+/** An open door that `opener` turns on, with its consent. */
+async function opened(
+  view: RollingView,
+  opener: Device,
+  fields: { locatorCommitment?: string; doorKey?: string } = {},
+) {
+  const door = {
+    state: "on" as const,
+    locatorCommitment: fields.locatorCommitment ?? randomHex(64),
+    doorKey: fields.doorKey ?? key(),
+    by: opener.card.identity,
+  };
+  return rollingDoor(
+    view,
+    door,
+    await signDoorConsent(view, nextDoor(view, door), opener.signer),
+  );
 }
 
 describe("the room's certified door record", () => {
@@ -98,35 +123,22 @@ describe("the room's certified door record", () => {
   test("turning the door on, rotating it and off; members validate each record", async () => {
     const { chain, view: start, devices } = await group(3);
     const opener = devices[1];
-    const on = rollingDoor(start, {
-      state: "on",
-      locatorCommitment: randomHex(64),
-      doorKey: key(),
-      by: opener.card.identity,
-    });
+    const on = await opened(start, opener);
     expect(on.door.epoch).toBe(1);
     let view = await certify(chain, start, devices, on);
     expect(view.door?.state).toBe("on");
     expect(doorHolders(view)).toEqual([opener.card.identity]);
     // Turned on again: new words and a new key, epoch 2.
-    expect(() =>
-      rollingDoor(view, {
-        state: "on",
+    await expect(
+      opened(view, opener, {
         locatorCommitment: view.door!.locatorCommitment,
-        doorKey: key(),
-        by: opener.card.identity,
       }),
-    ).toThrow();
-    const rotated = rollingDoor(view, {
-      state: "on",
-      locatorCommitment: randomHex(64),
-      doorKey: key(),
-      by: devices[2].card.identity,
-    });
+    ).rejects.toThrow();
+    const rotated = await opened(view, devices[2]);
     view = await certify(chain, view, devices, rotated);
     expect(view.door?.epoch).toBe(2);
     expect(doorHolders(view)).toEqual([devices[2].card.identity]);
-    const off = rollingDoor(view, { state: "off" });
+    const off = await rollingDoor(view, { state: "off" });
     view = await certify(chain, view, devices, off);
     expect(view.door).toEqual({
       state: "off",
@@ -134,33 +146,127 @@ describe("the room's certified door record", () => {
       suite: DOOR_RECORD_SUITE,
     });
     expect(doorHolders(view)).toEqual([]);
-    expect(() => rollingDoor(view, { state: "off" })).toThrow();
+    await expect(rollingDoor(view, { state: "off" })).rejects.toThrow();
     // A record that skips an epoch, names an unknown suite or holds a key
     // while off is refused.
+    const position = {
+      type: "door",
+      roomId: view.roomId,
+      parent: view.head,
+      epoch: view.epoch + 1,
+    };
     for (const door of [
       { ...off.door, epoch: 5 },
-      { ...on.door, epoch: 4, suite: "p2party/door/v9/other" },
       { state: "off", epoch: 4, suite: DOOR_RECORD_SUITE, doorKey: key() },
       { state: "on", epoch: 4, suite: DOOR_RECORD_SUITE },
     ])
       await expect(
-        verifyRollingProposal(view, {
-          type: "door",
-          roomId: view.roomId,
-          parent: view.head,
-          epoch: view.epoch + 1,
-          door,
-        }),
+        verifyRollingProposal(view, { ...position, door }),
       ).rejects.toThrow();
     await expect(
       verifyRollingProposal(view, {
-        type: "door",
-        roomId: view.roomId,
-        parent: view.head,
-        epoch: view.epoch + 1,
+        ...position,
         door: { ...on.door, epoch: 4, suite: "p2party/door/v9/other" },
+        consent: on.consent,
       }),
     ).rejects.toBeInstanceOf(DoorSuiteUnknown);
+  });
+
+  test("an open door needs the consent of the member it names", async () => {
+    const { chain, view, devices } = await group(3);
+    const [coordinator, named] = [devices[0], devices[1]];
+    const door = {
+      state: "on" as const,
+      locatorCommitment: randomHex(64),
+      doorKey: key(),
+      by: named.card.identity,
+    };
+    // Nobody can open the door in another member's name: no consent, or
+    // the coordinator's signature, or a forged one.
+    await expect(rollingDoor(view, door)).rejects.toThrow();
+    await expect(
+      signDoorConsent(view, nextDoor(view, door), coordinator.signer),
+    ).rejects.toThrow();
+    const forged = await coordinator.signer.sign(
+      new TextEncoder().encode("not the named member's consent"),
+    );
+    await expect(rollingDoor(view, door, forged)).rejects.toThrow();
+    // A consent from an earlier position is not replayed at a later one.
+    const consent = await signDoorConsent(
+      view,
+      nextDoor(view, door),
+      named.signer,
+    );
+    const first = await rollingDoor(view, door, consent);
+    const later = await certify(chain, view, devices, first);
+    const off = await rollingDoor(later, { state: "off" });
+    const closed = await certify(chain, later, devices, off);
+    await expect(
+      verifyRollingProposal(closed, {
+        type: "door",
+        roomId: closed.roomId,
+        parent: closed.head,
+        epoch: closed.epoch + 1,
+        door: { ...first.door, epoch: 3 },
+        consent,
+      }),
+    ).rejects.toThrow();
+    // Voters refuse it as well.
+    await expect(
+      devices[2].voter.vote(closed, {
+        type: "door",
+        roomId: closed.roomId,
+        parent: closed.head,
+        epoch: closed.epoch + 1,
+        door: { ...first.door, epoch: 3 },
+        consent,
+      }),
+    ).rejects.toThrow();
+    // Properly signed, it passes.
+    const again = await opened(closed, named);
+    expect((await certify(chain, closed, devices, again)).door?.epoch).toBe(3);
+  });
+
+  test("a PIN entrant holds the door only with its own signed consent", async () => {
+    const { chain, view: start, devices, host } = await group(2);
+    let view = await certify(chain, start, devices, await opened(start, host));
+    const consenting = await member("Holds");
+    view = await admitThroughDoor(chain, view, devices, consenting);
+    expect(doorHolders(view)).toContain(consenting.card.identity);
+    const declining = await member("Declines");
+    const voters = [...devices, consenting];
+    view = await admitThroughDoor(chain, view, voters, declining, false);
+    expect(doorHolders(view)).not.toContain(declining.card.identity);
+    // A consent the coordinator adds in the entrant's name is refused, and
+    // one from an earlier admission is not replayed.
+    const third = await member("Third");
+    const grant = await authorizeRollingJoin(
+      view,
+      third.card,
+      host.signer,
+      view.door!.epoch,
+    );
+    const p = await proveRollingJoin(view, grant, third.signer);
+    if (p.type !== "add") throw Error();
+    const stolen = (
+      chain.certificates.find(
+        (c) =>
+          c.proposal.type === "add" &&
+          c.proposal.grant.member.identity === consenting.card.identity,
+      )!.proposal as { holding?: string }
+    ).holding!;
+    for (const holding of [
+      await host.signer.sign(new TextEncoder().encode("hold")),
+      stolen,
+    ])
+      await expect(
+        verifyRollingProposal(view, { ...p, holding }),
+      ).rejects.toThrow();
+    // Without a door grant there is nothing to consent to.
+    const plain = await authorizeRollingJoin(view, third.card, host.signer);
+    await expect(
+      proveRollingJoin(view, plain, third.signer, true),
+    ).rejects.toThrow();
   });
 
   test("R4.7: with the door off a door grant is refused, and a tampered record breaks the chain", async () => {
@@ -170,13 +276,7 @@ describe("the room's certified door record", () => {
     await expect(
       authorizeRollingJoin(start, guest.card, host.signer, 1),
     ).rejects.toThrow();
-    const on = rollingDoor(start, {
-      state: "on",
-      locatorCommitment: randomHex(64),
-      doorKey: key(),
-      by: host.card.identity,
-    });
-    let view = await certify(chain, start, devices, on);
+    let view = await certify(chain, start, devices, await opened(start, host));
     // A grant for another door epoch is refused.
     await expect(
       authorizeRollingJoin(view, guest.card, host.signer, 2),
@@ -186,7 +286,7 @@ describe("the room's certified door record", () => {
       chain,
       view,
       devices,
-      rollingDoor(view, { state: "off" }),
+      await rollingDoor(view, { state: "off" }),
     );
     // The door closed: a grant signed while it was open gets no vote now.
     const late = await authorizeRollingJoin(view, guest.card, host.signer);
@@ -210,7 +310,7 @@ describe("the room's certified door record", () => {
     // Tampering with a certified door record breaks the chain.
     const tampered = JSON.parse(JSON.stringify(chain)) as RollingChain;
     const record = tampered.certificates.find(
-      (c) => c.proposal.type === "door",
+      (c) => c.proposal.type === "door" && c.proposal.door.state === "on",
     )!.proposal as Extract<RollingProposal, { type: "door" }>;
     (record.door as { doorKey?: string }).doorKey = key();
     await expect(verifyRollingChain(tampered)).rejects.toThrow();

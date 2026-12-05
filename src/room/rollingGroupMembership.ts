@@ -319,21 +319,56 @@ export async function authorizeRollingJoin(
     ),
   };
 }
+/** What a door entrant signs to consent to hold the door: bound to the
+ * room, this position and the door record of its admission, so it never
+ * counts at another epoch or for another door. */
+function holdingBytes(view: RollingView, member: string) {
+  const at = next(view),
+    door = view.door;
+  if (door?.state !== "on") throw Error("The room's door is not open.");
+  return rollingBytes("hold-door", [
+    view.anchor,
+    at.roomId,
+    at.parent,
+    at.epoch,
+    door.epoch,
+    door.locatorCommitment,
+    door.doorKey,
+    member,
+  ]);
+}
+/**
+ * The candidate's proof for its grant. A door entrant that agreed to hold
+ * the door when no other holder is online (the app shows the one-line
+ * disclosure first) passes `holdDoor`; only then is it an eligible holder.
+ */
 export async function proveRollingJoin(
   view: RollingView,
   value: RollingGrant,
   candidateSigner: RollingSigner,
+  holdDoor = false,
 ): Promise<RollingProposal> {
   const grant = grantRecord(value);
   await checkGrant(view, grant);
   inWindow(grant, Date.now());
   if (grant.member.identity !== candidateSigner.identity)
     throw Error("This authorization belongs to a different candidate.");
+  if (holdDoor && grant.door === undefined)
+    throw Error("Only a door entrant can hold the door.");
   currentJournal(candidateSigner, view);
   const proof = await candidateSigner.sign(
     rollingBytes("accept-add", proofFields(grant)),
   );
-  return { ...next(view), type: "add", grant, proof };
+  const holding = holdDoor
+    ? await candidateSigner.sign(holdingBytes(view, candidateSigner.identity))
+    : undefined;
+  return {
+    ...next(view),
+    type: "add",
+    grant,
+    proof,
+    ...(holding && { holding }),
+  };
 }
 function departurePosition(view: RollingView) {
   const at = next(view);
@@ -397,25 +432,74 @@ export function rollingInvitation(
  * and only an open door can be closed. Turning an open door on again rotates
  * its words and key.
  */
-export function rollingDoor(
+export function nextDoor(
   view: RollingView,
   door: Omit<DoorRecord, "epoch" | "suite">,
-): Extract<RollingProposal, { type: "door" }> {
-  const record = doorRecord({
+): DoorRecord {
+  return doorRecord({
     ...door,
     epoch: (view.door?.epoch ?? 0) + 1,
     suite: DOOR_RECORD_SUITE,
   });
-  checkDoorChange(view, record);
-  return { ...next(view), type: "door", door: record };
 }
-function checkDoorChange(view: RollingView, door: DoorRecord) {
+/** What the member an open door names signs: its consent to be the door's
+ * holder, bound to the anchor, this position and the whole record. */
+function openDoorBytes(view: RollingView, door: DoorRecord) {
+  const at = next(view);
+  return rollingBytes("open-door", [
+    view.anchor,
+    at.roomId,
+    at.parent,
+    at.epoch,
+    doorFields(door),
+  ]);
+}
+/** The opener's consent to the door it turns on, signed with its certified
+ * group identity. Nobody can open a door in another member's name. */
+export async function signDoorConsent(
+  view: RollingView,
+  door: DoorRecord,
+  signer: RollingSigner,
+): Promise<string> {
+  if (door.state !== "on" || door.by !== signer.identity)
+    throw Error("Only the member an open door names consents to it.");
+  return signer.sign(openDoorBytes(view, door));
+}
+export async function rollingDoor(
+  view: RollingView,
+  door: Omit<DoorRecord, "epoch" | "suite">,
+  consent?: string,
+): Promise<Extract<RollingProposal, { type: "door" }>> {
+  const record = nextDoor(view, door);
+  const p = {
+    ...next(view),
+    type: "door" as const,
+    door: record,
+    ...(consent !== undefined && { consent }),
+  };
+  await checkDoorChange(view, p);
+  return p;
+}
+async function checkDoorChange(
+  view: RollingView,
+  p: Extract<RollingProposal, { type: "door" }>,
+) {
+  const door = p.door;
+  if (door.state === "on") {
+    if (!p.consent) throw Error("An open door needs its opener's consent.");
+    if (!history(view).active.has(door.by!))
+      throw Error("A current member opens the door.");
+    await verifyRollingSignature(
+      door.by!,
+      openDoorBytes(view, door),
+      p.consent,
+    );
+  } else if (p.consent !== undefined)
+    throw Error("A closed door carries no consent.");
   if (door.epoch !== (view.door?.epoch ?? 0) + 1)
     throw Error("A door change raises the door epoch by one.");
   if (door.state === "off" && view.door?.state !== "on")
     throw Error("Only an open door can be closed.");
-  if (door.state === "on" && !history(view).active.has(door.by!))
-    throw Error("A current member opens the door.");
   if (
     door.state === "on" &&
     view.door?.state === "on" &&
@@ -427,7 +511,7 @@ function checkDoorChange(view: RollingView, door: DoorRecord) {
 async function checkProposal(view: RollingView, p: RollingProposal) {
   context(view, p);
   if (p.type === "door") {
-    checkDoorChange(view, p.door);
+    await checkDoorChange(view, p);
     return;
   }
   if (p.type === "handoff") {
@@ -448,6 +532,12 @@ async function checkProposal(view: RollingView, p: RollingProposal) {
     rollingBytes("accept-add", proofFields(p.grant)),
     p.proof,
   );
+  if (p.holding !== undefined)
+    await verifyRollingSignature(
+      p.grant.member.identity,
+      holdingBytes(view, p.grant.member.identity),
+      p.holding,
+    );
 }
 export async function verifyRollingProposal(
   view: RollingView,
@@ -785,7 +875,12 @@ function advance(view: RollingView, p: RollingProposal, head: string) {
   let doorEntrants = p.type === "door" ? [] : [...(view.doorEntrants ?? [])];
   if (p.type === "invitation" || p.type === "door") members = [...view.members];
   else if (p.type === "add") {
-    if (p.grant.door !== undefined && p.grant.door === view.door?.epoch)
+    // Only an entrant that signed its consent can be made the holder.
+    if (
+      p.holding !== undefined &&
+      p.grant.door !== undefined &&
+      p.grant.door === view.door?.epoch
+    )
       doorEntrants.push(p.grant.member.identity);
     members = [...view.members, p.grant.member];
     paused = paused?.filter((m) => m.identity !== p.grant.member.identity);

@@ -129,11 +129,22 @@ export type RollingGrant = Position & {
 };
 export type RollingProposal = Position &
   (
-    | { type: "add"; grant: RollingGrant; proof: string }
+    | {
+        type: "add";
+        grant: RollingGrant;
+        proof: string;
+        /** A door entrant's signed consent to hold the door. */
+        holding?: string;
+      }
     | { type: "invitation"; ticket: string | null; reusable?: true }
     | { type: "handoff"; successor: string; retain?: true }
     | { type: "remove"; departed: string; retain?: true }
-    | { type: "door"; door: DoorRecord }
+    | {
+        type: "door";
+        door: DoorRecord;
+        /** The opener's signature over the open record, at this position. */
+        consent?: string;
+      }
   );
 export type RollingVote = {
   voter: string;
@@ -328,18 +339,43 @@ export function proposalRecord(value: unknown): RollingProposal {
   if (!value || typeof value !== "object" || !("type" in value))
     throw Error("Invalid membership proposal.");
   if (value.type === "add") {
-    const raw = exact(value, [...positionKeys, "type", "grant", "proof"]);
-    if (!isSignature(raw.proof)) throw Error("Invalid candidate proof.");
+    const raw = exact(value, [
+      ...positionKeys,
+      "type",
+      "grant",
+      "proof",
+      "holding",
+    ]);
+    if (
+      !isSignature(raw.proof) ||
+      (raw.holding !== undefined && !isSignature(raw.holding))
+    )
+      throw Error("Invalid candidate proof.");
+    const grant = grantRecord(raw.grant);
+    if (raw.holding !== undefined && grant.door === undefined)
+      throw Error("Only a door entrant consents to hold the door.");
     return {
       ...position(raw),
       type: "add",
-      grant: grantRecord(raw.grant),
+      grant,
       proof: raw.proof,
+      ...(raw.holding !== undefined && { holding: raw.holding as string }),
     };
   }
   if (value.type === "door") {
-    const raw = exact(value, [...positionKeys, "type", "door"]);
-    return { ...position(raw), type: "door", door: doorRecord(raw.door) };
+    const raw = exact(value, [...positionKeys, "type", "door", "consent"]);
+    const door = doorRecord(raw.door);
+    if (
+      (door.state === "on") !== (raw.consent !== undefined) ||
+      (raw.consent !== undefined && !isSignature(raw.consent))
+    )
+      throw Error("An open door carries its opener's consent, a closed none.");
+    return {
+      ...position(raw),
+      type: "door",
+      door,
+      ...(raw.consent !== undefined && { consent: raw.consent as string }),
+    };
   }
   if (value.type === "invitation") {
     const reusable = "reusable" in value;
@@ -406,9 +442,13 @@ export function rollingProposalId(value: RollingProposal) {
       : []),
     ...(p.type === "invitation" && p.reusable ? ["reusable"] : []),
     ...(p.type === "add"
-      ? [proofFields(p.grant), p.proof]
+      ? [
+          proofFields(p.grant),
+          p.proof,
+          ...(p.holding ? ["holding", p.holding] : []),
+        ]
       : p.type === "door"
-        ? doorFields(p.door)
+        ? [...doorFields(p.door), p.consent ?? ""]
         : [
             p.type === "invitation"
               ? p.ticket

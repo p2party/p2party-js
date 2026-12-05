@@ -36,7 +36,7 @@ import {
 } from "./volunteerChannels";
 import { GROUP_SESSION_POLICY } from "./groupMessagePolicy";
 import { ControlLane } from "./controlLane";
-import { selectedIcePair } from "../utils/iceObservation";
+import { selectedIcePair } from "../session";
 const encoder = new TextEncoder();
 /** How long a link that looks at its own candidates first waits for them. */
 const SCOUT_MS = 1500;

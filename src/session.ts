@@ -40,7 +40,10 @@ export {
 export {
   createSeatRelayIssuer,
   HOSTED_RELAY_LIFETIME_MS,
+  readRelayGrant,
+  relayElapsedMs,
   RelayRefusal,
+  retryRelayReturn,
   type RelayIssuer,
 } from "./utils/relayIssuer";
 export {
@@ -52,6 +55,7 @@ export {
 export type { TurnCredentials } from "./utils/interfaces";
 export {
   observeIceConnection,
+  selectedIcePair,
   type IceObservation,
 } from "./utils/iceObservation";
 import { wasmLoader } from "./cryptography/wasmLoader";

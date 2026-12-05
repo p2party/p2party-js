@@ -1,12 +1,12 @@
 import type { DoorSignaling } from "./doorSignaling";
-import type { TurnCredentials } from "../utils/interfaces";
 import {
   HOSTED_RELAY_LIFETIME_MS,
   readRelayGrant,
   relayElapsedMs,
   retryRelayReturn,
   type RelayIssuer,
-} from "../utils/relayIssuer";
+  type TurnCredentials,
+} from "../session";
 
 /**
  * One relay grant of the operator whose door this browser came through,

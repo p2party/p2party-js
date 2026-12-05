@@ -1,6 +1,6 @@
 # One room: design note and wire specification
 
-Stage 2 of `research/plans/2026-12-02/08-one-room.md`. Written on 5 December 2026 against SDK `791aabe` (0.23.0), server `d86e42f` (0.12.0, signaling protocol 7) and site `bcfb015`. SDK 0.24.0-room.1 builds the SDK half of stage 4 and the content layer; [how the implementation refines this text](#implementation-notes-0240-room1) is at the end.
+Stage 2 of `research/plans/2026-12-02/08-one-room.md`. Written on 5 December 2026 against SDK `791aabe` (0.23.0), server `d86e42f` (signaling protocol 7) and site `bcfb015`. SDK 0.24.0-room.1 builds the SDK half of stage 4 and the content layer; [how the implementation refines this text](#implementation-notes-0240-room1) is at the end.
 
 There is one kind of room, and its members keep it. A room has several doors, and every door leads to the same certified member list. The words-and-PIN door is off by default. When it is on, one member holds it on a signaling server. The server stores that member's socket, and it never stores the member list.
 

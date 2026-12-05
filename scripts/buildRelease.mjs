@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -17,6 +18,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
 import {
   preparePackageDeclarations,
   validatePackageDeclarations,
@@ -504,6 +506,49 @@ const validateSessionSurface = async () => {
   }
 };
 
+/** p2party/room ships one ES module per source file under lib/room/. */
+const roomModules = () =>
+  readdirSync(path.join(stageLib, "room"))
+    .filter((fileName) => fileName.endsWith(".mjs"))
+    .sort()
+    .map((fileName) => `room/${fileName}`);
+
+/**
+ * The room entry must load in a non-browser runtime without touching a page,
+ * must reach the session only through its public entry point, so a page keeps
+ * one copy of it, and must embed no WASM pin.
+ */
+const validateRoomSurface = async (expectedIntegrity) => {
+  const modules = roomModules();
+  if (modules.length < 40)
+    fail(`p2party/room has only ${modules.length} modules`);
+  for (const relativePath of ["room.mjs", ...modules]) {
+    const source = readFileSync(path.join(stageLib, relativePath), "utf8");
+    if (source.includes(expectedIntegrity))
+      fail(`lib/${relativePath} bundles its own WASM pin`);
+    for (const { fileName: specifier } of ts.preProcessFile(source, true, true)
+      .importedFiles)
+      if (!specifier.startsWith("./") && specifier !== "p2party/session")
+        fail(`lib/${relativePath} imports ${specifier}`);
+  }
+  const room = await import(
+    `${pathToFileURL(requireFile("lib/room.mjs")).href}?release=${Date.now()}`
+  );
+  for (const name of [
+    "configureRoom",
+    "createDynamicGroup",
+    "rollingInviteLink",
+    "readRollingInvite",
+    "enterGroup",
+    "listenForGuest",
+    "createVolunteerRelay",
+    "GroupReload",
+    "connectionAttempt",
+  ])
+    if (typeof room[name] !== "function")
+      fail(`p2party/room export is missing ${name}`);
+};
+
 const validatePackList = (packResult, declarationPaths) => {
   const paths = new Set(packResult.files.map(({ path: filePath }) => filePath));
   const required = [
@@ -516,6 +561,7 @@ const validatePackList = (packResult, declarationPaths) => {
     "docs/protocol-v4-security.md",
     "docs/references.md",
     "docs/wire-format.md",
+    "docs/room-api.md",
     "docs/assets/p2party-cat.svg",
     "examples/standalone-e2ee.ts",
     "lib/index.js",
@@ -526,6 +572,8 @@ const validatePackList = (packResult, declarationPaths) => {
     "lib/session.mjs",
     "lib/contact-verifier.mjs",
     "lib/room-words.mjs",
+    "lib/room.mjs",
+    ...roomModules().map((fileName) => `lib/${fileName}`),
     "lib/session.d.ts",
     "lib/db.worker.js",
     "lib/libcrypto.wasm",
@@ -551,6 +599,7 @@ const runtimeArtifacts = [
   "session.mjs",
   "contact-verifier.mjs",
   "room-words.mjs",
+  "room.mjs",
   "libcrypto.wasm",
   "libcrypto.provenance.json",
 ];
@@ -722,6 +771,7 @@ try {
   for (const bundle of ["lib/session.js", "lib/session.mjs"])
     validateBundle(bundle, expectedIntegrity);
   await validateSessionSurface();
+  await validateRoomSurface(expectedIntegrity);
 
   console.log("[5/7] Run the packaged standalone session example");
   const exampleOutput = run(bun, ["run", "examples/standalone-e2ee.ts"], {
@@ -795,8 +845,8 @@ try {
     fail("archived README does not describe the packed release artifacts");
 
   const projectLib = path.join(projectRoot, "lib");
-  mkdirSync(projectLib, { recursive: true });
-  for (const fileName of runtimeArtifacts)
+  mkdirSync(path.join(projectLib, "room"), { recursive: true });
+  for (const fileName of [...runtimeArtifacts, ...roomModules()])
     copyFileSync(
       path.join(stageLib, fileName),
       path.join(projectLib, fileName),

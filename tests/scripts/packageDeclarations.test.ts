@@ -40,10 +40,15 @@ const createFixture = () => {
           types: "./lib/session.d.ts",
           default: "./lib/session.js",
         },
+        "./room": { types: "./lib/room.d.ts", import: "./lib/room.mjs" },
       },
     }),
   );
   put("lib/session.d.ts", "export interface Session { id: string }");
+  put(
+    "lib/room.d.ts",
+    "export interface RoomEnvironment { readonly publicOrigin?: string }",
+  );
   return { root, packageRoot, sourceRoot, put };
 };
 
@@ -93,6 +98,7 @@ export type Result = Input & Legacy.Legacy & Ambient;
       "lib/lazy.d.ts",
       "lib/legacy/index.d.ts",
       "lib/output.d.ts",
+      "lib/room.d.ts",
       "lib/session.d.ts",
     ]);
     expect(result.removed).toBe(1);

@@ -174,13 +174,15 @@ export const validatePackageDeclarations = ({
     `
 import p2party from "p2party";
 import * as session from "p2party/session";
+import * as room from "p2party/room";
 type CryptoModule = NonNullable<Parameters<typeof p2party.sign>[2]>;
 declare const crypto: CryptoModule;
 const memory: WebAssembly.Memory = crypto.wasmMemory;
 const pointer: number = crypto._malloc(32);
 crypto._free(pointer);
 const signature: Promise<Uint8Array> = p2party.sign(new Uint8Array(), new Uint8Array(64), crypto);
-void [p2party, session, memory, signature];
+const environment: room.RoomEnvironment = { publicOrigin: "https://example.org" };
+void [p2party, session, room, environment, memory, signature];
 // @ts-expect-error The public crypto API must retain real types, not any.
 p2party.sign("invalid", new Uint8Array(64));
 // @ts-expect-error Inherited allocation methods must remain typed.

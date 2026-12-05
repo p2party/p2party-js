@@ -15,6 +15,7 @@ const packageJson = JSON.parse(fs.readFileSync("package.json", "utf-8"));
 
 const isDist = process.env.NODE_ENV === "production";
 const isSessionOnly = process.env.P2PARTY_ROLLUP_TARGET === "session";
+const isRoomOnly = process.env.P2PARTY_ROLLUP_TARGET === "room";
 const shouldAnalyze = process.env.P2PARTY_ANALYZE !== "false";
 
 const createPlugins = (includeIndexedDbWorker) => {
@@ -117,7 +118,37 @@ const wordSuggestionsConfig = {
   output: { file: path.join(dir, "room-words.mjs"), format: "es" },
 };
 
-const rootPlugins = isSessionOnly ? [] : createPlugins(true);
+// p2party/room is browser ESM, one output file per source module, so an
+// application's bundler can split it the way it splits its own code: a page
+// that only parses an invitation link does not load the room transport.
+// It imports the store-free session through its public entry point, so a page
+// holds one copy of it and one WASM loader.
+const roomExternals = new Map([
+  [path.resolve("src/session"), "p2party/session"],
+]);
+const roomEntryPoints = {
+  name: "room-entry-points",
+  resolveId(source, importer) {
+    if (!source.startsWith(".") || !importer) return null;
+    const target = path.resolve(path.dirname(importer), source);
+    const id = roomExternals.get(target.replace(/\.ts$/u, ""));
+    return id ? { id, external: true } : null;
+  },
+};
+const roomConfig = {
+  input: "src/room.ts",
+  plugins: [roomEntryPoints, ...createPlugins(false)],
+  output: {
+    dir,
+    format: "es",
+    preserveModules: true,
+    preserveModulesRoot: "src",
+    entryFileNames: "[name].mjs",
+    sourcemap: !isDist,
+  },
+};
+
+const rootPlugins = isSessionOnly || isRoomOnly ? [] : createPlugins(true);
 const rootConfigs = [
   // UMD
   {
@@ -170,6 +201,14 @@ const rootConfigs = [
   },
 ];
 
-export default isSessionOnly
-  ? [sessionConfig, verifierConfig, wordSuggestionsConfig]
-  : [...rootConfigs, sessionConfig, verifierConfig, wordSuggestionsConfig];
+export default isRoomOnly
+  ? [roomConfig]
+  : isSessionOnly
+    ? [sessionConfig, verifierConfig, wordSuggestionsConfig, roomConfig]
+    : [
+        ...rootConfigs,
+        sessionConfig,
+        verifierConfig,
+        wordSuggestionsConfig,
+        roomConfig,
+      ];

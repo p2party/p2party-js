@@ -1659,6 +1659,14 @@ export {
   createNamedRoom,
   generateNamedRoomPin,
 } from "./namedRoom";
+export {
+  ONE_ROOM_KEY_DOMAIN,
+  createOneRoomDoor,
+  deriveOneRoomDoor,
+  oneRoomLocator,
+  oneRoomLocatorCommitment,
+  type OneRoomDoorKeys,
+} from "./oneRoomKeys";
 export { setWasmSourceUrl } from "./cryptography/wasmLoader";
 
 /**

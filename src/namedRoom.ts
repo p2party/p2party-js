@@ -33,7 +33,21 @@ export const generateNamedRoomName = (): string => randomWords(2).join("-");
 export const generateNamedRoomPin = (): string => randomWords(4).join(" ");
 
 /** Four independent dictionary words. A fifth supplied word checks a spoken transcription. */
-export async function deriveNamedRoom(roomName: string, roomPin: string) {
+export const deriveNamedRoom = (roomName: string, roomPin: string) =>
+  deriveRoomWords(domain, roomName, roomPin);
+
+/**
+ * The words-to-keys derivation shared by named rooms and the one room's PIN
+ * door: Argon2id (64 MiB, two passes) over the four PIN words and the check
+ * word, salted by the normalized name under `keyDomain`, then HKDF-SHA-512
+ * into a 32-byte capability and a 32-byte PIN key. The check word is the same
+ * for every domain, so a spoken fifth word stays valid.
+ */
+export async function deriveRoomWords(
+  keyDomain: string,
+  roomName: string,
+  roomPin: string,
+) {
   const name = normalizeNamedRoomName(roomName);
   if (typeof roomPin !== "string" || roomPin.length > 150)
     throw Error("Enter the four-word room PIN.");
@@ -60,7 +74,10 @@ export async function deriveNamedRoom(roomName: string, roomPin: string) {
         "The check word does not match. Check the room name and PIN.",
       );
     const salt = new Uint8Array(
-      await crypto.subtle.digest("SHA-512", utf8.encode(domain + "\0" + name)),
+      await crypto.subtle.digest(
+        "SHA-512",
+        utf8.encode(keyDomain + "\0" + name),
+      ),
     ).subarray(0, 16);
     // All PIN words are ASCII. The existing libsodium/WASM KDF normalizes
     // them identically on every platform (Argon2id v1.3, 64 MiB, two passes).
@@ -78,7 +95,7 @@ export async function deriveNamedRoom(roomName: string, roomPin: string) {
           {
             name: "HKDF",
             hash: "SHA-512",
-            salt: utf8.encode(domain),
+            salt: utf8.encode(keyDomain),
             info: utf8.encode(label),
           },
           key,

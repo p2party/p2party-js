@@ -7,9 +7,11 @@
  * signed manifest under it (index 0). The recipient answers with the chunks
  * it still misses (`group-file-have`), from its store, so a reload on either
  * side resends only those. Chunks follow at index i + 1, at most WINDOW
- * unacknowledged per recipient; the recipient acknowledges runs of them
- * with a token of its own content key (`group-file-ack`) and, once the file
- * verifies whole, signs a receipt over its root (`group-file-receipt`).
+ * unacknowledged per recipient, none AHEAD or more past the first one
+ * unacknowledged; the recipient refuses one that far past the first it
+ * lacks. It acknowledges runs of them with a token of its own content key
+ * (`group-file-ack`) and, once the file verifies whole, signs a receipt over
+ * its root (`group-file-receipt`).
  *
  * A chunk is accepted from whichever member sealed it to this recipient
  * under that member's own content key, provided the manifest it came with
@@ -32,10 +34,16 @@ import type { RollingSigner } from "./rollingGroupKeys";
 
 /** Chunks in flight to one recipient before it acknowledges them. */
 export const FILE_WINDOW = 8;
+/** How far past the first chunk a recipient lacks it takes one: a chunk
+ * further on would make its store allocate up to it. A sender stays within
+ * this of the first chunk not acknowledged, which a recipient holds. */
+const AHEAD = 2 * FILE_WINDOW;
 /** A recipient acknowledges every this many chunks, and the last. */
 const ACK_EVERY = 4;
 const MANIFEST_RETRY_MS = 5000;
 const CHUNK_RETRY_MS = 15_000;
+/** An incomplete file not written to for this long is dropped at start. */
+const INCOMPLETE_KEPT_MS = 24 * 60 * 60_000;
 const utf8 = new TextEncoder();
 
 /** The part of the room's reload store files use. */
@@ -46,12 +54,19 @@ export type FileStorage = {
   drop(...path: (string | number)[]): Promise<void>;
 };
 
+/** Whether index `i` is set in `bits`. */
+const held = (bits: Uint8Array, i: number) => !!(bits[i >> 3] & (1 << (i & 7)));
+/** The first index from `from` on that is not set in `bits`, or `count`. */
+const firstMissing = (bits: Uint8Array, from: number, count: number) => {
+  while (from < count && held(bits, from)) from++;
+  return from;
+};
 /** Ranges [start, end) of the indices set in `bits` below `count`, or not. */
 export function ranges(bits: Uint8Array, count: number, set: boolean) {
   const out: [number, number][] = [];
   let start = -1;
   for (let i = 0; i <= count; i++) {
-    const on = i < count && !!(bits[i >> 3] & (1 << (i & 7))) === set;
+    const on = i < count && held(bits, i) === set;
     if (on && start < 0) start = i;
     if (!on && start >= 0) {
       out.push([start, i]);
@@ -132,6 +147,8 @@ type Outgoing = {
   again: number[];
   inflight: Map<number, number>;
   acked: Set<number>;
+  /** The first chunk not acknowledged, as of the last step. */
+  floor: number;
 };
 
 /** Sends one file to each recipient, under a key only it can open. */
@@ -164,6 +181,7 @@ export class FileSender {
           again: [],
           inflight: new Map(),
           acked: new Set(),
+          floor: 0,
         }),
       );
     return p;
@@ -195,6 +213,8 @@ export class FileSender {
       }
       const waiting: string[] = [];
       for (const id of open) {
+        // Its receipt may have come while an earlier one stepped.
+        if (this.done.has(id)) continue;
         if (!this.host.member(id) || !this.host.reachable(id)) {
           waiting.push(id);
           continue;
@@ -264,9 +284,14 @@ export class FileSender {
         p.inflight.delete(index);
         p.again.push(index);
       }
+    // Never AHEAD or more past the first chunk not acknowledged: the
+    // recipient refuses those. The missing ones are in ascending order; one
+    // resent after a timeout was within reach when it was first sent.
+    while (p.acked.has(p.floor)) p.floor++;
     while (
       p.inflight.size < FILE_WINDOW &&
-      (p.again.length || p.next < p.missing.length)
+      (p.again.length ||
+        (p.next < p.missing.length && p.missing[p.next] < p.floor + AHEAD))
     ) {
       const index = p.again.length ? p.again.pop()! : p.missing[p.next++];
       if (p.acked.has(index) || p.inflight.has(index)) continue;
@@ -460,11 +485,16 @@ async function roomFilesDirectory(room: string, create: boolean) {
  * committed whenever the bytes written since the last commit reach half of
  * what is committed (at least 8 MiB): reopening a writable copies the file,
  * so committing every chunk would cost the square of the file's size.
+ *
+ * `extent` is where the chunks the recipient durably recorded as received
+ * end. The file is kept only up to there: cut there when first reopened, and
+ * started empty when the recipient recorded none.
  */
 export async function opfsChunks(
   room: string,
   storeId: string,
   chunkBytes: number,
+  extent: number,
 ): Promise<ChunkStore | undefined> {
   try {
     const dir = await roomFilesDirectory(room, true);
@@ -472,7 +502,8 @@ export async function opfsChunks(
     const handle = await dir.getFileHandle(storeId, { create: true });
     if (typeof handle.createWritable !== "function") return undefined;
     let writable: FileSystemWritableFileStream | undefined;
-    let committed = (await handle.getFile()).size;
+    let committed = extent;
+    let cut = extent > 0;
     let pending = 0;
     let queue: Promise<unknown> = Promise.resolve();
     const serial = <T>(task: () => Promise<T>) => {
@@ -492,7 +523,14 @@ export async function opfsChunks(
     return {
       put: (index, chunk) =>
         serial(async () => {
-          writable ??= await handle.createWritable({ keepExistingData: true });
+          if (!writable) {
+            const open = await handle.createWritable({
+              keepExistingData: committed > 0,
+            });
+            if (cut) await open.truncate(extent);
+            cut = false;
+            writable = open;
+          }
           await writable.write({
             type: "write",
             position: index * chunkBytes,
@@ -607,6 +645,8 @@ type Incoming = {
   /** What is durable: `have` as of the store's last commit. */
   saved: Uint8Array;
   count: number;
+  /** The first chunk not in `have`. */
+  prefix: number;
   store: ChunkStore;
   complete: boolean;
   receipt?: string;
@@ -672,23 +712,29 @@ export class FileReceiver {
       )
         throw Error("Too many files are arriving at once.");
     }
-    const store =
-      (this.host.opfs &&
-        (await opfsChunks(this.host.opfs, storeId, manifest.chunk))) ||
-      keyedChunks(storeId, this.host.storage);
     const have =
       same && saved?.have
         ? Uint8Array.from(saved.have)
         : new Uint8Array(Math.ceil(manifest.chunks / 8));
-    let count = 0;
+    let count = 0,
+      last = -1;
     for (let i = 0; i < manifest.chunks; i++)
-      if (have[i >> 3] & (1 << (i & 7))) count++;
+      if (held(have, i)) {
+        count++;
+        last = i;
+      }
+    const extent = Math.min(manifest.size, (last + 1) * manifest.chunk);
+    const store =
+      (this.host.opfs &&
+        (await opfsChunks(this.host.opfs, storeId, manifest.chunk, extent))) ||
+      keyedChunks(storeId, this.host.storage);
     const entry: Incoming = {
       storeId,
       manifest,
       have,
       saved: Uint8Array.from(have),
       count,
+      prefix: firstMissing(have, 0, manifest.chunks),
       store,
       complete: !!saved?.complete && same,
       receipt: same ? saved?.receipt : undefined,
@@ -771,22 +817,36 @@ export class FileReceiver {
     if (!slot) throw Error("Unknown file envelope.");
     const entry = this.files.get(slot.file);
     if (!entry) throw Error("This file is complete.");
+    // Refused unopened. An honest sender is never this far ahead: it stays
+    // within AHEAD of its first chunk not acknowledged, and every chunk
+    // below that one was acknowledged, so is held here, so is below `prefix`.
+    if (index >= entry.prefix + AHEAD)
+      throw Error("The chunk is too far ahead of those received.");
     const plain = await slot.key.open(index + 1, body);
     const chunk = await verifyChunk(entry.manifest, index, plain);
     // One write at a time per file, in arrival order.
     const previous = this.writing.get(slot.file) ?? Promise.resolve();
     const task = previous.then(async () => {
       if (entry.complete) return;
-      const bit = 1 << (index & 7);
-      if (!(entry.have[index >> 3] & bit)) {
+      // It filled a gap: a sender at its reach waits on it, so it is
+      // acknowledged at once.
+      let filled = false;
+      if (!held(entry.have, index)) {
         await entry.store.put(index, chunk);
-        entry.have[index >> 3] |= bit;
+        entry.have[index >> 3] |= 1 << (index & 7);
         entry.count++;
+        const from = entry.prefix;
+        entry.prefix = firstMissing(
+          entry.have,
+          entry.prefix,
+          entry.manifest.chunks,
+        );
+        filled = entry.prefix > from + 1;
         if (entry.store.due()) await this.commit(entry);
       }
       slot.pending.push(index);
       const last = entry.count === entry.manifest.chunks;
-      if (slot.pending.length >= ACK_EVERY || last) {
+      if (slot.pending.length >= ACK_EVERY || last || filled) {
         const bits = new Uint8Array(entry.have.length);
         for (const i of slot.pending) bits[i >> 3] |= 1 << (i & 7);
         slot.pending = [];
@@ -885,7 +945,8 @@ export class FileReceiver {
   /**
    * At start: the files still being received (their store ids, for the
    * origin-private file system's cleanup), and saved receipts beyond the
-   * newest few dropped.
+   * newest few dropped. An incomplete file not written to for
+   * INCOMPLETE_KEPT_MS is dropped with its stored chunks.
    */
   private async restore(): Promise<Set<string>> {
     const storage = this.host.storage;
@@ -900,7 +961,14 @@ export class FileReceiver {
         record.manifest.file,
       );
       if (record.complete) complete.push({ id, at: record.at ?? 0 });
-      else keep.add(id);
+      else if (Date.now() - (record.at ?? 0) < INCOMPLETE_KEPT_MS) keep.add(id);
+      else {
+        // Its file in the origin-private file system goes with the cleanup.
+        await storage.drop("file-in", id).catch(() => {});
+        await keyedChunks(id, storage)
+          .drop()
+          .catch(() => {});
+      }
     }
     complete.sort((a, b) => b.at - a.at);
     for (const old of complete.slice(DONE_KEPT))

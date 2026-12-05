@@ -31,6 +31,21 @@ export {
   groupEntryLink,
 } from "../../src/room";
 export { fakeGroupEnvelopeModule, newFakeStats } from "../../src/roomTesting";
+// A file receiver on its own, over the origin-private file system
+// (roomFiles.browser.mjs).
+export {
+  FileReceiver,
+  FILE_WINDOW,
+  ROOM_FILES_DIRECTORY,
+  cleanRoomFiles,
+  fileStoreId,
+} from "../../src/room/roomFiles";
+export {
+  merkleProof,
+  packChunk,
+  prepareFile,
+} from "../../src/room/roomContent";
+export { createRollingSigner } from "../../src/room/rollingGroupKeys";
 
 /** Configure the room for this page. The WASM is fetched once, from the
  * harness server, and each caller receives its own copy. */

@@ -1,7 +1,10 @@
 /**
  * Files in a room after the door review: keyed by (author, file id), with
  * bounded manifests and state, a linear have-list, and receipt tokens a
- * forwarder cannot alter (findings 7, 10, 12 and 13).
+ * forwarder cannot alter (findings 7, 10, 12 and 13). After the second door
+ * review (M2): no chunk far ahead of those received, and no incomplete file
+ * kept forever. tests/browser/roomFiles.browser.mjs checks the same in the
+ * origin-private file system.
  */
 import { wasmBinary } from "./support/environment";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -23,7 +26,11 @@ import {
 import {
   FileReceiver,
   FileSender,
+  FILE_WINDOW,
   FILES_IN_FLIGHT_PER_AUTHOR,
+  fileStoreId,
+  type FileReceiverHost,
+  type FileStorage,
 } from "../../src/room/roomFiles";
 import { rollingBytes } from "../../src/room/rollingGroupKeys";
 
@@ -72,7 +79,12 @@ async function pair() {
 }
 
 type Sent = { to: string; frame: Record<string, unknown> & { kind: string } };
-function receiver(recipient: Device, sent: Sent[], delivered: unknown[][]) {
+function receiver(
+  recipient: Device,
+  sent: Sent[],
+  delivered: unknown[][],
+  more: Partial<FileReceiverHost> = {},
+) {
   return new FileReceiver({
     self: recipient.card.identity,
     anchor: () => anchor,
@@ -84,6 +96,7 @@ function receiver(recipient: Device, sent: Sent[], delivered: unknown[][]) {
     deliver: (author, progress, id) => {
       delivered.push([author, progress.file ? "file" : "progress", id]);
     },
+    ...more,
   });
 }
 async function manifestOf(author: Device, bytes: Uint8Array<ArrayBuffer>) {
@@ -94,6 +107,51 @@ async function manifestOf(author: Device, bytes: Uint8Array<ArrayBuffer>) {
   );
 }
 const utf8 = new TextEncoder();
+/** The room's reload store, in memory: `store` holds each value by `key`. */
+function memoryStorage() {
+  const store = new Map<string, unknown>();
+  const key = (path: (string | number)[]) => JSON.stringify(path);
+  const storage: FileStorage = {
+    put: async (path, value) => {
+      store.set(key(path), structuredClone(value));
+    },
+    get: async <T>(path: (string | number)[]) =>
+      structuredClone(store.get(key(path))) as T | undefined,
+    list: async <T>(...path: string[]) =>
+      [...store]
+        .filter(([k]) => k.startsWith(key(path).slice(0, -1)))
+        .map(([, v]) => v as T),
+    drop: async (...path) => {
+      for (const k of [...store.keys()])
+        if (k.startsWith(key(path).slice(0, -1))) store.delete(k);
+    },
+  };
+  return { store, key, storage };
+}
+type Sealing = Awaited<ReturnType<Awaited<ReturnType<typeof pair>>>>;
+/** `author`'s manifest, sealed to the receiver under `one`. */
+async function sendManifest(
+  to: FileReceiver,
+  author: Device,
+  one: Sealing,
+  manifest: FileManifest,
+) {
+  return to.manifest(
+    author.card.identity,
+    one.envelope,
+    one.opener,
+    await one.opener.open(
+      0,
+      await one.sealer.seal(0, utf8.encode(JSON.stringify(manifest))),
+    ),
+  );
+}
+/** Chunk `i` of `bytes` with its Merkle path, as a chunk record holds it. */
+const piece = (bytes: Uint8Array, levels: Uint8Array[][], i: number) =>
+  packChunk(
+    merkleProof(levels, i),
+    bytes.subarray(i * ROOM_CHUNK_BYTES, (i + 1) * ROOM_CHUNK_BYTES),
+  );
 
 describe("finding 7: files keyed by author and file id", () => {
   test("a member that reuses another's file id takes neither its attribution nor its receipt", async () => {
@@ -395,75 +453,28 @@ describe("finding 13: a recipient that reloads resumes from its store", () => {
     const [author, bob] = await Promise.all([member("Author"), member("Bob")]);
     const bytes = random(ROOM_CHUNK_BYTES * 4 + 100);
     const { manifest, levels } = await manifestOf(author, bytes);
-    // The room's reload store, in memory, shared across the "reload".
-    const store = new Map<string, unknown>();
-    const key = (path: (string | number)[]) => JSON.stringify(path);
-    const storage = {
-      put: async (path: (string | number)[], value: unknown) => {
-        store.set(key(path), structuredClone(value));
-      },
-      get: async <T>(path: (string | number)[]) =>
-        structuredClone(store.get(key(path))) as T | undefined,
-      list: async <T>(...path: string[]) =>
-        [...store]
-          .filter(([k]) => k.startsWith(key(path).slice(0, -1)))
-          .map(([, v]) => v as T),
-      drop: async (...path: (string | number)[]) => {
-        for (const k of [...store.keys()])
-          if (k.startsWith(key(path).slice(0, -1))) store.delete(k);
-      },
-    };
+    // The room's reload store, shared across the "reload".
+    const { store, storage } = memoryStorage();
     const sent: Sent[] = [];
     const delivered: unknown[][] = [];
-    const open = () =>
-      new FileReceiver({
-        self: bob.card.identity,
-        anchor: () => anchor,
-        signer: bob.signer,
-        storage,
-        send: async (to, frame) => {
-          sent.push({ to, frame });
-        },
-        authorOf: async () => true,
-        deliver: (from, progress, id) => {
-          delivered.push([from, progress.file ? "file" : "progress", id]);
-        },
-      });
+    const open = () => receiver(bob, sent, delivered, { storage });
     const seal = await pair();
-    const chunk = (i: number) =>
-      packChunk(
-        merkleProof(levels, i),
-        bytes.subarray(i * ROOM_CHUNK_BYTES, (i + 1) * ROOM_CHUNK_BYTES),
-      );
-    const deliverManifest = async (
-      receiver: FileReceiver,
-      one: Awaited<ReturnType<typeof seal>>,
-    ) =>
-      receiver.manifest(
-        author.card.identity,
-        one.envelope,
-        one.opener,
-        await one.opener.open(
-          0,
-          await one.sealer.seal(0, utf8.encode(JSON.stringify(manifest))),
-        ),
-      );
     const first = await seal();
     const before = open();
-    await deliverManifest(before, first);
+    await sendManifest(before, author, first, manifest);
     for (const i of [0, 2])
       await before.chunk(
         author.card.identity,
         first.envelope,
         i,
-        await first.sealer.seal(i + 1, chunk(i)),
+        await first.sealer.seal(i + 1, piece(bytes, levels, i)),
       );
     // The page reloads: a new receiver over the same store, a fresh key.
     await before.flush();
     sent.length = 0;
     const second = await seal();
     const after = open();
-    await deliverManifest(after, second);
+    await sendManifest(after, author, second, manifest);
     const have = sent.find((s) => s.frame.kind === "group-file-have")!;
     expect(have.frame.missing).toEqual([
       [1, 2],
@@ -474,7 +485,7 @@ describe("finding 13: a recipient that reloads resumes from its store", () => {
         author.card.identity,
         second.envelope,
         i,
-        await second.sealer.seal(i + 1, chunk(i)),
+        await second.sealer.seal(i + 1, piece(bytes, levels, i)),
       );
     expect(delivered.filter((d) => d[1] === "file")).toEqual([
       [author.card.identity, "file", manifest.file],
@@ -484,5 +495,182 @@ describe("finding 13: a recipient that reloads resumes from its store", () => {
     expect(
       sent.filter((s) => s.frame.kind === "group-file-receipt").length,
     ).toBe(1);
+  });
+});
+
+describe("M2: no chunk far ahead of those received", () => {
+  const reach = 2 * FILE_WINDOW;
+
+  test("a chunk two windows past the first one missing is refused and not stored", async () => {
+    const [author, bob] = await Promise.all([member("Author"), member("Bob")]);
+    const bytes = random(ROOM_CHUNK_BYTES * (reach + 4));
+    const { manifest, levels } = await manifestOf(author, bytes);
+    const { store, key, storage } = memoryStorage();
+    const bob_ = receiver(bob, [], [], { storage });
+    const one = await (await pair())();
+    await sendManifest(bob_, author, one, manifest);
+    const sealed = async (i: number) =>
+      one.sealer.seal(i + 1, piece(bytes, levels, i));
+    // Validly sealed and on the author's root, but past what Bob holds.
+    await expect(
+      bob_.chunk(
+        author.card.identity,
+        one.envelope,
+        reach,
+        await sealed(reach),
+      ),
+    ).rejects.toThrow("too far ahead");
+    // The last one within reach is taken.
+    await bob_.chunk(
+      author.card.identity,
+      one.envelope,
+      reach - 1,
+      await sealed(reach - 1),
+    );
+    const id = await fileStoreId(author.card.identity, manifest.file);
+    expect([...store.keys()].filter((k) => k.includes("file-chunk"))).toEqual([
+      key(["file-chunk", id, reach - 1]),
+    ]);
+  });
+
+  test("a sender whose chunk is lost stays within reach, and the file completes after the retry", async () => {
+    const [author, bob] = await Promise.all([member("Author"), member("Bob")]);
+    const bytes = random(ROOM_CHUNK_BYTES * 3 * reach + 100);
+    const { manifest, levels } = await manifestOf(author, bytes);
+    const one = await (await pair())();
+    const lost = 2;
+    const sent: number[] = [];
+    let dropped = false,
+      refused = 0,
+      file: File | undefined;
+    const holder: { sender?: FileSender } = {};
+    const bob_ = receiver(bob, [], [], {
+      send: async (_to, f) => {
+        queueMicrotask(() => {
+          const sender = holder.sender!;
+          if (f.kind === "group-file-have")
+            void sender.have(bob.card.identity, f.envelope, f.missing, f.token);
+          else if (f.kind === "group-file-ack")
+            void sender.ack(bob.card.identity, f.envelope, f.got, f.token);
+          else void sender.receipt(bob.card.identity, f.signature);
+        });
+      },
+      deliver: (_author, progress) => {
+        file = progress.file ?? file;
+      },
+    });
+    const sender = (holder.sender = new FileSender(
+      {
+        self: author.card.identity,
+        sealFor: async () => ({
+          key: one.sealer,
+          envelope: one.envelope,
+          capsule: new Uint8Array(1),
+          digest: "d".repeat(128),
+        }),
+        sendSealed: async (_to, header, part) => {
+          if (header.kind === "group-file") {
+            const plain = await one.opener.open(0, part.body);
+            queueMicrotask(() => {
+              bob_
+                .manifest(
+                  author.card.identity,
+                  part.envelope,
+                  one.opener,
+                  plain,
+                )
+                .catch(() => {});
+            });
+            return;
+          }
+          const index = header.index - 1;
+          sent.push(index);
+          // Chunk `lost` is lost on the way, the first time.
+          if (index === lost && !dropped) {
+            dropped = true;
+            return;
+          }
+          queueMicrotask(() => {
+            bob_
+              .chunk(author.card.identity, part.envelope, index, part.body)
+              .catch(() => refused++);
+          });
+        },
+        reachable: () => true,
+        seated: () => true,
+        member: () => true,
+        verifyReceipt: async () => true,
+        wake: (signal) =>
+          new Promise((resolve) => {
+            const timer = setTimeout(resolve, 10);
+            signal.addEventListener("abort", () => clearTimeout(timer));
+          }),
+        waiting: () => {},
+      },
+      manifest,
+      new Blob([bytes]),
+      levels,
+      [bob.card.identity],
+    ));
+    const run = sender.run(AbortSignal.timeout(4000), () => {});
+    const now = Date.now;
+    try {
+      // The sender goes as far as the bound and waits there for the chunk.
+      for (let i = 0; i < 100 && Math.max(...sent) < lost + reach - 1; i++)
+        await Bun.sleep(20);
+      await Bun.sleep(300);
+      expect(Math.max(...sent)).toBe(lost + reach - 1);
+      expect(file).toBeUndefined();
+      expect(refused).toBe(0);
+      // Past the sender's 15 s chunk retry: the lost chunk goes again. No
+      // second retry comes within this test: the recipient acknowledges the
+      // gap it fills at once.
+      Date.now = () => now() + 16_000;
+      await run;
+    } finally {
+      Date.now = now;
+      sender.close();
+    }
+    expect(refused).toBe(0);
+    expect(new Uint8Array(await file!.arrayBuffer())).toEqual(bytes);
+  });
+});
+
+describe("M2: an incomplete file is not kept forever", () => {
+  test("one not written to for a day is dropped at start with its chunks; a fresh one is kept", async () => {
+    const [author, bob] = await Promise.all([member("Author"), member("Bob")]);
+    const { store, key, storage } = memoryStorage();
+    const before = receiver(bob, [], [], { storage });
+    const seal = await pair();
+    const ids: string[] = [];
+    for (let n = 0; n < 2; n++) {
+      const bytes = random(ROOM_CHUNK_BYTES * 3);
+      const { manifest, levels } = await manifestOf(author, bytes);
+      const one = await seal();
+      await sendManifest(before, author, one, manifest);
+      await before.chunk(
+        author.card.identity,
+        one.envelope,
+        0,
+        await one.sealer.seal(1, piece(bytes, levels, 0)),
+      );
+      ids.push(await fileStoreId(author.card.identity, manifest.file));
+    }
+    await before.flush();
+    const [stale, fresh] = ids;
+    // The first was last written to 25 hours ago.
+    const record = store.get(key(["file-in", stale])) as { at: number };
+    record.at = Date.now() - 25 * 60 * 60_000;
+    const kept = await new Promise<ReadonlySet<string>>((resolve) => {
+      receiver(bob, [], [], {
+        storage,
+        clean: async (keep) => resolve(keep),
+      });
+    });
+    expect([...kept]).toEqual([fresh]);
+    expect([...store.keys()].filter((k) => k.includes(stale))).toEqual([]);
+    expect([...store.keys()].filter((k) => k.includes(fresh)).sort()).toEqual(
+      [key(["file-chunk", fresh, 0]), key(["file-in", fresh])].sort(),
+    );
   });
 });

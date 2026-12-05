@@ -110,6 +110,10 @@ export async function openHarness() {
           entry.received.push(
             frame.type + (frame.reason ? ":" + frame.reason : ""),
           );
+          // An operator's relay grant, for a test whose TURN server must
+          // learn it (roomRelay.browser.mjs).
+          if (frame.type === "relay-grant" && frame.result?.username)
+            options.onRelayGrant?.(frame.result);
         } catch {
           entry.received.push("?");
         }
@@ -133,6 +137,8 @@ export async function openHarness() {
       seatWaitMs: options.seatWaitMs,
       lookupUrls: options.lookupUrls,
       useStun: options.useStun,
+      relayOnly: options.relayOnly,
+      turn: options.turn,
     });
     const peer = { p: page, card, context, name, sockets };
     peers.push(peer);
@@ -150,6 +156,47 @@ export async function openHarness() {
 
 /** Runs in the page: install the counters, then open the room. */
 async function start(a) {
+  // Every connection this page makes, and whether it had a TURN server.
+  // `relayOnly`: this browser's network lets nothing through but a relay,
+  // so a connection gathers relay candidates or none at all.
+  window.pcs = [];
+  const NativePeerConnection = RTCPeerConnection;
+  // `turn`: a TURN server of the test's own, added to every connection
+  // made while `window.testTurn` holds it (the SDK's own use of a relay is
+  // what `window.pcs` records).
+  window.testTurn = a.turn;
+  window.RTCPeerConnection = class extends NativePeerConnection {
+    constructor(config = {}) {
+      const extra = window.testTurn;
+      super({
+        ...config,
+        ...(a.relayOnly && { iceTransportPolicy: "relay" }),
+        ...(extra && { iceServers: [...(config.iceServers ?? []), extra] }),
+      });
+      const turn = (config.iceServers ?? []).some((server) =>
+        [server.urls].flat().some((url) => /^turns?:/.test(url)),
+      );
+      window.pcs.push({ pc: this, turn });
+    }
+  };
+  /** The candidate types of each connected TURN connection's selected path. */
+  window.relayPaths = async () => {
+    const paths = [];
+    for (const { pc, turn } of window.pcs) {
+      if (!turn || pc.connectionState !== "connected") continue;
+      const stats = await pc.getStats();
+      let selected;
+      stats.forEach((row) => {
+        if (row.type === "transport" && row.selectedCandidatePairId)
+          selected = stats.get(row.selectedCandidatePairId);
+      });
+      paths.push([
+        stats.get(selected?.localCandidateId)?.candidateType,
+        stats.get(selected?.remoteCandidateId)?.candidateType,
+      ]);
+    }
+    return paths;
+  };
   const api = await import("/room.js");
   api.setup();
   const utf8 = new TextEncoder();

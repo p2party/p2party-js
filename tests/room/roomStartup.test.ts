@@ -56,9 +56,17 @@ describe("finding 9: every ICE configuration of a room passes R1", () => {
     expect(sources["volunteerTransport.ts"]).toMatch(
       /new RTCPeerConnection\(\{\s*iceServers: \[\],/u,
     );
-    // The room's links take their list from the link runtime.
+    // The room's links take their list from the link runtime, and a relay
+    // only from a grant of the operator whose door the link came through
+    // (operatorRelay.ts): nothing else.
     expect(sources["volunteerChannels.ts"]).toMatch(
       /iceConfig\(options\.useStun \? \(options\.lookupUrls \?\? \[\]\) : \[\]\)/u,
+    );
+    expect(sources["volunteerChannels.ts"]).toMatch(
+      /iceServers: \[\s*\.\.\.\(lookup\.iceServers \?\? \[\]\),\s*\.\.\.\(options\.relayServers \?\? \[\]\),?\s*\]/u,
+    );
+    expect(sources["dynamicGroupTransport.ts"]).toMatch(
+      /relay && \{ relay: relay\.servers, allowRelay: true \}/u,
     );
   });
   test("the transport hands no unfiltered lookup list to a link or an introduction", () => {

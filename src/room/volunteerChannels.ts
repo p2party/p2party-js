@@ -209,6 +209,9 @@ export interface LinkOptions {
    * a relay candidate in a description refuses it, and a trickled one is
    * left unused. */
   allowRelay?: boolean;
+  /** The TURN server of an operator's relay grant this browser holds: the
+   * link also gathers relay candidates from it (see operatorRelay.ts). */
+  relayServers?: RTCIceServer[];
   initiator: boolean;
   onRecord: (data: Uint8Array<ArrayBuffer>) => void;
   onFailure: (message: string) => void;
@@ -235,8 +238,12 @@ export class VolunteerLink {
   }
   constructor(options: LinkOptions) {
     this.allowRelay = options.allowRelay === true;
+    const lookup = iceConfig(options.useStun ? (options.lookupUrls ?? []) : []);
     this.pc = new RTCPeerConnection({
-      ...iceConfig(options.useStun ? (options.lookupUrls ?? []) : []),
+      iceServers: [
+        ...(lookup.iceServers ?? []),
+        ...(options.relayServers ?? []),
+      ],
       certificates: options.certificate ? [options.certificate] : undefined,
     });
     const fail = (message: string) => {

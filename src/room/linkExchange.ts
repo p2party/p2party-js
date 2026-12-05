@@ -39,6 +39,7 @@ import {
 } from "./rollingGroupInvite";
 import type { RollingMember, RollingView } from "./rollingGroupRecords";
 import { until } from "./volunteerChannels";
+import type { OperatorRelay } from "./operatorRelay";
 
 /** One door of a room, as every carrier presents it (spec section 8). */
 export interface IntroductionCarrier {
@@ -365,6 +366,8 @@ export async function answerLink(
     /** Sign the reply for the coordinator, at a door that wants a proof of
      * the link. */
     prove?(reply: string): Promise<string>;
+    /** An operator's relay grant this browser holds for the link. */
+    relay?: OperatorRelay;
     signal: AbortSignal;
   },
 ): Promise<{ group: JoiningGroup; invite: DynamicGroupInvite }> {
@@ -429,7 +432,7 @@ async function answer(
     invite.coordinator,
     options.ticket,
     options.returning,
-    { door: options.door, handCarried: false },
+    { door: options.door, handCarried: false, relay: options.relay },
   );
   const reply =
     ((options.announceReturn ?? options.returning) ? RETURN_PREFIX : "") +

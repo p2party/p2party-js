@@ -65,7 +65,12 @@ import {
   FileReceiver,
   FileSender,
 } from "./roomFiles";
-import { DynamicGroupLink, type DynamicFrame } from "./dynamicGroupLink";
+import {
+  DynamicGroupLink,
+  type DynamicFrame,
+  type LinkPath,
+} from "./dynamicGroupLink";
+import type { OperatorRelay } from "./operatorRelay";
 import { ControlQueue, EarlyRecords } from "./groupControlQueue";
 import {
   DoorKeeper,
@@ -133,6 +138,9 @@ import {
 // Texts in flight per recipient, and how long one waits before a resend.
 const TEXT_WINDOW = 8;
 const RESEND_MS = 2500;
+/** How often a link that runs over an operator's relay checks whether the
+ * browser moved it to a direct path, which returns the grant. */
+const RELAY_CHECK_MS = 5000;
 // An advertisement holds at most seven prekeys and its signatures.
 const MAX_CONTROL_BODY =
   GROUP_ENVELOPE_MAX_STOCK * GROUP_ENVELOPE_ADVERT_ENTRY_BYTES + 32 * 1024;
@@ -234,6 +242,10 @@ export type DynamicGroupState = {
   connected: string[];
   reachable: string[];
   relayed: string[];
+  /** The operator whose relay carries this member's link to the
+   * coordinator, while it does (operatorRelay.ts): this member entered
+   * through that operator's door and could not connect directly. */
+  operatorRelay?: string;
   canSend: boolean;
   pendingTexts: { id: string; waiting: string[] }[];
   fileWaiting: string[];
@@ -417,8 +429,10 @@ export type DynamicGroup = {
     handCarried?: boolean,
     roomReturn?: "member-link" | "members-only" | "door",
     /** The door the guest knocked at: the words-and-PIN door of this epoch,
-     * or the door of the link whose ticket this is. */
-    via?: { door?: number; link?: true },
+     * or the door of the link whose ticket this is. `relay`: this browser
+     * holds that door, so it reached the door's operator, as the guest did:
+     * their link may use that operator's relay. */
+    via?: { door?: number; link?: true; relay?: true },
   ): Promise<DynamicGroupInvite>;
   /**
    * Drop an invitation this browser answered and was not yet admitted by,
@@ -456,6 +470,10 @@ export type DynamicGroup = {
        * description ({@link DynamicGroup.trickle}); otherwise the answer is
        * a code carried by hand and waits for them. */
       handCarried?: boolean;
+      /** A relay grant of the operator whose door this browser came
+       * through: the link may run over it. The room returns it, and closes
+       * its socket, once the link is direct or ends. */
+      relay?: OperatorRelay;
     },
   ): Promise<DynamicGroupAnswer>;
   /**
@@ -1218,6 +1236,8 @@ export async function createDynamicGroup(
     request: DoorRequest,
     knockId: string,
     signal: AbortSignal,
+    /** This browser holds the door: not a session another member forwards. */
+    held = false,
   ) {
     const v = view;
     if (!v || v.host !== self || v.door?.state !== "on")
@@ -1234,6 +1254,7 @@ export async function createDynamicGroup(
       signer,
       knockId,
       door: v.door.epoch,
+      ...(held && { relay: true as const }),
       proof: successorProof(v),
       wasmBinary,
       signal,
@@ -1280,6 +1301,8 @@ export async function createDynamicGroup(
       coordinator: self,
       signer,
       knockId,
+      // The coordinator holds its link's door itself.
+      relay: true,
       link: {
         ticket,
         reusable: reusableGroupEntry(entry),
@@ -1303,7 +1326,7 @@ export async function createDynamicGroup(
       throw Error("The door is closed.");
     if (v.host === self) {
       await queueAdmission(() =>
-        admitAtDoor(carrier, request, knockId, signal),
+        admitAtDoor(carrier, request, knockId, signal, true),
       );
       return;
     }
@@ -1981,6 +2004,7 @@ export async function createDynamicGroup(
       connected,
       reachable,
       relayed,
+      ...(heldRelay?.relayed && { operatorRelay: heldRelay.relay.origin }),
       canSend:
         !checkingReturnHead &&
         !closed &&
@@ -2072,6 +2096,7 @@ export async function createDynamicGroup(
     changed();
   }
   function prune(edge: DynamicGroupLink) {
+    releaseRelay(edge);
     const id =
       edge.peer?.identity ??
       [...edges].find(([, existing]) => existing === edge)?.[0];
@@ -2138,10 +2163,51 @@ export async function createDynamicGroup(
     )
       scheduleRepair(id);
   }
+  /** The operator's relay grant this browser's link to the coordinator
+   * was negotiated with (operatorRelay.ts), while the link lives. */
+  let heldRelay:
+    | {
+        relay: OperatorRelay;
+        edge: DynamicGroupLink;
+        relayed?: true;
+        timer?: ReturnType<typeof setTimeout>;
+      }
+    | undefined;
+  function holdRelay(edge: DynamicGroupLink, relay: OperatorRelay) {
+    releaseRelay();
+    heldRelay = { relay, edge };
+  }
+  /** Return the grant and close its socket: the link it was for is
+   * direct, ended, or (without `edge`) the room closed. */
+  function releaseRelay(edge?: DynamicGroupLink) {
+    const held = heldRelay;
+    if (!held || (edge && held.edge !== edge)) return;
+    heldRelay = undefined;
+    clearTimeout(held.timer);
+    held.relay.release();
+    if (held.relayed) changed();
+  }
+  /** Keep the grant while the link's selected path runs through the relay;
+   * return it once the browser reports a direct path, at once or later. */
+  function watchRelay(held: NonNullable<typeof heldRelay>) {
+    const check = async () => {
+      if (heldRelay !== held) return;
+      const relayed = await held.edge.relayed().catch(() => undefined);
+      if (heldRelay !== held) return;
+      if (relayed === false) return releaseRelay(held.edge);
+      if (relayed && !held.relayed) {
+        held.relayed = true;
+        changed();
+      }
+      held.timer = setTimeout(() => void check(), RELAY_CHECK_MS);
+    };
+    void check();
+  }
   function make(
     offerer: boolean,
     anchor: string,
     ice: boolean | "auto" = options.useStun ?? false,
+    path?: LinkPath,
   ) {
     return new DynamicGroupLink(
       {
@@ -2171,6 +2237,7 @@ export async function createDynamicGroup(
         ready: async (edge) => {
           const remote = edge.peer!;
           verifiedLinks.add(edge);
+          if (heldRelay?.edge === edge) watchRelay(heldRelay);
           if (
             roomRecovery &&
             member(remote.identity) &&
@@ -2323,6 +2390,7 @@ export async function createDynamicGroup(
         },
         down: prune,
       },
+      path,
     );
   }
   // Control records from one link are read in arrival order.
@@ -4695,6 +4763,7 @@ export async function createDynamicGroup(
   function close() {
     if (closed) return;
     closed = true;
+    releaseRelay();
     lifetime.abort(Error("The group closed."));
     roomRecovery?.abort();
     lossChecks.reset();
@@ -5106,7 +5175,11 @@ export async function createDynamicGroup(
         throw new Error("Only the room’s current host can invite someone.");
       const id = newDynamicGroupId(),
         expiresAt = deadline(),
-        edge = make(true, view.anchor),
+        // A guest at this browser's own door reached the door's operator,
+        // and so did this browser: their link may use that operator's relay.
+        edge = make(true, view.anchor, undefined, {
+          allowRelay: !!via?.relay && (door !== undefined || !!via.link),
+        }),
         head = view.head;
       if (target) recoveryEdges.add(edge);
       const active: Sponsor = {
@@ -5226,8 +5299,18 @@ export async function createDynamicGroup(
         for (const origin of invite.served ?? [])
           if (doorOperators.servedAt(origin, doorDirectory?.value))
             doorDirectory?.ensure();
+      // Only a link through a door may use its operator's relay, at
+      // either end.
+      const relay =
+        via?.door && via.relay?.take(invite) ? via.relay : undefined;
       const expiresAt = deadline(invite.expiresAt),
-        edge = make(false, invite.anchor);
+        edge = make(
+          false,
+          invite.anchor,
+          undefined,
+          relay && { relay: relay.servers, allowRelay: true },
+        );
+      if (relay) holdRelay(edge, relay);
       if (via?.door) arrivalDoors.set(edge, via.door);
       admissionRefusal = undefined;
       if (returning) {

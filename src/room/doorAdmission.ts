@@ -75,6 +75,7 @@ import {
   DoorSquatted,
 } from "./connectionProblems";
 import type { AdmissionDoor } from "./linkAdmission";
+import { OperatorRelay } from "./operatorRelay";
 import {
   answerLink,
   exchangeMessage,
@@ -693,6 +694,10 @@ export async function admitThroughCarrier(
     knockId: string;
     /** The door epoch the grant names, at the words-and-PIN door. */
     door?: number;
+    /** This browser holds the door the guest knocked at, so it reached the
+     * door's operator: their link may use that operator's relay. Not when
+     * another member holds the door and forwards the session. */
+    relay?: true;
     /** At a link's door: the link's certified ticket, whether the link is
      * reusable, and the check of the guest's proof that it holds the link
      * (groupIntroduction.ts verifyGuestReply). */
@@ -731,14 +736,14 @@ export async function admitThroughCarrier(
               link.ticket,
               false,
               link.reusable ? "member-link" : undefined,
-              { link: true },
+              { link: true, relay: options.relay },
             )
           : options.group.createInvite(
               undefined,
               undefined,
               false,
               returning ? "door" : undefined,
-              { door: options.door },
+              { door: options.door, relay: options.relay },
             ),
       ...(link && { verify: link.verify }),
       ...(knows &&
@@ -773,6 +778,8 @@ export async function joinThroughCarrier(
     ticket?: { ticket: string; parent: string };
     /** Sign the reply, at a link's door: the proof of holding the link. */
     prove?(reply: string): Promise<string>;
+    /** The operator's relay grant this attempt may use for its link. */
+    relay?: OperatorRelay;
     wasmBinary?: ArrayBuffer | Uint8Array;
     signal: AbortSignal;
   },
@@ -1104,6 +1111,11 @@ type Knocking = {
     prove(reply: string): Promise<string>;
   };
   seat: JoinSeat;
+  /** An attempt whose door session opened failed: the next one asks the
+   * operator for its relay (operatorRelay.ts). */
+  relay?: true;
+  /** The socket the room kept, with the relay grant its link runs over. */
+  kept?: DoorSignaling;
 };
 
 /** How long an instance's answer counts when another rank answers too. */
@@ -1238,7 +1250,7 @@ export async function enterThroughDoor(
             else ended = new DoorKnockEnded("gone");
             failure = error;
           } finally {
-            socket.disconnect();
+            if (door.kept !== socket) socket.disconnect();
           }
           if (!ended) break; // absent: nobody holds the door here
           // Busy, or a knock that ended early: this rank answered. Ask it
@@ -1272,10 +1284,11 @@ export async function enterThroughDoor(
 async function knockOnce(
   socket: DoorSignaling,
   origin: string,
-  { keys, typed, link, seat }: Knocking,
+  door: Knocking,
   options: DoorArrival,
   answered: () => void,
 ): Promise<DoorEntry | undefined> {
+  const { keys, typed, link, seat } = door;
   const knock = socket.knock(keys.locator);
   let channel: DoorChannel;
   try {
@@ -1302,6 +1315,11 @@ async function knockOnce(
     throw error;
   }
   answered();
+  // A direct attempt through this door failed before: this one may run
+  // over the operator's relay, if it has one for an accepted arrival.
+  const relay = door.relay
+    ? await OperatorRelay.request(socket, origin, options.signal)
+    : undefined;
   let carrier: IntroductionCarrier | undefined;
   // The room this attempt made, to close if the attempt fails: the next
   // attempt makes its own. A returning member's room is its own, and stays.
@@ -1377,13 +1395,19 @@ async function knockOnce(
         },
         prove: link.prove,
       }),
+      ...(relay && { relay }),
       wasmBinary: options.wasmBinary,
       signal: options.signal,
     });
     knock.end("done");
     admitted = true;
+    // The room holds the grant while its link runs over the relay, and
+    // closes the socket when it returns it.
+    if (relay?.taken) door.kept = socket;
     return { group, invite, origin, door: hello.door, keys: typed };
   } finally {
+    if (!admitted) door.relay = true;
+    if (relay && !relay.taken) relay.release();
     if (!admitted && !options.seat && !options.keepsRoom) made?.close?.();
     if (knock.isOpen) knock.end("gone");
     if (carrier) carrier.close();

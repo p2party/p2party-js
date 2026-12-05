@@ -36,6 +36,7 @@ import {
 } from "./volunteerChannels";
 import { GROUP_SESSION_POLICY } from "./groupMessagePolicy";
 import { ControlLane } from "./controlLane";
+import { selectedIcePair } from "../utils/iceObservation";
 const encoder = new TextEncoder();
 /** How long a link that looks at its own candidates first waits for them. */
 const SCOUT_MS = 1500;
@@ -51,6 +52,15 @@ type Runtime = {
   anchor: string;
   useStun: boolean | "auto";
   lookupUrls: string[];
+};
+/** How one link may use an operator's relay: only a link between a
+ * member that entered through an operator's door and the coordinator that
+ * holds that door (operatorRelay.ts). */
+export type LinkPath = {
+  /** The TURN server of the grant this browser holds for this link. */
+  relay?: RTCIceServer[];
+  /** Take the peer's relay candidates. */
+  allowRelay?: boolean;
 };
 export class DynamicGroupLink {
   private readonly report = connectionAttempt();
@@ -101,6 +111,7 @@ export class DynamicGroupLink {
       rosterSize: () => number;
       disconnectGraceMs: (edge: DynamicGroupLink) => number | undefined;
     },
+    private readonly path: LinkPath = {},
   ) {
     // Automatic answering uses a local-only offer to inspect candidates.
     // No remote description is ever applied to this discovery connection.
@@ -122,6 +133,8 @@ export class DynamicGroupLink {
       useStun,
       lookupUrls: this.runtime.lookupUrls,
       certificate: this.runtime.certificate,
+      allowRelay: this.path.allowRelay,
+      relayServers: this.path.relay,
       initiator,
       onRecord: (record) => {
         if (record[0] === GROUP_WIRE_CREDIT) {
@@ -392,6 +405,12 @@ export class DynamicGroupLink {
       this.pending--;
       this.queuedBytes -= bytes.length;
     }
+  }
+  /** Whether the connection's selected path runs through a relay;
+   * undefined while the browser reports none. */
+  async relayed(): Promise<boolean | undefined> {
+    const pair = selectedIcePair(await this.link.pc.getStats());
+    return pair && (pair.localType === "relay" || pair.remoteType === "relay");
   }
   close(why = "The peer left.") {
     if (this.stopped.signal.aborted) return;

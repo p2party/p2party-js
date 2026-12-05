@@ -6,9 +6,9 @@ import {
   forwardAdmission,
   joinThroughCarrier,
   LinkCarrier,
-  memoryCarriers,
   type DoorRequest,
 } from "../../src/room/doorAdmission";
+import { memoryCarriers } from "../../src/room/linkExchange";
 import { doorHolders } from "../../src/room/rollingGroupMembership";
 import { Room } from "./support/doorRoom";
 
@@ -23,6 +23,7 @@ const coordinate = (room: Room, knock: string) => ({
   signer: room.founder.signer,
   knockId: knock,
   door: room.view.door!.epoch,
+  proof: room.proof,
   wasmBinary,
   signal: signal(),
 });

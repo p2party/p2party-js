@@ -1,3 +1,4 @@
+import { DoorCoordinatorUnproven } from "../../src/room/connectionProblems";
 import "./support/environment";
 import { expect, test, spyOn } from "bun:test";
 import * as carrier from "../../src/room/blindConnection";
@@ -133,7 +134,7 @@ test("a reply can admit only the intended member on the same live offer and memb
   ).toThrow();
 });
 
-test("a selected-operator join can lose only its final receipt and must verify this admission", async () => {
+test("a selected-operator join can lose its carrier after it answered and must verify this admission", async () => {
   const entry = await protectGroupEntry(
     newGroupEntry(invite.groupId, coordinator.identity, false),
     invite.anchor,
@@ -158,6 +159,7 @@ test("a selected-operator join can lose only its final receipt and must verify t
       checks = 0;
     const group = {
       answerInvite: async () => reply,
+      trickle: () => undefined,
       waitForAdmission: async (
         request: DynamicGroupInvite,
         signal: AbortSignal,
@@ -180,11 +182,13 @@ test("a selected-operator join can lose only its final receipt and must verify t
       receive: async () => {
         if (++reads === 1)
           return encoder.encode(
-            rollingInviteLink(
-              result === "wrong-anchor"
-                ? { ...invite, anchor: "b2".repeat(64) }
-                : invite,
-            ),
+            JSON.stringify({
+              invite: rollingInviteLink(
+                result === "wrong-anchor"
+                  ? { ...invite, anchor: "b2".repeat(64) }
+                  : invite,
+              ),
+            }),
           );
         if (result === "malformed") return encoder.encode("wrong response");
         if (result === "aborted")
@@ -205,18 +209,20 @@ test("a selected-operator join can lose only its final receipt and must verify t
         lookup: false,
         signal: controller.signal,
       });
-      if (result === "lost") await joined;
+      // The introduction only carried the link's signalling: whatever
+      // happens to it after the answer, the admission is what this browser
+      // verifies over the link itself.
+      if (result === "lost" || result === "malformed" || result === "protocol")
+        await joined;
+      else if (result === "wrong-anchor")
+        await expect(joined).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
       else
         await expect(joined).rejects.toThrow(
-          {
-            stale: "No certificate",
-            "wrong-anchor": "another group",
-            aborted: "cancelled explicitly",
-            malformed: "Unconfirmed group admission",
-            protocol: "invalid signature",
-          }[result],
+          { stale: "No certificate", aborted: "cancelled explicitly" }[result],
         );
-      expect(checks).toBe(result === "lost" || result === "stale" ? 1 : 0);
+      // Nothing is checked for a room this browser did not answer.
+      if (result === "wrong-anchor") expect(checks).toBe(0);
+      else expect(checks).toBeGreaterThanOrEqual(1);
     } finally {
       peer.mockRestore();
     }

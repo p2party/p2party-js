@@ -14,9 +14,12 @@
  * - The two ends first exchange their signaling key and a fresh session
  *   identity key in the clear. Both are bound into the handshake, so a server
  *   that swaps them breaks it.
- * - After the handshake every frame is a session message: uniform 65,490-byte
- *   cells, split into door frames of at most 16 KiB. The server sees their
- *   count and timing, never their content.
+ * - After the handshake a record is a session message (uniform 65,490-byte
+ *   cells, split into door frames of at most 16 KiB) or a short record on an
+ *   unpadded lane beside them (controlLane.ts, keys the session exports):
+ *   trickled connection candidates, the outcome, and the pieces of a
+ *   successor's proof. The server sees the count, sizes and timing of both,
+ *   never their content.
  */
 import type { P2PartySession } from "../session";
 import {
@@ -24,6 +27,7 @@ import {
   DoorKnockEnded,
   type DoorKnock,
 } from "./doorSignaling";
+import { ControlLane } from "./controlLane";
 
 export const DOOR_SUITE = "p2party/door/v1/cpace-ristretto255-3dh-mlkem1024";
 
@@ -46,8 +50,17 @@ export class DoorHandshakeFailed extends Error {
 
 const INTRO = 1,
   HANDSHAKE = 2,
-  MESSAGE = 3;
+  MESSAGE = 3,
+  SHORT = 4;
 const PIECE = DOOR_FRAME_BYTES - 2;
+/** The most a short record carries: one door frame, less the lane's tag,
+ * sequence number and authentication tag. */
+export const DOOR_SHORT_BYTES = PIECE - 5 - 16;
+/** What a knock keeps free, each way, for the short records an admission
+ * always needs: trickled candidates and the outcome. */
+const SHORT_RESERVE = { records: 34, bytes: 12 * 1024 };
+/** A short record at most this long draws on that reserve. */
+const SHORT_RESERVED_BYTES = 1024;
 /** A door record is small; anything above this is refused. */
 const MAX_RECORD = 200 * 1024;
 const utf8 = new TextEncoder();
@@ -69,14 +82,13 @@ class DoorPipe {
     const frames = Math.ceil(length / PIECE);
     return { frames, bytes: length + 2 * frames };
   }
-  /** Whether a record of `length`, and then `reserve` more, still fit. */
-  fits(length: number, reserve = 0) {
-    const one = DoorPipe.cost(length),
-      more = DoorPipe.cost(reserve);
+  /** Whether a record of `length` fits, leaving `reserve` free after it. */
+  fits(length: number, reserve = { records: 0, bytes: 0 }) {
+    const one = DoorPipe.cost(length);
     const { frames, bytes } = this.knock.budget;
     return (
-      one.frames + (reserve ? more.frames : 0) <= frames &&
-      one.bytes + (reserve ? more.bytes : 0) <= bytes
+      one.frames + reserve.records <= frames &&
+      one.bytes + reserve.bytes + 2 * reserve.records <= bytes
     );
   }
   send(kind: number, bytes: Uint8Array) {
@@ -92,18 +104,32 @@ class DoorPipe {
     }
   }
   async receive(kind: number): Promise<Uint8Array<ArrayBuffer>> {
+    return (await this.next([kind])).bytes;
+  }
+  /** The next record, of one of `kinds`. */
+  async next(kinds: readonly number[]) {
     const parts: Uint8Array[] = [];
-    let total = 0;
+    let total = 0,
+      kind: number | undefined;
     for (;;) {
       const frame = await this.knock.recv(this.signal);
-      if (frame.length < 3 || frame[0] !== kind || frame[1] > 1)
+      kind ??= frame[0];
+      if (
+        frame.length < 3 ||
+        frame[0] !== kind ||
+        !kinds.includes(kind) ||
+        frame[1] > 1
+      )
         throw Error("Unexpected door record.");
       total += frame.length - 2;
       if (total > MAX_RECORD) throw Error("Oversized door record.");
       parts.push(frame.subarray(2));
       if (frame[1] === 0) break;
     }
-    return new Blob(parts as Uint8Array<ArrayBuffer>[]).bytes();
+    return {
+      kind,
+      bytes: await new Blob(parts as Uint8Array<ArrayBuffer>[]).bytes(),
+    };
   }
 }
 
@@ -140,10 +166,13 @@ export type DoorSessionOptions = {
 export type DoorChannel = {
   /** SHA-512 binding of this session that a holder's `hello` signs. */
   readonly binding: Uint8Array<ArrayBuffer>;
-  /** Send one message; with `reserveCells`, only if that many one-cell
-   * messages still fit after it. Rejects with DoorBudgetExceeded, before
-   * anything is sent, when it does not fit. */
-  send(message: unknown, reserveCells?: number): Promise<void>;
+  /** Send one message in uniform cells. Rejects with DoorBudgetExceeded,
+   * before anything is sent, when it does not fit beside what the knock
+   * keeps free for short records. */
+  send(message: unknown): Promise<void>;
+  /** Send one short record, unpadded: at most {@link DOOR_SHORT_BYTES}. */
+  short(bytes: Uint8Array): Promise<void>;
+  /** The next record in arrival order: a message, or `{t: "short", bytes}`. */
   receive(): Promise<Record<string, unknown>>;
   destroy(): Promise<void>;
 };
@@ -217,24 +246,65 @@ export async function openDoorSession(
     );
     const live = session;
     const frameLength = options.sdk.WIRE_CHUNK_FRAME_LEN;
+    const lane = await ControlLane.create(
+      live,
+      "p2party/door/short/v1/",
+      ["arrival", "holder"],
+      arrival,
+      SHORT,
+    );
+    // Short records sent that drew on the reserve, and all received.
+    const drawn = { records: 0, bytes: 0 };
+    let shortReceived = 0;
+    const reserve = () => ({
+      records: Math.max(0, SHORT_RESERVE.records - drawn.records),
+      bytes: Math.max(0, SHORT_RESERVE.bytes - drawn.bytes),
+    });
+    // One record at a time: a lane's records leave in their sealed order.
+    let sending: Promise<unknown> = Promise.resolve();
+    const inOrder = <T>(task: () => Promise<T>) => {
+      const run = sending.then(task, task);
+      sending = run.catch(() => {});
+      return run;
+    };
     return {
       binding,
-      async send(message, reserveCells = 0) {
-        const sealed = await live.encrypt(utf8.encode(JSON.stringify(message)));
-        const length = 64 + sealed.frames.length * frameLength;
-        if (
-          !pipe.fits(length, reserveCells ? 64 + reserveCells * frameLength : 0)
-        )
-          throw new DoorBudgetExceeded();
-        const record = new Uint8Array(length);
-        record.set(sealed.root);
-        sealed.frames.forEach((frame, i) =>
-          record.set(frame, 64 + i * frameLength),
-        );
-        pipe.send(MESSAGE, record);
-      },
+      send: (message) =>
+        inOrder(async () => {
+          const sealed = await live.encrypt(
+            utf8.encode(JSON.stringify(message)),
+          );
+          const length = 64 + sealed.frames.length * frameLength;
+          if (!pipe.fits(length, reserve())) throw new DoorBudgetExceeded();
+          const record = new Uint8Array(length);
+          record.set(sealed.root);
+          sealed.frames.forEach((frame, i) =>
+            record.set(frame, 64 + i * frameLength),
+          );
+          pipe.send(MESSAGE, record);
+        }),
+      short: (bytes) =>
+        inOrder(async () => {
+          if (!bytes.length || bytes.length > DOOR_SHORT_BYTES)
+            throw new DoorBudgetExceeded();
+          const reserved = bytes.length <= SHORT_RESERVED_BYTES;
+          const length = 5 + bytes.length + 16;
+          // A long one (a piece of a proof) leaves the reserve untouched.
+          if (!pipe.fits(length, reserved ? undefined : reserve()))
+            throw new DoorBudgetExceeded();
+          const record = await lane.seal(bytes);
+          if (reserved) {
+            drawn.records++;
+            drawn.bytes += length;
+          }
+          pipe.send(SHORT, record);
+        }),
       async receive() {
-        const record = await pipe.receive(MESSAGE);
+        const { kind, bytes: record } = await pipe.next([MESSAGE, SHORT]);
+        if (kind === SHORT) {
+          if (++shortReceived > 64) throw Error("Too many short door records.");
+          return { t: "short", bytes: await lane.open(record) };
+        }
         if (record.length <= 64 || (record.length - 64) % frameLength)
           throw Error("Invalid door message.");
         const frames: Uint8Array[] = [];
@@ -246,7 +316,12 @@ export async function openDoorSession(
           frames,
         });
         const value: unknown = JSON.parse(text.decode(plain));
-        if (!value || typeof value !== "object" || Array.isArray(value))
+        if (
+          !value ||
+          typeof value !== "object" ||
+          Array.isArray(value) ||
+          (value as { t?: unknown }).t === "short"
+        )
           throw Error("Invalid door message.");
         return value as Record<string, unknown>;
       },

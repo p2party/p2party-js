@@ -255,30 +255,51 @@ any key but the room's certified one as a squat.
 
 A knock's `doorFrame` data is `kind(1) ‖ more(1) ‖ piece`: kind 1 is an
 introduction (`signaling key(32) ‖ session identity(32)`), 2 a handshake
-flight, 3 a session message (`root(64) ‖ frames`). `more` is 1 when the record
-continues in the next frame. A session message is JSON, in this order:
+flight, 3 a session message (`root(64) ‖ frames`, uniform 65,490-byte cells)
+and 4 a short record, unpadded, in one frame:
+`0x04 ‖ u32 seq ‖ AES-256-GCM(bytes) ‖ tag(16)`, at most 16,361 bytes of
+plaintext. The short lane's keys are the first 32 bytes of
+`exportSecret("p2party/door/short/v1/" + side)` for the arrival's and the
+holder's direction, with nonce `0⁸ ‖ u32 seq` and additional data
+`0x04 ‖ u32 seq`; a receiver accepts only the next number, and at most 64
+records. `more` is 1 when a record continues in the next frame. A knock
+keeps 34 short records and 12 KiB free each way for candidates and the
+outcome: a cell, or a short record above 1,024 bytes, is sent only if that
+reserve still fits after it.
 
-1. arrival: `{t: "request", kind: "join", knows?}` or `{kind: "return",
-seat}`. `knows` is the coordinator's identity as the arrival's invitation
-   names it, when a link gave it one;
-2. holder: `{t: "hello", anchor, door, sig, m}`: an Ed25519 door-key
-   signature over the session binding, then the JSON
-   `["p2party/door-hello/v3", anchor, door epoch, locator commitment, door
-key, opener]`. The coordinator's first message is in `m` (a JSON object;
-   other bytes go in `d` as base64url). The record is sent only if one more
-   cell still fits the knock's budget;
-3. arrival: `{t: "carry", m}` with the sealed answer;
-4. holder: `{t: "carry", m}` with the outcome, or `{t: "refuse"}`.
+The exchange is the one every door runs (`linkExchange.ts`), as JSON:
 
-The coordinator's first message is `{invite, prekey, proof?}`: the
-invitation link (room id, anchor, head, the coordinator's card and its
-offer), the one-time admission prekey and, when the arrival's `knows` names
-an earlier coordinator, `proof`: the certified chain from the founding
-record to the invitation's head as raw DEFLATE of its JSON, at most 96 KiB,
-left out when it is larger or does not fit the knock. Between a holder and
-the coordinator the same exchange travels as `door-admit` and `door-reply`
-records (`{knock, seq}` and bytes, at most 64 records and 1 MiB each way)
-and `door-cancel`.
+1. arrival, in a cell: `{t: "request", kind: "join", knows?}` or
+   `{kind: "return", seat, knows}`. `knows` is `{coordinator, head}`: the
+   coordinator's identity and the head as the arrival's link names them, or
+   as a returning member stored them;
+2. holder, in a cell: `{t: "hello", door, sig, m}`. `m` is the
+   coordinator's offer `{invite, prekey, proof?}`: the invitation link (room
+   id, anchor, head, the coordinator's card and its description, without
+   candidates) and the one-time admission prekey. `sig` is an Ed25519
+   door-key signature over the session binding, then the JSON
+   `["p2party/door-hello/v4", anchor, head, coordinator identity,
+coordinator fingerprint, door epoch, locator commitment, door key,
+opener]`, with the anchor, head and coordinator of the invitation in `m`:
+   an offer that names anything else does not verify;
+3. when the offer has `proof: {pieces}`: that many short records
+   `0x01 ‖ index ‖ bytes` (at most 16,000 bytes each, 16 pieces), the
+   successor's proof. `pieces: 0` says there is a successor and no proof
+   to carry;
+4. arrival, in a cell: `{envelope, capsule, n: 0, body}`, its answer
+   `{answer}` sealed to the prekey at index 0;
+5. both ends, as short records, as the browser finds them: the
+   coordinator's `{ice}` (a candidate line, or `null` for no more), and the
+   arrival's `{n, body}`, the same sealed at index `n` ≥ 1;
+6. holder, as a short record: `{joined: true}` or `{refused}`.
+
+A successor's proof is raw DEFLATE of the JSON `{genesis?, certificates,
+fresh}`, at most 160 KiB: for an arrival by link the founding record and
+every certified change, for a returning member the changes from the head it
+stored, and members' freshness signatures over the offered head (below).
+Between a holder and the coordinator the same messages travel as
+`door-admit` and `door-reply` records (`{knock, seq}` and bytes, at most 64
+records and 1 MiB each way, 48 unread) and `door-cancel`.
 
 The door carries nothing else. The arrival's admission runs over the link
 the offer and answer open, as for an invitation link: `welcome {genesis,
@@ -294,6 +315,15 @@ every minute while the door is current. The arrival counts only signatures
 of members of the head its verified chain reached, and needs at least half
 of them, rounded up, each at most three minutes old with five minutes of
 clock difference allowed.
+
+A link's description is sent at once, without candidates, wherever a
+carrier can take them after it: at a door and in an introduction as `{ice}`
+above, and between members, whose descriptions travel in `signal` records
+through a member both are linked to, as `candidate {from, to, via, token,
+candidate}` through the same member. A link takes at most 64 candidates of
+at most 512 characters; a relay candidate is left unused on a link that
+must be direct. Only a code carried by hand waits for the browser to
+finish gathering (8 s at most) and holds its candidates.
 
 An invitation link names, after its lookup field (or `null`), the origins of
 the signed directory where the room's door was served (or `null`): a newcomer

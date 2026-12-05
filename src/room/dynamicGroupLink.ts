@@ -30,87 +30,17 @@ import {
   until,
   deferred,
   fingerprint,
+  MAX_LINK_CANDIDATES,
   unhex,
   type VolunteerDescription,
 } from "./volunteerChannels";
 import { GROUP_SESSION_POLICY } from "./groupMessagePolicy";
+import { ControlLane } from "./controlLane";
 const encoder = new TextEncoder();
+/** How long a link that looks at its own candidates first waits for them. */
+const SCOUT_MS = 1500;
 export type { DynamicFrame } from "./dynamicGroupWire";
 
-/**
- * The hop's control lane: every record that is not sealed content travels
- * unpadded, under AES-256-GCM keys this hop's session exports, one per
- * direction, with the record's sequence number as its nonce. The receiver
- * accepts only the next number, so a record is never replayed or reordered.
- */
-class HopControl {
-  private sent = 0;
-  private received = 0;
-  private constructor(
-    private readonly sendKey: CryptoKey,
-    private readonly receiveKey: CryptoKey,
-  ) {}
-  static async create(session: P2PartySession, offerer: boolean) {
-    const key = async (label: string, usage: KeyUsage) => {
-      const secret = await session.exportSecret(
-        "p2party/one-room/hop-control/v1/" + label,
-      );
-      try {
-        return await crypto.subtle.importKey(
-          "raw",
-          Uint8Array.from(secret.subarray(0, 32)),
-          "AES-GCM",
-          false,
-          [usage],
-        );
-      } finally {
-        secret.fill(0);
-      }
-    };
-    const [a, b] = offerer ? ["offerer", "answerer"] : ["answerer", "offerer"];
-    return new HopControl(await key(a, "encrypt"), await key(b, "decrypt"));
-  }
-  private static params(seq: number): AesGcmParams {
-    const iv = new Uint8Array(12);
-    new DataView(iv.buffer).setUint32(8, seq);
-    const aad = new Uint8Array(5);
-    aad[0] = GROUP_WIRE_CONTROL;
-    new DataView(aad.buffer).setUint32(1, seq);
-    return { name: "AES-GCM", iv, additionalData: aad };
-  }
-  async seal(piece: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-    const seq = this.sent++;
-    if (seq > 0xffff_ffff) throw Error("The hop used up its control records.");
-    const sealed = new Uint8Array(
-      await crypto.subtle.encrypt(
-        HopControl.params(seq),
-        this.sendKey,
-        Uint8Array.from(piece),
-      ),
-    );
-    const record = new Uint8Array(5 + sealed.length);
-    record[0] = GROUP_WIRE_CONTROL;
-    new DataView(record.buffer).setUint32(1, seq);
-    record.set(sealed, 5);
-    return record;
-  }
-  async open(record: Uint8Array): Promise<Uint8Array> {
-    if (record.length < 5 + 16) throw Error("Invalid control record.");
-    const seq = new DataView(record.buffer, record.byteOffset + 1, 4).getUint32(
-      0,
-    );
-    if (seq !== this.received) throw Error("A control record is out of order.");
-    const plain = new Uint8Array(
-      await crypto.subtle.decrypt(
-        HopControl.params(seq),
-        this.receiveKey,
-        Uint8Array.from(record.subarray(5)),
-      ),
-    );
-    this.received++;
-    return plain;
-  }
-}
 type Runtime = {
   sdk: typeof import("../session");
   identity: GroupIdentity;
@@ -141,7 +71,7 @@ export class DynamicGroupLink {
   private readonly stopped = new AbortController();
   private sampleAuthenticatedPair?: () => Promise<void>;
   private session?: P2PartySession;
-  private control?: HopControl;
+  private control?: ControlLane;
   supportsRoomReturn = false;
   private acceptsFiles = false;
   private acceptsTransferableInvites = false;
@@ -149,6 +79,8 @@ export class DynamicGroupLink {
   private pending = 0;
   private queuedBytes = 0;
   private writes: Promise<void> = Promise.resolve();
+  // The peer's candidates that came before its description was applied.
+  private readonly early: (string | null)[] = [];
   get supportsRoomFiles() {
     return this.acceptsFiles;
   }
@@ -222,24 +154,43 @@ export class DynamicGroupLink {
     }
     return link;
   }
-  async description(type: "offer" | "answer") {
+  /**
+   * This end's description, at once: its candidates follow through
+   * {@link onCandidate}. With `gatherMs`, for a code carried by hand, the
+   * description waits for them and holds them.
+   */
+  async description(type: "offer" | "answer", gatherMs?: number) {
     const signal = this.stopped.signal;
     // Applying a remote offer starts ICE connectivity checks. A nominated
     // path and its DTLS handshake must stay on the PC that generated the answer.
     if (type === "answer" || this.runtime.useStun !== "auto")
-      return this.link.local(type, signal);
+      return this.link.local(type, signal, gatherMs);
     const local = await this.localCandidates();
     if (local && !needsPublicCandidate(local.sdp)) return local;
     this.link.close();
     this.link = this.makeLink(true);
-    return this.link.local(type, signal);
+    return this.link.local(type, signal, gatherMs);
   }
+  /** This end's candidates as they are found, after {@link description};
+   * null once there are no more. */
+  onCandidate(listener: (candidate: string | null) => void) {
+    this.link.onCandidate(listener);
+  }
+  /** A candidate the peer trickled (null: it has no more). */
+  async addCandidate(candidate: string | null) {
+    if (this.peer) return this.link.addCandidate(candidate);
+    if (this.early.length >= MAX_LINK_CANDIDATES)
+      throw new Error("The peer sent too many connection candidates.");
+    this.early.push(candidate);
+  }
+  /** Looking at this browser's own candidates decides whether a link needs
+   * an address lookup: a description made for that waits for them. */
   private async localCandidates() {
     const signal = this.scout
       ? AbortSignal.any([this.stopped.signal, this.scout.signal])
       : this.stopped.signal;
     try {
-      return await this.link.local("offer", signal);
+      return await this.link.local("offer", signal, SCOUT_MS);
     } catch (error) {
       if (this.stopped.signal.aborted) throw error;
       return undefined;
@@ -270,6 +221,8 @@ export class DynamicGroupLink {
       contact.fingerprint,
     );
     this.peer = contact;
+    for (const candidate of this.early.splice(0))
+      await this.link.addCandidate(candidate);
   }
   start() {
     if (this.authenticating || !this.peer) return;
@@ -320,7 +273,15 @@ export class DynamicGroupLink {
         await session.destroy();
         signal.throwIfAborted();
       }
-      this.control = await HopControl.create(session, this.offerer);
+      // Every record that is not sealed content travels unpadded on the
+      // hop's control lane.
+      this.control = await ControlLane.create(
+        session,
+        "p2party/one-room/hop-control/v1/",
+        ["offerer", "answerer"],
+        this.offerer,
+        GROUP_WIRE_CONTROL,
+      );
       this.session = session;
       this.report.record("session-ready");
       void this.sampleAuthenticatedPair?.();

@@ -54,6 +54,12 @@ export const START = 0,
   DONE = 5;
 const MAX_BUFFERED = 4 * MAX_RECORD;
 const LABEL = "p2party-volunteer-v1";
+/** How long a description that is carried by hand waits for the browser to
+ * find its candidates: nothing can follow such a description. */
+export const GATHER_MS = 8000;
+/** Candidates one end of a link may trickle, and the length of one. */
+export const MAX_LINK_CANDIDATES = 64;
+export const MAX_CANDIDATE_CHARS = 512;
 
 export function opposite(role: VolunteerRole): VolunteerRole {
   return role === "initiator" ? "responder" : "initiator";
@@ -199,6 +205,10 @@ export interface LinkOptions {
   useStun?: boolean;
   lookupUrls?: string[];
   certificate?: RTCCertificate;
+  /** Use the other end's relay candidates. Without it a link is direct:
+   * a relay candidate in a description refuses it, and a trickled one is
+   * left unused. */
+  allowRelay?: boolean;
   initiator: boolean;
   onRecord: (data: Uint8Array<ArrayBuffer>) => void;
   onFailure: (message: string) => void;
@@ -211,10 +221,20 @@ export class VolunteerLink {
   private closed = false;
   private disconnected?: ReturnType<typeof setTimeout>;
   private interruption?: number;
+  // This end's candidates, kept until someone listens; null ends them.
+  private found: (string | null)[] = [];
+  private gathered = false;
+  private listener?: (candidate: string | null) => void;
+  // The other end's, kept until its description is applied.
+  private readonly early: (string | null)[] = [];
+  private remoteSet = false;
+  private remoteCount = 0;
+  private readonly allowRelay: boolean;
   get disconnectedSince() {
     return this.interruption;
   }
   constructor(options: LinkOptions) {
+    this.allowRelay = options.allowRelay === true;
     this.pc = new RTCPeerConnection({
       ...iceConfig(options.useStun ? (options.lookupUrls ?? []) : []),
       certificates: options.certificate ? [options.certificate] : undefined,
@@ -261,6 +281,14 @@ export class VolunteerLink {
       };
     };
     this.pc.ondatachannel = ({ channel }) => adopt(channel);
+    this.pc.onicecandidate = ({ candidate }) => {
+      // An empty candidate line ends one generation; null ends them all.
+      if (this.closed || this.gathered || candidate?.candidate === "") return;
+      const line = candidate ? candidate.candidate : null;
+      if (line === null) this.gathered = true;
+      if (this.listener) this.listener(line);
+      else this.found.push(line);
+    };
     this.pc.onconnectionstatechange = () => {
       clearTimeout(this.disconnected);
       if (this.pc.connectionState === "disconnected") {
@@ -318,9 +346,18 @@ export class VolunteerLink {
       dc.removeEventListener("bufferedamountlow", check);
     }
   }
+  /**
+   * This end's description. It is returned at once, without candidates:
+   * they follow through {@link onCandidate}, over the path that carries the
+   * description. With `gatherMs`, for a description nothing can follow (a
+   * code carried by hand, or one made only to look at its candidates), it
+   * waits that long for the browser to finish gathering and returns them
+   * inside the description.
+   */
   async local(
     type: "offer" | "answer",
     signal: AbortSignal,
+    gatherMs?: number,
   ): Promise<VolunteerDescription> {
     const pc = this.pc;
     signal.throwIfAborted();
@@ -329,13 +366,13 @@ export class VolunteerLink {
       signal,
     );
     await until(pc.setLocalDescription(description), signal);
-    if (pc.iceGatheringState !== "complete") {
+    if (gatherMs !== undefined && pc.iceGatheringState !== "complete") {
       const gathered = deferred<void>();
       const done = () => {
         if (pc.iceGatheringState === "complete") gathered.resolve();
       };
       pc.addEventListener("icegatheringstatechange", done);
-      const timer = setTimeout(() => gathered.resolve(), 8_000);
+      const timer = setTimeout(() => gathered.resolve(), gatherMs);
       try {
         done();
         await until(gathered.promise, signal);
@@ -346,9 +383,46 @@ export class VolunteerLink {
     }
     const result = { type, sdp: pc.localDescription?.sdp ?? "" };
     fingerprint(result, type);
-    if (!/^a=candidate:/m.test(result.sdp))
-      throw new Error("The browser found no usable network candidate.");
+    if (gatherMs !== undefined) {
+      if (!/^a=candidate:/m.test(result.sdp))
+        throw new Error("The browser found no usable network candidate.");
+      // The description holds the candidates found so far.
+      this.found = this.found.filter((candidate) => candidate === null);
+    }
     return result;
+  }
+  /** This end's candidates as the browser finds them, those found so far
+   * first; null once there are no more. One listener. */
+  onCandidate(listener: (candidate: string | null) => void) {
+    this.listener = listener;
+    for (const candidate of this.found.splice(0)) listener(candidate);
+  }
+  /**
+   * A candidate the other end trickled (null: it has no more). It is kept
+   * until that end's description is applied. A link takes at most
+   * {@link MAX_LINK_CANDIDATES}; one the browser cannot use is skipped.
+   */
+  async addCandidate(candidate: string | null) {
+    if (this.closed) return;
+    if (candidate !== null) {
+      if (
+        typeof candidate !== "string" ||
+        candidate.length > MAX_CANDIDATE_CHARS ||
+        !/^candidate:[\x20-\x7e]+$/u.test(candidate)
+      )
+        throw new Error("Invalid connection candidate.");
+      if (++this.remoteCount > MAX_LINK_CANDIDATES)
+        throw new Error("The peer sent too many connection candidates.");
+      // A direct link leaves a relay candidate unused.
+      if (!this.allowRelay && hasRelayCandidate(candidate)) return;
+    }
+    if (!this.remoteSet) this.early.push(candidate);
+    else await this.apply(candidate);
+  }
+  private async apply(candidate: string | null) {
+    await this.pc
+      .addIceCandidate({ candidate: candidate ?? "", sdpMLineIndex: 0 })
+      .catch(() => {});
   }
   async remote(
     description: VolunteerDescription,
@@ -357,11 +431,13 @@ export class VolunteerLink {
     pinned?: string,
   ) {
     const actual = fingerprint(description, type);
-    if (hasRelayCandidate(description.sdp))
+    if (!this.allowRelay && hasRelayCandidate(description.sdp))
       throw Error("This invitation requires a direct WebRTC connection.");
     if (pinned && actual !== pinned)
       throw new Error("The direct certificate differs from your contact card.");
     await until(this.pc.setRemoteDescription(description), signal);
+    this.remoteSet = true;
+    for (const candidate of this.early.splice(0)) await this.apply(candidate);
   }
   close() {
     if (this.closed) return;

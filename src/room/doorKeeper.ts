@@ -53,8 +53,8 @@ import {
   serveKnock,
   type DoorInstance,
   type DoorRequest,
-  type IntroductionCarrier,
 } from "./doorAdmission";
+import type { IntroductionCarrier } from "./linkExchange";
 
 /** What a member that may hold the door knows of it. */
 export type DoorSecrets = {
@@ -478,6 +478,10 @@ export class DoorKeeper {
         anchor: view.anchor,
         door,
         doorKey: secrets.doorKey!,
+        coordinator: () => {
+          const current = this.host.view();
+          return current?.members.find((m) => m.identity === current.host);
+        },
         refusals: this.refusals,
         admit: this.host.admit,
       });

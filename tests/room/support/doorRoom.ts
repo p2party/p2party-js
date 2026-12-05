@@ -17,6 +17,7 @@ import {
   proveRollingJoin,
   verifyRollingChain,
   verifyRollingGenesis,
+  type RollingCertificate,
   type RollingChain,
   type RollingGrant,
   type RollingMember,
@@ -29,6 +30,7 @@ import {
 } from "../../../src/room/dynamicGroupHistory";
 import type { DynamicFrame } from "../../../src/room/dynamicGroupWire";
 import {
+  packSuccessorProof,
   verifyAdmissionHead,
   type AdmissionDoor,
 } from "../../../src/room/linkAdmission";
@@ -38,11 +40,14 @@ import {
   admitThroughCarrier,
   enterThroughDoor,
   joinThroughCarrier,
-  memoryCarriers,
   type DoorInstance,
   type DoorRequest,
-  type KnownRoom,
 } from "../../../src/room/doorAdmission";
+import {
+  memoryCarriers,
+  type IntroductionCarrier,
+  type KnownRoom,
+} from "../../../src/room/linkExchange";
 import {
   DoorKeeper,
   type DoorKeeperHost,
@@ -219,6 +224,13 @@ export class Room {
     const cert = await certifyRollingChange(view, p, votes);
     this.chain.certificates.push(cert);
     this.view = await applyRollingCertificate(view, cert);
+    this.wake();
+  }
+  // Arrivals waiting for their admission or its refusal.
+  private readonly waiting = new Set<() => void>();
+  private wake() {
+    for (const resolve of this.waiting) resolve();
+    this.waiting.clear();
   }
   /** Admit a member by link, with no door. */
   async join(name: string, guest?: Device) {
@@ -249,41 +261,47 @@ export class Room {
       request?: DoorRequest;
       room?: KnownRoom;
       door?: AdmissionDoor;
-      onUnproven?: () => void;
       /** Someone that plays the coordinator without being it. */
       impostor?: Device;
       /** Change what the coordinator's first message carries. */
       tamper?: (offer: Record<string, unknown>) => Record<string, unknown>;
+      /** Stand between the two ends: see or drop what the coordinator sends. */
+      relay?: (message: Uint8Array) => Uint8Array | undefined;
     } = {},
   ) {
     const coordinator = options.impostor ?? this.devices.get(this.view.host)!;
     if (options.impostor) this.coordinator = options.impostor.card;
     const [host, plain] = memoryCarriers();
-    const tamper = options.tamper;
+    const { tamper, relay } = options;
     let first = true;
-    const guest: typeof plain = !tamper
-      ? plain
-      : {
-          ...plain,
-          async *receive(signal) {
-            for await (const message of plain.receive(signal)) {
-              if (!first) yield message;
-              else {
-                first = false;
-                yield new TextEncoder().encode(
-                  JSON.stringify(
-                    tamper(
-                      JSON.parse(new TextDecoder().decode(message)) as Record<
-                        string,
-                        unknown
-                      >,
+    // What the arrival's end receives, as a holder in between could change
+    // it: the offer's fields, or any message.
+    const guest: IntroductionCarrier =
+      !tamper && !relay
+        ? plain
+        : {
+            ...plain,
+            async *receive(signal) {
+              for await (const message of plain.receive(signal)) {
+                let passed: Uint8Array | undefined = message;
+                if (first && tamper && message[0] === 0x7b) {
+                  first = false;
+                  passed = new TextEncoder().encode(
+                    JSON.stringify(
+                      tamper(
+                        JSON.parse(new TextDecoder().decode(message)) as Record<
+                          string,
+                          unknown
+                        >,
+                      ),
                     ),
-                  ),
-                );
+                  );
+                }
+                if (relay) passed = relay(passed);
+                if (passed) yield passed;
               }
-            }
-          },
-        };
+            },
+          };
     const knockId = crypto
       .getRandomValues(new Uint8Array(16))
       .toBase64(BASE64URL);
@@ -297,8 +315,10 @@ export class Room {
         signer: coordinator.signer,
         knockId,
         door: this.view.door!.epoch,
+        proof: this.proof,
         wasmBinary,
         signal: AbortSignal.timeout(30_000),
+        answerMs: 3000,
       }),
       joinThroughCarrier(guest, {
         group: async () => arrival.group,
@@ -309,7 +329,6 @@ export class Room {
         door: options.door ?? this.door(),
         wasmBinary,
         signal: AbortSignal.timeout(30_000),
-        onUnproven: options.onUnproven,
         // An arrival that stops closes its end, as its knock would.
       }).finally(() => guest.close()),
     ]);
@@ -355,8 +374,13 @@ export class Room {
     };
   }
   // The coordinator's side, as the transport offers it.
+  /** A successor's proof, as the transport makes it for an arrival that
+   * names an earlier coordinator. */
+  proof = async (from?: string) =>
+    packSuccessorProof(this.chain, await this.fresh(), from);
   readonly group = {
-    checkpoint: () => ({ chain: this.chain }) as never,
+    // No WebRTC here: there are no candidates to trickle.
+    trickle: () => undefined,
     createInvite: async (
       _target?: string,
       _ticket?: string,
@@ -423,17 +447,24 @@ export class Room {
     const admitted = () =>
       this.view.members.some((m) => m.identity === guest.card.identity);
     const seen = { answered: 0, refusal: undefined as unknown };
+    // A returning member's verified view: a successor's proof advances it.
+    let stored = known?.stored;
     return {
       guest,
       seen,
       group: {
         contact: guest.card,
+        trickle: () => undefined,
+        advance: async (certificates: readonly RollingCertificate[]) => {
+          for (const certificate of certificates)
+            stored = await applyRollingCertificate(stored!, certificate);
+        },
         answerInvite: async (
           invite: DynamicGroupInvite,
           _coordinator?: RollingMember,
           ticket?: { ticket: string; parent: string },
           _returning?: boolean,
-          door?: AdmissionDoor,
+          via?: { door?: AdmissionDoor },
         ): Promise<DynamicGroupAnswer> => {
           seen.answered++;
           this.links.set(guest.card.identity, async (welcome, page) => {
@@ -444,14 +475,15 @@ export class Room {
                   invite,
                   welcome,
                   page,
-                  door,
+                  door: via?.door,
                   ticket,
-                  base: known?.stored,
+                  base: stored,
                   holdDoor: true,
                 })
               ).proof;
             } catch (error) {
               seen.refusal = error;
+              this.wake();
               throw error;
             }
           });
@@ -466,10 +498,20 @@ export class Room {
             },
           };
         },
+        // As the transport's: admitted, or this browser's own refusal,
+        // ahead of whatever ended the wait.
         waitForAdmission: async (_invite: unknown, signal?: AbortSignal) => {
-          if (seen.refusal) throw seen.refusal;
-          signal?.throwIfAborted();
-          if (!admitted()) throw Error("Not admitted.");
+          for (;;) {
+            if (admitted()) return;
+            if (seen.refusal) throw seen.refusal;
+            signal?.throwIfAborted();
+            await new Promise<void>((resolve) => {
+              this.waiting.add(resolve);
+              signal?.addEventListener("abort", () => resolve(), {
+                once: true,
+              });
+            });
+          }
         },
       },
     };
@@ -505,6 +547,7 @@ export class Room {
           signer: this.founder.signer,
           knockId,
           door: this.view.door!.epoch,
+          proof: this.proof,
           wasmBinary,
           signal,
         }),

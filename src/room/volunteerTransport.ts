@@ -28,6 +28,7 @@ import {
   validateContact,
   deferred,
   fingerprint,
+  GATHER_MS,
   unhex,
   packet,
   until,
@@ -198,7 +199,7 @@ export function createVolunteerRelay(
         answered: false,
       });
       try {
-        return await link.local("offer", life.signal);
+        return await link.local("offer", life.signal, GATHER_MS);
       } catch (error) {
         fail("Could not gather a volunteer link.");
         throw error;
@@ -485,7 +486,7 @@ export async function createVolunteerEndpoint(
       });
       try {
         await hop.remote(offer, "offer", life.signal);
-        return await hop.local("answer", life.signal);
+        return await hop.local("answer", life.signal, GATHER_MS);
       } catch (error) {
         fail("The volunteer offer could not be answered.");
         throw error;

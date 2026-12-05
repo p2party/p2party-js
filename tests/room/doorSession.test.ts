@@ -1,14 +1,27 @@
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
 import * as session from "../../src/session";
-import { DoorKnockEnded } from "../../src/room/doorSignaling";
 import {
+  DoorKnockEnded,
+  newDoorSigningKey,
+  type DoorSignaling,
+} from "../../src/room/doorSignaling";
+import {
+  DOOR_SHORT_BYTES,
+  DoorBudgetExceeded,
   DoorHandshakeFailed,
   DoorRefusals,
   holdDoorSession,
   openDoorSession,
 } from "../../src/room/doorSession";
+import { readHello, serveKnock, signHello } from "../../src/room/doorAdmission";
+import { DoorSquatted } from "../../src/room/connectionProblems";
+import { rollingInviteLink } from "../../src/room/rollingGroupInvite";
+import type { DynamicGroupInvite } from "../../src/room/dynamicGroupTransport";
+import type { RollingMember } from "../../src/room/rollingGroupMembership";
 import { knockPair } from "./support/doorFakes";
+import { fakeSdp, Room } from "./support/doorRoom";
+import { randomHex } from "./support/rollingGroup";
 
 const pin = crypto.getRandomValues(new Uint8Array(32));
 const key = () => crypto.getRandomValues(new Uint8Array(32));
@@ -143,5 +156,216 @@ describe("the door's PIN session", () => {
     ]);
     expect(h).toBeDefined();
     await Promise.all([a.destroy(), h!.destroy()]);
+  });
+});
+
+describe("short records beside the cells", () => {
+  const json = (value: unknown) =>
+    new TextEncoder().encode(JSON.stringify(value));
+  async function channels() {
+    const { arrival, holder } = knockPair();
+    const [a, h] = await Promise.all([
+      openDoorSession(arrival, options()),
+      holdDoorSession(holder, { ...options(), refusals: new DoorRefusals() }),
+    ]);
+    return { a, h: h!, arrival, holder };
+  }
+
+  test("a knock carries the offer, a 160 KiB proof in pieces, the candidates and the outcome", async () => {
+    const { a, h, holder } = await channels();
+    await a.send({ t: "request", kind: "join" });
+    await h.receive();
+    await h.send({ t: "hello", m: { invite: "x".repeat(20_000) } });
+    expect((await a.receive()).t).toBe("hello");
+    // The largest proof a coordinator makes: ten full pieces and a rest.
+    const total = 160 * 1024;
+    const pieces: Uint8Array[] = [];
+    for (let at = 0; at < total; at += 16_000) {
+      const piece = new Uint8Array(2 + Math.min(16_000, total - at)).fill(7);
+      piece[0] = 1;
+      piece[1] = pieces.length;
+      pieces.push(piece);
+    }
+    expect(pieces.length).toBe(11);
+    for (const piece of pieces) await h.short(piece);
+    for (const piece of pieces) {
+      const record = await a.receive();
+      expect(record.t).toBe("short");
+      expect(Buffer.from(record.bytes as Uint8Array)).toEqual(
+        Buffer.from(piece),
+      );
+    }
+    // Long records stop where the reserve for candidates begins.
+    let more = 0;
+    for (;;) {
+      try {
+        await h.short(pieces[0]);
+        more++;
+      } catch (error) {
+        expect(error).toBeInstanceOf(DoorBudgetExceeded);
+        break;
+      }
+    }
+    expect(more).toBeLessThan(3);
+    for (let i = 0; i < more; i++) await a.receive();
+    // The candidates and the outcome still fit, whatever came before.
+    const candidate = json({ ice: "candidate:" + "9".repeat(240) });
+    for (let i = 0; i < 33; i++) await h.short(candidate);
+    await h.short(json({ joined: true }));
+    for (let i = 0; i < 33; i++)
+      expect((await a.receive()).bytes).toEqual(candidate);
+    expect(
+      new TextDecoder().decode((await a.receive()).bytes as Uint8Array),
+    ).toBe('{"joined":true}');
+    // And nothing beyond what the server allows a knock each way.
+    expect(holder.budget.frames).toBeGreaterThanOrEqual(0);
+    expect(holder.budget.bytes).toBeGreaterThanOrEqual(0);
+    await expect(h.send({ t: "carry", d: "AQ" })).rejects.toBeInstanceOf(
+      DoorBudgetExceeded,
+    );
+    await Promise.all([a.destroy(), h.destroy()]);
+  });
+
+  test("a short record is at most one frame, in order, and never replayed", async () => {
+    const { a, h, arrival, holder } = await channels();
+    await expect(
+      h.short(new Uint8Array(DOOR_SHORT_BYTES + 1)),
+    ).rejects.toBeInstanceOf(DoorBudgetExceeded);
+    await h.short(new Uint8Array(DOOR_SHORT_BYTES).fill(1));
+    expect(((await a.receive()).bytes as Uint8Array).length).toBe(
+      DOOR_SHORT_BYTES,
+    );
+    // A session message cannot pass for a short record.
+    await h.send({ t: "short", bytes: [1] });
+    await expect(a.receive()).rejects.toThrow("Invalid door message");
+    void arrival;
+    void holder;
+    await Promise.all([a.destroy(), h.destroy()]);
+  });
+});
+
+describe("the holder's hello names who the arrival answers", () => {
+  async function offered() {
+    const room = await Room.sized(2);
+    const { arrival, holder } = knockPair(room.words.locator);
+    const [a, h] = await Promise.all([
+      openDoorSession(arrival, options()),
+      holdDoorSession(holder, { ...options(), refusals: new DoorRefusals() }),
+    ]);
+    const invite = await room.group.createInvite(
+      undefined,
+      undefined,
+      false,
+      undefined,
+      { door: 1 },
+    );
+    return { room, a, h: h!, invite, arrival, holder };
+  }
+  const swap = (invite: DynamicGroupInvite, to: RollingMember) => ({
+    ...invite,
+    coordinator: to,
+    description: {
+      type: "offer" as const,
+      sdp: fakeSdp(to.fingerprint, "actpass"),
+    },
+  });
+
+  test("an offer that names anyone but the coordinator the hello covers is a squat, before any description", async () => {
+    const { room, a, h, invite } = await offered();
+    const door = room.view.door!;
+    const hello = await signHello(h, door, room.doorKey, invite);
+    const commitment = room.words.locatorCommitment;
+    const record = (offer: DynamicGroupInvite) => ({
+      ...hello,
+      m: { invite: rollingInviteLink(offer), prekey: "AA" },
+    });
+    const read = await readHello(a, record(invite), commitment);
+    expect(read.invite.coordinator).toEqual(invite.coordinator);
+    expect(read.invite.head).toBe(invite.head);
+    // The holder's hello covers one coordinator, with its connection
+    // certificate, at one anchor and head.
+    const other = room.view.members.find(
+      (m) => m.identity !== invite.coordinator.identity,
+    )!;
+    for (const offer of [
+      swap(invite, other),
+      swap(invite, { ...invite.coordinator, fingerprint: randomHex(32) }),
+      { ...invite, head: randomHex(64) },
+      { ...invite, anchor: randomHex(64) },
+    ])
+      await expect(
+        readHello(a, record(offer), commitment),
+      ).rejects.toBeInstanceOf(DoorSquatted);
+    // A hello for another locator, or made in another session.
+    await expect(
+      readHello(a, record(invite), randomHex(64)),
+    ).rejects.toBeInstanceOf(DoorSquatted);
+    const elsewhere = await offered();
+    await expect(
+      readHello(elsewhere.a, record(invite), commitment),
+    ).rejects.toBeInstanceOf(DoorSquatted);
+    // A key that knows the words but is not the door's.
+    const stranger = await newDoorSigningKey();
+    await expect(
+      readHello(
+        a,
+        {
+          ...(await signHello(h, door, stranger, invite)),
+          m: { invite: rollingInviteLink(invite) },
+        },
+        commitment,
+      ),
+    ).rejects.toBeInstanceOf(DoorSquatted);
+    await Promise.all([a.destroy(), h.destroy()]);
+  });
+
+  test("a holder passes on no offer but its own coordinator's", async () => {
+    const { room, a, invite, holder } = await offered();
+    const other = room.view.members.find(
+      (m) => m.identity !== invite.coordinator.identity,
+    )!;
+    const steps: string[] = [];
+    // Serve the same knock again as the holder would: its session is the
+    // one `offered` opened, so use a fresh pair.
+    void holder;
+    await a.destroy();
+    const pair = knockPair(room.words.locator);
+    const serving = serveKnock(
+      pair.holder,
+      { loginKey: key() } as unknown as DoorSignaling,
+      {
+        sdk: session,
+        wasmBinary,
+        origin,
+        pin,
+        anchor: room.view.anchor,
+        door: room.view.door!,
+        doorKey: room.doorKey,
+        coordinator: () => room.host(),
+        refusals: new DoorRefusals(),
+        // A coordinator's reply that names another member.
+        admit: (_request, carrier) =>
+          carrier.send(
+            new TextEncoder().encode(
+              JSON.stringify({
+                invite: rollingInviteLink(swap(invite, other)),
+              }),
+            ),
+          ),
+        onStep: (step) => steps.push(step),
+      },
+    );
+    const channel = await openDoorSession(pair.arrival, options());
+    await channel.send({ t: "request", kind: "join" });
+    const record = await channel.receive();
+    // No hello: the holder refused, and says so in a short record.
+    expect(record.t).toBe("short");
+    expect(
+      JSON.parse(new TextDecoder().decode(record.bytes as Uint8Array)),
+    ).toEqual({ refused: "The room did not admit this arrival." });
+    pair.arrival.end("gone");
+    await serving;
+    expect(steps).toEqual(["failed"]);
+    await channel.destroy();
   });
 });

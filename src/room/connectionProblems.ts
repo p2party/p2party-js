@@ -17,6 +17,7 @@ export const connectionProblemWords = {
     "The room behind this door could not prove who admits its members. You were not added to it.",
   "door-stale":
     "The room did not confirm that this door is current. Ask for its new words.",
+  "link-too-old": "This link is too old for this room. Ask for a new link.",
 } as const;
 
 export type ConnectionProblem = keyof typeof connectionProblemWords;
@@ -58,6 +59,15 @@ export class DoorCoordinatorUnproven extends IntroductionError {
   constructor(cause?: unknown) {
     super("door-unproven", cause);
     this.name = "DoorCoordinatorUnproven";
+  }
+}
+/** The room's coordinator is no longer the one this link or this member's
+ * stored seat names, and the room could not show, inside the door session,
+ * the changes that prove its successor. Nothing was sent to it. */
+export class LinkTooOld extends IntroductionError {
+  constructor(cause?: unknown) {
+    super("link-too-old", cause);
+    this.name = "LinkTooOld";
   }
 }
 /** The head a newcomer was shown has a stale door, or too few of its

@@ -30,16 +30,23 @@ import {
   DoorNotCurrent,
   DoorSquatted,
 } from "./connectionProblems";
-import { doorCurrent, verifyDoorFreshness } from "./doorFreshness";
 import {
+  doorCurrent,
+  verifyDoorFreshness,
+  type DoorFreshness,
+} from "./doorFreshness";
+import {
+  exact,
   sameMember,
+  type RollingCertificate,
+  type RollingChain,
   type RollingGrant,
   type RollingMember,
   type RollingView,
 } from "./rollingGroupRecords";
 import {
-  verifyRollingChain,
-  type RollingChain,
+  applyRollingCertificate,
+  verifyRollingGenesis,
 } from "./rollingGroupMembership";
 
 /** What a completed door session established for an arrival: the commitment
@@ -71,9 +78,11 @@ export type AdmissionHead = {
 /**
  * Check the head a newcomer's chain reached before it signs its admission.
  * Throws `DoorCoordinatorUnproven` when the head is not the invitation's or
- * its coordinator is not the link's other end, `DoorSquatted` when the door
- * the newcomer knocked at is not the head's, and `DoorNotCurrent` when that
- * door is stale or too few members signed that the head is current.
+ * its coordinator is not the link's other end; for an arrival through a
+ * door that is `DoorSquatted`, since the door's holder vouched for that
+ * coordinator and head, as it is when the door the arrival knocked at is
+ * not the head's. Throws `DoorNotCurrent` when that door is stale or too
+ * few members signed that the head is current.
  */
 export async function verifyAdmissionHead(a: AdmissionHead): Promise<void> {
   const { verified } = a;
@@ -89,7 +98,7 @@ export async function verifyAdmissionHead(a: AdmissionHead): Promise<void> {
       (verified.invitation !== a.ticket.ticket ||
         verified.invitationParent !== a.ticket.parent))
   )
-    throw new DoorCoordinatorUnproven();
+    throw a.door ? new DoorSquatted() : new DoorCoordinatorUnproven();
   if (!a.door) return;
   const record = verified.door;
   if (a.returning) {
@@ -111,10 +120,11 @@ export async function verifyAdmissionHead(a: AdmissionHead): Promise<void> {
 
 // ------------------------------------------------- a successor's proof
 
-/** The most a successor's proof may take in a door session, compressed. */
-export const SUCCESSOR_PROOF_BYTES = 96 * 1024;
+/** The most a successor's proof may take, compressed: what one knock can
+ * carry to an arrival beside the offer, the candidates and the outcome. */
+export const SUCCESSOR_PROOF_BYTES = 160 * 1024;
 /** The most a proof may expand to: a bound on what is read, not a format. */
-const SUCCESSOR_PLAIN_BYTES = 4 * 1024 * 1024;
+const SUCCESSOR_PLAIN_BYTES = 8 * 1024 * 1024;
 
 /** Read a stream to its end, or fail once it passes `limit` bytes. */
 async function drain(stream: ReadableStream<Uint8Array>, limit: number) {
@@ -129,23 +139,39 @@ async function drain(stream: ReadableStream<Uint8Array>, limit: number) {
 }
 
 /**
- * The certified chain as one door field: raw DEFLATE of its JSON, or
- * undefined when it would not fit a door session. A newcomer whose
- * invitation names a coordinator that has since been replaced is shown this
- * before it answers, so that it reveals its connection description only to
- * a coordinator the chain certifies.
+ * The proof a coordinator shows a newcomer whose invitation names an
+ * earlier coordinator, or a returning member that stored one: the certified
+ * changes that made it the coordinator, and members' signatures that its
+ * head is current. Raw DEFLATE of the JSON `{genesis?, certificates,
+ * fresh}`; undefined when it is larger than a door carries or cannot be
+ * made.
  *
- * The proof runs from the founding record, not from the invitation's head:
- * a head is the digest of the change that made it and does not commit to the
- * member set, so the changes after it cannot be checked without the ones
- * before it.
+ * - For a newcomer the changes run from the founding record: a head is the
+ *   digest of the change that made it and does not commit to the member
+ *   set, so the changes after the invitation's head cannot be checked
+ *   without the ones before it.
+ * - For a returning member they run from `from`, the head it stored, which
+ *   must be one this chain passed through.
  */
 export async function packSuccessorProof(
-  chain: unknown,
+  chain: RollingChain,
+  fresh: readonly DoorFreshness[] | undefined,
+  from?: string,
 ): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  if (!fresh?.length) return undefined;
+  let proof: Record<string, unknown>;
+  if (from === undefined)
+    proof = { genesis: chain.genesis, certificates: chain.certificates, fresh };
+  else {
+    const start = chain.certificates.findIndex(
+      (certificate) => certificate.proposal.parent === from,
+    );
+    if (start < 0) return undefined;
+    proof = { certificates: chain.certificates.slice(start), fresh };
+  }
   try {
     return await drain(
-      new Blob([JSON.stringify(chain)])
+      new Blob([JSON.stringify(proof)])
         .stream()
         .pipeThrough(new CompressionStream("deflate-raw")),
       SUCCESSOR_PROOF_BYTES,
@@ -155,47 +181,82 @@ export async function packSuccessorProof(
   }
 }
 
+/** What an arrival held of the room before the door: a link's anchor, head
+ * and coordinator, or, for a returning member, the view it stored. */
+export type KnownPosition = {
+  anchor: string;
+  head: string;
+  coordinator: string;
+  view?: RollingView;
+};
+
 /**
- * A newcomer's check, inside the door session and before it answers: the
- * chain verifies from the anchor its invitation names to the head it is
- * offered, the invitation's own head and coordinator are on that chain, and
- * the coordinator certified at the offered head is the one that offers.
+ * An arrival's check, inside the door session and before it makes a
+ * description: the changes verify from what it holds (the founding record
+ * under its anchor, or its stored view) to the head it is offered; the
+ * position its invitation names is one the chain passed through, with the
+ * coordinator it names; the coordinator certified at the offered head is
+ * the one that offers; and a recent quorum of that head's members signed
+ * that it is the room's current head, so a removed coordinator cannot show
+ * the prefix in which it was elected.
+ *
+ * The coordinator is followed through the verified view after every
+ * change, whatever kind of change moved it.
  */
 export async function verifySuccessorProof(
   proof: Uint8Array,
-  known: { anchor: string; head: string; coordinator: string },
+  known: KnownPosition,
   offered: { head: string; coordinator: RollingMember },
-): Promise<RollingView> {
+  now?: number,
+): Promise<{ view: RollingView; certificates: RollingCertificate[] }> {
   try {
     if (proof.length > SUCCESSOR_PROOF_BYTES)
       throw Error("The proof is larger than a door carries.");
-    const chain: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(
-        await drain(
-          new Blob([Uint8Array.from(proof)])
-            .stream()
-            .pipeThrough(new DecompressionStream("deflate-raw")),
-          SUCCESSOR_PLAIN_BYTES,
+    const { genesis, certificates, fresh } = exact(
+      JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(
+          await drain(
+            new Blob([Uint8Array.from(proof)])
+              .stream()
+              .pipeThrough(new DecompressionStream("deflate-raw")),
+            SUCCESSOR_PLAIN_BYTES,
+          ),
         ),
       ),
+      ["genesis", "certificates", "fresh"],
     );
-    const view = await verifyRollingChain(chain, known.anchor, offered.head);
-    const coordinator = view.members.find((m) => m.identity === view.host);
-    if (!coordinator || !sameMember(coordinator, offered.coordinator))
-      throw Error("The chain certifies another coordinator.");
-    // The invitation's own position lies on this chain: the head it names
-    // is one the chain passed through, coordinated there by the member it
-    // names. Only a handoff changes the coordinator.
-    const { genesis, certificates } = chain as RollingChain;
-    let host = genesis.founder.identity,
-      onChain = false;
-    for (const { proposal } of certificates) {
-      onChain ||= proposal.parent === known.head && host === known.coordinator;
-      if (proposal.type === "handoff") host = proposal.successor;
+    if (!Array.isArray(certificates))
+      throw Error("Invalid room membership history.");
+    let view: RollingView;
+    if (known.view) {
+      if (
+        genesis !== undefined ||
+        known.view.anchor !== known.anchor ||
+        known.view.head !== known.head ||
+        known.view.host !== known.coordinator
+      )
+        throw Error("The proof does not start at this member's head.");
+      view = known.view;
+    } else view = await verifyRollingGenesis(genesis, known.anchor);
+    const at = (v: RollingView) =>
+      v.head === known.head && v.host === known.coordinator;
+    let onChain = at(view);
+    const applied: RollingCertificate[] = [];
+    for (const certificate of certificates as RollingCertificate[]) {
+      view = await applyRollingCertificate(view, certificate);
+      applied.push(certificate);
+      onChain ||= at(view);
     }
-    onChain ||= view.head === known.head && host === known.coordinator;
     if (!onChain) throw Error("The invitation is not from this room's chain.");
-    return view;
+    const coordinator = view.members.find((m) => m.identity === view.host);
+    if (
+      view.head !== offered.head ||
+      !coordinator ||
+      !sameMember(coordinator, offered.coordinator)
+    )
+      throw Error("The chain certifies another coordinator.");
+    await verifyDoorFreshness(view, fresh, now);
+    return { view, certificates: applied };
   } catch (cause) {
     throw new DoorCoordinatorUnproven(cause);
   }

@@ -415,8 +415,8 @@ describe("finding 3: a member that leaves for good makes the door stale", () => 
 describe("finding 12: bounded in-band door sessions", () => {
   test("a forwarder that sends more records than a session carries ends it", async () => {
     const link = new LinkCarrier("k".repeat(22), "door-reply", async () => {});
-    for (let i = 0; i < 9; i++) link.push(i, Uint8Array.of(i));
-    // The ninth unread record overflowed the inbox: the session ended.
+    for (let i = 0; i < 49; i++) link.push(i, Uint8Array.of(i));
+    // The forty-ninth unread record overflowed the inbox: the session ended.
     const reader = link.receive(AbortSignal.timeout(1000));
     const got: number[] = [];
     await expect(
@@ -424,7 +424,7 @@ describe("finding 12: bounded in-band door sessions", () => {
         for await (const m of reader) got.push(m[0]);
       })(),
     ).rejects.toThrow("more than it may");
-    expect(got.length).toBeLessThanOrEqual(8);
+    expect(got.length).toBeLessThanOrEqual(48);
     const long = new LinkCarrier("k".repeat(22), "door-reply", async () => {});
     long.push(0, new Uint8Array(1024 * 1024 + 1));
     await expect(

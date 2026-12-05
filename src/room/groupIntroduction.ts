@@ -37,7 +37,7 @@ import {
   MAX_BLIND_GROUP_CODE,
   privateGroupInviteFragment,
 } from "./privateGroupInviteRoute";
-import { roomPilot, roomPublicOrigin } from "./environment";
+import { roomPilot, roomPublicOrigin, type BrowserPeer } from "./environment";
 import {
   createRollingSigner,
   isGroupIdentity,
@@ -49,15 +49,14 @@ import { hex, unhex } from "./volunteerChannels";
 import { validRollingRoomId } from "./rollingGroupRecords";
 import { VOLUNTEER_INTRO_MS } from "./volunteerLimits";
 import {
-  readRollingInvite,
-  readRollingReply,
-  rollingInviteLink,
-  rollingReplyText,
-} from "./rollingGroupInvite";
+  answerLink,
+  offerLink,
+  type IntroductionCarrier,
+} from "./linkExchange";
 import { type BlindService, type PrivateOptions } from "./roomOptions";
 import type { SignedRoomLookup } from "./roomLookup";
 import { readSignedLookup, signedLookupFields } from "./roomLookupAuthority";
-import type { DynamicGroup, DynamicGroupInvite } from "./dynamicGroupTransport";
+import type { DynamicGroup } from "./dynamicGroupTransport";
 
 import type { GroupOpening } from "./groupOpenings";
 import {
@@ -514,8 +513,20 @@ type Meet = {
   onAdmitted?: (anchor: string) => void;
   reserve?: boolean;
 };
-const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
+/** An introduced pair as a door's carrier: each message waits at most 45 s
+ * for the next. */
+function peerCarrier(peer: BrowserPeer): IntroductionCarrier {
+  return {
+    send: (message) => peer.send(message),
+    async *receive(signal) {
+      for (;;) {
+        signal.throwIfAborted();
+        yield await peer.receive(45_000);
+      }
+    },
+    close() {},
+  };
+}
 /** Blind discovery introduces exactly one pair. Carry the established group's
  * existing, certificate-pinned invitation and reply over that private channel. */
 export async function listenForGuest(options: Meet) {
@@ -683,7 +694,6 @@ export async function meetGroup({
     blindSecretBytes(opening?.secret ?? entry.secret),
   );
   let peer: Awaited<ReturnType<typeof connectBlindPeer>> | undefined;
-  let pendingInvite: string | undefined;
   try {
     peer = await connectBlindPeer({
       invite,
@@ -704,99 +714,64 @@ export async function meetGroup({
     const ticket = entry.authority
       ? await introductionCommitment(introductionContact(entry))
       : undefined;
+    // The introduced pair is this door's carrier. Both ends run the
+    // exchange every door runs (linkExchange.ts): the offer, the answer,
+    // each end's candidates as they are found, and the outcome.
+    const carrier = peerCarrier(peer);
     if (host) {
-      // The certified outer invitation already supplied the room's lookup policy.
-      const request = await group.createInvite(
-        reconnect,
-        ticket,
-        false,
-        membersOnly
-          ? "members-only"
-          : reusableGroupEntry(entry)
-            ? "member-link"
-            : undefined,
-      );
-      pendingInvite = request.id;
-      await peer.send(encoder.encode(rollingInviteLink(request)));
-      const message = decoder.decode(await peer.receive(45_000));
-      const verified = ticket
-        ? await verifyGuestReply(entry, ticket, message)
-        : message;
-      const returning = verified.startsWith("p2party-room-return/v1\n");
-      const answer = readRollingReply(
-        returning
-          ? verified.slice("p2party-room-return/v1\n".length)
-          : verified,
-        request,
-      );
-      onAcceptingAnswer?.();
-      await group.acceptAnswer(answer, answer.member, returning);
-      if (!returning && reusableGroupEntry(entry))
-        await group.prepareHandoff(active);
-      await peer.send(encoder.encode("joined"));
+      await offerLink(carrier, {
+        group,
+        // The certified outer invitation already supplied the room's lookup
+        // policy.
+        invite: () =>
+          group.createInvite(
+            reconnect,
+            ticket,
+            false,
+            membersOnly
+              ? "members-only"
+              : reusableGroupEntry(entry)
+                ? "member-link"
+                : undefined,
+          ),
+        // A guest proves it holds the link before the room admits it.
+        ...(ticket && {
+          verify: (answer: string) => verifyGuestReply(entry, ticket, answer),
+        }),
+        signal: active,
+        answerMs: 45_000,
+        onAnswer: onAcceptingAnswer,
+        afterAccept: async (returning) => {
+          if (!returning && reusableGroupEntry(entry))
+            await group.prepareHandoff(active);
+        },
+      });
     } else {
-      const request: DynamicGroupInvite = readRollingInvite(
-        decoder.decode(await peer.receive(45_000)),
-      );
-      if (
-        request.groupId !== entry.groupId ||
-        (entry.authority
-          ? request.anchor !== entry.authority.anchor
-          : request.coordinator.identity !== entry.coordinator)
-      )
-        throw Error("The invitation belongs to another group or host.");
-      const answer = await group.answerInvite(
-        request,
-        request.coordinator,
-        ticket && entry.authority
-          ? { ticket, parent: entry.authority.parent }
-          : undefined,
-        roomReturn || !!reconnect,
-      );
-      const reply =
-        (roomReturn ? "p2party-room-return/v1\n" : "") +
-        rollingReplyText(answer, request);
-      await peer.send(
-        encoder.encode(
-          ticket ? await signGuestReply(entry, ticket, reply) : reply,
-        ),
-      );
-      let receipt: Uint8Array | undefined;
-      try {
-        receipt = await peer.receive(45_000);
-      } catch (error) {
-        signal.throwIfAborted();
-        // Group signatures and the invitation were checked before the reply.
-        // A broken introduction may lose the final receipt while the separate
-        // group edge is still installing the quorum-signed membership.
-        const reason = (error as { reason?: unknown } | null)?.reason;
-        if (
-          reconnect ||
-          !(error instanceof Error) ||
-          !(
-            error.name === "PrototypeRunTimeoutError" ||
-            (error.name === "WebRtcProviderError" && reason === "closed") ||
-            (error.name === "PrototypeSessionEndedError" &&
-              reason === "receive-deadline")
-          )
-        )
-          throw error;
-      }
-      if (receipt !== undefined && decoder.decode(receipt) !== "joined")
-        throw Error("Unconfirmed group admission.");
-      if (!reconnect && !roomReturn) {
-        await group.waitForAdmission(request, active);
-        signal.throwIfAborted();
-        onAdmitted?.(request.anchor);
-      } else signal.throwIfAborted();
+      const { invite: request } = await answerLink(carrier, {
+        group: () => Promise.resolve(group),
+        // A link with an authority names the room by its anchor and follows
+        // its coordinator; one without names the coordinator alone.
+        room: {
+          groupId: entry.groupId,
+          ...(entry.authority
+            ? { anchor: entry.authority.anchor }
+            : { coordinator: entry.coordinator }),
+        },
+        ticket:
+          ticket && entry.authority
+            ? { ticket, parent: entry.authority.parent }
+            : undefined,
+        returning: roomReturn || !!reconnect,
+        announceReturn: roomReturn,
+        ...(ticket && {
+          prove: (reply: string) => signGuestReply(entry, ticket, reply),
+        }),
+        signal: active,
+      });
+      signal.throwIfAborted();
+      if (!reconnect && !roomReturn) onAdmitted?.(request.anchor);
     }
   } finally {
-    if (pendingInvite)
-      try {
-        group.cancelInvite(pendingInvite);
-      } catch {
-        /* A signed admission ballot must finish. */
-      }
     invite.secret.fill(0);
     await peer?.stop();
     if (pair && localClaim)

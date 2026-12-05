@@ -32,6 +32,7 @@ import {
   deadline,
   deferred,
   fingerprint,
+  GATHER_MS,
   until,
   type VolunteerDescription,
 } from "./volunteerChannels";
@@ -74,12 +75,13 @@ import {
 } from "./doorKeeper";
 import {
   admitThroughCarrier,
+  doorRequest,
   forwardAdmission,
   LinkCarrier,
   type DoorInstance,
   type DoorRequest,
-  type IntroductionCarrier,
 } from "./doorAdmission";
+import type { IntroductionCarrier } from "./linkExchange";
 import {
   exportDoorKey,
   importDoorKey,
@@ -97,7 +99,11 @@ import {
   DoorFreshnessBook,
   signDoorFreshness,
 } from "./doorFreshness";
-import { verifyAdmissionHead, type AdmissionDoor } from "./linkAdmission";
+import {
+  packSuccessorProof,
+  verifyAdmissionHead,
+  type AdmissionDoor,
+} from "./linkAdmission";
 import { sameMember as same } from "./rollingGroupRecords";
 import {
   DoorDirectory,
@@ -399,10 +405,32 @@ export type DynamicGroup = {
     trustedCoordinator: RollingMember,
     ticket?: { ticket: string; parent: string },
     returning?: boolean,
-    /** The door this browser came through: checked against the certified
-     * head over the link, before it signs its admission. */
-    door?: AdmissionDoor,
+    via?: {
+      /** The door this browser came through: checked against the certified
+       * head over the link, before it signs its admission. */
+      door?: AdmissionDoor;
+      /** False when a carrier takes this link's candidates after its
+       * description ({@link DynamicGroup.trickle}); otherwise the answer is
+       * a code carried by hand and waits for them. */
+      handCarried?: boolean;
+    },
   ): Promise<DynamicGroupAnswer>;
+  /**
+   * Trickle ICE for the link invitation `id` negotiates, when its offer or
+   * answer was made with `handCarried` false: `found` receives this end's
+   * candidates as the browser finds them (null: no more), and the result
+   * takes the other end's. Undefined once the invitation is gone.
+   */
+  trickle(
+    id: string,
+    found: (candidate: string | null) => void,
+  ): ((candidate: string | null) => Promise<void>) | undefined;
+  /** The verified view this member holds: what a returning member knows of
+   * its room before it knocks. */
+  view(): RollingView | undefined;
+  /** Extend this member's verified chain with certificates it was shown
+   * before a link exists (a successor's proof at a door). */
+  advance(certificates: readonly RollingCertificate[]): Promise<void>;
   acceptAnswer(
     reply: DynamicGroupAnswer,
     trustedGuest: RollingMember,
@@ -1155,6 +1183,12 @@ export async function createDynamicGroup(
       signer,
       knockId,
       door: v.door.epoch,
+      // For an arrival that names an earlier coordinator: the changes that
+      // made this one, with the members' signatures that its head is current.
+      proof: async (from) =>
+        view === v && chain
+          ? packSuccessorProof(chain, freshBook.attestation(v), from)
+          : undefined,
       wasmBinary,
       signal,
     });
@@ -1235,14 +1269,7 @@ export async function createDynamicGroup(
       return;
     let request: DoorRequest;
     try {
-      const raw = JSON.parse(new TextDecoder().decode(f.bytes)) as DoorRequest;
-      if (
-        raw?.t !== "request" ||
-        (raw.kind !== "join" &&
-          (raw.kind !== "return" || !isGroupIdentity(raw.seat)))
-      )
-        return;
-      request = raw;
+      request = doorRequest(JSON.parse(new TextDecoder().decode(f.bytes)));
     } catch {
       return;
     }
@@ -1874,6 +1901,8 @@ export async function createDynamicGroup(
       clearAttempt(id);
       clearSync(edge);
     }
+    for (const [invitation, known] of inviteEdges)
+      if (known === edge) inviteEdges.delete(invitation);
     if (sponsor?.edge === edge && !sponsor.voted) finishInvite(false);
     if (closed) return;
     if (
@@ -2008,7 +2037,7 @@ export async function createDynamicGroup(
         frame: (edge, data) => {
           // Independent links may gather candidates concurrently. Membership
           // changes remain serialized and signal() rechecks the certified head.
-          if (data.kind === "signal") {
+          if (data.kind === "signal" || data.kind === "candidate") {
             void receive(edge, data).catch(() =>
               edge.close("Invalid certified introduction."),
             );
@@ -2493,9 +2522,60 @@ export async function createDynamicGroup(
         head,
         description,
       });
+      trickleThrough(edge, via, id, token);
     } catch {
       edge.close("Could not establish a direct member connection.");
     }
+  }
+  /** Send a member link's candidates after its description, through the
+   * member that carried the description. */
+  function trickleThrough(
+    edge: DynamicGroupLink,
+    via: string,
+    to: string,
+    token: string,
+  ) {
+    edge.onCandidate((candidate) => {
+      if (edges.get(to) !== edge) return;
+      void route(via, {
+        kind: "candidate",
+        from: self,
+        to,
+        via,
+        token,
+        candidate,
+      }).catch(() => {});
+    });
+  }
+  /** A member's trickled candidate: passed on as its description was, or
+   * applied to the link attempt its token names. */
+  async function candidate(source: string, f: DynamicFrame) {
+    if (
+      !view ||
+      !localMember() ||
+      !isGroupIdentity(f.from) ||
+      !isGroupIdentity(f.to) ||
+      !isGroupIdentity(f.via) ||
+      !validRollingRoomId(f.token) ||
+      !member(f.from) ||
+      !member(f.to) ||
+      !member(f.via) ||
+      new Set([f.from, f.to, f.via]).size !== 3 ||
+      !permitted(f.from, f.to) ||
+      (f.candidate !== null && typeof f.candidate !== "string")
+    )
+      return;
+    if (f.via === self) {
+      if (source !== f.from || !edges.get(f.to)?.ready) return;
+      await route(f.to, f).catch(() => {});
+      return;
+    }
+    if (!allowDirect || f.to !== self || source !== f.via) return;
+    const a = attempts.get(f.from),
+      edge = edges.get(f.from);
+    if (!a || !edge || a.id !== f.token || a.via !== source) return;
+    // One the link refuses (too many, malformed) is dropped.
+    await edge.addCandidate(f.candidate).catch(() => {});
   }
   function reconcile() {
     if (!view || !localMember() || closed) return;
@@ -2569,6 +2649,7 @@ export async function createDynamicGroup(
         if (view.head !== f.head || !member(id))
           throw new Error("Changed roster");
         await route(source, { ...f, from: self, to: id, description: answer });
+        trickleThrough(edge, source, id, f.token);
         edge.start();
       } catch {
         edge.close("Could not answer a certified member.");
@@ -2778,6 +2859,8 @@ export async function createDynamicGroup(
     timeout?: ReturnType<typeof setTimeout>;
   };
   const syncing = new Map<DynamicGroupLink, Sync>();
+  // The link each outstanding invitation negotiates, for its candidates.
+  const inviteEdges = new Map<string, DynamicGroupLink>();
   // The door each arriving link came through, for the check at its head.
   const arrivalDoors = new WeakMap<DynamicGroupLink, AdmissionDoor>();
   /** Why this browser's own admission was refused, for waitForAdmission. */
@@ -3552,6 +3635,10 @@ export async function createDynamicGroup(
     }
     if (f.kind === "signal") {
       await signal(from, f);
+      return;
+    }
+    if (f.kind === "candidate") {
+      await candidate(from, f);
       return;
     }
     if (f.kind === "path-probe") {
@@ -4696,9 +4783,13 @@ export async function createDynamicGroup(
       }, expiresAt - Date.now());
       changed();
       try {
-        const description = await edge.description("offer");
+        const description = await edge.description(
+          "offer",
+          handCarried ? GATHER_MS : undefined,
+        );
         if (sponsor !== active || view.head !== head)
           throw new Error("The invitation changed.");
+        inviteEdges.set(id, edge);
         const served = doorOperators.origins().slice(0, 16);
         const invitation: DynamicGroupInvite = {
           version: ROLLING_VERSION,
@@ -4733,7 +4824,20 @@ export async function createDynamicGroup(
         throw e;
       }
     },
-    async answerInvite(invite, trusted, ticket, returning = false, door) {
+    trickle(id, found) {
+      const edge = inviteEdges.get(id);
+      if (!edge) return undefined;
+      edge.onCandidate(found);
+      return (candidate) => edge.addCandidate(candidate);
+    },
+    view: () => view,
+    async advance(certificates) {
+      live();
+      for (const certificate of certificates)
+        if (!(await apply(certificate)))
+          throw Error("These changes do not extend this member's history.");
+    },
+    async answerInvite(invite, trusted, ticket, returning = false, via) {
       live();
       const issuer = rollingMember(trusted);
       if (
@@ -4768,7 +4872,7 @@ export async function createDynamicGroup(
             doorDirectory?.ensure();
       const expiresAt = deadline(invite.expiresAt),
         edge = make(false, invite.anchor);
-      if (door) arrivalDoors.set(edge, door);
+      if (via?.door) arrivalDoors.set(edge, via.door);
       admissionRefusal = undefined;
       if (returning) {
         recoveryEdges.add(edge);
@@ -4789,7 +4893,11 @@ export async function createDynamicGroup(
         }, expiresAt - Date.now());
       try {
         await edge.accept(issuer, invite.description, "offer");
-        const description = await edge.description("answer");
+        const description = await edge.description(
+          "answer",
+          via?.handCarried === false ? undefined : GATHER_MS,
+        );
+        inviteEdges.set(invite.id, edge);
         edge.start();
         return {
           version: ROLLING_VERSION,

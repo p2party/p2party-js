@@ -25,17 +25,23 @@ import {
   rollingDoor,
   rollingHandoff,
   rollingInvitation,
+  applyRollingCertificate,
+  certifyRollingChange,
+  signRollingStandby,
   signDoorConsent,
   verifyRollingChain,
   type RollingCertificate,
   type RollingChain,
+  type RollingView,
 } from "../../src/room/rollingGroupMembership";
 import type { ForkRequest } from "./support/forkWorker";
 import {
   DoorCoordinatorUnproven,
   DoorNotCurrent,
   DoorSquatted,
+  LinkTooOld,
 } from "../../src/room/connectionProblems";
+import { PROOF_PIECE_BYTES } from "../../src/room/linkExchange";
 import {
   doorQuorum,
   DoorFreshnessBook,
@@ -105,6 +111,22 @@ function elsewhere(request: ForkRequest): Promise<RollingCertificate> {
     worker.postMessage(request);
   }).finally(() => worker.terminate());
 }
+/** A returning member's request and what it holds: its stored view. */
+const returning = (stored: RollingView, seat: Device) => ({
+  request: {
+    t: "request" as const,
+    kind: "return" as const,
+    seat: seat.card.identity,
+    knows: { coordinator: stored.host, head: stored.head },
+  },
+  room: {
+    anchor: stored.anchor,
+    groupId: stored.roomId,
+    head: stored.head,
+    coordinator: stored.host,
+    view: stored,
+  },
+});
 /** Turn the door on again with new words and a new key. */
 async function rotate(room: Room) {
   const fields = {
@@ -129,13 +151,18 @@ async function rotate(room: Room) {
     doorKey: fields.doorKey,
   };
 }
-/** The coordinator leaves its seat to `successor`, which the others elect. */
+/**
+ * The coordinator changes. With `retain` the others elect `successor` after
+ * they lost the coordinator, whose seat is paused; without, the coordinator
+ * leaves for good and names it.
+ */
 async function handOff(room: Room, successor: string, retain = true) {
   const leaving = room.view.host;
   await room.certify(
     rollingHandoff(room.view, successor, retain),
-    () => ({ hostDisconnected: true }),
-    [leaving],
+    (id) =>
+      id === leaving ? { selfDeparture: true } : { hostDisconnected: true },
+    retain ? [leaving] : [],
   );
   expect(room.view.host).toBe(successor);
 }
@@ -158,6 +185,46 @@ describe("one admission: the door carries a link, the link admits", () => {
     // One welcome, one answer to it.
     expect(count(transport, 'kind: "welcome"')).toBe(1);
     expect(count(transport, 'f.kind === "welcome"')).toBe(1);
+  });
+
+  test("every door runs one exchange, and every link trickles through one implementation", () => {
+    // The offer, answer, candidates and outcome: linkExchange.ts, for a
+    // door session and for an introduction through stores alike.
+    const calling = (call: string) =>
+      Object.entries(sources)
+        .filter(([, text]) => text.includes(call))
+        .map(([file]) => file)
+        .sort();
+    expect(calling("group.answerInvite(")).toEqual(["linkExchange.ts"]);
+    expect(calling("group.acceptAnswer(")).toEqual(["linkExchange.ts"]);
+    expect(calling(".trickle(invite.id")).toEqual(["linkExchange.ts"]);
+    expect(sources["groupIntroduction.ts"]).toContain("await offerLink(");
+    expect(sources["groupIntroduction.ts"]).toContain("await answerLink(");
+    expect(sources["doorAdmission.ts"]).toContain("await offerLink(");
+    expect(sources["doorAdmission.ts"]).toContain("await answerLink(");
+    // One place waits for the browser to finish gathering, behind a flag;
+    // only codes a person carries, and a link looking at its own
+    // candidates, set it.
+    expect(calling("iceGatheringState")).toEqual(["volunteerChannels.ts"]);
+    expect(calling("GATHER_MS")).toEqual([
+      "dynamicGroupTransport.ts",
+      "volunteerChannels.ts",
+      "volunteerTransport.ts",
+    ]);
+    const transport = sources["dynamicGroupTransport.ts"];
+    expect(transport).toContain("handCarried ? GATHER_MS : undefined");
+    expect(transport).toContain(
+      "via?.handCarried === false ? undefined : GATHER_MS",
+    );
+    // Member links never wait: their descriptions take no gathering time.
+    expect(transport).toContain('await edge.description("offer");');
+    expect(transport).toContain('await edge.description("answer");');
+    // One control lane, for a hop and for a door session.
+    expect(calling("new ControlLane(")).toEqual(["controlLane.ts"]);
+    expect(calling("ControlLane.create(")).toEqual([
+      "doorSession.ts",
+      "dynamicGroupLink.ts",
+    ]);
   });
 
   test("a door verifies no chain and no member set of its own", () => {
@@ -200,7 +267,11 @@ describe("one admission: the door carries a link, the link admits", () => {
     // A link named the room, its head and its coordinator.
     const linked = await room.arrival("Linked");
     await room.admit(linked, {
-      request: { t: "request", kind: "join", knows: room.view.host },
+      request: {
+        t: "request",
+        kind: "join",
+        knows: { coordinator: room.view.host, head: room.view.head },
+      },
       room: {
         anchor: room.view.anchor,
         groupId: room.view.roomId,
@@ -301,9 +372,17 @@ describe("what the link refuses", () => {
         invite: { ...invite, anchor: room.view.anchor },
       }),
     ).rejects.toThrow();
-    // The right chain under another room's id is not this room either.
+    // The right chain under another room's id is not this room either:
+    // the door's holder vouched for something the chain does not show.
     await expect(
       admitOverLink({ ...link, invite: { ...invite, groupId: randomHex(16) } }),
+    ).rejects.toBeInstanceOf(DoorSquatted);
+    await expect(
+      admitOverLink({
+        ...link,
+        door: undefined,
+        invite: { ...invite, groupId: randomHex(16) },
+      }),
     ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
   });
 
@@ -353,9 +432,7 @@ describe("what the link refuses", () => {
     // The paused seat returns through the same door: its seat is its
     // authority, and the head extends the chain it stored.
     const back = await room.arrival("Back", { guest: staying, stored });
-    await room.admit(back, {
-      request: { t: "request", kind: "return", seat: staying.card.identity },
-    });
+    await room.admit(back, returning(stored, staying));
     expect(room.view.members.map((m) => m.identity)).toContain(
       staying.card.identity,
     );
@@ -487,24 +564,10 @@ describe("what the link refuses", () => {
 });
 
 describe("who an arrival answers", () => {
-  test("a substituted coordinator is caught over the link", async () => {
-    const room = await Room.sized(2);
-    const impostor = [...room.devices.values()].find(
-      (d) => d.card.identity !== room.view.host,
-    )!;
-    // A holder with the door key offers itself as the coordinator. A typed
-    // arrival answers it (it may learn the arrival's address), and the
-    // chain then shows another coordinator.
-    const typed = await room.arrival("Typed");
-    await expect(room.admit(typed, { impostor })).rejects.toBeInstanceOf(
-      DoorCoordinatorUnproven,
-    );
-    expect(typed.seen.answered).toBe(1);
-    expect(room.view.members.length).toBe(2);
-  });
-
-  test("a link arrival answers a successor only once the chain proves it", async () => {
+  /** A room of three whose founder handed the room to another member. */
+  async function handedOver(retain = true) {
     const room = await Room.sized(3);
+    const founder = room.founder;
     const known = {
       anchor: room.view.anchor,
       groupId: room.view.roomId,
@@ -514,36 +577,40 @@ describe("who an arrival answers", () => {
     const successor = [...room.devices.values()].find(
       (d) => d.card.identity !== room.view.host,
     )!;
-    await handOff(room, successor.card.identity);
+    const stored = room.view;
+    await handOff(room, successor.card.identity, retain);
     const request = {
       t: "request" as const,
       kind: "join" as const,
-      knows: known.coordinator,
+      knows: { coordinator: known.coordinator, head: known.head },
     };
-    // Proven inside the door session: admitted, with no warning.
+    return { room, founder, successor, known, request, stored };
+  }
+
+  test("a typed arrival answers the coordinator the hello names, and the chain then decides", async () => {
+    const room = await Room.sized(2);
+    const impostor = [...room.devices.values()].find(
+      (d) => d.card.identity !== room.view.host,
+    )!;
+    // A holder with the door key names itself as the coordinator. A typed
+    // arrival knows nothing else and answers it (the holder decides who
+    // receives its description); the chain then shows another coordinator,
+    // and that is a squat.
+    const typed = await room.arrival("Typed");
+    await expect(room.admit(typed, { impostor })).rejects.toBeInstanceOf(
+      DoorSquatted,
+    );
+    expect(typed.seen.answered).toBe(1);
+    expect(room.view.members.length).toBe(2);
+  });
+
+  test("a link arrival answers a successor only once the room proved it", async () => {
+    const { room, known, request } = await handedOver();
     const proven = await room.arrival("Proven");
-    let warned = 0;
-    await room.admit(proven, {
-      request,
-      room: known,
-      onUnproven: () => warned++,
-    });
-    expect(warned).toBe(0);
+    await room.admit(proven, { request, room: known });
     expect(room.view.members.map((m) => m.identity)).toContain(
       proven.guest.card.identity,
     );
-    // A proof that is not this room's chain: nothing is answered.
-    const other = await Room.sized(2);
-    const forged = (await packSuccessorProof(other.chain))!;
-    const refused = await room.arrival("Refused");
-    await expect(
-      room.admit(refused, {
-        request,
-        room: known,
-        tamper: (offer) => ({ ...offer, proof: forged.toBase64(BASE64URL) }),
-      }),
-    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
-    expect(refused.seen.answered).toBe(0);
     // An impostor claims to be the successor, with the real chain: the
     // chain certifies someone else, and nothing is answered.
     const impostor = [...room.devices.values()].find(
@@ -556,38 +623,350 @@ describe("who an arrival answers", () => {
       room.admit(fooled, { request, room: known, impostor }),
     ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
     expect(fooled.seen.answered).toBe(0);
-    room.coordinator = undefined;
-    // No proof (it did not fit): the arrival is told, answers, and the
-    // link's own check of the chain still admits it to the real room.
-    const unproven = await room.arrival("Unproven");
-    await room.admit(unproven, {
-      request,
-      room: known,
-      onUnproven: () => warned++,
-      tamper: ({ proof: _, ...offer }) => offer,
-    });
-    expect(warned).toBe(1);
-    expect(room.view.members.map((m) => m.identity)).toContain(
-      unproven.guest.card.identity,
+  }, 60_000);
+
+  test("an unproven successor gets nothing: the link is too old", async () => {
+    const { room, known, request } = await handedOver();
+    // The coordinator has no proof to carry (it is larger than a door
+    // carries, or nobody signed its head recently).
+    room.proof = async () => undefined;
+    const none = await room.arrival("None");
+    const refused = room.admit(none, { request, room: known });
+    await expect(refused).rejects.toBeInstanceOf(LinkTooOld);
+    await expect(refused).rejects.toThrow(
+      "This link is too old for this room. Ask for a new link.",
     );
+    expect(none.seen.answered).toBe(0);
+    // A holder that strips the proof's announcement from the offer.
+    room.proof = async (from?: string) =>
+      packSuccessorProof(room.chain, await room.fresh(), from);
+    const stripped = await room.arrival("Stripped");
+    await expect(
+      room.admit(stripped, {
+        request,
+        room: known,
+        tamper: ({ proof: _, ...offer }) => offer,
+      }),
+    ).rejects.toBeInstanceOf(LinkTooOld);
+    expect(stripped.seen.answered).toBe(0);
+    // A holder that drops a piece: the proof never completes.
+    const dropped = await room.arrival("Dropped");
+    let pieces = 0;
+    await expect(
+      room.admit(dropped, {
+        request,
+        room: known,
+        relay: (message) =>
+          message[0] === 1 && pieces++ === 0 ? undefined : message,
+      }),
+    ).rejects.toBeInstanceOf(LinkTooOld);
+    expect(dropped.seen.answered).toBe(0);
+    // An arrival that did not say whom it knows is offered no proof, and
+    // still refuses a coordinator that is not its link's.
+    const silent = await room.arrival("Silent");
+    await expect(room.admit(silent, { room: known })).rejects.toBeInstanceOf(
+      LinkTooOld,
+    );
+    expect(silent.seen.answered).toBe(0);
+    expect(room.view.members.length).toBe(2);
+  }, 60_000);
+
+  test("a proof larger than one record travels in pieces and is verified whole", async () => {
+    // Post-quantum identities make even a short history large.
+    const room = await Room.create(await postQuantumMember("Founder"));
+    const second = await room.join("Second", await postQuantumMember("Second"));
+    await room.join("Third", await postQuantumMember("Third"));
+    const known = {
+      anchor: room.view.anchor,
+      groupId: room.view.roomId,
+      head: room.view.head,
+      coordinator: room.view.host,
+    };
+    await handOff(room, second.card.identity);
+    const proof = (await room.proof())!;
+    expect(proof.length).toBeGreaterThan(PROOF_PIECE_BYTES);
+    expect(proof.length).toBeLessThanOrEqual(SUCCESSOR_PROOF_BYTES);
+    const arrival = await room.arrival("Arrival");
+    const seen: number[] = [];
+    await room.admit(arrival, {
+      request: {
+        t: "request",
+        kind: "join",
+        knows: { coordinator: known.coordinator, head: known.head },
+      },
+      room: known,
+      relay: (message) => {
+        if (message[0] === 1) seen.push(message.length);
+        return message;
+      },
+    });
+    expect(seen.length).toBe(Math.ceil(proof.length / PROOF_PIECE_BYTES));
+    expect(Math.max(...seen)).toBeLessThanOrEqual(2 + PROOF_PIECE_BYTES);
+    expect(room.view.members.map((m) => m.identity)).toContain(
+      arrival.guest.card.identity,
+    );
+    // One altered byte in one piece: refused, nothing answered.
+    const altered = await room.arrival("Altered");
+    await expect(
+      room.admit(altered, {
+        request: {
+          t: "request",
+          kind: "join",
+          knows: { coordinator: known.coordinator, head: known.head },
+        },
+        room: known,
+        relay: (message) => {
+          if (message[0] !== 1 || message[1] !== 1) return message;
+          const copy = Uint8Array.from(message);
+          copy[40] ^= 1;
+          return copy;
+        },
+      }),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+    expect(altered.seen.answered).toBe(0);
+    // A history too long for a door: no proof is made, and the arrival is
+    // told its link is too old instead of being sent on unproven.
+    for (let i = 0; i < 20; i++)
+      await room.certify(rollingInvitation(room.view, randomHex(64)));
+    expect(await room.proof()).toBeUndefined();
+    const late = await room.arrival("Late");
+    await expect(
+      room.admit(late, {
+        request: {
+          t: "request",
+          kind: "join",
+          knows: { coordinator: known.coordinator, head: known.head },
+        },
+        room: known,
+      }),
+    ).rejects.toBeInstanceOf(LinkTooOld);
+    expect(late.seen.answered).toBe(0);
+  }, 120_000);
+
+  test("a removed coordinator that replays the changes that elected it is refused", async () => {
+    const { room, founder, successor, known, stored } = await handedOver();
+    // The room, as the first successor led it, and its members' signatures
+    // from then.
+    const then = room.view;
+    const prefix = structuredClone(room.chain);
+    const signedThen = await room.fresh();
+    // It is replaced in turn, and removed for good.
+    const third = [...room.devices.values()].find(
+      (d) =>
+        d.card.identity !== successor.card.identity &&
+        room.view.members.some((m) => m.identity === d.card.identity),
+    )!;
+    await handOff(room, third.card.identity, false);
+    const offered = {
+      head: then.head,
+      coordinator: then.members.find((m) => m.identity === then.host)!,
+    };
+    const position = { ...known, anchor: known.anchor };
+    // With the signatures of that time, now aged past the window.
+    const aged = (await packSuccessorProof(prefix, signedThen))!;
+    await verifySuccessorProof(aged, position, offered);
+    await expect(
+      verifySuccessorProof(aged, position, offered, Date.now() + 9 * 60_000),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+    // With its own signature of today: one of two members' is not enough
+    // when the other moved on. (In a room of two it alone is half.)
+    const alone = (await packSuccessorProof(prefix, [
+      await signDoorFreshness(then, successor.signer),
+    ]))!;
+    expect(doorQuorum(then)).toBe(1);
+    const larger = await handedOverLarger();
+    await expect(
+      verifySuccessorProof(larger.proof, larger.known, larger.offered),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+    // No signatures at all: no proof is made.
+    expect(await packSuccessorProof(prefix, [])).toBeUndefined();
+    expect(await packSuccessorProof(prefix, undefined)).toBeUndefined();
+    // The same checks for a returning member that stored the founder's room.
+    await expect(
+      verifySuccessorProof(alone, { ...position, view: stored }, offered),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+    void founder;
+  }, 60_000);
+  /** Four members; the first successor signs its old head alone today. */
+  async function handedOverLarger() {
+    const room = await Room.sized(4);
+    const known = {
+      anchor: room.view.anchor,
+      head: room.view.head,
+      coordinator: room.view.host,
+    };
+    const successor = [...room.devices.values()].find(
+      (d) => d.card.identity !== room.view.host,
+    )!;
+    await handOff(room, successor.card.identity);
+    const then = room.view;
+    expect(doorQuorum(then)).toBe(2);
+    return {
+      known,
+      offered: {
+        head: then.head,
+        coordinator: then.members.find((m) => m.identity === then.host)!,
+      },
+      proof: (await packSuccessorProof(structuredClone(room.chain), [
+        await signDoorFreshness(then, successor.signer),
+      ]))!,
+    };
+  }
+
+  test("the coordinator is followed through every change that moves it", async () => {
+    // A handoff that keeps the old coordinator's seat, an election after
+    // the coordinator was lost for good, and a standby's delegated handoff
+    // in a room of two.
+    const room = await Room.sized(4);
+    const hosts = [room.view.host];
+    const known = {
+      anchor: room.view.anchor,
+      head: room.view.head,
+      coordinator: room.view.host,
+    };
+    const next = () =>
+      [...room.devices.values()].find(
+        (d) =>
+          !hosts.includes(d.card.identity) &&
+          room.view.members.some((m) => m.identity === d.card.identity),
+      )!;
+    await handOff(room, next().card.identity, true);
+    hosts.push(room.view.host);
+    await handOff(room, next().card.identity, false);
+    hosts.push(room.view.host);
+    await rotate(room);
+    const check = async () => {
+      const view = room.view;
+      const proven = await verifySuccessorProof((await room.proof())!, known, {
+        head: view.head,
+        coordinator: room.host(),
+      });
+      expect(proven.view.host).toBe(view.host);
+    };
+    await check();
+    // Only a handoff moves the coordinator: it cannot be removed otherwise.
+    expect(() => rollingDeparture(room.view, room.view.host)).toThrow();
+    // A room of two: the standby takes over with the coordinator's
+    // delegation instead of its vote.
+    const pair = await Room.sized(2);
+    const first = pair.view.host;
+    const standby = [...pair.devices.values()].find(
+      (d) => d.card.identity !== first,
+    )!;
+    const pairKnown = {
+      anchor: pair.view.anchor,
+      head: pair.view.head,
+      coordinator: first,
+    };
+    const delegation = await signRollingStandby(
+      pair.view,
+      pair.founder.signer,
+      true,
+    );
+    const handoff = rollingHandoff(pair.view, standby.card.identity, true);
+    const certificate = await certifyRollingChange(
+      pair.view,
+      handoff,
+      [
+        await standby.voter.vote(pair.view, handoff, {
+          hostDisconnected: true,
+        }),
+      ],
+      delegation,
+    );
+    pair.chain.certificates.push(certificate);
+    pair.view = await applyRollingCertificate(pair.view, certificate);
+    expect(pair.view.host).toBe(standby.card.identity);
+    const proven = await verifySuccessorProof(
+      (await pair.proof())!,
+      pairKnown,
+      { head: pair.view.head, coordinator: pair.host() },
+    );
+    expect(proven.view.host).toBe(standby.card.identity);
+    // An invitation that names a coordinator at a head it did not
+    // coordinate is not on the chain, whatever changed since.
+    await expect(
+      verifySuccessorProof(
+        (await room.proof())!,
+        { ...known, coordinator: hosts[1] },
+        { head: room.view.head, coordinator: room.host() },
+      ),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+  }, 60_000);
+
+  test("a returning member answers its stored coordinator, or a proven successor", async () => {
+    const room = await Room.sized(4);
+    const [, staying, other] = [...room.devices.values()];
+    const stored = room.view;
+    await room.certify(
+      rollingDeparture(room.view, staying.card.identity, true),
+      () => ({ disconnectedMember: staying.card.identity }),
+      [staying.card.identity],
+    );
+    // Its stored coordinator still coordinates: no proof is asked for.
+    const same = await room.arrival("Same", { guest: staying, stored });
+    await room.admit(same, returning(stored, staying));
+    expect(room.view.members.map((m) => m.identity)).toContain(
+      staying.card.identity,
+    );
+    // It is paused again, and the coordinator changes while it is away.
+    const before = room.view;
+    await room.certify(
+      rollingDeparture(room.view, staying.card.identity, true),
+      () => ({ disconnectedMember: staying.card.identity }),
+      [staying.card.identity],
+    );
+    await handOff(room, other.card.identity);
+    // The successor proves itself from the head the member stored, and
+    // the member returns to it.
+    const back = await room.arrival("Back", { guest: staying, stored: before });
+    const pieces: number[] = [];
+    await room.admit(back, {
+      ...returning(before, staying),
+      relay: (message) => {
+        if (message[0] === 1) pieces.push(message.length);
+        return message;
+      },
+    });
+    expect(pieces.length).toBe(1);
+    expect(room.view.members.map((m) => m.identity)).toContain(
+      staying.card.identity,
+    );
+    // Without the proof it sends nothing.
+    await room.certify(
+      rollingDeparture(room.view, staying.card.identity, true),
+      () => ({ disconnectedMember: staying.card.identity }),
+      [staying.card.identity],
+    );
+    room.proof = async () => undefined;
+    const again = await room.arrival("Again", {
+      guest: staying,
+      stored: before,
+    });
+    await expect(
+      room.admit(again, returning(before, staying)),
+    ).rejects.toBeInstanceOf(LinkTooOld);
+    expect(again.seen.answered).toBe(0);
+    // A coordinator with the stored identity and another certificate.
+    room.proof = async (from?: string) =>
+      packSuccessorProof(room.chain, await room.fresh(), from);
+    const current = room.view;
+    room.coordinator = { ...room.host(), fingerprint: randomHex(32) };
+    const swapped = await room.arrival("Swapped", {
+      guest: staying,
+      stored: current,
+    });
+    await expect(
+      room.admit(swapped, returning(current, staying)),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+    expect(swapped.seen.answered).toBe(0);
   }, 60_000);
 
   test("a successor's proof: the invitation must lie on the chain it shows", async () => {
-    const room = await Room.sized(3);
-    const founder = room.view.host;
-    const invitedAt = room.view.head;
-    const successor = [...room.devices.values()].find(
-      (d) => d.card.identity !== founder,
-    )!;
-    await handOff(room, successor.card.identity);
-    const proof = (await packSuccessorProof(room.chain))!;
+    const { room, successor, known } = await handedOver();
+    const proof = (await room.proof())!;
     const offered = { head: room.view.head, coordinator: room.host() };
-    const known = {
-      anchor: room.view.anchor,
-      head: invitedAt,
-      coordinator: founder,
-    };
-    expect((await verifySuccessorProof(proof, known, offered)).host).toBe(
+    expect((await verifySuccessorProof(proof, known, offered)).view.host).toBe(
       successor.card.identity,
     );
     for (const wrong of [
@@ -603,13 +982,18 @@ describe("who an arrival answers", () => {
       ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
     // Another head or another coordinator than the one that offers.
     await expect(
-      verifySuccessorProof(proof, known, { ...offered, head: invitedAt }),
+      verifySuccessorProof(proof, known, { ...offered, head: known.head }),
     ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
     await expect(
       verifySuccessorProof(proof, known, {
         ...offered,
         coordinator: { ...offered.coordinator, fingerprint: randomHex(32) },
       }),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+    // Another room's chain.
+    const other = await handedOver();
+    await expect(
+      verifySuccessorProof((await other.room.proof())!, known, offered),
     ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
     // Truncated or oversized input never reaches the chain verifier.
     await expect(
@@ -622,7 +1006,7 @@ describe("who an arrival answers", () => {
         offered,
       ),
     ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
-  });
+  }, 60_000);
 });
 
 describe("a room with post-quantum identities and a long history", () => {
@@ -637,7 +1021,7 @@ describe("a room with post-quantum identities and a long history", () => {
     // Far more than one knock carries each way (256 KiB), and more than a
     // successor's proof may take.
     expect(bytes).toBeGreaterThan(1024 * 1024);
-    expect(await packSuccessorProof(room.chain)).toBeUndefined();
+    expect(await room.proof()).toBeUndefined();
     const arrival = await room.arrival("Arrival");
     await room.admit(arrival);
     expect(room.view.members.map((m) => m.identity)).toContain(

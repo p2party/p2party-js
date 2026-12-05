@@ -47,6 +47,7 @@ import {
   openDoorSession,
   type DoorChannel,
 } from "./doorSession";
+import { roomWasmBinary } from "./services";
 import { hex, unhex } from "./volunteerChannels";
 
 /** One door of a room, as every carrier presents it (spec section 8). */
@@ -730,7 +731,14 @@ export async function enterThroughDoor(
 ): Promise<DoorEntry> {
   const { sdk, signal } = options;
   options.onStep?.("finding");
-  const keys = await sdk.deriveOneRoomDoor(options.name, options.pin);
+  // The page's own pinned bytes, as the room's transport uses them.
+  options = {
+    ...options,
+    wasmBinary: options.wasmBinary ?? (await roomWasmBinary()),
+  };
+  const keys = await sdk.deriveOneRoomDoor(options.name, options.pin, {
+    wasmBinary: options.wasmBinary,
+  });
   const until = Date.now() + (options.patienceMs ?? 10 * 60_000);
   const down = new Set<string>();
   for (;;) {

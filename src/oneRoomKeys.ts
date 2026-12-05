@@ -74,8 +74,14 @@ export async function oneRoomLocatorCommitment(
 export async function deriveOneRoomDoor(
   roomName: string,
   roomPin: string,
+  options?: { wasmBinary?: ArrayBuffer | Uint8Array },
 ): Promise<OneRoomDoorKeys> {
-  const derived = await deriveRoomWords(ONE_ROOM_KEY_DOMAIN, roomName, roomPin);
+  const derived = await deriveRoomWords(
+    ONE_ROOM_KEY_DOMAIN,
+    roomName,
+    roomPin,
+    options?.wasmBinary,
+  );
   const locator = await oneRoomLocator(derived.capability);
   return {
     ...derived,
@@ -85,10 +91,17 @@ export async function deriveOneRoomDoor(
 }
 
 /** Fresh words for a door that is turned on: a new name and a new PIN. */
-export async function createOneRoomDoor(name = "") {
+export async function createOneRoomDoor(
+  name = "",
+  options?: { wasmBinary?: ArrayBuffer | Uint8Array },
+) {
   const pin = generateNamedRoomPin();
   return {
-    ...(await deriveOneRoomDoor(name.trim() || generateNamedRoomName(), pin)),
+    ...(await deriveOneRoomDoor(
+      name.trim() || generateNamedRoomName(),
+      pin,
+      options,
+    )),
     words: pin,
   };
 }

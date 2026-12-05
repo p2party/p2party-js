@@ -1,5 +1,9 @@
 import wordlist from "./utils/wordlist.json";
 import { argon2 } from "./cryptography/mnemonic";
+import libcrypto from "./cryptography/libcrypto";
+import memory from "./cryptography/memory";
+import { secureRandomUint32 } from "./cryptography/random";
+import type { LibCrypto } from "./cryptography/libcrypto";
 
 const words = new Set(wordlist);
 const utf8 = new TextEncoder();
@@ -47,6 +51,8 @@ export async function deriveRoomWords(
   keyDomain: string,
   roomName: string,
   roomPin: string,
+  /** The page's own libcrypto.wasm: Argon2id then needs no loader or CDN. */
+  wasmBinary?: ArrayBuffer | Uint8Array,
 ) {
   const name = normalizeNamedRoomName(roomName);
   if (typeof roomPin !== "string" || roomPin.length > 150)
@@ -81,7 +87,12 @@ export async function deriveRoomWords(
     ).subarray(0, 16);
     // All PIN words are ASCII. The existing libsodium/WASM KDF normalizes
     // them identically on every platform (Argon2id v1.3, 64 MiB, two passes).
-    secret = await argon2(four.replaceAll("-", "") + checkWord, salt);
+    const password = four.replaceAll("-", "") + checkWord;
+    secret = await argon2(
+      password,
+      salt,
+      wasmBinary && (await argon2Module(wasmBinary, password)),
+    );
     const key = await crypto.subtle.importKey(
       "raw",
       Uint8Array.from(secret),
@@ -120,4 +131,23 @@ export async function createNamedRoom(name = "") {
     ...(await deriveNamedRoom(name.trim() || generateNamedRoomName(), words)),
     words,
   };
+}
+
+/** A libcrypto instance with Argon2id's 64 MiB, built from given bytes. */
+async function argon2Module(
+  wasmBinary: ArrayBuffer | Uint8Array,
+  password: string,
+): Promise<LibCrypto> {
+  const bytes =
+    wasmBinary instanceof ArrayBuffer
+      ? wasmBinary.slice(0)
+      : wasmBinary.buffer.slice(
+          wasmBinary.byteOffset,
+          wasmBinary.byteOffset + wasmBinary.byteLength,
+        );
+  return (await libcrypto({
+    wasmBinary: bytes as ArrayBuffer,
+    wasmMemory: memory.argon2Memory(new TextEncoder().encode(password).length),
+    getRandomValue: secureRandomUint32,
+  })) as LibCrypto;
 }

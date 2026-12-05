@@ -210,6 +210,8 @@ export type DynamicGroupState = {
     words?: string;
     /** This browser holds the door at a signaling server now. */
     holding: boolean;
+    /** This browser has the door key: it may hold the door. */
+    key?: true;
     /** The member that announced it holds the door. */
     holder?: string;
     /** A door change this browser asked for is waiting for votes. */
@@ -483,7 +485,9 @@ export async function createDynamicGroup(
   let doorKey: { epoch: number; key: DoorSigningKey; seed: string } | undefined;
   let founding: import("./rollingGroupMembership").DoorRecord | undefined;
   if (options.founder && !saved && options.door?.open) {
-    const fresh = await sdk.createOneRoomDoor(options.door.open.name ?? "");
+    const fresh = await sdk.createOneRoomDoor(options.door.open.name ?? "", {
+      wasmBinary,
+    });
     const key = await newDoorSigningKey();
     doorWords = { name: fresh.name, words: fresh.words, keys: fresh };
     doorKey = { epoch: 1, key, seed: await exportDoorKey(key) };
@@ -520,10 +524,18 @@ export async function createDynamicGroup(
       words: entered.words,
       keys:
         entered.keys ??
-        (await sdk.deriveOneRoomDoor(entered.name, entered.words)),
+        (await sdk.deriveOneRoomDoor(entered.name, entered.words, {
+          wasmBinary,
+        })),
     };
   if (saved?.door && view?.door?.state === "on") {
-    const keys = await sdk.deriveOneRoomDoor(saved.door.name, saved.door.words);
+    const keys = await sdk.deriveOneRoomDoor(
+      saved.door.name,
+      saved.door.words,
+      {
+        wasmBinary,
+      },
+    );
     if (keys.locatorCommitment === view.door.locatorCommitment) {
       doorWords = { name: keys.name, words: saved.door.words, keys };
       if (saved.door.seed && saved.door.epoch === view.door.epoch)
@@ -747,6 +759,8 @@ export async function createDynamicGroup(
           stock.resolve();
           stock = deferred<void>();
           if (outbox.size) scheduleTexts();
+          // A door secret that waited for this member's prekeys can go now.
+          void shareDoorSecrets();
         },
         reseal,
       },
@@ -1249,7 +1263,9 @@ export async function createDynamicGroup(
       ]),
       secret.signature,
     );
-    const keys = await sdk.deriveOneRoomDoor(secret.name, secret.words);
+    const keys = await sdk.deriveOneRoomDoor(secret.name, secret.words, {
+      wasmBinary,
+    });
     if (keys.locatorCommitment !== door.locatorCommitment || view !== current)
       return;
     doorWords = { name: keys.name, words: secret.words, keys };
@@ -1418,6 +1434,7 @@ export async function createDynamicGroup(
             words: doorSecrets()!.words,
           }),
           holding: !!keeper?.held,
+          ...(doorSecrets()?.doorKey && { key: true as const }),
           ...(keeper?.holder()?.origin && {
             holder: keeper.holder()!.holder,
           }),
@@ -4533,7 +4550,7 @@ export async function createDynamicGroup(
           await proposeDoor(v, { state: "off" });
           return null;
         }
-        const fresh = await sdk.createOneRoomDoor();
+        const fresh = await sdk.createOneRoomDoor("", { wasmBinary });
         const key = await newDoorSigningKey();
         const fields = {
           state: "on" as const,

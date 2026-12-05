@@ -1,0 +1,17 @@
+{
+  "compact": {
+    "name": "experimental-compact-v1",
+    "scanBytesPerStore": 141296,
+    "windows": [
+      1000,
+      500,
+      200,
+      145
+    ]
+  },
+  "roomPolicy": {
+    "wireVersion": 4,
+    "authMode": "nopin",
+    "pqMode": "hybrid-mlkem768"
+  }
+}

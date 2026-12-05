@@ -1,0 +1,18 @@
+{
+  "operator": "p2party",
+  "stores": [
+    "https://validator-1.p2party.com",
+    "https://validator-2.p2party.com"
+  ],
+  "network": "Hazel",
+  "currency": "P2PARTY",
+  "chainId": "0x09a0ffa8e6af6aeb11d26671c6c76648965d60509cc3b7a1a4b454b6ec73c760",
+  "windowMs": 500,
+  "seconds": 60,
+  "startWithinSeconds": 180,
+  "price": 1,
+  "participants": 2,
+  "ledgerGenesis": "0x6bd2366c1034c93827cb1a79118f3cd18d403a35865e4baed5f2d3b3f6adab21",
+  "genesisFileSha512": "0xa9443fab2e12ee5ab356836a96f554f87b958c6543314e1835150fa5fae8c9a1b8946228a1e6103c5dd32eb68deb59c2887d7b9c287eb5b8c52f85707b8f5f44",
+  "genesisFileSha256": "0x38d42d50a5a6d5ceb43fd6f63235e542716b1df5ccff59161c5fd7810aed17c6"
+}

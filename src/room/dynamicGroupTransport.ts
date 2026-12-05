@@ -3198,6 +3198,10 @@ export async function createDynamicGroup(
       await signal(from, f);
       return;
     }
+    if (f.kind === "path-probe") {
+      heard(from, from);
+      return;
+    }
     if (
       f.kind === "door-admit" ||
       f.kind === "door-reply" ||
@@ -3243,10 +3247,23 @@ export async function createDynamicGroup(
   // records arrive only through the coordinator may have lost its side of a
   // direct edge this tab still counts as live; answer it the same way.
   const heardVia = new Map<string, "direct" | "coordinator">();
+  const probedAt = new Map<string, number>();
   function heard(source: string, author: string) {
     if (!view || author === view.host || author === self) return;
     if (source === author) heardVia.set(author, "direct");
-    else if (source === view.host) heardVia.set(author, "coordinator");
+    else if (source === view.host) {
+      heardVia.set(author, "coordinator");
+      // The member's records come through the coordinator although this tab
+      // has a live link to it. Ask over that link: if the member gets it, its
+      // side is alive, and it answers directly again. Without this, two
+      // members that once used the coordinator would keep using it.
+      const edge = edges.get(author);
+      const now = Date.now();
+      if (edge?.ready && now - (probedAt.get(author) ?? 0) > 10_000) {
+        probedAt.set(author, now);
+        void edge.send({ kind: "path-probe" }).catch(() => {});
+      }
+    }
   }
   function viaHostOnly(id: string) {
     return (

@@ -1,0 +1,49 @@
+/**
+ * The browser bundle of the room harness (tests/browser/roomHarness.mjs).
+ *
+ * It runs `p2party/room` from the sources with the SDK's own libcrypto.wasm,
+ * served next to the bundle, and the test contact signer (./contactProvider)
+ * in place of the application's native ML-DSA and SLH-DSA. Its keys and
+ * signatures have the real suites' widths. The room uses the SDK's real
+ * per-recipient envelopes unless a page passes the test stand-in.
+ */
+import { configureRoom } from "../../src/room";
+import { browserContactProvider } from "./contactProvider";
+import pilot from "../room/fixtures/rendezvous-pilot.json";
+import profiles from "../room/fixtures/blind-rendezvous-profiles.json";
+
+export {
+  createDynamicGroup,
+  DynamicGroupLink,
+  encodeGroupFrame,
+  memberDigest,
+  verifyRollingChain,
+  GroupReload,
+  takeGroupHandoff,
+} from "../../src/room";
+export {
+  fakeGroupEnvelopeModule,
+  newFakeStats,
+} from "../room/support/fakeGroupEnvelopes";
+
+/** Configure the room for this page. The WASM is fetched once, from the
+ * harness server, and each caller receives its own copy. */
+export function setup(wasmPath = "/libcrypto.wasm"): void {
+  let wasm: Promise<ArrayBuffer> | undefined;
+  configureRoom({
+    loadWasmBinary: async () => {
+      wasm ??= fetch(wasmPath).then((response) => {
+        if (!response.ok) throw new Error("The harness served no WASM.");
+        return response.arrayBuffer();
+      });
+      return (await wasm).slice(0);
+    },
+    contactSignatureProvider: async () => browserContactProvider,
+    pilot,
+    blindRendezvous: {
+      profiles,
+      load: () =>
+        Promise.reject(new Error("No blind-discovery module in this harness.")),
+    },
+  });
+}

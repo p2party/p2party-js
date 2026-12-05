@@ -1,0 +1,324 @@
+/* global Bun */
+/**
+ * Shared helpers for the room's browser harnesses.
+ *
+ * Builds tests/browser/room.fixture.ts for the browser, serves it and the
+ * SDK's libcrypto.wasm on 127.0.0.1, and opens each member in its own
+ * Chromium context. Every page counts what it hands to
+ * `RTCDataChannel.prototype.send` (strings by UTF-8 length, binary by byte
+ * length), per channel and in total, and every group record it sends, by
+ * kind. A page may not contact anything but the harness server and opens no
+ * signaling socket: members meet through codes passed by `page.evaluate`.
+ *
+ * Playwright is not an SDK dependency. Set PLAYWRIGHT_MODULE to an installed
+ * copy's entry, for example `.../node_modules/playwright/index.mjs`.
+ */
+import { resolve } from "node:path";
+import process from "node:process";
+
+const root = resolve(import.meta.dir, "../..");
+
+export async function openHarness() {
+  const { chromium } = await import(
+    process.env.PLAYWRIGHT_MODULE ?? "playwright"
+  );
+  const bundle = await Bun.build({
+    entrypoints: [resolve(root, "tests/browser/room.fixture.ts")],
+    target: "browser",
+    format: "esm",
+    define: { "process.env": '{"NODE_ENV":"production"}' },
+  });
+  if (!bundle.success)
+    throw new Error(bundle.logs.map((log) => log.message).join(", "));
+  const wasm = Bun.file(resolve(root, "src/cryptography/libcrypto.wasm"));
+  if (!(await wasm.exists()))
+    throw new Error("Build src/cryptography/libcrypto.wasm first.");
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path === "/room.js")
+        return new Response(bundle.outputs[0], {
+          headers: { "content-type": "text/javascript" },
+        });
+      if (path === "/libcrypto.wasm")
+        return new Response(wasm, {
+          headers: { "content-type": "application/wasm" },
+        });
+      return path === "/"
+        ? new Response("<!doctype html><title>Room harness</title>", {
+            headers: { "content-type": "text/html" },
+          })
+        : new Response(null, { status: 404 });
+    },
+  });
+  if (server.port <= 5000) {
+    await server.stop(true);
+    throw new Error("The harness server must listen above port 5000.");
+  }
+  const browser = await chromium.launch({
+    args: [
+      "--disable-features=WebRtcHideLocalIpsWithMdns",
+      "--allow-loopback-in-peer-connection",
+    ],
+  });
+  const origin = server.url.origin;
+  // Requests a page tried outside the harness, and sockets it opened.
+  const strays = [];
+  const peers = [];
+
+  /** One member in its own browser context. `allowDirect: false` keeps it
+   * linked to the coordinator only. */
+  async function newPeer(
+    groupId,
+    name,
+    founder = false,
+    allowDirect = true,
+    options = {},
+  ) {
+    const context = await browser.newContext();
+    await context.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === origin) return route.continue();
+      strays.push(name + ": " + url.href);
+      return route.abort();
+    });
+    const page = await context.newPage();
+    page.on("websocket", (socket) => strays.push(name + ": " + socket.url()));
+    await page.goto(origin);
+    const card = await page.evaluate(start, {
+      groupId,
+      name,
+      founder,
+      allowDirect,
+      fakeEnvelopes: !!options.fakeEnvelopes,
+    });
+    const peer = { p: page, card, context, name };
+    peers.push(peer);
+    return peer;
+  }
+
+  async function close() {
+    await Promise.allSettled(peers.map((peer) => peer.context.close()));
+    await browser.close();
+    await server.stop(true);
+  }
+
+  return { origin, browser, strays, newPeer, close };
+}
+
+/** Runs in the page: install the counters, then open the room. */
+async function start(a) {
+  const api = await import("/room.js");
+  api.setup();
+  const utf8 = new TextEncoder();
+  // Every data-channel write, in total and per channel. `identities` names
+  // the member at the other end of a channel once a group link has used it.
+  const wire = { sent: 0, frames: 0 };
+  const channels = new Map();
+  const identities = new Map();
+  window.wire = wire;
+  const nativeSend = RTCDataChannel.prototype.send;
+  RTCDataChannel.prototype.send = function (data) {
+    const bytes =
+      typeof data === "string"
+        ? utf8.encode(data).length
+        : (data.byteLength ?? data.size);
+    wire.sent += bytes;
+    wire.frames++;
+    const counter = channels.get(this) ?? { sent: 0, frames: 0 };
+    counter.sent += bytes;
+    counter.frames++;
+    channels.set(this, counter);
+    return nativeSend.call(this, data);
+  };
+  // Group records by kind: the encoded record, before its pieces are
+  // encrypted and framed. A record that the link refused is counted apart.
+  const kinds = {};
+  const refused = {};
+  window.kinds = kinds;
+  window.refused = refused;
+  const edges = new Set();
+  const groupSend = api.DynamicGroupLink.prototype.send;
+  api.DynamicGroupLink.prototype.send = function (frame) {
+    edges.add(this);
+    const channel = this.link?.channel;
+    if (channel && this.peer) identities.set(channel, this.peer.identity);
+    const entry = (kinds[frame.kind] ??= { count: 0, bytes: 0 });
+    entry.count++;
+    try {
+      entry.bytes += api.encodeGroupFrame(frame).length;
+    } catch {
+      // The link itself rejects a record it cannot encode.
+    }
+    return groupSend.call(this, frame).catch((error) => {
+      refused[frame.kind] = (refused[frame.kind] ?? 0) + 1;
+      throw error;
+    });
+  };
+  const accept = api.DynamicGroupLink.prototype.accept;
+  api.DynamicGroupLink.prototype.accept = function (...args) {
+    edges.add(this);
+    return accept.apply(this, args);
+  };
+  /** Bytes sent so far: in total, per member at the other end, by kind. */
+  window.wireSnapshot = () => {
+    for (const edge of edges) {
+      const channel = edge.link?.channel;
+      if (channel && edge.peer) identities.set(channel, edge.peer.identity);
+    }
+    const to = {};
+    for (const [channel, counter] of channels) {
+      const key = identities.get(channel) ?? "unattributed";
+      const total = (to[key] ??= { sent: 0, frames: 0 });
+      total.sent += counter.sent;
+      total.frames += counter.frames;
+    }
+    return {
+      sent: wire.sent,
+      frames: wire.frames,
+      to,
+      kinds: structuredClone(kinds),
+      refused: { ...refused },
+      links: window.pcs.filter(
+        (pc) =>
+          pc.connectionState === "connected" && pc.sctp?.state === "connected",
+      ).length,
+    };
+  };
+  // The room is told to use no address helper; any ICE server is an error.
+  const Native = window.RTCPeerConnection;
+  window.pcs = [];
+  window.RTCPeerConnection = class extends Native {
+    constructor(config) {
+      if (config?.iceServers?.length) throw new Error("Unexpected ICE server");
+      super(config);
+      window.pcs.push(this);
+    }
+  };
+  window.chat = [];
+  window.files = [];
+  window.errors = [];
+  window.room = await api.createDynamicGroup({
+    groupId: a.groupId,
+    name: a.name,
+    founder: a.founder,
+    allowDirect: a.allowDirect,
+    useStun: false,
+    ...(a.fakeEnvelopes && {
+      envelopes: api.fakeGroupEnvelopeModule(api.newFakeStats(), {
+        hidden: new Set(),
+      }),
+    }),
+    onState: (state) => {
+      window.current = state;
+    },
+    onMessage: (message) => {
+      window.chat.push({ ...message, at: Date.now() });
+    },
+    onFile: async (from, progress) => {
+      if (!progress?.file) return;
+      const bytes = await progress.file.arrayBuffer();
+      window.files.push({
+        from,
+        name: progress.filename,
+        size: bytes.byteLength,
+        sha512: Array.from(
+          new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)),
+          (b) => b.toString(16).padStart(2, "0"),
+        ).join(""),
+      });
+    },
+    onError: (text) => window.errors.push(text),
+  });
+  return window.room.contact;
+}
+
+/** Call a method of the page's room. */
+export const call = (who, method, ...args) =>
+  who.p.evaluate(({ method, args }) => window.room[method](...args), {
+    method,
+    args,
+  });
+
+export const state = (who) =>
+  who.p.evaluate(() => ({
+    phase: window.current?.phase,
+    epoch: window.current?.epoch,
+    members: window.current?.members.length,
+    connected: window.current?.connected.length,
+    reachable: window.current?.reachable.length,
+    relayed: window.current?.relayed.length,
+    canSend: window.current?.canSend,
+    errors: window.errors,
+  }));
+
+/** The coordinator admits the guest: createInvite, answerInvite,
+ * acceptAnswer, each through its own page. */
+export async function invite(host, guest) {
+  const code = await call(host, "createInvite");
+  const reply = await call(guest, "answerInvite", code, host.card);
+  await call(host, "acceptAnswer", reply, guest.card);
+}
+
+/** Every member holds the whole roster, reaches everyone and can send.
+ * `connected` is the least number of direct links each member must hold. */
+export async function ready(members, { timeout = 20_000, connected = 1 } = {}) {
+  try {
+    await Promise.all(
+      members.map((m) =>
+        m.p.waitForFunction(
+          ({ count, connected }) =>
+            window.current?.phase === "ready" &&
+            window.current.canSend &&
+            window.current.members.length === count &&
+            window.current.reachable.length === count - 1 &&
+            window.current.connected.length >= connected,
+          { count: members.length, connected },
+          { timeout },
+        ),
+      ),
+    );
+  } catch (error) {
+    console.error(await Promise.all(members.map(state)));
+    throw error;
+  }
+}
+
+/** Bytes each page has sent so far. */
+export const snapshot = (peers) =>
+  Promise.all(
+    peers.map((peer) => peer.p.evaluate(() => window.wireSnapshot())),
+  );
+
+/** What each page sent between two snapshots. `roles` maps a member identity
+ * to the name the report uses. */
+export function sentBetween(before, after, roles) {
+  return after.map((now, i) => {
+    const then = before[i];
+    const to = {};
+    for (const [identity, counter] of Object.entries(now.to)) {
+      const sent = counter.sent - (then.to[identity]?.sent ?? 0);
+      const frames = counter.frames - (then.to[identity]?.frames ?? 0);
+      if (sent || frames) to[roles[identity] ?? identity] = { sent, frames };
+    }
+    const kinds = {};
+    for (const [kind, entry] of Object.entries(now.kinds)) {
+      const count = entry.count - (then.kinds[kind]?.count ?? 0);
+      const bytes = entry.bytes - (then.kinds[kind]?.bytes ?? 0);
+      if (count) kinds[kind] = { count, bytes };
+    }
+    const refused = {};
+    for (const [kind, count] of Object.entries(now.refused))
+      if (count - (then.refused[kind] ?? 0))
+        refused[kind] = count - (then.refused[kind] ?? 0);
+    return {
+      sent: now.sent - then.sent,
+      frames: now.frames - then.frames,
+      to,
+      kinds,
+      ...(Object.keys(refused).length && { refused }),
+    };
+  });
+}

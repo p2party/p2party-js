@@ -4,7 +4,7 @@ import {
   type DoorEndReason,
   type DoorSignaling,
 } from "../../../src/room/doorSignaling";
-import { toBase64Url } from "../../../src/room/doorSignaling";
+import { BASE64URL } from "../../../src/room/doorSignaling";
 
 /**
  * Two ends of one knock joined in memory, as the server relays them: frames
@@ -12,7 +12,9 @@ import { toBase64Url } from "../../../src/room/doorSignaling";
  * the holder only once the holder's end exists, like a real knock.
  */
 export function knockPair(locator = "ab".repeat(64)) {
-  const knockId = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+  const knockId = crypto
+    .getRandomValues(new Uint8Array(16))
+    .toBase64(BASE64URL);
   const accepted: string[] = [];
   const ends: { arrival?: DoorKnock; holder?: DoorKnock } = {};
   const socket = (other: () => DoorKnock): DoorSignaling =>
@@ -85,7 +87,7 @@ export class FakeDoorSocket {
     replace = false,
   ) {
     this.server.opens.push(this.origin);
-    const key = toBase64Url(doorKey.publicKey);
+    const key = doorKey.publicKey.toBase64(BASE64URL);
     const name = this.origin + locator;
     const existing = this.server.doors.get(name);
     if (!existing || !existing.socket.isOpen) {
@@ -108,7 +110,7 @@ export class FakeDoorSocket {
     this.server.knocks.push(this.origin);
     const knock = new DoorKnock(
       this as unknown as DoorSignaling,
-      toBase64Url(crypto.getRandomValues(new Uint8Array(16))),
+      crypto.getRandomValues(new Uint8Array(16)).toBase64(BASE64URL),
       locator,
       "arrival",
     );

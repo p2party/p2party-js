@@ -103,26 +103,19 @@ class DoorPipe {
       parts.push(frame.subarray(2));
       if (frame[1] === 0) break;
     }
-    const out = new Uint8Array(total);
-    let at = 0;
-    for (const part of parts) {
-      out.set(part, at);
-      at += part.length;
-    }
-    return out;
+    return new Blob(parts as Uint8Array<ArrayBuffer>[]).bytes();
   }
 }
 
-const sha512 = async (...parts: Uint8Array[]) => {
-  const length = parts.reduce((n, p) => n + p.length, 0);
-  const input = new Uint8Array(length);
-  let at = 0;
-  for (const part of parts) {
-    input.set(part, at);
-    at += part.length;
-  }
-  return new Uint8Array(await crypto.subtle.digest("SHA-512", input));
-};
+/** SHA-512 of the parts in order, joined by the platform's Blob. None is
+ * backed by shared memory. */
+const sha512 = async (...parts: Uint8Array[]) =>
+  new Uint8Array(
+    await crypto.subtle.digest(
+      "SHA-512",
+      await new Blob(parts as Uint8Array<ArrayBuffer>[]).arrayBuffer(),
+    ),
+  );
 
 /** The `channelId` of a door session. */
 export const doorChannelId = (

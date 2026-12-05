@@ -32,24 +32,19 @@ export type DoorOpenOutcome =
 
 const utf8 = new TextEncoder();
 
-export function toBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000)
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary)
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/u, "");
-}
+/** The door's byte fields: base64url without padding (RFC 4648 section 5),
+ * as `Uint8Array.prototype.toBase64(BASE64URL)` writes them. */
+export const BASE64URL = { alphabet: "base64url", omitPadding: true } as const;
+/**
+ * Read a door byte field. The platform decodes; the field must be the
+ * canonical spelling of what it decoded: no padding, no whitespace and no
+ * stray bits, which `Uint8Array.fromBase64` alone would accept.
+ */
 export function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
-  if (!/^[A-Za-z0-9_-]*$/u.test(value)) throw Error("Invalid base64url.");
-  const binary = atob(value.replaceAll("-", "+").replaceAll("_", "/"));
-  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  const bytes = Uint8Array.fromBase64(value, { alphabet: "base64url" });
+  if (bytes.toBase64(BASE64URL) !== value) throw Error("Invalid base64url.");
+  return bytes;
 }
-const toHex = (bytes: Uint8Array) =>
-  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-const fromHex = (value: string) =>
-  Uint8Array.from(value.match(/../g) ?? [], (h) => parseInt(h, 16));
 
 export const isDoorLocator = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{128}$/u.test(value);
@@ -150,7 +145,7 @@ const loginProofBytes = (host: string, nonceHex: string) => {
   const prefix = utf8.encode(`p2party-signaling-auth-v2\0${host}\0`);
   const out = new Uint8Array(prefix.length + 32);
   out.set(prefix);
-  out.set(fromHex(nonceHex), prefix.length);
+  out.set(Uint8Array.fromHex(nonceHex), prefix.length);
   return out;
 };
 
@@ -253,7 +248,7 @@ export class DoorKnock {
       protocolVersion: DOOR_PROTOCOL_VERSION,
       knockId: this.knockId,
       seq: this.seq++,
-      data: toBase64Url(data),
+      data: data.toBase64(BASE64URL),
     });
     this.sentBytes += data.length;
   }
@@ -435,9 +430,9 @@ export class DoorSignaling {
             .then((signature) =>
               this.send({
                 type: "challenge",
-                publicKey: toHex(this.login.publicKey),
+                publicKey: this.login.publicKey.toHex(),
                 challenge: frame.challenge,
-                signature: toHex(new Uint8Array(signature)),
+                signature: new Uint8Array(signature).toHex(),
                 protocolVersion: DOOR_PROTOCOL_VERSION,
               }),
             )
@@ -606,8 +601,8 @@ export class DoorSignaling {
       protocolVersion: DOOR_PROTOCOL_VERSION,
       requestId,
       locator,
-      doorKey: toBase64Url(doorKey.publicKey),
-      proof: toBase64Url(proof),
+      doorKey: doorKey.publicKey.toBase64(BASE64URL),
+      proof: proof.toBase64(BASE64URL),
       ...(replace && { replace: true }),
     });
     if (answer.type === "doorOpened") return { kind: "opened" };
@@ -627,7 +622,9 @@ export class DoorSignaling {
   /** Knock at a door. The knock ends at once when nobody holds it. */
   knock(locator: string): DoorKnock {
     if (!isDoorLocator(locator)) throw Error("Invalid door locator.");
-    const knockId = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+    const knockId = crypto
+      .getRandomValues(new Uint8Array(16))
+      .toBase64(BASE64URL);
     const knock = new DoorKnock(this, knockId, locator, "arrival");
     this.knocks.set(knockId, knock);
     this.send({

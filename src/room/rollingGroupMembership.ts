@@ -45,7 +45,6 @@ export {
   type RollingAlive,
   type RollingDisconnect,
 } from "./rollingGroupLiveness";
-import { hex } from "./volunteerChannels";
 import {
   GROUP_MESSAGE_POLICY,
   messagePolicyFields,
@@ -307,7 +306,7 @@ export async function authorizeRollingJoin(
     ...at,
     host: view.host,
     member,
-    nonce: hex(crypto.getRandomValues(new Uint8Array(16))),
+    nonce: crypto.getRandomValues(new Uint8Array(16)).toHex(),
     issuedAt,
     expiresAt: issuedAt + ROLLING_GRANT_MS,
     ...(door !== undefined && { door }),

@@ -26,7 +26,7 @@ import {
   exportDoorKey,
   importDoorKey,
   newDoorSigningKey,
-  toBase64Url,
+  BASE64URL,
 } from "../../src/room/doorSignaling";
 import { openDoorSession } from "../../src/room/doorSession";
 import { Room as MemoryRoom } from "../room/support/doorRoom";
@@ -158,7 +158,7 @@ describe.skipIf(!SIGNAL)("the PIN door on signaling protocol 8", () => {
     opener.close();
     const entrant = first.guest.card.identity;
     const theirKey = await importDoorKey(
-      toBase64Url(room.doorKey.publicKey),
+      room.doorKey.publicKey.toBase64(BASE64URL),
       await exportDoorKey(room.doorKey),
     );
     const epoch = room.view.door!.epoch;

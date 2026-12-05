@@ -31,7 +31,7 @@ import {
 import {
   exportDoorKey,
   newDoorSigningKey,
-  toBase64Url,
+  BASE64URL,
   type DoorSignaling,
   type DoorSigningKey,
 } from "../../../src/room/doorSignaling";
@@ -91,7 +91,7 @@ export class Room {
       foundingDoor(
         room.founder.card.identity,
         room.words.locatorCommitment,
-        toBase64Url(room.doorKey.publicKey),
+        room.doorKey.publicKey.toBase64(BASE64URL),
       ),
     );
     room.view = await verifyRollingChain(room.chain);

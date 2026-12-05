@@ -37,7 +37,11 @@ import {
   signDoorFreshness,
   verifyDoorAttestation,
 } from "../../src/room/doorFreshness";
-import { DoorKnockEnded, toBase64Url } from "../../src/room/doorSignaling";
+import {
+  BASE64URL,
+  DoorKnockEnded,
+  fromBase64Url,
+} from "../../src/room/doorSignaling";
 import { doorRank, iceUrlHost, operatorHosts } from "../../src/room/doorKeeper";
 import { FakeDoorServers } from "./support/doorFakes";
 import { Room } from "./support/doorRoom";
@@ -56,7 +60,8 @@ const until = async (check: () => boolean, ms = 8000) => {
     await Bun.sleep(10);
   }
 };
-const otherKey = () => toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+const otherKey = () =>
+  crypto.getRandomValues(new Uint8Array(32)).toBase64(BASE64URL);
 /** The directory ranked for this room's locator, best first. */
 const ranked = (room: Room) =>
   sdk
@@ -140,7 +145,7 @@ describe("finding 3: an unasked replacement under the certified key", () => {
     servers.take(
       origins[0],
       room.words.locator,
-      toBase64Url(room.doorKey.publicKey),
+      room.doorKey.publicKey.toBase64(BASE64URL),
     );
     await until(() => notices.includes("squatted"), 8000);
     expect(keeper.held).toBeUndefined();
@@ -156,7 +161,9 @@ describe("finding 3: an unasked replacement under the certified key", () => {
     // An entrant that consented to hold the door.
     const arrival = await room.arrival("Entrant");
     const [host, guest] = memoryCarriers();
-    const knock = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+    const knock = crypto
+      .getRandomValues(new Uint8Array(16))
+      .toBase64(BASE64URL);
     await Promise.all([
       admitThroughCarrier(
         host,
@@ -220,7 +227,7 @@ describe("finding 3: an unasked replacement under the certified key", () => {
     servers.take(
       origins[0],
       room.words.locator,
-      toBase64Url(room.doorKey.publicKey),
+      room.doorKey.publicKey.toBase64(BASE64URL),
     );
     await Bun.sleep(3500);
     expect(notices).toEqual([]);
@@ -453,7 +460,9 @@ describe("finding 6: the arrival checks who admits it before it seals anything",
       },
     });
     const [host, guest] = memoryCarriers();
-    const knock = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+    const knock = crypto
+      .getRandomValues(new Uint8Array(16))
+      .toBase64(BASE64URL);
     let created = false;
     const results = await Promise.allSettled([
       admitThroughCarrier(
@@ -506,7 +515,9 @@ describe("finding 6: the arrival checks who admits it before it seals anything",
     const room = await Room.create();
     const arrival = await room.arrival("Arrival");
     const [host, guest] = memoryCarriers();
-    const knock = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+    const knock = crypto
+      .getRandomValues(new Uint8Array(16))
+      .toBase64(BASE64URL);
     const results = await Promise.allSettled([
       admitThroughCarrier(
         host,
@@ -727,5 +738,20 @@ describe("freshness: an old prefix of the chain needs today's quorum", () => {
     const attestation = await ready;
     expect(attestation.signatures.length).toBe(2);
     await verifyDoorAttestation(room.view, attestation);
+  });
+});
+
+describe("native base64url, read strictly", () => {
+  test("door fields accept only the canonical unpadded spelling", () => {
+    const bytes = Uint8Array.of(1, 2, 255);
+    const field = bytes.toBase64(BASE64URL);
+    expect(field).toBe("AQL_");
+    expect([...fromBase64Url(field)]).toEqual([1, 2, 255]);
+    // The platform's loose reading accepts these; a door field does not.
+    for (const odd of ["AQ==", "A QL_", "AR"])
+      expect(() => fromBase64Url(odd)).toThrow("Invalid base64url");
+    // These the platform refuses itself: bad padding, the other alphabet.
+    for (const odd of ["AQL_=", "AQL/", "AQL+"])
+      expect(() => fromBase64Url(odd)).toThrow();
   });
 });

@@ -32,7 +32,6 @@ import {
 } from "./rollingGroupKeys";
 import { isRollingDigest } from "./rollingGroupProtocol";
 import type { DynamicFrame } from "./dynamicGroupWire";
-import { hex, unhex } from "./volunteerChannels";
 
 /** Plaintext bytes per file chunk: one chunk, its proof and the record's
  * header fill one 65,490-byte cell. */
@@ -47,16 +46,15 @@ export const ROOM_FILE_MAX_CHUNKS = Math.ceil(
 const MAX_DEPTH = 40;
 const HASH = 64;
 
-const sha512 = async (...parts: Uint8Array[]) => {
-  const size = parts.reduce((n, p) => n + p.length, 0);
-  const input = new Uint8Array(size);
-  let at = 0;
-  for (const part of parts) {
-    input.set(part, at);
-    at += part.length;
-  }
-  return new Uint8Array(await crypto.subtle.digest("SHA-512", input));
-};
+/** SHA-512 of the parts in order, joined by the platform's Blob. None is
+ * backed by shared memory. */
+const sha512 = async (...parts: Uint8Array[]) =>
+  new Uint8Array(
+    await crypto.subtle.digest(
+      "SHA-512",
+      await new Blob(parts as Uint8Array<ArrayBuffer>[]).arrayBuffer(),
+    ),
+  );
 const u64 = (n: number) => {
   const out = new Uint8Array(8);
   new DataView(out.buffer).setBigUint64(0, BigInt(n));
@@ -203,14 +201,14 @@ export async function prepareFile(
   const levels = await merkleLevels(leaves);
   const fields: Omit<FileManifest, "signature"> = {
     v: 1,
-    file: hex(crypto.getRandomValues(new Uint8Array(32))),
+    file: crypto.getRandomValues(new Uint8Array(32)).toHex(),
     name: (file.name ?? "file").slice(0, 255),
     type: (file.type ?? "").slice(0, 255),
     size: file.size,
     chunk: ROOM_CHUNK_BYTES,
     chunks,
-    salt: hex(salt),
-    root: hex(levels[levels.length - 1][0]),
+    salt: salt.toHex(),
+    root: levels[levels.length - 1][0].toHex(),
     ...context,
   };
   return {
@@ -225,7 +223,7 @@ export async function prepareFile(
 }
 /** Rebuild the levels of a prepared file, as after a reload. */
 export async function fileLevels(file: Blob, manifest: FileManifest) {
-  const salt = unhex(manifest.salt),
+  const salt = Uint8Array.fromHex(manifest.salt),
     leaves: Uint8Array[] = [];
   for (let i = 0; i < manifest.chunks; i++)
     leaves.push(
@@ -240,7 +238,7 @@ export async function fileLevels(file: Blob, manifest: FileManifest) {
       ),
     );
   const levels = await merkleLevels(leaves);
-  if (hex(levels[levels.length - 1][0]) !== manifest.root)
+  if (levels[levels.length - 1][0].toHex() !== manifest.root)
     throw Error("The saved file changed since it was sent.");
   return levels;
 }
@@ -298,10 +296,10 @@ export async function verifyChunk(
     index >= manifest.chunks ||
     chunk.length !== Math.max(0, expected) ||
     !(await verifyMerkle(
-      unhex(manifest.root),
+      Uint8Array.fromHex(manifest.root),
       manifest.chunks,
       index,
-      await chunkLeaf(unhex(manifest.salt), index, chunk),
+      await chunkLeaf(Uint8Array.fromHex(manifest.salt), index, chunk),
       proof,
     ))
   )

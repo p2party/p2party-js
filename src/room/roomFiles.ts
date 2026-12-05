@@ -29,7 +29,6 @@ import {
   type SealedPart,
 } from "./roomContent";
 import type { RollingSigner } from "./rollingGroupKeys";
-import { hex } from "./volunteerChannels";
 
 /** Chunks in flight to one recipient before it acknowledges them. */
 export const FILE_WINDOW = 8;
@@ -312,9 +311,9 @@ export class FileSender {
       return;
     const list = expand(missing, this.manifest.chunks);
     if (!list) return;
-    const expected = hex(
-      await p.key.receipt(tokenData("have", envelope, missing)),
-    );
+    const expected = (
+      await p.key.receipt(tokenData("have", envelope, missing))
+    ).toHex();
     if (expected !== token) return;
     // Linear in the file's chunks: a set of the missing ones, one pass.
     const wanted = new Set(list);
@@ -337,7 +336,9 @@ export class FileSender {
       return;
     const list = expand(got, this.manifest.chunks);
     if (!list) return;
-    const expected = hex(await p.key.receipt(tokenData("ack", envelope, got)));
+    const expected = (
+      await p.key.receipt(tokenData("ack", envelope, got))
+    ).toHex();
     if (expected !== token) return;
     for (const i of list) {
       p.inflight.delete(i);
@@ -392,14 +393,14 @@ export type ChunkStore = {
 /** A file's address in this recipient's stores: one per author and file
  * id, so no member can take another's file over by naming its id. */
 export async function fileStoreId(author: string, file: string) {
-  return hex(
-    new Uint8Array(
-      await crypto.subtle.digest(
-        "SHA-512",
-        utf8.encode(`p2party/one-room/file-store/v1\0${author}\0${file}`),
-      ),
-    ).subarray(0, 32),
-  );
+  return new Uint8Array(
+    await crypto.subtle.digest(
+      "SHA-512",
+      utf8.encode(`p2party/one-room/file-store/v1\0${author}\0${file}`),
+    ),
+  )
+    .subarray(0, 32)
+    .toHex();
 }
 
 /** Chunks in the room's reload store, or in memory without one. */
@@ -750,7 +751,7 @@ export class FileReceiver {
       to: sealer,
       envelope,
       missing,
-      token: hex(await key.receipt(tokenData("have", envelope, missing))),
+      token: (await key.receipt(tokenData("have", envelope, missing))).toHex(),
     });
   }
 
@@ -796,7 +797,9 @@ export class FileReceiver {
           to: sealer,
           envelope,
           got,
-          token: hex(await slot.key.receipt(tokenData("ack", envelope, got))),
+          token: (
+            await slot.key.receipt(tokenData("ack", envelope, got))
+          ).toHex(),
         });
       }
       await this.host.deliver(

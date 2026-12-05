@@ -38,7 +38,7 @@ import {
   DoorSignaling,
   fromBase64Url,
   signDoor,
-  toBase64Url,
+  BASE64URL,
   verifyDoor,
   type DoorKnock,
   type DoorSigningKey,
@@ -53,7 +53,6 @@ import {
 } from "./doorSession";
 import { roomWasmBinary } from "./services";
 import { verifyDoorAttestation, type DoorAttestation } from "./doorFreshness";
-import { hex, unhex } from "./volunteerChannels";
 
 /** One door of a room, as every carrier presents it (spec section 8). */
 export interface IntroductionCarrier {
@@ -152,7 +151,7 @@ export function carryFields(message: Uint8Array): Record<string, unknown> {
   } catch {
     /* Not JSON: carried as bytes. */
   }
-  return { d: toBase64Url(message) };
+  return { d: message.toBase64(BASE64URL) };
 }
 /** The carried message of a door record, if it has one. */
 export function carried(record: Record<string, unknown>) {
@@ -222,9 +221,9 @@ export async function signHello(
     t: "hello",
     anchor,
     door,
-    sig: toBase64Url(
-      await signDoor(doorKey, helloBytes(channel.binding, anchor, door)),
-    ),
+    sig: (
+      await signDoor(doorKey, helloBytes(channel.binding, anchor, door))
+    ).toBase64(BASE64URL),
   };
 }
 export class DoorSquatted extends Error {
@@ -313,10 +312,11 @@ export async function admissionPrekey(
   ]);
   const envelopes = await module.createGroupEnvelopes(
     {
-      groupAnchor: unhex(options.anchor),
+      groupAnchor: Uint8Array.fromHex(options.anchor),
       policyDigest,
       self: self.bytes,
-      sign: async (message) => unhex(await options.signer.sign(message)),
+      sign: async (message) =>
+        Uint8Array.fromHex(await options.signer.sign(message)),
     },
     options.wasmBinary && { wasmBinary: options.wasmBinary },
   );
@@ -326,7 +326,11 @@ export async function admissionPrekey(
     return {
       advert,
       async open(envelope, capsule, body) {
-        const key = await envelopes.openKey(from, unhex(envelope), capsule);
+        const key = await envelopes.openKey(
+          from,
+          Uint8Array.fromHex(envelope),
+          capsule,
+        );
         try {
           return await key.open(0, body);
         } finally {
@@ -359,7 +363,7 @@ export async function sealAdmission(
   ]);
   const envelopes = await module.createGroupEnvelopes(
     {
-      groupAnchor: unhex(options.anchor),
+      groupAnchor: Uint8Array.fromHex(options.anchor),
       policyDigest,
       self,
       sign: () => Promise.reject(Error("An arrival advertises no prekeys.")),
@@ -375,7 +379,7 @@ export async function sealAdmission(
           await verifyRollingSignature(
             options.coordinator,
             Uint8Array.from(message),
-            hex(signature),
+            signature.toHex(),
           );
           return true;
         } catch {
@@ -393,7 +397,7 @@ export async function sealAdmission(
       const capsule = capsules.get(coordinator.hex);
       if (!capsule) throw Error("The admission capsule is missing.");
       return {
-        envelope: hex(id),
+        envelope: id.toHex(),
         capsule,
         body: await key.seal(0, options.answer),
       };
@@ -427,24 +431,18 @@ async function pump(
     }
     parts.push(value);
   }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.length;
-  }
-  return out;
+  return new Blob(parts as Uint8Array<ArrayBuffer>[]).bytes();
 }
 /** The certified chain up to the invitation's head, as one door field:
  * raw DEFLATE of its JSON, base64url. */
 export async function packChainProof(chain: RollingChain): Promise<string> {
   const source = new Blob([json(chain)]).stream();
-  return toBase64Url(
+  return (
     await pump(
       source.pipeThrough(new CompressionStream("deflate-raw")),
       MAX_PROOF_BYTES,
-    ),
-  );
+    )
+  ).toBase64(BASE64URL);
 }
 export async function readChainProof(value: unknown): Promise<unknown> {
   if (typeof value !== "string") throw Error("The door sent no history.");
@@ -574,7 +572,7 @@ export async function admitThroughCarrier(
     await carrier.send(
       json({
         invite: rollingInviteLink(invite),
-        prekey: toBase64Url(prekey.advert),
+        prekey: prekey.advert.toBase64(BASE64URL),
         chain: proof,
         fresh,
       }),
@@ -687,8 +685,8 @@ export async function joinThroughCarrier(
   await carrier.send(
     json({
       envelope: sealed.envelope,
-      capsule: toBase64Url(sealed.capsule),
-      body: toBase64Url(sealed.body),
+      capsule: sealed.capsule.toBase64(BASE64URL),
+      body: sealed.body.toBase64(BASE64URL),
     }),
   );
   const outcome = parse(await nextMessage(carrier, options.signal));
@@ -1031,7 +1029,12 @@ export async function enterThroughDoor(
   for (;;) {
     signal.throwIfAborted();
     const ranked = sdk
-      .pickForRoom(options.instances, "signal", unhex(keys.locator), down)
+      .pickForRoom(
+        options.instances,
+        "signal",
+        Uint8Array.fromHex(keys.locator),
+        down,
+      )
       .slice(0, 3);
     for (const instance of ranked) {
       let busy = 0;

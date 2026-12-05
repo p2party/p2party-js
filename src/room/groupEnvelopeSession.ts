@@ -19,7 +19,6 @@ import {
   type RollingSigner,
 } from "./rollingGroupKeys";
 import { isRollingDigest } from "./rollingGroupProtocol";
-import { hex, unhex } from "./volunteerChannels";
 import { nativeContactProvider } from "./signing";
 
 /**
@@ -110,14 +109,14 @@ export async function memberDigest(
       rollingBytes("envelope-member", [anchor, identity]),
     ),
   );
-  return { hex: hex(bytes), bytes };
+  return { hex: bytes.toHex(), bytes };
 }
 /** Sortable per-page instance: milliseconds, then 64 random bits. A reload
  * gets a later instance, and a replayed older one cannot roll a pair back. */
 function newInstance() {
   return (
     Date.now().toString(16).padStart(12, "0") +
-    hex(crypto.getRandomValues(new Uint8Array(8)))
+    crypto.getRandomValues(new Uint8Array(8)).toHex()
   );
 }
 export const instanceTime = (instance: string) =>
@@ -196,11 +195,9 @@ export async function envelopeControlBytes(
     c.held ?? "",
     c.envelope ?? "",
     body
-      ? hex(
-          new Uint8Array(
-            await crypto.subtle.digest("SHA-512", Uint8Array.from(body)),
-          ),
-        )
+      ? new Uint8Array(
+          await crypto.subtle.digest("SHA-512", Uint8Array.from(body)),
+        ).toHex()
       : "",
   ]);
 }
@@ -217,8 +214,8 @@ export function packControl(
   certificate: string | undefined,
   body?: Uint8Array,
 ): Uint8Array<ArrayBuffer> {
-  const sig = unhex(signature),
-    cert = certificate ? unhex(certificate) : new Uint8Array(0);
+  const sig = Uint8Array.fromHex(signature),
+    cert = certificate ? Uint8Array.fromHex(certificate) : new Uint8Array(0);
   const out = new Uint8Array(
     4 + sig.length + cert.length + (body?.length ?? 0),
   );
@@ -239,9 +236,9 @@ export function readControl(bytes: Uint8Array) {
   const start = 4 + sigLength + certLength;
   if (bytes.length < start) return;
   return {
-    signature: hex(bytes.subarray(2, 2 + sigLength)),
+    signature: bytes.subarray(2, 2 + sigLength).toHex(),
     certificate: certLength
-      ? hex(bytes.subarray(4 + sigLength, start))
+      ? bytes.subarray(4 + sigLength, start).toHex()
       : undefined,
     body: start < bytes.length ? bytes.subarray(start) : undefined,
   };
@@ -384,7 +381,7 @@ export class GroupEnvelopeSession {
     ]);
     try {
       const signer = await createRollingSigner({ contact });
-      const policy = hex(policyDigest);
+      const policy = policyDigest.toHex();
       const notAfter = instanceTime(instance) + INSTANCE_LIFETIME_MS;
       // The one signature by the member's certified identity this instance.
       const certificate = {
@@ -402,7 +399,7 @@ export class GroupEnvelopeSession {
       };
       const envelopes = await module.createGroupEnvelopes(
         {
-          groupAnchor: unhex(host.anchor),
+          groupAnchor: Uint8Array.fromHex(host.anchor),
           policyDigest,
           self: self.bytes,
           // The record that carries a batch is signed with this same
@@ -907,7 +904,7 @@ export class GroupEnvelopeSession {
       }
       return {
         key: {
-          envelope: hex(messageId),
+          envelope: messageId.toHex(),
           key,
           capsules,
           recipients: new Set(ready.map(([id]) => id)),
@@ -943,7 +940,7 @@ export class GroupEnvelopeSession {
     this.live();
     if (!isRollingDigest(envelope)) throw new Error("Invalid envelope ID.");
     const d = await this.digest(author),
-      id = unhex(envelope);
+      id = Uint8Array.fromHex(envelope);
     let key: GroupContentKey;
     try {
       key = await this.envelopes.openKey(d.bytes, id, capsule);

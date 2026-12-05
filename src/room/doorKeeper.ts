@@ -55,7 +55,6 @@ import {
   type DoorRequest,
   type IntroductionCarrier,
 } from "./doorAdmission";
-import { hex, unhex } from "./volunteerChannels";
 
 /** What a member that may hold the door knows of it. */
 export type DoorSecrets = {
@@ -134,14 +133,12 @@ export async function doorRank(
   epoch: number,
   identity: string,
 ): Promise<string> {
-  return hex(
-    new Uint8Array(
-      await crypto.subtle.digest(
-        "SHA-512",
-        utf8.encode(`${anchor}\0${String(epoch)}\0${identity}`),
-      ),
+  return new Uint8Array(
+    await crypto.subtle.digest(
+      "SHA-512",
+      utf8.encode(`${anchor}\0${String(epoch)}\0${identity}`),
     ),
-  );
+  ).toHex();
 }
 
 /** The host of a STUN or TURN URL, lowercase, without IPv6 brackets. */
@@ -369,7 +366,7 @@ export class DoorKeeper {
     const ranked = this.host.sdk.pickForRoom(
       instances,
       "signal",
-      unhex(secrets.keys.locator),
+      Uint8Array.fromHex(secrets.keys.locator),
       new Set(this.down.keys()),
     );
     // Use replace only when asked to take over, or when the member that
@@ -567,7 +564,7 @@ export class DoorKeeper {
       .pickForRoom(
         instances,
         "signal",
-        unhex(secrets.keys.locator),
+        Uint8Array.fromHex(secrets.keys.locator),
         new Set(this.down.keys()),
       )
       .slice(0, 3);

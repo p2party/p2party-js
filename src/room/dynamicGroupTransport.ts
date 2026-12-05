@@ -32,8 +32,6 @@ import {
   deadline,
   deferred,
   fingerprint,
-  hex,
-  unhex,
   until,
   type VolunteerDescription,
 } from "./volunteerChannels";
@@ -87,7 +85,7 @@ import {
   importDoorKey,
   newDoorSigningKey,
   signDoor,
-  toBase64Url,
+  BASE64URL,
   verifyDoor,
   type DoorSignaling,
   type DoorSigningKey,
@@ -421,7 +419,7 @@ export type DynamicGroup = {
   setDoor(on: boolean): Promise<{ name: string; words: string } | null>;
 };
 export const newDynamicGroupId = () =>
-  hex(crypto.getRandomValues(new Uint8Array(16)));
+  crypto.getRandomValues(new Uint8Array(16)).toHex();
 const same = (a: RollingMember, b: RollingMember) =>
   a.identity === b.identity &&
   a.fingerprint === b.fingerprint &&
@@ -495,16 +493,16 @@ export async function createDynamicGroup(
     voter = createRollingVoter(signer);
   // This member's directory of received files in the origin-private file
   // system: one per room and identity, removed when the room retires it.
-  const filesDirectory = hex(
-    new Uint8Array(
-      await crypto.subtle.digest(
-        "SHA-512",
-        new TextEncoder().encode(
-          `p2party/one-room/files/v1\0${groupId}\0${self}`,
-        ),
+  const filesDirectory = new Uint8Array(
+    await crypto.subtle.digest(
+      "SHA-512",
+      new TextEncoder().encode(
+        `p2party/one-room/files/v1\0${groupId}\0${self}`,
       ),
-    ).subarray(0, 32),
-  );
+    ),
+  )
+    .subarray(0, 32)
+    .toHex();
   const saved = options.restored?.state;
   // The door's words, and the door key's seed while this member may hold it.
   let doorWords:
@@ -524,7 +522,7 @@ export async function createDynamicGroup(
     founding = foundingDoor(
       self,
       fresh.locatorCommitment,
-      toBase64Url(key.publicKey),
+      key.publicKey.toBase64(BASE64URL),
     );
   }
   let chain: RollingChain | undefined =
@@ -1035,7 +1033,7 @@ export async function createDynamicGroup(
       return;
     const key =
       doorKey?.epoch === door.epoch &&
-      toBase64Url(doorKey.key.publicKey) === door.doorKey
+      doorKey.key.publicKey.toBase64(BASE64URL) === door.doorKey
         ? doorKey
         : undefined;
     return {
@@ -1328,7 +1326,11 @@ export async function createDynamicGroup(
     if (!secrets || rankedLocators.has(secrets.keys.locator)) return;
     rankedLocators.add(secrets.keys.locator);
     for (const instance of sdk
-      .pickForRoom(directory, "signal", unhex(secrets.keys.locator))
+      .pickForRoom(
+        directory,
+        "signal",
+        Uint8Array.fromHex(secrets.keys.locator),
+      )
       .slice(0, 3))
       doorOperators.servedAt(instance.origin, directory);
   }
@@ -2679,7 +2681,8 @@ export async function createDynamicGroup(
       pendingDoor &&
       verified.door?.state === "on" &&
       verified.door.epoch === pendingDoor.key.epoch &&
-      verified.door.doorKey === toBase64Url(pendingDoor.key.key.publicKey)
+      verified.door.doorKey ===
+        pendingDoor.key.key.publicKey.toBase64(BASE64URL)
     ) {
       doorWords = pendingDoor.words;
       doorKey = pendingDoor.key;
@@ -3841,7 +3844,7 @@ export async function createDynamicGroup(
         to: signed.from,
         id: signed.id,
         envelope,
-        token: hex(await key.receipt(textReceiptData(signed.id))),
+        token: (await key.receipt(textReceiptData(signed.id))).toHex(),
       };
       sentReceipts.set(name, frame);
       if (sentReceipts.size > 512)
@@ -3954,7 +3957,9 @@ export async function createDynamicGroup(
             capsule: one.capsule,
             body: await one.key.seal(0, packSignedText(job.signed)),
           },
-          token: hex(await one.key.receipt(textReceiptData(job.signed.id))),
+          token: (
+            await one.key.receipt(textReceiptData(job.signed.id))
+          ).toHex(),
         });
       } finally {
         one.key.wipe();
@@ -4962,7 +4967,7 @@ export async function createDynamicGroup(
         const fields = {
           state: "on" as const,
           locatorCommitment: fresh.locatorCommitment,
-          doorKey: toBase64Url(key.publicKey),
+          doorKey: key.publicKey.toBase64(BASE64URL),
           by: self,
         };
         if (view !== v) throw Error("The room changed. Try again.");

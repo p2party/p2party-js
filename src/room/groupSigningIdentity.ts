@@ -19,7 +19,6 @@ import {
 } from "./signing";
 import { roomSigningPreference } from "./services";
 import { onRoomConfigured } from "./environment";
-import { hex, unhex } from "./volunteerChannels";
 
 // The session layer accepts the signing suites the application's policy
 // enables: applied now and again after every configureRoom, whichever of
@@ -57,7 +56,9 @@ export async function freshGroupIdentity(
 }
 export function groupIdentityId(identity: GroupIdentity): string {
   return signingIdentityId(
-    "contact" in identity ? identity.contact : hex(identity.ed25519PublicKey),
+    "contact" in identity
+      ? identity.contact
+      : identity.ed25519PublicKey.toHex(),
   );
 }
 export function wipeGroupIdentity(identity: GroupIdentity) {
@@ -80,7 +81,9 @@ export async function groupPeerAuthentication(
       ? { local, peer, provider: await nativeContactProvider() }
       : undefined;
   return {
-    peerIdentityEd25519PublicKey: peer ? undefined : unhex(parsed.publicKey),
+    peerIdentityEd25519PublicKey: peer
+      ? undefined
+      : Uint8Array.fromHex(parsed.publicKey),
     contactAuthentication,
   };
 }

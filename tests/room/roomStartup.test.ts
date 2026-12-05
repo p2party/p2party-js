@@ -1,0 +1,129 @@
+/**
+ * Startup order and failures after the door review (finding 14), and the
+ * rule that every ICE configuration of a room passes R1's filter (finding 9).
+ */
+import { describe, expect, test } from "bun:test";
+import { readFileSync, readdirSync } from "node:fs";
+import { configureRoom } from "../../src/room/environment";
+import "../../src/room/groupSigningIdentity";
+import { requireAllowedSigningSuite } from "../../src/contactIdentity";
+
+describe("finding 14: the crypto policy applies after configureRoom", () => {
+  test("a policy configured after the room's modules loaded reaches the session layer", () => {
+    // The signing module loaded above, with the SDK's default policy.
+    expect(() => requireAllowedSigningSuite("ML-DSA-65")).not.toThrow();
+    configureRoom({
+      cryptoPolicy: {
+        identity: ["Ed25519"],
+        keyAgreement: ["X25519"],
+        pinAuthentication: ["CPace"],
+        hybridSuites: ["hybrid-mlkem1024"],
+      },
+    });
+    expect(() => requireAllowedSigningSuite("ML-DSA-65")).toThrow("disabled");
+    expect(() => requireAllowedSigningSuite("Ed25519")).not.toThrow();
+    // And back, as the tests that follow expect.
+    configureRoom({
+      cryptoPolicy: {
+        identity: ["Ed25519", "ML-DSA-65", "SLH-DSA-SHA2-192s"],
+        keyAgreement: ["X25519"],
+        pinAuthentication: ["CPace"],
+        hybridSuites: [
+          "hybrid-mlkem512",
+          "hybrid-mlkem768",
+          "hybrid-mlkem1024",
+        ],
+      },
+    });
+    expect(() => requireAllowedSigningSuite("ML-DSA-65")).not.toThrow();
+  });
+});
+
+describe("finding 9: every ICE configuration of a room passes R1", () => {
+  const dir = new URL("../../src/room/", import.meta.url);
+  const sources = Object.fromEntries(
+    readdirSync(dir)
+      .filter((f) => f.endsWith(".ts"))
+      .map((f) => [f, readFileSync(new URL(f, dir), "utf8")]),
+  );
+  test("peer connections are made in two places, from a filtered list or none", () => {
+    const makers = Object.entries(sources)
+      .filter(([, text]) => text.includes("new RTCPeerConnection("))
+      .map(([file]) => file)
+      .sort();
+    expect(makers).toEqual(["volunteerChannels.ts", "volunteerTransport.ts"]);
+    // The volunteer transport's own connection uses no ICE server at all.
+    expect(sources["volunteerTransport.ts"]).toMatch(
+      /new RTCPeerConnection\(\{\s*iceServers: \[\],/u,
+    );
+    // The room's links take their list from the link runtime.
+    expect(sources["volunteerChannels.ts"]).toMatch(
+      /roomIceConfig\(options\.useStun \? \(options\.lookupUrls \?\? \[\]\) : \[\]\)/u,
+    );
+  });
+  test("the transport hands no unfiltered lookup list to a link or an introduction", () => {
+    const transport = sources["dynamicGroupTransport.ts"];
+    // Every list handed on is iceUrls(), the R1 filter.
+    const handed = [
+      ...transport.matchAll(/lookupUrls(?::\s*([^,\n]+))?[,\n]/gu),
+    ]
+      .map((m) => m[0].trim())
+      .filter((m) => !m.startsWith("lookupUrls.") && m !== "lookupUrls,");
+    for (const use of handed)
+      if (use.startsWith("lookupUrls:")) expect(use).toMatch(/iceUrls\(/u);
+    expect(transport).not.toMatch(/^\s*lookupUrls,\s*$/mu);
+    expect(transport).toMatch(/lookupUrls: iceUrls\(\),/u);
+    expect(transport).toMatch(/filterLookup: \(urls\) => iceUrls\(urls\)/u);
+    // Introductions apply the room's filter to whatever list they chose.
+    expect(sources["groupIntroduction.ts"]).toMatch(
+      /filterLookup: \(urls\) => group\.filterLookup\(urls\)/u,
+    );
+    expect(sources["blindConnection.ts"]).toMatch(
+      /const urls = options\.filterLookup \? options\.filterLookup\(chosen\) : chosen;/u,
+    );
+  });
+});
+
+describe("finding 14: a failed start of the envelope session is surfaced and retried", () => {
+  test("the page hears of it, and the room tries again", async () => {
+    await import("./support/environment");
+    const { createDynamicGroup, newDynamicGroupId } =
+      await import("../../src/room/dynamicGroupTransport");
+    const pin = Array.from({ length: 32 }, () => "AB").join(":");
+    const previous = globalThis.RTCPeerConnection;
+    globalThis.RTCPeerConnection = class {
+      static generateCertificate = async () => ({}) as RTCCertificate;
+      createDataChannel() {}
+      async createOffer() {
+        return {
+          type: "offer",
+          sdp: `v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 ${pin}\r\na=setup:actpass\r\n`,
+        };
+      }
+      close() {}
+    } as unknown as typeof RTCPeerConnection;
+    let attempts = 0;
+    const errors: string[] = [];
+    try {
+      const room = await createDynamicGroup({
+        groupId: newDynamicGroupId(),
+        founder: true,
+        envelopes: {
+          createGroupEnvelopes: async () => {
+            attempts++;
+            throw Error("HQC-5 is unavailable");
+          },
+        } as never,
+        onError: (text) => errors.push(text),
+      });
+      const deadline = Date.now() + 5000;
+      while (attempts < 2 && Date.now() < deadline) await Bun.sleep(25);
+      room.close();
+    } finally {
+      globalThis.RTCPeerConnection = previous;
+    }
+    expect(attempts).toBeGreaterThanOrEqual(2);
+    expect(errors[0]).toContain("could not start the room's encryption");
+    expect(errors[0]).toContain("HQC-5 is unavailable");
+  });
+});

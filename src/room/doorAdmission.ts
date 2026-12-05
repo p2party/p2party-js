@@ -28,7 +28,10 @@ import { verifyRollingSignature, type RollingSigner } from "./rollingGroupKeys";
 import {
   doorRecord,
   verifyDoorAdmission,
+  verifyRollingChain,
   type DoorRecord,
+  type RollingChain,
+  type RollingView,
 } from "./rollingGroupMembership";
 import {
   DoorKnockEnded,
@@ -41,6 +44,7 @@ import {
   type DoorSigningKey,
 } from "./doorSignaling";
 import {
+  DoorBudgetExceeded,
   DoorHandshakeFailed,
   DoorRefusals,
   holdDoorSession,
@@ -137,24 +141,52 @@ export function memoryCarriers(): [IntroductionCarrier, IntroductionCarrier] {
   return [make(a, wa, b, wb, closed), make(b, wb, a, wa, closed)];
 }
 
-/** The door session as a carrier: each message is one `carry` record. */
-export function channelCarrier(channel: DoorChannel): IntroductionCarrier {
+/** A carried message as a door record field: a JSON object as itself
+ * (`m`), anything else as base64url (`d`). */
+export function carryFields(message: Uint8Array): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(text.decode(message));
+    if (value && typeof value === "object" && !Array.isArray(value))
+      return { m: value };
+  } catch {
+    /* Not JSON: carried as bytes. */
+  }
+  return { d: toBase64Url(message) };
+}
+/** The carried message of a door record, if it has one. */
+export function carried(record: Record<string, unknown>) {
+  if (record.m && typeof record.m === "object" && !Array.isArray(record.m))
+    return json(record.m);
+  if (typeof record.d === "string") return fromBase64Url(record.d);
+  return undefined;
+}
+/** The door session as a carrier: each message is one `carry` record. A
+ * message that arrived inside the holder's hello comes first. */
+export function channelCarrier(
+  channel: DoorChannel,
+  first?: Uint8Array,
+): IntroductionCarrier {
+  let waiting = first;
   return {
-    send: (message) => channel.send({ t: "carry", d: toBase64Url(message) }),
+    send: (message) => channel.send({ t: "carry", ...carryFields(message) }),
     async *receive(signal) {
+      if (waiting) {
+        const message = waiting;
+        waiting = undefined;
+        yield message;
+      }
       for (;;) {
         signal.throwIfAborted();
         const message = await channel.receive();
-        if (message.t === "carry" && typeof message.d === "string") {
-          yield fromBase64Url(message.d);
+        const bytes = message.t === "carry" ? carried(message) : undefined;
+        if (bytes) {
+          yield bytes;
           continue;
         }
         if (message.t === "refuse")
-          throw Error(
-            typeof message.reason === "string"
-              ? message.reason
-              : "The room did not admit this arrival.",
-          );
+          throw message.reason === "history"
+            ? new DoorHistoryTooLong()
+            : Error("The room did not admit this arrival.");
         throw Error("Unexpected door message.");
       }
     },
@@ -200,6 +232,26 @@ export class DoorSquatted extends Error {
       "Another browser answers at this room's door. It may not be the room you expect.",
     );
     this.name = "DoorSquatted";
+  }
+}
+/** The coordinator's proof did not show the invitation's coordinator as
+ * the room's certified coordinator at its door: the holder substituted it. */
+export class DoorCoordinatorUnproven extends Error {
+  constructor(cause?: unknown) {
+    super(
+      "The door's room could not prove who admits members. Nothing was sent to it.",
+      { cause },
+    );
+    this.name = "DoorCoordinatorUnproven";
+  }
+}
+/** The room's certified history does not fit in a door session. */
+export class DoorHistoryTooLong extends Error {
+  constructor() {
+    super(
+      "This room's history is too long to check at its words-and-PIN door. Ask a member for an invitation link.",
+    );
+    this.name = "DoorHistoryTooLong";
   }
 }
 /** Check a holder's hello against the words this arrival typed. */
@@ -352,6 +404,110 @@ export async function sealAdmission(
   }
 }
 
+// ------------------------------------------------------ chain proof
+
+/** A chain proof inflates to at most this many bytes. */
+const MAX_PROOF_BYTES = 16 * 1024 * 1024;
+
+async function pump(
+  stream: ReadableStream<Uint8Array>,
+  limit: number,
+): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      throw Error("The room's history proof is too large.");
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+/** The certified chain up to the invitation's head, as one door field:
+ * raw DEFLATE of its JSON, base64url. */
+export async function packChainProof(chain: RollingChain): Promise<string> {
+  const source = new Blob([json(chain)]).stream();
+  return toBase64Url(
+    await pump(
+      source.pipeThrough(new CompressionStream("deflate-raw")),
+      MAX_PROOF_BYTES,
+    ),
+  );
+}
+export async function readChainProof(value: unknown): Promise<unknown> {
+  if (typeof value !== "string") throw Error("The door sent no history.");
+  const packed = fromBase64Url(value);
+  const plain = await pump(
+    new Blob([packed])
+      .stream()
+      .pipeThrough(new DecompressionStream("deflate-raw")),
+    MAX_PROOF_BYTES,
+  );
+  return JSON.parse(text.decode(plain));
+}
+/** What the arrival expects of the room behind a door. */
+export type DoorExpectation = {
+  locatorCommitment: string;
+  doorKey: string;
+  epoch: number;
+};
+/**
+ * Check a coordinator's invitation against the certified chain it came
+ * with, before any description or candidate of this browser exists: the
+ * chain verifies from the room's anchor to the invitation's head, the
+ * coordinator it certifies there is the invitation's (identity, connection
+ * certificate and name), and, at a door, the head's door record is open
+ * with this browser's locator commitment and the key that signed the
+ * holder's hello.
+ */
+export async function verifyInvitationProof(
+  invite: DynamicGroupInvite,
+  proof: unknown,
+  anchor: string,
+  door?: DoorExpectation,
+  returning = false,
+): Promise<RollingView> {
+  try {
+    const view = await verifyRollingChain(
+      await readChainProof(proof),
+      anchor,
+      invite.head,
+    );
+    const host = view.members.find((m) => m.identity === view.host);
+    if (
+      view.roomId !== invite.groupId ||
+      !host ||
+      host.identity !== invite.coordinator.identity ||
+      host.fingerprint !== invite.coordinator.fingerprint ||
+      (host.name ?? "") !== (invite.coordinator.name ?? "")
+    )
+      throw Error("The invitation names another coordinator.");
+    if (
+      door &&
+      (view.door?.state !== "on" ||
+        view.door.locatorCommitment !== door.locatorCommitment ||
+        view.door.doorKey !== door.doorKey ||
+        view.door.epoch !== door.epoch ||
+        (!returning && view.doorStale))
+    )
+      throw Error("The room's certified door is not this door.");
+    return view;
+  } catch (error) {
+    throw new DoorCoordinatorUnproven(error);
+  }
+}
+
 // ------------------------------------------------ the shared exchange
 
 /** The part of a room the exchange uses. */
@@ -382,8 +538,12 @@ export async function admitThroughCarrier(
     knockId: string;
     /** The door epoch the grant names. */
     door: number;
+    /** The certified chain up to this head, while it is the room's. */
+    history: (head: string) => RollingChain | undefined;
     wasmBinary?: ArrayBuffer | Uint8Array;
     signal: AbortSignal;
+    /** How long the newcomer has to answer the invitation. */
+    answerMs?: number;
   },
 ): Promise<void> {
   const returning = request.kind === "return";
@@ -396,14 +556,31 @@ export async function admitThroughCarrier(
   );
   let prekey: AdmissionPrekey | undefined;
   try {
-    prekey = await admissionPrekey(options.module, options);
+    const chain = options.history(invite.head);
+    if (!chain) throw Error("The room changed during this admission.");
+    const [made, proof] = await Promise.all([
+      admissionPrekey(options.module, options),
+      packChainProof(chain),
+    ]);
+    prekey = made;
     await carrier.send(
       json({
         invite: rollingInviteLink(invite),
         prekey: toBase64Url(prekey.advert),
+        chain: proof,
       }),
     );
-    const sealed = parse(await nextMessage(carrier, options.signal));
+    // A holder or newcomer that stalls holds up every other admission:
+    // the sealed answer comes within this time or the admission ends.
+    const sealed = parse(
+      await nextMessage(
+        carrier,
+        AbortSignal.any([
+          options.signal,
+          AbortSignal.timeout(options.answerMs ?? 20_000),
+        ]),
+      ),
+    );
     if (
       typeof sealed.envelope !== "string" ||
       typeof sealed.capsule !== "string" ||
@@ -432,7 +609,12 @@ export async function admitThroughCarrier(
       /* A signed admission ballot must finish. */
     }
     await carrier
-      .send(json({ refused: "The room did not admit this arrival." }))
+      .send(
+        json({
+          refused: "The room did not admit this arrival.",
+          ...(error instanceof DoorBudgetExceeded && { reason: "history" }),
+        }),
+      )
       .catch(() => {});
     throw error;
   } finally {
@@ -449,20 +631,33 @@ export async function joinThroughCarrier(
     anchor: string;
     knockId: string;
     returning?: boolean;
+    /** At a door: what its certified record must be. */
+    door?: DoorExpectation;
     wasmBinary?: ArrayBuffer | Uint8Array;
     signal: AbortSignal;
   },
 ): Promise<{ group: JoiningGroup; invite: DynamicGroupInvite }> {
   const first = parse(await nextMessage(carrier, options.signal));
-  if (typeof first.invite !== "string" || typeof first.prekey !== "string")
+  if (typeof first.invite !== "string" || typeof first.prekey !== "string") {
+    if (first.reason === "history") throw new DoorHistoryTooLong();
     throw Error(
       typeof first.refused === "string"
         ? first.refused
         : "The door sent no invitation.",
     );
+  }
   const invite = readRollingInvite(first.invite);
   if (invite.anchor !== options.anchor)
     throw Error("The invitation belongs to another room than the door's.");
+  // Before this browser makes a description or gathers a candidate: the
+  // invitation's coordinator is the room's, at a head whose door is this one.
+  await verifyInvitationProof(
+    invite,
+    first.chain,
+    options.anchor,
+    options.door,
+    options.returning,
+  );
   const group = await options.group(invite);
   const answer = await group.answerInvite(
     invite,
@@ -500,13 +695,22 @@ export async function joinThroughCarrier(
 
 // ---------------------------------------------- in-band forwarding
 
+/** Records a door session may carry each way in-band: an admission takes
+ * three, a little room for what trickles in. */
+export const LINK_CARRIER_RECORDS = 64;
+/** Bytes one in-band door session may carry each way. */
+export const LINK_CARRIER_BYTES = 1024 * 1024;
+
 /**
  * A carrier over the holder's link to the coordinator: `door-admit` records
- * one way and `door-reply` records the other, numbered per knock.
+ * one way and `door-reply` records the other, numbered per knock. Its inbox
+ * is bounded: a peer that sends more records or bytes than a door session
+ * can carry ends the session.
  */
 export class LinkCarrier implements IntroductionCarrier {
   private seq = 0;
   private expected = 0;
+  private received = 0;
   private readonly inbox: Uint8Array[] = [];
   private wake?: () => void;
   private done?: Error;
@@ -540,6 +744,15 @@ export class LinkCarrier implements IntroductionCarrier {
     if (this.done) return;
     if (seq !== this.expected) {
       this.cancel(Error("A door record arrived out of order."));
+      return;
+    }
+    this.received += bytes.length;
+    if (
+      seq >= LINK_CARRIER_RECORDS ||
+      this.received > LINK_CARRIER_BYTES ||
+      this.inbox.length >= 8
+    ) {
+      this.cancel(Error("The door session sent more than it may."));
       return;
     }
     this.expected++;
@@ -623,6 +836,31 @@ export type DoorHolding = {
   onStep?(step: "refused" | "busy" | "admitted" | "failed"): void;
 };
 
+/**
+ * A carrier whose first message goes out inside the holder's signed hello,
+ * so the hello, the coordinator's invitation and its proof share the first
+ * door record: the knock's budget then leaves room for a two-cell proof.
+ */
+function helloCarrier(
+  channel: DoorChannel,
+  hello: () => Promise<Record<string, unknown>>,
+): IntroductionCarrier & { introduced: boolean } {
+  const inner = channelCarrier(channel);
+  const carrier = {
+    introduced: false,
+    async send(message: Uint8Array) {
+      if (carrier.introduced) return inner.send(message);
+      const record = { ...(await hello()), ...carryFields(message) };
+      // The outcome still needs a cell after this record.
+      await channel.send(record, 1);
+      carrier.introduced = true;
+    },
+    receive: (signal: AbortSignal) => inner.receive(signal),
+    close: () => inner.close(),
+  };
+  return carrier;
+}
+
 /** Answer one knock as the door's holder. Never throws. */
 export async function serveKnock(
   knock: DoorKnock,
@@ -644,11 +882,11 @@ export async function serveKnock(
     holding.onStep?.(busy ? "busy" : "refused");
     return;
   }
-  const carrier = channelCarrier(channel);
+  const carrier = helloCarrier(channel, () =>
+    signHello(channel, holding.anchor, holding.door, holding.doorKey),
+  );
   try {
-    await channel.send(
-      await signHello(channel, holding.anchor, holding.door, holding.doorKey),
-    );
+    // The arrival asks first; the hello comes with the room's answer.
     const request = await channel.receive();
     if (
       request.t !== "request" ||
@@ -664,9 +902,14 @@ export async function serveKnock(
       knock.ended,
       new Promise((resolve) => (timer = setTimeout(resolve, 15_000))),
     ]).finally(() => clearTimeout(timer));
-  } catch {
+  } catch (error) {
     holding.onStep?.("failed");
-    await channel.send({ t: "refuse" }).catch(() => {});
+    await channel
+      .send({
+        t: "refuse",
+        ...(error instanceof DoorBudgetExceeded && { reason: "history" }),
+      })
+      .catch(() => {});
   } finally {
     if (knock.isOpen) knock.end("gone");
     carrier.close();
@@ -703,7 +946,7 @@ export type DoorArrival = {
   /** Return to a paused seat instead of joining. */
   seat?: string;
   onStep?(
-    step: "finding" | "checking" | "confirming" | "waiting",
+    step: "finding" | "checking" | "confirming" | "waiting" | "retrying",
     detail?: string,
   ): void;
   /** For tests: open a door socket another way. */
@@ -711,6 +954,8 @@ export type DoorArrival = {
   /** How long to keep trying when nobody holds the door (10 minutes). */
   patienceMs?: number;
   retryMs?: number;
+  /** The first wait before knocking again at a busy rank (1 s, doubling). */
+  busyMs?: number;
 };
 export type DoorEntry = {
   group: JoiningGroup;
@@ -720,11 +965,23 @@ export type DoorEntry = {
   keys: Awaited<ReturnType<(typeof import("../session"))["deriveOneRoomDoor"]>>;
 };
 
+/** How long an instance's answer counts when another rank answers too. */
+const ANSWERED_MS = 2 * 60_000;
+/** The longest wait before knocking again at a busy rank. */
+const BUSY_MAX_MS = 15_000;
+
 /**
  * Join a room by its words and PIN: derive the door's keys, rank instances
  * with pickForRoom, knock at the top three, run the PIN session, and let the
  * coordinator admit this browser. Once the certified chain shows the
  * admission through this door, the knock ends and the socket closes.
+ *
+ * An arrival moves to the next rank only when a rank answers that nobody
+ * holds the door there (`absent`) or its instance cannot be reached. A rank
+ * that answers `busy`, or ends a knock early, is asked again with backoff:
+ * a squatter at a lower rank never gets an arrival because the door above
+ * it was busy. Answers from two ranks within a few minutes mean two
+ * browsers hold this door: the entry stops with `DoorSquatted`.
  */
 export async function enterThroughDoor(
   options: DoorArrival,
@@ -741,41 +998,18 @@ export async function enterThroughDoor(
   });
   const until = Date.now() + (options.patienceMs ?? 10 * 60_000);
   const down = new Set<string>();
-  for (;;) {
-    signal.throwIfAborted();
-    const ranked = sdk
-      .pickForRoom(options.instances, "signal", unhex(keys.locator), down)
-      .slice(0, 3);
-    for (const instance of ranked) {
-      signal.throwIfAborted();
-      let socket: DoorSignaling;
-      try {
-        socket = options.connect
-          ? await options.connect(instance.roles.signal!.url, instance.origin)
-          : await DoorSignaling.connect(instance.roles.signal!.url, {
-              signal,
-            });
-      } catch {
-        signal.throwIfAborted();
-        continue;
-      }
-      try {
-        const entry = await knockOnce(socket, instance.origin, keys, options);
-        if (entry) return entry;
-      } catch (error) {
-        if (error instanceof DoorPinRefused || error instanceof DoorSquatted)
-          throw error;
-        signal.throwIfAborted();
-        if (!(error instanceof DoorKnockEnded)) throw error;
-      } finally {
-        socket.disconnect();
-      }
-    }
-    if (Date.now() + (options.retryMs ?? 30_000) > until)
-      throw new DoorAbsent();
-    options.onStep?.("waiting", new DoorAbsent().message);
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, options.retryMs ?? 30_000);
+  // Instances whose door answered, and when.
+  const answered = new Map<string, number>();
+  const answer = (origin: string) => {
+    const now = Date.now();
+    for (const [other, at] of answered)
+      if (now - at > ANSWERED_MS) answered.delete(other);
+    answered.set(origin, now);
+    if (answered.size > 1) throw new DoorSquatted();
+  };
+  const pause = (ms: number) =>
+    new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, ms);
       signal.addEventListener(
         "abort",
         () => {
@@ -785,6 +1019,64 @@ export async function enterThroughDoor(
         { once: true },
       );
     });
+  for (;;) {
+    signal.throwIfAborted();
+    const ranked = sdk
+      .pickForRoom(options.instances, "signal", unhex(keys.locator), down)
+      .slice(0, 3);
+    for (const instance of ranked) {
+      let busy = 0;
+      for (;;) {
+        signal.throwIfAborted();
+        let socket: DoorSignaling;
+        try {
+          socket = options.connect
+            ? await options.connect(instance.roles.signal!.url, instance.origin)
+            : await DoorSignaling.connect(instance.roles.signal!.url, {
+                signal,
+              });
+        } catch {
+          // Unreachable: as after an instance's death, the next rank.
+          signal.throwIfAborted();
+          break;
+        }
+        let ended: DoorKnockEnded | undefined;
+        try {
+          const entry = await knockOnce(
+            socket,
+            instance.origin,
+            keys,
+            options,
+            () => answer(instance.origin),
+          );
+          if (entry) return entry;
+        } catch (error) {
+          signal.throwIfAborted();
+          if (!(error instanceof DoorKnockEnded)) throw error;
+          ended = error;
+        } finally {
+          socket.disconnect();
+        }
+        if (!ended) break; // absent: nobody holds the door here
+        // Busy, or a knock that ended early: this rank answered. Ask it
+        // again, never the rank below.
+        answer(instance.origin);
+        const wait = Math.min(
+          BUSY_MAX_MS,
+          Math.max(
+            (ended.retryAfterSeconds ?? 0) * 1000,
+            (options.busyMs ?? 1000) * 2 ** busy++,
+          ),
+        );
+        if (Date.now() + wait > until) throw ended;
+        options.onStep?.("retrying", ended.message);
+        await pause(wait);
+      }
+    }
+    if (Date.now() + (options.retryMs ?? 30_000) > until)
+      throw new DoorAbsent();
+    options.onStep?.("waiting", new DoorAbsent().message);
+    await pause(options.retryMs ?? 30_000);
   }
 }
 
@@ -793,6 +1085,7 @@ async function knockOnce(
   origin: string,
   keys: DoorEntry["keys"],
   options: DoorArrival,
+  answered: () => void,
 ): Promise<DoorEntry | undefined> {
   const knock = socket.knock(keys.locator);
   let channel: DoorChannel;
@@ -810,22 +1103,33 @@ async function knockOnce(
     if (error instanceof DoorKnockEnded) {
       if (error.reason === "absent") return undefined;
       if (error.reason === "refused") throw new DoorPinRefused();
+      throw error;
     }
-    if (error instanceof DoorHandshakeFailed) throw new DoorPinRefused();
+    if (error instanceof DoorHandshakeFailed) {
+      // The holder's own end of the knock, not the PIN: answered, retry.
+      if (error.cause instanceof DoorKnockEnded) throw error.cause;
+      throw new DoorPinRefused();
+    }
     throw error;
   }
-  const carrier = channelCarrier(channel);
+  answered();
+  let carrier: IntroductionCarrier | undefined;
   try {
-    const hello = await readHello(
-      channel,
-      await channel.receive(),
-      keys.locatorCommitment,
-    );
+    // Ask at once; the holder's hello comes with the room's answer.
     await channel.send(
       options.seat
         ? { t: "request", kind: "return", seat: options.seat }
         : { t: "request", kind: "join" },
     );
+    const record = await channel.receive();
+    if (record.t === "refuse")
+      throw record.reason === "history"
+        ? new DoorHistoryTooLong()
+        : Error("The room did not admit this arrival.");
+    const hello = await readHello(channel, record, keys.locatorCommitment);
+    const first = carried(record);
+    if (!first) throw Error("The door sent no invitation.");
+    carrier = channelCarrier(channel, first);
     options.onStep?.("confirming");
     const { group, invite } = await joinThroughCarrier(carrier, {
       group: (invite) => options.group(invite, origin),
@@ -833,6 +1137,11 @@ async function knockOnce(
       anchor: hello.anchor,
       knockId: knock.knockId,
       returning: !!options.seat,
+      door: {
+        locatorCommitment: keys.locatorCommitment,
+        doorKey: hello.door.doorKey!,
+        epoch: hello.door.epoch,
+      },
       wasmBinary: options.wasmBinary,
       signal: options.signal,
     });
@@ -851,6 +1160,7 @@ async function knockOnce(
     return { group, invite, origin, door: hello.door, keys };
   } finally {
     if (knock.isOpen) knock.end("gone");
-    carrier.close();
+    if (carrier) carrier.close();
+    else void channel.destroy().catch(() => {});
   }
 }

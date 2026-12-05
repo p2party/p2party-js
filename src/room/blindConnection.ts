@@ -29,6 +29,8 @@ type Options = {
     stores: readonly string[],
     signal: AbortSignal,
   ) => Promise<string[]>;
+  /** The room's R1 filter: applied to whatever list the connection uses. */
+  filterLookup?: (urls: readonly string[]) => string[];
   signal: AbortSignal;
   onAdmission?: (end: number) => void;
   onProgress?: (message: string) => void;
@@ -53,12 +55,13 @@ export async function connectBlindPeer(options: Options): Promise<BrowserPeer> {
     options.access ?? (seat ? await activateHosted(seat, signal) : undefined);
   signal.throwIfAborted();
   if (access) report.record("store-checkin");
-  const urls =
+  const chosen =
     options.lookup === false
       ? []
       : access && options.afterActivation
         ? await options.afterActivation(access.contactedStores, signal)
         : (options.lookupUrls ?? DEFAULT_STUN_URLS);
+  const urls = options.filterLookup ? options.filterLookup(chosen) : chosen;
   signal.throwIfAborted();
   const rtc = roomIceConfig(urls);
   const remainingMs = access?.remainingMs ?? roomPilot().seconds * 1000;

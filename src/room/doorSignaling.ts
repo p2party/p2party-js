@@ -348,7 +348,7 @@ export class DoorSignaling {
   private readonly pending = new Map<string, Waiter<Frame>>();
   private readonly knocks = new Map<string, DoorKnock>();
   private knockHandler?: (knock: DoorKnock) => void;
-  private replacedHandler?: (locator: string) => void;
+  private replacedHandler?: (locator: string, doorKey?: string) => void;
   private closedError?: DoorClosedError;
   private readonly closedPromise: Promise<DoorClosedError>;
   private markClosed!: (error: DoorClosedError) => void;
@@ -512,7 +512,13 @@ export class DoorSignaling {
         return;
       }
       case "doorReplaced":
-        if (isDoorLocator(frame.locator)) this.replacedHandler?.(frame.locator);
+        // The new holder's door key, when the server names it: anything but
+        // the room's certified key is a squatter (doorKeeper.ts).
+        if (isDoorLocator(frame.locator))
+          this.replacedHandler?.(
+            frame.locator,
+            typeof frame.doorKey === "string" ? frame.doorKey : undefined,
+          );
         return;
       case "doorKnocked": {
         if (
@@ -635,7 +641,7 @@ export class DoorSignaling {
   onKnock(handler: (knock: DoorKnock) => void) {
     this.knockHandler = handler;
   }
-  onReplaced(handler: (locator: string) => void) {
+  onReplaced(handler: (locator: string, doorKey?: string) => void) {
     this.replacedHandler = handler;
   }
   get isOpen() {

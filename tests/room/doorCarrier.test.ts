@@ -23,6 +23,7 @@ const coordinate = (room: Room, knock: string) => ({
   signer: room.founder.signer,
   knockId: knock,
   door: room.view.door!.epoch,
+  history: (head: string) => (room.view.head === head ? room.chain : undefined),
   wasmBinary,
   signal: signal(),
 });

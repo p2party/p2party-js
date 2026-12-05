@@ -187,6 +187,13 @@ export type RollingView = Readonly<{
   door?: DoorRecord;
   /** Members admitted through the door at its current epoch. */
   doorEntrants?: readonly string[];
+  /**
+   * A member left for good while the door was on: it knew the door's words
+   * and perhaps its key. The door admits nobody until an eligible holder
+   * turns it on again with new words and a new key, or it is closed.
+   * Derived from the certified changes, never carried in a record.
+   */
+  doorStale?: true;
 }>;
 
 export function exact(value: unknown, allowed: string[]) {

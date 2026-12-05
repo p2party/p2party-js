@@ -18,9 +18,15 @@ import {
   type SigningAlgorithm,
 } from "./signing";
 import { roomSigningPreference } from "./services";
+import { onRoomConfigured } from "./environment";
 import { hex, unhex } from "./volunteerChannels";
 
-setAllowedIdentitySigningSuites(enabledSigningAlgorithms());
+// The session layer accepts the signing suites the application's policy
+// enables: applied now and again after every configureRoom, whichever of
+// the two the page runs first.
+onRoomConfigured(() =>
+  setAllowedIdentitySigningSuites(enabledSigningAlgorithms()),
+);
 // The application may follow its account's identity, for example.
 async function signingPreference(): Promise<SigningAlgorithm> {
   const preference = roomSigningPreference();

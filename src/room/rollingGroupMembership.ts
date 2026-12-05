@@ -272,7 +272,7 @@ function inWindow(g: RollingGrant, at: number) {
 function checkDoorGrant(view: RollingView, door?: number) {
   if (
     door !== undefined &&
-    (view.door?.state !== "on" || view.door.epoch !== door)
+    (view.door?.state !== "on" || view.door.epoch !== door || view.doorStale)
   )
     throw Error("The room's door is not open for this admission.");
 }
@@ -873,6 +873,16 @@ function advance(view: RollingView, p: RollingProposal, head: string) {
     p.type === "invitation" ? p.parent : view.invitationParent;
   const door = p.type === "door" ? p.door : view.door;
   let doorEntrants = p.type === "door" ? [] : [...(view.doorEntrants ?? [])];
+  // Every member holds the door's words, and eligible holders its key. One
+  // that leaves for good takes them along: the door admits nobody until it
+  // is turned on again with new words and a new key (or closed).
+  const doorStale =
+    p.type === "door"
+      ? false
+      : !!view.doorStale ||
+        (view.door?.state === "on" &&
+          (p.type === "remove" || p.type === "handoff") &&
+          !p.retain);
   if (p.type === "invitation" || p.type === "door") members = [...view.members];
   else if (p.type === "add") {
     // Only an entrant that signed its consent can be made the holder.
@@ -915,6 +925,7 @@ function advance(view: RollingView, p: RollingProposal, head: string) {
         ...(reusableInvitation && { reusableInvitation }),
       }),
       ...(door && { door, doorEntrants: Object.freeze(doorEntrants) }),
+      ...(doorStale && { doorStale: true as const }),
     },
     { retired, retiredPins },
     h.lineage,

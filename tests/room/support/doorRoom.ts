@@ -213,6 +213,13 @@ export class Room {
           signer: this.founder.signer,
           knockId,
           door: this.view.door!.epoch,
+          history: (head) =>
+            this.view.head === head
+              ? {
+                  genesis: this.chain.genesis,
+                  certificates: [...this.chain.certificates],
+                }
+              : undefined,
           wasmBinary,
           signal,
         }),

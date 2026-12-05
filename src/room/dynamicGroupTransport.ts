@@ -33,6 +33,7 @@ import {
   deferred,
   fingerprint,
   hex,
+  unhex,
   until,
   type VolunteerDescription,
 } from "./volunteerChannels";
@@ -171,6 +172,9 @@ import {
 export type DynamicGroupContact = RollingMember;
 export type DynamicGroupInvite = {
   lookup?: SignedRoomLookup;
+  /** R1: directory origins where the room's door was served. A newcomer
+   * keeps their operators out of ICE from its first link on. */
+  served?: string[];
   version: typeof ROLLING_VERSION;
   groupId: string;
   id: string;
@@ -229,8 +233,8 @@ export type DynamicGroupDoorOptions = {
   /** Signal-role entries of the signed directory. Read only by a member
    * that holds the door: a private member never contacts its operator. */
   instances(): Promise<readonly DoorInstance[]>;
-  /** Turn the door on at Create, with fresh words. */
-  open?: { name?: string };
+  /** Turn the door on at Create. Its words are always generated. */
+  open?: true;
   /** This browser came in through the door with these words. `holdDoor`:
    * it agreed to hold the door when no other holder is online, after the
    * one-line disclosure. */
@@ -244,6 +248,8 @@ export type DynamicGroupDoorOptions = {
   onNotice?(notice: DoorNotice): void;
   /** For tests: open door sockets another way. */
   connect?(url: string, origin: string): Promise<DoorSignaling>;
+  /** For tests: how often a holder looks at the other ranked instances. */
+  probeMs?: number;
 };
 type VerifyIntroducers = (
   operators: import("./introductionOperators").OperatorPair,
@@ -355,6 +361,9 @@ export type DynamicGroup = {
     stores: readonly string[],
     signal: AbortSignal,
   ): Promise<string[]>;
+  /** R1: the lookup servers of a list this room may use. Every ICE
+   * configuration the room or its introductions build goes through it. */
+  filterLookup(urls: readonly string[]): string[];
   groupId: string;
   invitationOrigin(): { anchor: string; head: string } | undefined;
   signInvitationLookup(entry: GroupEntry): Promise<void>;
@@ -503,9 +512,7 @@ export async function createDynamicGroup(
   let doorKey: { epoch: number; key: DoorSigningKey; seed: string } | undefined;
   let founding: import("./rollingGroupMembership").DoorRecord | undefined;
   if (options.founder && !saved && options.door?.open) {
-    const fresh = await sdk.createOneRoomDoor(options.door.open.name ?? "", {
-      wasmBinary,
-    });
+    const fresh = await sdk.createOneRoomDoor({ wasmBinary });
     const key = await newDoorSigningKey();
     doorWords = { name: fresh.name, words: fresh.words, keys: fresh };
     doorKey = { epoch: 1, key, seed: await exportDoorKey(key) };
@@ -785,6 +792,7 @@ export async function createDynamicGroup(
       wasmBinary,
     )
       .then((session) => {
+        envelopeFailures = 0;
         // An instance and its delegated key expire. Start a new instance
         // before then, as a reload would: the others reset their pools.
         clearTimeout(rotateTimer);
@@ -805,13 +813,34 @@ export async function createDynamicGroup(
         );
         return session;
       })
-      .catch((cause) => {
+      .catch((cause: unknown) => {
         if (envelopeSession === created) envelopeSession = undefined;
+        // Never silent: say so, and start again with backoff. Every caller
+        // that needs the session asks again; the retry starts the pools.
+        envelopeFailures++;
+        if (!closed && (envelopeFailures === 1 || envelopeFailures % 5 === 0))
+          error(
+            "This browser could not start the room's encryption (" +
+              (cause instanceof Error ? cause.message : String(cause)) +
+              "). It keeps trying.",
+          );
+        clearTimeout(envelopeRetry);
+        envelopeRetry = setTimeout(
+          () => {
+            envelopeRetry = undefined;
+            if (closed) return;
+            scheduleAdverts();
+            if (outbox.size) scheduleTexts();
+          },
+          retryDelay(1000, envelopeFailures),
+        );
         throw cause;
       });
     envelopeSession = created;
     return created;
   }
+  let envelopeFailures = 0;
+  let envelopeRetry: ReturnType<typeof setTimeout> | undefined;
   /** Keep every reachable member stocked with this tab's prekeys. */
   function scheduleAdverts() {
     if (closed || advertTimer !== undefined || !view || !localMember()) return;
@@ -933,14 +962,52 @@ export async function createDynamicGroup(
     send: route,
     changed: () => scheduleElection(40),
   });
+  /** The member offers direct links to other members (R2 is off). */
+  function allowsDirect(id: string) {
+    return id === self ? allowDirect : consents.has(id);
+  }
+  /**
+   * The successor a leaving coordinator names. A member that keeps its
+   * address from other members (R2) never coordinates while one that allows
+   * direct links is online; if none is, it may, and then admits nobody.
+   */
   function availableSuccessor() {
-    return [
+    const online_ = [
       ...new Set([
         ...(preparedBackup() ? [preparedBackup()!] : []),
         ...backups,
         ...(view?.members.map((m) => m.identity) ?? []),
       ]),
-    ].find((id) => id !== view?.host && online(id));
+    ].filter((id) => id !== view?.host && online(id));
+    return online_.find(allowsDirect) ?? online_[0];
+  }
+  /** Some member other than this browser allows direct links and is
+   * reachable now: an R2 member must not take the room over. */
+  function directMemberOnline() {
+    return (
+      !!view &&
+      view.members.some(
+        (m) =>
+          m.identity !== self &&
+          consents.has(m.identity) &&
+          (online(m.identity) ||
+            (online(view!.host) && viaCoordinator.has(m.identity))),
+      )
+    );
+  }
+  // The head whose path directory this browser received from the
+  // coordinator: until then, the coordinator's own consent is unknown.
+  let pathsHead = "";
+  /**
+   * The coordinator admits members: it allows direct links. A coordinator
+   * that keeps its address from other members (R2) admits nobody, and the
+   * words-and-PIN door closes, until a member that allows direct links
+   * coordinates again.
+   */
+  function coordinatorAdmits() {
+    if (!view) return false;
+    if (view.host === self) return allowDirect;
+    return pathsHead !== view.head || consents.has(view.host);
   }
   // ------------------------------------------------ the words-and-PIN door
   const utf8 = new TextEncoder();
@@ -974,13 +1041,31 @@ export async function createDynamicGroup(
       ...(key && { doorKey: key.key, seed: key.seed }),
     };
   }
+  /** The certified chain up to `head`, while it is the room's head. */
+  function chainAt(head: string): RollingChain | undefined {
+    if (!chain || !view || view.head !== head) return undefined;
+    return {
+      genesis: chain.genesis,
+      certificates: chain.certificates.slice(0, view.epoch),
+    };
+  }
   /** Only one admission runs at a time: the room has one sponsor. */
   let admissions: Promise<unknown> = Promise.resolve();
+  // Door admissions queued or running; more are turned away as busy.
+  let queuedAdmissions = 0;
+  const MAX_QUEUED_ADMISSIONS = 4;
   function queueAdmission(task: () => Promise<void>) {
-    const run = admissions.then(task, task);
+    if (queuedAdmissions >= MAX_QUEUED_ADMISSIONS)
+      return Promise.reject(Error("The room is busy admitting others."));
+    queuedAdmissions++;
+    const run = admissions.then(task, task).finally(() => {
+      queuedAdmissions--;
+    });
     admissions = run.catch(() => {});
     return run;
   }
+  // Holders whose forwarded admission stalled, until when they wait.
+  const stalledHolders = new Map<string, number>();
   // Door sessions this browser forwards (holder) or answers (coordinator).
   const doorLinks = new Map<string, LinkCarrier>();
   /** Run a door arrival's exchange: here when this browser coordinates,
@@ -1005,6 +1090,7 @@ export async function createDynamicGroup(
           signer,
           knockId,
           door,
+          history: chainAt,
           wasmBinary,
           signal,
         }),
@@ -1029,7 +1115,9 @@ export async function createDynamicGroup(
     if (typeof knock !== "string" || !/^[A-Za-z0-9_-]{22}$/u.test(knock))
       return;
     if (f.kind === "door-cancel") {
-      doorLinks.get(knock)?.cancel();
+      // Only the session's own holder, or the coordinator, cancels it.
+      if (forwarders.get(knock) === from || from === view?.host)
+        doorLinks.get(knock)?.cancel();
       return;
     }
     if (
@@ -1053,10 +1141,19 @@ export async function createDynamicGroup(
       return;
     const known = doorLinks.get(knock);
     if (known) {
-      known.push(f.seq, f.bytes);
+      if (forwarders.get(knock) === from) known.push(f.seq, f.bytes);
       return;
     }
-    if (f.seq !== 0 || doorLinks.size >= 4) return;
+    // One forwarded admission per holder at a time, none from a holder
+    // whose last one stalled, and a few in all.
+    if (
+      f.seq !== 0 ||
+      doorLinks.size >= 4 ||
+      [...forwarders.values()].includes(from) ||
+      (stalledHolders.get(from) ?? 0) > Date.now() ||
+      !coordinatorAdmits()
+    )
+      return;
     let request: DoorRequest;
     try {
       const raw = JSON.parse(new TextDecoder().decode(f.bytes)) as DoorRequest;
@@ -1078,6 +1175,7 @@ export async function createDynamicGroup(
       1,
     );
     doorLinks.set(knock, link);
+    forwarders.set(knock, from);
     const door = v.door.epoch;
     const signal = AbortSignal.any([
       lifetime.signal,
@@ -1092,15 +1190,25 @@ export async function createDynamicGroup(
         signer,
         knockId: knock,
         door,
+        history: chainAt,
         wasmBinary,
         signal,
       }),
     )
-      .catch(() => {})
+      .catch((cause: unknown) => {
+        // The sealed answer never came: the holder, or the arrival behind
+        // it, held the room's admissions up. Its next ones wait a minute.
+        if (cause instanceof Error && cause.name === "TimeoutError")
+          stalledHolders.set(from, Date.now() + 60_000);
+        if (doorLinks.get(knock) === link) link.close();
+      })
       .finally(() => {
         if (doorLinks.get(knock) === link) doorLinks.delete(knock);
+        forwarders.delete(knock);
       });
   }
+  // The holder each forwarded door session came from.
+  const forwarders = new Map<string, string>();
   let lastHeld: DynamicFrame | undefined;
   /** Tell the room this browser holds the door, or stopped holding it. */
   function announceDoor(held: { epoch: number; origin: string } | null) {
@@ -1121,9 +1229,46 @@ export async function createDynamicGroup(
   const doorDirectory = options.door
     ? new DoorDirectory(
         () => options.door!.instances(),
-        () => changed(),
+        () => {
+          rankDoorOperators();
+          changed();
+          // Announcements that arrived before the directory did.
+          const waiting = [...pendingHeld.values()];
+          pendingHeld.clear();
+          for (const { edge, from, f } of waiting)
+            void onDoorHeld(edge, from, f).catch(() => {});
+        },
       )
     : undefined;
+  // door-held frames waiting for the signed directory, by holder.
+  const pendingHeld = new Map<
+    string,
+    { edge: DynamicGroupLink; from: string; f: DynamicFrame }
+  >();
+  // The latest verified door-held of each holder at the current door epoch:
+  // the coordinator gives them to every member whose link opens (R1 for
+  // members admitted after the announcement).
+  const heldFrames = new Map<string, DynamicFrame>();
+  // Door locators whose top-ranked instances this member already counts as
+  // the door's operators.
+  const rankedLocators = new Set<string>();
+  /**
+   * R1: the three instances pickForRoom ranks first for the door's locator
+   * may have seen it (a holder opens at the first that answers and looks at
+   * the others for squatters). A member that knows the words keeps their
+   * operators out of ICE too, unless it contacted them for this room.
+   */
+  function rankDoorOperators() {
+    const secrets = doorSecrets(),
+      directory = doorDirectory?.value;
+    if (!secrets || !directory || rankedLocators.has(secrets.keys.locator))
+      return;
+    rankedLocators.add(secrets.keys.locator);
+    for (const instance of sdk
+      .pickForRoom(directory, "signal", unhex(secrets.keys.locator))
+      .slice(0, 3))
+      doorOperators.servedAt(instance.origin);
+  }
   async function onDoorHeld(
     edge: DynamicGroupLink,
     from: string,
@@ -1131,10 +1276,25 @@ export async function createDynamicGroup(
   ) {
     const v = view;
     if (!v || (from !== f.holder && from !== v.host)) return;
-    const held = await readDoorHeld(v, f);
+    const directory = doorDirectory?.value;
+    if (!directory) {
+      // Checked once the signed directory is here.
+      if (typeof f.holder === "string" && doorHolders(v).includes(f.holder)) {
+        pendingHeld.delete(f.holder);
+        pendingHeld.set(f.holder, { edge, from, f });
+      }
+      doorDirectory?.ensure();
+      return;
+    }
+    const held = await readDoorHeld(
+      v,
+      f,
+      new Set(directory.map((i) => i.origin)),
+    );
     if (!held || view !== v) return;
     keeper?.heardHolder(held as DoorHeld);
-    if (doorOperators.servedAt(held.origin)) doorDirectory?.ensure();
+    heldFrames.set(held.holder, f);
+    doorOperators.servedAt(held.origin);
     // The coordinator passes a holder's announcement on to the others.
     if (self === v.host && from === held.holder)
       for (const [id, other] of edges)
@@ -1304,11 +1464,26 @@ export async function createDynamicGroup(
     options.door?.onNotice?.(notice);
     // A door held under another key belongs to someone outside the room:
     // turn it on again with new words (owner decision, 5 December).
-    if (notice === "squatted" && !doorChanging)
+    // Retried with backoff until the room certifies new words or the door
+    // changes some other way.
+    if (notice !== "squatted") return;
+    const epoch = view?.door?.epoch;
+    let tries = 0;
+    const attempt = () => {
+      if (closed || view?.door?.state !== "on" || view.door.epoch !== epoch)
+        return;
+      if (doorChanging) {
+        setTimeout(attempt, 1000);
+        return;
+      }
       void api
         .setDoor(true)
         .then(() => options.door?.onNotice?.("rotated"))
-        .catch(() => {});
+        .catch(() => {
+          if (++tries < 8) setTimeout(attempt, retryDelay(1000, tries));
+        });
+    };
+    attempt();
   }
   /** Ask for a door change and wait until the room certifies it. */
   async function proposeDoor(
@@ -1356,8 +1531,15 @@ export async function createDynamicGroup(
   }
   /** R1: ICE servers without the door operator's hosts unless this browser
    * contacted that operator for this room. */
-  function iceUrls() {
-    return doorOperators.lookup(lookupUrls, doorDirectory?.value);
+  function iceUrls(urls: readonly string[] = lookupUrls) {
+    // A room whose door is on has an operator to keep out; until the signed
+    // directory names its hosts, use no lookup server at all.
+    if (view?.door?.state === "on" && !doorDirectory?.value) {
+      doorDirectory?.ensure();
+      return [];
+    }
+    rankDoorOperators();
+    return doorOperators.lookup(urls, doorDirectory?.value);
   }
   const keeper = options.door
     ? new DoorKeeper({
@@ -1380,8 +1562,85 @@ export async function createDynamicGroup(
         },
         notice: doorNotice,
         changed: () => changed(),
+        admitting: coordinatorAdmits,
+        probeMs: options.door.probeMs,
       })
     : undefined;
+  /**
+   * A member left for good while the door was on (`doorStale`): it knew the
+   * words, and perhaps the key. The first-ranked eligible holder online
+   * turns the door on again with new words and a new key; the next ones
+   * take their turn if it does not. With no eligible holder left, the
+   * coordinator closes the door.
+   */
+  let rotationTimer: ReturnType<typeof setTimeout> | undefined;
+  let rotationTries = 0;
+  function scheduleDoorRotation() {
+    const v = view;
+    if (
+      !options.door ||
+      closed ||
+      leaveToken ||
+      rotationTimer !== undefined ||
+      !v ||
+      !localMember() ||
+      checkingReturnHead ||
+      v.door?.state !== "on" ||
+      !v.doorStale
+    )
+      return;
+    const holders = doorHolders(v);
+    if (!holders.length && v.host !== self) return;
+    if (holders.length && !holders.includes(self)) return;
+    void (async () => {
+      let turn = 0;
+      if (holders.length) {
+        const present = holders.filter(
+          (id) =>
+            id === self ||
+            online(id) ||
+            (online(v.host) && viaCoordinator.has(id)),
+        );
+        const ranks = await Promise.all(
+          present.map(async (id) => ({
+            id,
+            rank: await doorRank(v.anchor, v.door!.epoch, id),
+          })),
+        );
+        ranks.sort((a, b) => (a.rank < b.rank ? -1 : 1));
+        turn = ranks.findIndex((r) => r.id === self);
+      }
+      if (rotationTimer !== undefined || closed || view !== v) return;
+      rotationTimer = setTimeout(
+        () => {
+          rotationTimer = undefined;
+          const current = view;
+          if (
+            closed ||
+            !current ||
+            current.door?.state !== "on" ||
+            !current.doorStale ||
+            doorChanging
+          ) {
+            if (current?.doorStale) scheduleDoorRotation();
+            return;
+          }
+          const task = doorHolders(current).length
+            ? api.setDoor(true).then(() => options.door?.onNotice?.("rotated"))
+            : api.setDoor(false).then(() => options.door?.onNotice?.("closed"));
+          void task
+            .then(() => {
+              rotationTries = 0;
+            })
+            .catch(() => {
+              rotationTries++;
+              scheduleDoorRotation();
+            });
+        },
+        turn * 15_000 + (rotationTries ? retryDelay(1000, rotationTries) : 0),
+      );
+    })().catch(() => {});
+  }
   function snapshot(): DynamicGroupState {
     const voters = view?.members ?? [];
     const members = [...voters, ...(view?.paused ?? [])],
@@ -1469,6 +1728,7 @@ export async function createDynamicGroup(
         !closed &&
         admissionQuorum &&
         view?.host === self &&
+        allowDirect &&
         !sponsor &&
         !poll,
     };
@@ -1484,6 +1744,7 @@ export async function createDynamicGroup(
       if (outbox.size) scheduleTexts();
       scheduleAdverts();
       keeper?.schedule();
+      scheduleDoorRotation();
       if (view?.door?.state === "on" || doorOperators.excluded().size)
         doorDirectory?.ensure();
     }
@@ -1636,9 +1897,15 @@ export async function createDynamicGroup(
               head: view.head,
             });
           }
-          // A member that joins learns who holds the door.
+          // A member that joins learns who holds the door: from the holder
+          // itself, and from the coordinator, which passes on every
+          // verified announcement of the current door epoch (R1).
           if (lastHeld && keeper?.held && member(remote.identity))
             void edge.send(lastHeld).catch(() => {});
+          if (view?.host === self && member(remote.identity))
+            for (const frame of heldFrames.values())
+              if (frame.epoch === view.door?.epoch && frame !== lastHeld)
+                void edge.send(frame).catch(() => {});
           if (view && localMember()) {
             void announceOptions();
             if (
@@ -1862,7 +2129,7 @@ export async function createDynamicGroup(
           entry,
           host: self === entry.coordinator,
           lookup: Boolean(options.useStun),
-          lookupUrls,
+          lookupUrls: iceUrls(),
           signal,
           reserve: true,
           reconnect: id,
@@ -1918,7 +2185,7 @@ export async function createDynamicGroup(
           host: true,
           membersOnly: true,
           lookup: Boolean(options.useStun),
-          lookupUrls,
+          lookupUrls: iceUrls(),
           signal: AbortSignal.any([lifetime.signal, controller.signal]),
         }),
       )
@@ -2033,6 +2300,7 @@ export async function createDynamicGroup(
       checked.push(...verified);
     }
     if (closed || v !== view) return;
+    pathsHead = v.head;
     viaCoordinator.clear();
     for (const id of ready) viaCoordinator.add(id);
     filePeers.clear();
@@ -2351,8 +2619,11 @@ export async function createDynamicGroup(
     if (
       verified.door?.state !== "on" ||
       verified.door.epoch !== previous.door?.epoch
-    )
+    ) {
       doorShared.clear();
+      heldFrames.clear();
+      pendingHeld.clear();
+    }
     queueMicrotask(() => void shareDoorSecrets());
     if (localMember() && guestInvite) {
       admittedInviteId = guestInvite.id;
@@ -2522,6 +2793,9 @@ export async function createDynamicGroup(
       return;
     const backup = v.members.find((m) => m.identity !== self)!;
     if (!online(backup.identity)) return;
+    // A member that keeps its address from others (R2) is no standby while
+    // this coordinator allows direct links.
+    if (allowDirect && !consents.has(backup.identity)) return;
     issuingDelegation = v.head;
     try {
       const grant = await signRollingStandby(v, signer, true);
@@ -2833,7 +3107,8 @@ export async function createDynamicGroup(
         if (
           view !== v ||
           online(v.host) ||
-          (v.members.length > 2 && !election.prepared(v))
+          (v.members.length > 2 && !election.prepared(v)) ||
+          (!allowDirect && directMemberOnline())
         )
           return;
         await begin(rollingHandoff(v, self, true));
@@ -3044,7 +3319,9 @@ export async function createDynamicGroup(
       f.head === view.head &&
       from === view.host &&
       localMember() &&
-      view.members.length === 2
+      view.members.length === 2 &&
+      // R2: never a standby while the other member allows direct links.
+      (allowDirect || !consents.has(from))
     ) {
       delegation = await verifyRollingStandby(view, f.grant);
       await edge.send({ kind: "standby-ready", head: view.head });
@@ -3132,6 +3409,15 @@ export async function createDynamicGroup(
       } else if (
         p.type === "handoff" &&
         p.successor !== election.selected(view)
+      )
+        return;
+      // R2: a member that keeps its address from others never coordinates
+      // while one that allows direct links is reachable.
+      if (
+        p.type === "handoff" &&
+        p.successor !== self &&
+        !consents.has(p.successor) &&
+        directMemberOnline()
       )
         return;
       if (p.type === "remove" && p.retain) {
@@ -3889,7 +4175,9 @@ export async function createDynamicGroup(
     edges.clear();
     clearTimeout(advertTimer);
     clearTimeout(rotateTimer);
+    clearTimeout(envelopeRetry);
     keeper?.close();
+    clearTimeout(rotationTimer);
     doorDirectory?.close();
     for (const link of doorLinks.values()) link.cancel();
     doorLinks.clear();
@@ -3984,8 +4272,9 @@ export async function createDynamicGroup(
         if (closed) throw Error("The group has closed.");
         lookupUrls.splice(0, lookupUrls.length, ...urls);
       }
-      return lookupUrls;
+      return iceUrls();
     },
+    filterLookup: (urls) => iceUrls(urls),
     prepareHandoff,
     async waitForAdmission(invite, signal) {
       const active = AbortSignal.any([signal, lifetime.signal]);
@@ -4185,7 +4474,7 @@ export async function createDynamicGroup(
             group: api,
             host: false,
             lookup: Boolean(options.useStun),
-            lookupUrls,
+            lookupUrls: iceUrls(),
             roomReturn: true,
             membersOnly: !shared,
             signal: AbortSignal.any([
@@ -4217,6 +4506,10 @@ export async function createDynamicGroup(
           : undefined;
       if (via?.door !== undefined && door === undefined)
         throw new Error("The room's door is not open.");
+      if (!allowDirect && !target && !roomReturn)
+        throw new Error(
+          "This browser keeps its address from other members, so it admits nobody while it coordinates the room.",
+        );
       const acceptsReturn = !!(
         roomReturn &&
         !checkingReturnHead &&
@@ -4281,6 +4574,7 @@ export async function createDynamicGroup(
         const description = await edge.description("offer");
         if (sponsor !== active || view.head !== head)
           throw new Error("The invitation changed.");
+        const served = doorOperators.checkpoint().served.slice(0, 16);
         const invitation: DynamicGroupInvite = {
           version: ROLLING_VERSION,
           groupId,
@@ -4290,6 +4584,7 @@ export async function createDynamicGroup(
           head,
           coordinator: contact,
           description,
+          ...(served.length && { served }),
         };
         const policy = options.carriedLookupPolicy ?? options.lookupPolicy;
         if (handCarried && policy) {
@@ -4339,6 +4634,12 @@ export async function createDynamicGroup(
         fingerprint(invite.description, "offer") !== issuer.fingerprint
       )
         throw new Error("This invitation does not match the room’s host.");
+      // R1 before the chain arrives: the operators that served the room's
+      // door, as its coordinator names them, stay out of this first link
+      // (and of every link until the signed directory names their hosts).
+      if (!view)
+        for (const origin of invite.served ?? [])
+          if (doorOperators.servedAt(origin)) doorDirectory?.ensure();
       const expiresAt = deadline(invite.expiresAt),
         edge = make(false, invite.anchor);
       if (returning) {
@@ -4581,7 +4882,7 @@ export async function createDynamicGroup(
           await proposeDoor(v, { state: "off" });
           return null;
         }
-        const fresh = await sdk.createOneRoomDoor("", { wasmBinary });
+        const fresh = await sdk.createOneRoomDoor({ wasmBinary });
         const key = await newDoorSigningKey();
         const fields = {
           state: "on" as const,

@@ -117,10 +117,19 @@ export interface BlindRendezvousModule {
 }
 
 let environment: RoomEnvironment = {};
+const listeners: (() => void)[] = [];
 
 /** Set or replace parts of the room's environment. Later calls merge. */
 export function configureRoom(next: RoomEnvironment): void {
   environment = { ...environment, ...next };
+  for (const listener of listeners) listener();
+}
+
+/** Run now and after every {@link configureRoom}: for settings a module
+ * hands on to another layer, such as the crypto policy's signing suites. */
+export function onRoomConfigured(listener: () => void): void {
+  listeners.push(listener);
+  listener();
 }
 
 /** The configured environment. The accessors live in services.ts, apart from

@@ -695,6 +695,8 @@ export async function meetGroup({
       lookup,
       lookupUrls,
       afterActivation: group.lookupAfterIntroduction,
+      // R1: every ICE configuration of the room passes its filter.
+      filterLookup: (urls) => group.filterLookup(urls),
       signal: active,
       onProgress: onStep,
     });

@@ -75,6 +75,7 @@ async function room() {
   return { chain, view, host, private: devices[1], entrant, all };
 }
 const origin = "https://door.example";
+const listed = new Set([origin]);
 const directory = [
   {
     origin,
@@ -90,7 +91,7 @@ describe("door announcements", () => {
   test("door-held counts only from an eligible holder of this epoch", async () => {
     const r = await room();
     const genuine = await signDoorHeld(r.view, r.entrant.signer, origin);
-    expect(await readDoorHeld(r.view, genuine)).toMatchObject({
+    expect(await readDoorHeld(r.view, genuine, listed)).toMatchObject({
       holder: r.entrant.card.identity,
       origin,
     });
@@ -99,17 +100,26 @@ describe("door announcements", () => {
       await readDoorHeld(
         r.view,
         await signDoorHeld(r.view, r.private.signer, origin),
+        listed,
       ),
     ).toBeUndefined();
     // Someone else's signature, or an altered origin, is refused.
     expect(
-      await readDoorHeld(r.view, { ...genuine, origin: "https://other.test" }),
+      await readDoorHeld(
+        r.view,
+        { ...genuine, origin: "https://other.test" },
+        new Set([origin, "https://other.test"]),
+      ),
     ).toBeUndefined();
     expect(
-      await readDoorHeld(r.view, {
-        ...genuine,
-        holder: r.host.card.identity,
-      }),
+      await readDoorHeld(
+        r.view,
+        {
+          ...genuine,
+          holder: r.host.card.identity,
+        },
+        listed,
+      ),
     ).toBeUndefined();
     // From the future it is refused; its time never passes the clock.
     const future = await signDoorHeld(
@@ -118,7 +128,7 @@ describe("door announcements", () => {
       origin,
       Date.now() + 3_600_000,
     );
-    expect(await readDoorHeld(r.view, future)).toBeUndefined();
+    expect(await readDoorHeld(r.view, future, listed)).toBeUndefined();
     // After the door turns on again with new words, the old epoch is stale.
     const rotated = await certify(
       r.chain,
@@ -126,7 +136,24 @@ describe("door announcements", () => {
       r.all,
       await open(r.view, r.host),
     );
-    expect(await readDoorHeld(rotated, genuine)).toBeUndefined();
+    expect(await readDoorHeld(rotated, genuine, listed)).toBeUndefined();
+  });
+
+  test("finding 11: an origin the signed directory does not list is ignored", async () => {
+    const r = await room();
+    // Signed by an eligible holder, but at an origin no directory entry
+    // names: ignored, so it neither moves R1 nor empties the room's lookups.
+    const unlisted = await signDoorHeld(
+      r.view,
+      r.entrant.signer,
+      "https://unlisted.test",
+    );
+    expect(await readDoorHeld(r.view, unlisted, listed)).toBeUndefined();
+    // "Stopped" (an empty origin) needs no directory entry.
+    const stopped = await signDoorHeld(r.view, r.entrant.signer, "");
+    expect(await readDoorHeld(r.view, stopped, listed)).toMatchObject({
+      origin: "",
+    });
   });
 
   test("hosts kept out of ICE come from the signed directory, not the announcement", async () => {
@@ -135,7 +162,7 @@ describe("door announcements", () => {
       ...(await signDoorHeld(r.view, r.entrant.signer, origin)),
       hosts: ["stun.victim.example", "10.0.0.1"],
     };
-    const held = await readDoorHeld(r.view, announced);
+    const held = await readDoorHeld(r.view, announced, listed);
     expect(held).toBeDefined();
     expect(held).not.toHaveProperty("hosts");
     expect([...doorOperatorHosts([held!.origin], directory)].sort()).toEqual([
@@ -207,9 +234,12 @@ describe("door announcements", () => {
       expect(ops.lookup(lookup, directory)).toEqual([
         "stun:stun.other.example",
       ]);
-      // An origin the directory does not list stays closed.
+      // An origin the directory does not list (from an older checkpoint, or
+      // since dropped from the directory) never turns lookups off.
       ops.servedAt("https://unlisted.test");
-      expect(ops.lookup(lookup, directory)).toEqual([]);
+      expect(ops.lookup(lookup, directory)).toEqual([
+        "stun:stun.other.example",
+      ]);
     });
 
     test("after the door turns off or moves to another operator, both stay excluded, and a reload keeps them", () => {

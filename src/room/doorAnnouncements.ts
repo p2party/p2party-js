@@ -22,7 +22,7 @@ import {
 import { doorHolders, type RollingView } from "./rollingGroupMembership";
 import type { DynamicFrame } from "./dynamicGroupWire";
 import type { DoorInstance } from "./doorAdmission";
-import { operatorHosts, type DoorHeld } from "./doorKeeper";
+import { iceUrlHost, operatorHosts, type DoorHeld } from "./doorKeeper";
 
 const PASS_MS = 60_000;
 const SKEW_MS = 5 * 60_000;
@@ -63,10 +63,14 @@ export async function signDoorHeld(
   };
 }
 /** A member's check of a `door-held`: an eligible holder of this epoch,
- * signed, and not from the future. */
+ * signed, not from the future, at an origin of the signed directory (or
+ * empty: the holder stopped). An origin the directory does not list is
+ * ignored: no announcement can name a host to keep out of ICE, or turn
+ * lookups off for the room. */
 export async function readDoorHeld(
   view: RollingView,
   f: DynamicFrame,
+  origins: ReadonlySet<string>,
   now = Date.now(),
 ): Promise<DoorHeld | undefined> {
   if (
@@ -75,8 +79,7 @@ export async function readDoorHeld(
     !doorHolders(view).includes(f.holder) ||
     f.epoch !== view.door.epoch ||
     typeof f.origin !== "string" ||
-    f.origin.length > 512 ||
-    (f.origin !== "" && !URL.canParse(f.origin)) ||
+    (f.origin !== "" && !origins.has(f.origin)) ||
     typeof f.at !== "number" ||
     !Number.isSafeInteger(f.at) ||
     f.at > now + SKEW_MS ||
@@ -230,12 +233,12 @@ export class DoorOperators {
     const excluded = this.excluded();
     if (!excluded.size) return [...lookupUrls];
     if (!directory) return [];
-    const known = new Set(directory.map((i) => i.origin));
-    if ([...excluded].some((origin) => !known.has(origin))) return [];
+    // Origins come only from the signed directory; one it no longer lists
+    // has no hosts to filter and never turns lookups off for the room.
     const blocked = doorOperatorHosts(excluded, directory);
     return lookupUrls.filter((url) => {
-      const host = /^(?:stuns?|turns?):\[?([^\]:?/]+)/iu.exec(url)?.[1];
-      return !!host && !blocked.has(host.toLowerCase());
+      const host = iceUrlHost(url);
+      return !!host && !blocked.has(host);
     });
   }
 }

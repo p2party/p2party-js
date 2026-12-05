@@ -11,16 +11,30 @@
  *
  * - Graceful: a holder that is no longer first, or that leaves, sends
  *   `door-pass` to the first; that member opens with `replace`, and the old
- *   holder gets `doorReplaced` and closes its socket.
+ *   holder gets `doorReplaced` naming the same key and closes its socket.
+ *   That is the only handoff: a `doorReplaced` this browser did not ask for
+ *   is checked at once (below), and one under another key is a squat.
  * - Socket lost: the server keeps the door's key for 120 s; the next
  *   member, once it observes the holder's link loss, reopens with the same
  *   key, which only the certified key can do in that grace.
  * - Partition: a holder still on the server but lost to the room is swapped
  *   with `replace` only once its pause is certified.
- * - Squatting: a door held under another key belongs to someone outside the
- *   room; the room turns its door on again with new words.
+ * - Squatting: a door held or taken under another key belongs to someone
+ *   outside the room, and so does one taken under the certified key that no
+ *   eligible holder of the room announces. The holder stands aside at once,
+ *   tells the room it stopped, and the room turns its door on again with new
+ *   words and a new key (`notice("squatted")`).
+ * - Lower ranks: a holder looks at the other instances pickForRoom ranks in
+ *   the top three, soon after it opens and then every few minutes, with a
+ *   `doorOpen` that it closes at once when it succeeds. A door there under
+ *   another key is a squat. An arrival never falls past a rank that answers
+ *   (doorAdmission.ts), so a squatter there only gets arrivals when the
+ *   ranks above it are absent, and the holder finds it.
  * - Instance death: the holder marks the instance down for ten minutes and
  *   opens at the next rank.
+ * - The door closes while the room's door words are stale (a member left for
+ *   good), and while the coordinator cannot admit (it keeps its address from
+ *   other members, R2).
  */
 import type { OneRoomDoorKeys } from "../session";
 import type { GroupEnvelopeModule } from "./groupEnvelopeApi";
@@ -62,7 +76,15 @@ export type DoorHeld = {
   origin: string;
   at: number;
 };
-export type DoorNotice = "squatted" | "rotated" | "absent";
+/**
+ * - `squatted`: someone outside the room holds or took this door;
+ * - `rotated`: the room turned its door on again with new words and a new
+ *   key, after a squat or after a member left for good;
+ * - `closed`: a member that knew the words left and no eligible holder
+ *   remains, so the room closed its door;
+ * - `absent`: nobody holds the door.
+ */
+export type DoorNotice = "squatted" | "rotated" | "closed" | "absent";
 
 export type DoorKeeperHost = {
   self: string;
@@ -89,9 +111,21 @@ export type DoorKeeperHost = {
   contacted(origin: string, hosts: string[]): void;
   notice(notice: DoorNotice): void;
   changed(): void;
+  /** The coordinator admits members now (false while it keeps its address
+   * from other members, R2): the door closes otherwise. */
+  admitting?(): boolean;
+  /** How often a holder looks at the other top-ranked instances. */
+  probeMs?: number;
 };
 
 const DOWN_MS = 10 * 60_000;
+/** A holder replaced without asking reopens after this long. */
+const SETTLE_MS = 3000;
+/** A replacement this browser did not ask for counts this long. */
+const REPLACED_MS = 2 * 60_000;
+/** A pass this browser sent explains a replacement for this long. */
+const PASS_MS = 60_000;
+const PROBE_MS = 3 * 60_000;
 const utf8 = new TextEncoder();
 
 /** The holder ranking of one member at one door epoch. */
@@ -110,13 +144,21 @@ export async function doorRank(
   );
 }
 
+/** The host of a STUN or TURN URL, lowercase, without IPv6 brackets. */
+export function iceUrlHost(url: string): string | undefined {
+  const match = /^(?:stuns?|turns?):(?:\[([0-9a-f:.]+)\]|([^:?/[\]]+))/iu.exec(
+    url,
+  );
+  return (match?.[1] ?? match?.[2])?.toLowerCase();
+}
 /** Hosts an operator's descriptor names: signaling, lookup and relay. */
 export function operatorHosts(instance: DoorInstance): string[] {
   const hosts = new Set<string>();
   const add = (url: string) => {
-    const match = /^(?:stuns?|turns?):\[?([^\]:?/]+)/iu.exec(url);
-    if (match) hosts.add(match[1].toLowerCase());
-    else if (URL.canParse(url)) hosts.add(new URL(url).hostname.toLowerCase());
+    const ice = iceUrlHost(url);
+    if (ice) hosts.add(ice);
+    else if (URL.canParse(url))
+      hosts.add(new URL(url).hostname.toLowerCase().replace(/^\[|\]$/gu, ""));
   };
   add(instance.origin);
   if (instance.roles.signal) add(instance.roles.signal.url);
@@ -146,6 +188,12 @@ export class DoorKeeper {
   private squatted?: number;
   private replaceNext = false;
   private passedTo?: string;
+  private passedAt = 0;
+  /** When a replacement this browser did not ask for took its door. */
+  private replacedAt = 0;
+  /** Opens met by the certified key that no eligible holder announced. */
+  private heldTries = 0;
+  private probeTimer?: ReturnType<typeof setTimeout>;
   private closed = false;
   constructor(private readonly host: DoorKeeperHost) {}
 
@@ -192,6 +240,28 @@ export class DoorKeeper {
     this.heard.set(held.holder, held);
     this.prune();
     this.schedule(50);
+  }
+  /** The eligible holder, other than this browser, that announced the door
+   * and is in the room now: seated, not paused and reachable. */
+  private liveHolder(view: RollingView): DoorHeld | undefined {
+    const held = this.holder();
+    if (
+      !held?.origin ||
+      held.holder === this.host.self ||
+      !view.members.some((m) => m.identity === held.holder) ||
+      !this.host.reachable(held.holder)
+    )
+      return undefined;
+    return held;
+  }
+  /** Someone outside the room holds this epoch's door. */
+  private squat(epoch: number) {
+    this.heldTries = 0;
+    this.replacedAt = 0;
+    if (this.squatted === epoch) return;
+    this.squatted = epoch;
+    void this.release();
+    this.host.notice("squatted");
   }
   /** A holder asked this browser to take the door over. */
   takeOver(epoch: number) {
@@ -244,6 +314,8 @@ export class DoorKeeper {
     if (
       !view ||
       door?.state !== "on" ||
+      view.doorStale ||
+      this.host.admitting?.() === false ||
       !secrets?.doorKey ||
       secrets.epoch !== door.epoch ||
       !doorHolders(view).includes(this.host.self)
@@ -253,19 +325,23 @@ export class DoorKeeper {
     }
     if (this.holding && this.holding.epoch !== door.epoch)
       await this.release(true);
+    if (this.squatted === door.epoch) {
+      await this.release();
+      return;
+    }
     const ranked = await this.ranked(view, door);
     const first = ranked[0];
     if (first !== this.host.self) {
       // Another eligible member ranks first: hand the door to it once.
       if (this.holding && first && this.passedTo !== first) {
         this.passedTo = first;
+        this.passedAt = Date.now();
         this.host.pass(first, door.epoch);
       }
       return;
     }
     this.passedTo = undefined;
     if (this.holding?.socket.isOpen || this.opening) return;
-    if (this.squatted === door.epoch) return;
     // After a handoff, wait before taking the door back from a live holder;
     // with no other eligible member online, only space the attempts out.
     const wait =
@@ -349,15 +425,33 @@ export class DoorKeeper {
       if (outcome.kind === "held") {
         if (outcome.doorKey !== door.doorKey) {
           // Someone outside the room holds this locator under another key.
-          this.squatted = door.epoch;
-          this.host.notice("squatted");
-          this.retryAt = Date.now() + 60_000;
+          this.squat(door.epoch);
           return;
         }
-        // Another eligible member holds it, or the server still keeps a
-        // lost holder's socket: look again shortly.
-        this.retryAt = Date.now() + 3000;
-        this.schedule(3000);
+        // The certified key holds it. An eligible holder in the room that
+        // announced the door: stand aside until it passes the door here.
+        if (this.liveHolder(view)) {
+          this.heldTries = 0;
+          this.retryAt = Date.now() + 30_000;
+          this.schedule(30_000);
+          return;
+        }
+        // Nobody in the room says it holds the door. Right after a
+        // replacement this browser did not ask for, someone that kept the
+        // key took it: a squat, never a retry. Otherwise it may be this
+        // browser's own socket from before a reload, or a holder whose
+        // announcement is still on its way: take the door with `replace`,
+        // a few times at most.
+        if (
+          (this.replacedAt && Date.now() - this.replacedAt < REPLACED_MS) ||
+          ++this.heldTries >= 3
+        ) {
+          this.squat(door.epoch);
+          return;
+        }
+        this.replaceNext = true;
+        this.retryAt = 0;
+        this.schedule(1000);
         return;
       }
       this.down.set(instance.origin, Date.now() + DOWN_MS);
@@ -376,6 +470,7 @@ export class DoorKeeper {
   ) {
     const holding: Holding = { epoch: door.epoch, socket, origin, hosts };
     this.holding = holding;
+    this.heldTries = 0;
     const view = this.host.view()!;
     socket.onKnock((knock: DoorKnock) => {
       void serveKnock(knock, socket, {
@@ -390,16 +485,34 @@ export class DoorKeeper {
         admit: this.host.admit,
       });
     });
-    socket.onReplaced(() => {
-      // Another eligible member took the door with the same key.
-      if (this.holding === holding) this.holding = undefined;
+    socket.onReplaced((_locator, doorKey) => {
+      if (this.holding !== holding) return;
+      this.holding = undefined;
+      this.stopProbes();
       socket.disconnect();
-      this.retryAt = Date.now() + 30_000;
+      this.host.announce(null);
       this.host.changed();
+      if (doorKey !== undefined && doorKey !== door.doorKey) {
+        // Taken under another key: a squat, at once.
+        this.squat(door.epoch);
+        return;
+      }
+      if (this.passedTo && Date.now() - this.passedAt < PASS_MS) {
+        // The member this browser passed the door to took it.
+        this.retryAt = Date.now() + 30_000;
+        this.schedule(30_000);
+        return;
+      }
+      // Not asked for: look again shortly. An eligible holder announces
+      // itself by then; anyone else is a squatter (open() above).
+      this.replacedAt = Date.now();
+      this.retryAt = 0;
+      this.schedule(SETTLE_MS);
     });
     void socket.closedAt.then(() => {
       if (this.holding !== holding) return;
       this.holding = undefined;
+      this.stopProbes();
       this.host.announce(null);
       this.host.changed();
       // The socket dropped: open again, at the next rank if this one died.
@@ -408,6 +521,90 @@ export class DoorKeeper {
     });
     this.host.announce({ epoch: door.epoch, origin });
     this.host.changed();
+    this.scheduleProbe(holding, door, secrets, 2000);
+  }
+
+  private stopProbes() {
+    clearTimeout(this.probeTimer);
+    this.probeTimer = undefined;
+  }
+  private scheduleProbe(
+    holding: Holding,
+    door: DoorRecord,
+    secrets: DoorSecrets,
+    delay: number,
+  ) {
+    this.stopProbes();
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = undefined;
+      if (this.closed || this.holding !== holding) return;
+      void this.probe(holding, door, secrets)
+        .catch(() => {})
+        .finally(() => {
+          const every = this.host.probeMs ?? PROBE_MS;
+          if (this.holding === holding)
+            this.scheduleProbe(
+              holding,
+              door,
+              secrets,
+              every * (0.8 + 0.4 * Math.random()),
+            );
+        });
+    }, delay);
+  }
+  /**
+   * Look at the other top-ranked instances for this door: open it there and
+   * close it at once. A door held there under another key is a squat; under
+   * the certified key, another eligible holder holds it there.
+   */
+  async probe(
+    holding: Holding,
+    door: DoorRecord,
+    secrets: DoorSecrets,
+  ): Promise<void> {
+    const instances = await this.host.instances();
+    const ranked = this.host.sdk
+      .pickForRoom(
+        instances,
+        "signal",
+        unhex(secrets.keys.locator),
+        new Set(this.down.keys()),
+      )
+      .slice(0, 3);
+    for (const instance of ranked) {
+      if (
+        this.closed ||
+        this.holding !== holding ||
+        instance.origin === holding.origin
+      )
+        continue;
+      let socket: DoorSignaling;
+      try {
+        socket = this.host.connect
+          ? await this.host.connect(instance.roles.signal!.url, instance.origin)
+          : await DoorSignaling.connect(instance.roles.signal!.url, {
+              timeoutMs: 6000,
+            });
+      } catch {
+        continue;
+      }
+      try {
+        this.host.contacted(instance.origin, operatorHosts(instance));
+        const outcome = await socket.open(
+          secrets.keys.locator,
+          secrets.doorKey!,
+          false,
+        );
+        if (outcome.kind === "opened")
+          await socket.close(secrets.keys.locator).catch(() => {});
+        else if (outcome.kind === "held" && outcome.doorKey !== door.doorKey) {
+          this.squat(door.epoch);
+          return;
+        }
+      } finally {
+        socket.disconnect();
+      }
+    }
   }
 
   /** Stop holding. With `forget`, close the door at the server at once. */
@@ -415,6 +612,7 @@ export class DoorKeeper {
     const holding = this.holding;
     if (!holding) return;
     this.holding = undefined;
+    this.stopProbes();
     if (forget) {
       const secrets = this.host.secrets();
       if (secrets)
@@ -433,13 +631,18 @@ export class DoorKeeper {
       const next = (await this.ranked(view, door)).find(
         (id) => id !== this.host.self,
       );
-      if (next) this.host.pass(next, door.epoch);
+      if (next) {
+        this.passedTo = next;
+        this.passedAt = Date.now();
+        this.host.pass(next, door.epoch);
+      }
     }
   }
 
   close() {
     this.closed = true;
     clearTimeout(this.timer);
+    this.stopProbes();
     this.holding?.socket.disconnect();
     this.holding = undefined;
   }

@@ -90,18 +90,19 @@ export async function deriveOneRoomDoor(
   };
 }
 
-/** Fresh words for a door that is turned on: a new name and a new PIN. */
-export async function createOneRoomDoor(
-  name = "",
-  options?: { wasmBinary?: ArrayBuffer | Uint8Array },
-) {
+/**
+ * Fresh words for a door that is turned on: a generated two-word name and a
+ * generated four-word PIN, 66 bits in all. A door never takes words a person
+ * chose or a named room used: the locator is an offline verifier for the
+ * operator that sees it, so the words must be as strong as the generator
+ * makes them (docs/one-room.md, "What the locator gives away").
+ */
+export async function createOneRoomDoor(options?: {
+  wasmBinary?: ArrayBuffer | Uint8Array;
+}) {
   const pin = generateNamedRoomPin();
   return {
-    ...(await deriveOneRoomDoor(
-      name.trim() || generateNamedRoomName(),
-      pin,
-      options,
-    )),
+    ...(await deriveOneRoomDoor(generateNamedRoomName(), pin, options)),
     words: pin,
   };
 }

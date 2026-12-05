@@ -99,18 +99,38 @@ export function rollingInviteLink(value: DynamicGroupInvite): string {
       invite.expiresAt,
       packContact(invite.coordinator),
       invite.description.sdp,
-      ...(invite.lookup ? [signedLookupFields(invite.lookup)] : []),
+      invite.lookup ? signedLookupFields(invite.lookup) : null,
+      invite.served?.length ? invite.served : null,
     ])
   );
+}
+/** Origins of the signed directory where the room's door was served: a
+ * newcomer keeps their operators out of ICE before it holds the chain. */
+function readServed(value: unknown): string[] | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (
+    !Array.isArray(value) ||
+    value.length > 16 ||
+    !value.every(
+      (origin) =>
+        typeof origin === "string" &&
+        origin.length <= 512 &&
+        URL.canParse(origin) &&
+        new URL(origin).origin === origin,
+    )
+  )
+    throw Error("Invalid door operators in the invitation.");
+  return value as string[];
 }
 export function readRollingInvite(input: string): DynamicGroupInvite {
   const raw = rawInvite(input);
   const fields = decodePrivateFields(raw, ROLLING_GROUP_INVITE_PREFIX, maxCode);
   if (fields.shift() !== ROLLING_VERSION)
     throw Error("Invalid private group protocol version.");
-  const [groupId, id, anchor, head, expiresAt, contact, sdp, lookup] = fields;
+  const [groupId, id, anchor, head, expiresAt, contact, sdp, lookup, served] =
+    fields;
   if (
-    (fields.length !== 7 && fields.length !== 8) ||
+    fields.length !== 9 ||
     !validRollingRoomId(groupId) ||
     !validRollingRoomId(id) ||
     typeof anchor !== "string" ||
@@ -128,7 +148,8 @@ export function readRollingInvite(input: string): DynamicGroupInvite {
     expiresAt,
     coordinator: unpackContact(contact),
     description: { type: "offer", sdp },
-    ...(lookup === undefined ? {} : { lookup: readSignedLookup(lookup) }),
+    ...(lookup === null ? {} : { lookup: readSignedLookup(lookup) }),
+    ...(readServed(served) && { served: readServed(served) }),
   });
 }
 export function rollingLookupBinding(invite: DynamicGroupInvite) {

@@ -27,6 +27,15 @@ import {
 
 export const DOOR_SUITE = "p2party/door/v1/cpace-ristretto255-3dh-mlkem1024";
 
+/** A door record would not fit in what is left of the knock's budget. It
+ * is refused before any of its frames leaves. */
+export class DoorBudgetExceeded extends Error {
+  constructor() {
+    super("The door session has no room for this record.");
+    this.name = "DoorBudgetExceeded";
+  }
+}
+
 /** The PIN handshake failed on this end: a wrong PIN, or a tampered frame. */
 export class DoorHandshakeFailed extends Error {
   constructor(cause?: unknown) {
@@ -55,8 +64,24 @@ class DoorPipe {
     private readonly knock: DoorKnock,
     private readonly signal: AbortSignal,
   ) {}
+  /** Frames and bytes a record of `length` takes on the knock. */
+  static cost(length: number) {
+    const frames = Math.ceil(length / PIECE);
+    return { frames, bytes: length + 2 * frames };
+  }
+  /** Whether a record of `length`, and then `reserve` more, still fit. */
+  fits(length: number, reserve = 0) {
+    const one = DoorPipe.cost(length),
+      more = DoorPipe.cost(reserve);
+    const { frames, bytes } = this.knock.budget;
+    return (
+      one.frames + (reserve ? more.frames : 0) <= frames &&
+      one.bytes + (reserve ? more.bytes : 0) <= bytes
+    );
+  }
   send(kind: number, bytes: Uint8Array) {
     if (!bytes.length) throw Error("Empty door record.");
+    if (!this.fits(bytes.length)) throw new DoorBudgetExceeded();
     for (let offset = 0; offset < bytes.length; offset += PIECE) {
       const piece = bytes.subarray(offset, offset + PIECE);
       const frame = new Uint8Array(piece.length + 2);
@@ -122,7 +147,10 @@ export type DoorSessionOptions = {
 export type DoorChannel = {
   /** SHA-512 binding of this session that a holder's `hello` signs. */
   readonly binding: Uint8Array<ArrayBuffer>;
-  send(message: unknown): Promise<void>;
+  /** Send one message; with `reserveCells`, only if that many one-cell
+   * messages still fit after it. Rejects with DoorBudgetExceeded, before
+   * anything is sent, when it does not fit. */
+  send(message: unknown, reserveCells?: number): Promise<void>;
   receive(): Promise<Record<string, unknown>>;
   destroy(): Promise<void>;
 };
@@ -198,9 +226,14 @@ export async function openDoorSession(
     const frameLength = options.sdk.WIRE_CHUNK_FRAME_LEN;
     return {
       binding,
-      async send(message) {
+      async send(message, reserveCells = 0) {
         const sealed = await live.encrypt(utf8.encode(JSON.stringify(message)));
-        const record = new Uint8Array(64 + sealed.frames.length * frameLength);
+        const length = 64 + sealed.frames.length * frameLength;
+        if (
+          !pipe.fits(length, reserveCells ? 64 + reserveCells * frameLength : 0)
+        )
+          throw new DoorBudgetExceeded();
+        const record = new Uint8Array(length);
         record.set(sealed.root);
         sealed.frames.forEach((frame, i) =>
           record.set(frame, 64 + i * frameLength),

@@ -170,11 +170,24 @@ export type DoorOperatorsCheckpoint = {
   /** Directory-verified origins that served the door, with their hosts as
    * the signed directory named them when they were verified. */
   served: [string, string[]][];
+  /** How many entries `served` has: a shorter list was cut short. */
+  count: number;
   /** Origins named before the directory could verify them. */
   pending: string[];
   /** Origins this browser contacted for this room. */
   contacted: string[];
 };
+
+const isOrigin = (value: unknown): value is string => {
+  if (typeof value !== "string" || value.length > 512 || !URL.canParse(value))
+    return false;
+  const url = new URL(value);
+  return url.protocol === "https:" && url.origin === value;
+};
+const isHosts = (value: unknown): value is string[] =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.every((h) => typeof h === "string" && h.length > 0 && h.length <= 255);
 
 /**
  * R1: the operators a member keeps out of its ICE servers.
@@ -190,20 +203,41 @@ export type DoorOperatorsCheckpoint = {
  * - An origin named before the directory is here (in an invitation, an
  *   announcement or a checkpoint) waits as pending, and no lookup server is
  *   used meanwhile: fail closed, never open. The directory then admits it or
- *   drops it; an unlisted origin changes nothing.
+ *   drops it; an unlisted one changes nothing.
+ * - A saved set is read strictly. An entry that is not exactly an HTTPS
+ *   origin with its hosts, or a list shorter than its count, makes the set
+ *   incomplete: no lookup server until the directory is here, and then every
+ *   signal operator it lists counts as one that served the door.
  * - The set lives as long as the room session and travels in the room's
  *   checkpoint.
  */
 export class DoorOperators {
-  private readonly served: Map<string, readonly string[]>;
-  private readonly pending: Set<string>;
-  private readonly contacted: Set<string>;
-  constructor(saved?: Partial<DoorOperatorsCheckpoint>) {
-    this.served = new Map(
-      (saved?.served ?? []).map(([origin, hosts]) => [origin, [...hosts]]),
-    );
-    this.pending = new Set(saved?.pending ?? []);
-    this.contacted = new Set(saved?.contacted ?? []);
+  private readonly served = new Map<string, readonly string[]>();
+  private readonly pending = new Set<string>();
+  private readonly contacted = new Set<string>();
+  /** A saved set lost entries: every signal operator is kept out. */
+  private incomplete = false;
+  constructor(saved?: unknown) {
+    if (saved === undefined) return;
+    const s = saved as Partial<Record<keyof DoorOperatorsCheckpoint, unknown>>;
+    const served = Array.isArray(s?.served) ? s.served : undefined;
+    if (!served || s.count !== served.length) this.incomplete = true;
+    for (const entry of served ?? []) {
+      if (isOrigin(entry)) this.pending.add(entry);
+      else if (
+        Array.isArray(entry) &&
+        entry.length === 2 &&
+        isOrigin(entry[0]) &&
+        isHosts(entry[1])
+      )
+        this.served.set(entry[0], [...entry[1]]);
+      else this.incomplete = true;
+    }
+    for (const origin of Array.isArray(s?.pending) ? s.pending : [])
+      if (isOrigin(origin)) this.pending.add(origin);
+      else this.incomplete = true;
+    for (const origin of Array.isArray(s?.contacted) ? s.contacted : [])
+      if (isOrigin(origin)) this.contacted.add(origin);
   }
   /**
    * An origin named as the door's: verified against the signed directory,
@@ -222,9 +256,15 @@ export class DoorOperators {
     this.served.set(origin, operatorHosts(entry));
     return true;
   }
-  /** Settle every pending origin against the signed directory. */
+  /** Settle every pending origin against the signed directory, and after
+   * a damaged restore, count every signal operator it lists. */
   verify(directory: readonly DoorInstance[]) {
     for (const origin of [...this.pending]) this.servedAt(origin, directory);
+    if (!this.incomplete) return;
+    for (const entry of directory)
+      if (entry.roles.signal && !this.served.has(entry.origin))
+        this.served.set(entry.origin, operatorHosts(entry));
+    this.incomplete = false;
   }
   /** This browser entered through, or held the door at, this origin. */
   contactedAt(origin: string) {
@@ -240,7 +280,7 @@ export class DoorOperators {
   }
   /** Some origin still waits for the directory. */
   get unverified() {
-    return this.pending.size > 0;
+    return this.pending.size > 0 || this.incomplete;
   }
   /** Verified origins, for the next newcomer's invitation. */
   origins(): string[] {
@@ -249,6 +289,7 @@ export class DoorOperators {
   checkpoint(): DoorOperatorsCheckpoint {
     return {
       served: [...this.served].map(([origin, hosts]) => [origin, [...hosts]]),
+      count: this.served.size,
       pending: [...this.pending],
       contacted: [...this.contacted],
     };
@@ -258,7 +299,7 @@ export class DoorOperators {
    * directory, otherwise every one whose host no excluded operator named.
    */
   lookup(lookupUrls: readonly string[]): string[] {
-    if (this.pending.size) return [];
+    if (this.unverified) return [];
     const blocked = new Set<string>();
     for (const origin of this.excluded())
       for (const host of this.served.get(origin) ?? []) blocked.add(host);

@@ -97,6 +97,11 @@ try {
   report.entry = await p1.p.evaluate(() => [window.entry, window.entryDetail]);
   assert.equal(report.entry[0], "admitted");
   report.admissionMs = Math.round(performance.now() - t1);
+  // Where the admission's time went, in the arrival's page.
+  report.admissionSteps = await p1.p.evaluate(() => {
+    const start = window.steps[0]?.[1] ?? 0;
+    return window.steps.map(([step, at]) => step + "@" + String(at - start));
+  });
   p1.card = await p1.p.evaluate(() => window.room.contact);
   await ready([h, l, r, p1]);
   // The arrival closed its signaling socket once admitted.

@@ -228,6 +228,16 @@ async function start(a) {
         (config?.iceServers ?? []).flatMap((s) => [s.urls].flat()),
       );
       window.pcs.push(this);
+      this.addEventListener("connectionstatechange", () => {
+        if (this.connectionState === "connected")
+          window.steps.push(["link", Math.round(performance.now())]);
+      });
+      this.addEventListener("icegatheringstatechange", () => {
+        window.steps.push([
+          "gathering-" + this.iceGatheringState,
+          Math.round(performance.now()),
+        ]);
+      });
       this.addEventListener("icecandidate", (event) => {
         if (event.candidate) window.local.push(event.candidate.candidate);
       });
@@ -245,6 +255,7 @@ async function start(a) {
       window.local.push(this.localDescription?.sdp ?? "");
     }
   };
+  window.steps = [];
   window.chat = [];
   window.files = [];
   window.errors = [];
@@ -275,6 +286,9 @@ async function start(a) {
         signal: AbortSignal.timeout(60_000),
         patienceMs: a.arrive.patienceMs ?? 0,
         retryMs: 1,
+        // When each step began, for the admission's timeline.
+        onStep: (step) =>
+          window.steps.push([step, Math.round(performance.now())]),
       })
       .then(() => (window.entry = "admitted"))
       .catch((error) => {
@@ -306,6 +320,8 @@ async function start(a) {
         }),
       }),
       onState: (state) => {
+        if (state.phase !== window.current?.phase)
+          window.steps.push([state.phase, Math.round(performance.now())]);
         window.current = state;
       },
       onMessage: (message) => {

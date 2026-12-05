@@ -262,6 +262,35 @@ describe("door announcements", () => {
       expect(restored.lookup(lookup)).toEqual(["stun:stun.other.example"]);
     });
 
+    test("a damaged saved set fails closed: no STUN to an operator that served the door", () => {
+      const doorStun = "stun:stun.door.example:3478";
+      const saved = new DoorOperators();
+      saved.servedAt(origin, both);
+      saved.servedAt(second.origin, both);
+      const good = saved.checkpoint();
+      const damaged = {
+        // A bare origin, as an older build wrote it.
+        plain: { ...good, served: [origin, good.served[1]] },
+        // A tuple without hosts, or with a host that is not a string.
+        malformed: { ...good, served: [[origin], good.served[1]] },
+        badHost: { ...good, served: [[origin, [7]], good.served[1]] },
+        // Cut short: one entry fewer than the count it was saved with.
+        truncated: { ...good, served: [good.served[1]] },
+      };
+      for (const [name, state] of Object.entries(damaged)) {
+        const ops = new DoorOperators(JSON.parse(JSON.stringify(state)));
+        // Until the directory is here, no lookup server at all.
+        expect([name, ops.lookup(urls)]).toEqual([name, []]);
+        // Then the operator stays out, whatever was lost.
+        ops.verify(both);
+        expect([name, ops.lookup(urls).includes(doorStun)]).toEqual([
+          name,
+          false,
+        ]);
+        expect(ops.lookup(urls)).toContain("stun:stun.other.example");
+      }
+    });
+
     test("after the door turns off or moves to another operator, both stay excluded, and a reload keeps them", () => {
       const ops = new DoorOperators();
       ops.servedAt(origin, both);

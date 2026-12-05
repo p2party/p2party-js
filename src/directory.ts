@@ -371,7 +371,11 @@ function compareScores(a: Uint8Array, b: Uint8Array) {
  * does. Pass verified descriptors only (`loadDirectory` returns those).
  */
 export function pickForRoom<
-  T extends Pick<ServerDescriptor, "origin" | "operator" | "roles">,
+  T extends {
+    origin: string;
+    operator: { key: string };
+    roles: { signal?: unknown };
+  },
 >(
   directory: readonly T[],
   role: "signal",

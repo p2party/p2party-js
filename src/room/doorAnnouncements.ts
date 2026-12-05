@@ -176,3 +176,92 @@ export function doorOperatorHosts(
   }
   return hosts;
 }
+
+/**
+ * R1: the lookup servers a member may use while the room's door is on.
+ *
+ * - A member that contacted the door's operator for this room (it entered
+ *   through the door, or held it) uses the room's lookup as is.
+ * - With no holder announced yet, the door's operator is unknown and nothing
+ *   is removed.
+ * - Once an eligible holder announced its origin, the operator's hosts come
+ *   from the signed directory. Until that directory is loaded and verified,
+ *   no lookup server can be shown not to be the operator's, so none is used:
+ *   the link tries without STUN. Fail closed, never open.
+ */
+export function r1LookupUrls(
+  lookupUrls: readonly string[],
+  state: {
+    contacted: boolean;
+    doorOn: boolean;
+    holderOrigins: ReadonlySet<string>;
+    /** The verified directory, or undefined while it is not loaded. */
+    directory: readonly DoorInstance[] | undefined;
+  },
+): string[] {
+  if (state.contacted || !state.doorOn || !state.holderOrigins.size)
+    return [...lookupUrls];
+  if (!state.directory) return [];
+  const known = new Set(state.directory.map((i) => i.origin));
+  // An announced origin the directory does not list: its hosts are unknown.
+  if ([...state.holderOrigins].some((origin) => !known.has(origin))) return [];
+  const blocked = doorOperatorHosts(state.holderOrigins, state.directory);
+  return lookupUrls.filter((url) => {
+    const host = /^(?:stuns?|turns?):\[?([^\]:?/]+)/iu.exec(url)?.[1];
+    return !!host && !blocked.has(host.toLowerCase());
+  });
+}
+
+/**
+ * The door's directory, loaded as soon as the door is on and retried with
+ * backoff: an empty or failed load is never kept as a result.
+ */
+export class DoorDirectory {
+  private entries?: readonly DoorInstance[];
+  private loading?: Promise<void>;
+  private failures = 0;
+  private nextAt = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+  private closed = false;
+  constructor(
+    private readonly load: () => Promise<readonly DoorInstance[]>,
+    private readonly loaded: () => void,
+    private readonly now: () => number = Date.now,
+  ) {}
+  /** The verified entries, or undefined until a load succeeded. */
+  get value() {
+    return this.entries;
+  }
+  /** Load now unless loaded, loading or backing off. */
+  ensure() {
+    if (this.closed || this.entries || this.loading) return;
+    const wait = this.nextAt - this.now();
+    if (wait > 0) {
+      this.timer ??= setTimeout(() => {
+        this.timer = undefined;
+        this.ensure();
+      }, wait);
+      return;
+    }
+    this.loading = this.load()
+      .then((entries) => {
+        if (!entries.length) throw Error("The directory is empty.");
+        this.entries = entries;
+        this.failures = 0;
+        this.loaded();
+      })
+      .catch(() => {
+        this.failures++;
+        this.nextAt =
+          this.now() + Math.min(60_000, 1000 * 2 ** (this.failures - 1));
+      })
+      .finally(() => {
+        this.loading = undefined;
+        if (!this.entries) this.ensure();
+      });
+  }
+  close() {
+    this.closed = true;
+    clearTimeout(this.timer);
+  }
+}

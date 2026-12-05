@@ -84,7 +84,8 @@ import {
 } from "./doorSignaling";
 import { rollingBytes, verifyRollingSignature } from "./rollingGroupKeys";
 import {
-  doorOperatorHosts,
+  DoorDirectory,
+  r1LookupUrls,
   readDoorHeld,
   readDoorPass,
   signDoorHeld,
@@ -1124,10 +1125,14 @@ export async function createDynamicGroup(
       })
       .catch(() => {});
   }
-  // The signed directory's entries, read once an eligible holder announced
-  // an origin: the hosts kept out of ICE come from them, never from members.
-  let doorDirectory: readonly DoorInstance[] = [];
-  let doorDirectoryLoading: Promise<void> | undefined;
+  // The signed directory's entries, loaded as soon as the door is on: the
+  // hosts kept out of ICE come from them, never from members (R1).
+  const doorDirectory = options.door
+    ? new DoorDirectory(
+        () => options.door!.instances(),
+        () => changed(),
+      )
+    : undefined;
   async function onDoorHeld(
     edge: DynamicGroupLink,
     from: string,
@@ -1138,16 +1143,6 @@ export async function createDynamicGroup(
     const held = await readDoorHeld(v, f);
     if (!held || view !== v) return;
     keeper?.heardHolder(held as DoorHeld);
-    if (held.origin && !doorContacted && options.door)
-      doorDirectoryLoading ??= options.door
-        .instances()
-        .then((entries) => {
-          doorDirectory = entries;
-        })
-        .catch(() => {})
-        .finally(() => {
-          doorDirectoryLoading = undefined;
-        });
     // The coordinator passes a holder's announcement on to the others.
     if (self === v.host && from === held.holder)
       for (const [id, other] of edges)
@@ -1396,12 +1391,12 @@ export async function createDynamicGroup(
   /** R1: ICE servers without the door operator's hosts unless this browser
    * contacted that operator for this room. */
   function iceUrls() {
-    if (doorContacted || !keeper) return lookupUrls;
-    const blocked = doorOperatorHosts(keeper.holderOrigins(), doorDirectory);
-    if (!blocked.size) return lookupUrls;
-    return lookupUrls.filter((url) => {
-      const host = /^(?:stuns?|turns?):\[?([^\]:?/]+)/iu.exec(url)?.[1];
-      return !host || !blocked.has(host.toLowerCase());
+    if (!keeper) return lookupUrls;
+    return r1LookupUrls(lookupUrls, {
+      contacted: doorContacted,
+      doorOn: view?.door?.state === "on",
+      holderOrigins: keeper.holderOrigins(),
+      directory: doorDirectory?.value,
     });
   }
   const keeper = options.door
@@ -1527,6 +1522,7 @@ export async function createDynamicGroup(
       if (outbox.size) scheduleTexts();
       scheduleAdverts();
       keeper?.schedule();
+      if (view?.door?.state === "on" && !doorContacted) doorDirectory?.ensure();
     }
   }
   function clearAttempt(id: string) {
@@ -4169,6 +4165,7 @@ export async function createDynamicGroup(
     clearTimeout(advertTimer);
     clearTimeout(rotateTimer);
     keeper?.close();
+    doorDirectory?.close();
     for (const link of doorLinks.values()) link.cancel();
     doorLinks.clear();
     void envelopeSession?.then((session) => session.destroy()).catch(() => {});

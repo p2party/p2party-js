@@ -396,11 +396,26 @@ describe("finding 3: a member that leaves for good makes the door stale", () => 
     );
     expect(room.view.doorStale).toBeUndefined();
     const fresh = await departed();
+    const oldView = fresh.room.view;
     await fresh.certify(
       rollingDeparture(fresh.room.view, fresh.extra.card.identity),
       fresh.evidence,
     );
     expect(fresh.room.view.doorStale).toBe(true);
+    // Nobody signs the stale door's statement, and none is accepted for it.
+    const stale = fresh.room.view;
+    await expect(
+      signDoorFreshness(stale, fresh.room.founder.signer),
+    ).rejects.toThrow("no current door");
+    const book = new DoorFreshnessBook();
+    expect(await book.add(stale, {})).toBe(false);
+    expect(book.statement(stale)).toBeUndefined();
+    await expect(
+      readClaimedHead(
+        { ...headOf(oldView), doorCurrent: false, signatures: [] },
+        { locatorCommitment: fresh.room.words.locatorCommitment },
+      ),
+    ).rejects.toThrow("malformed");
     // No admission through the stale door: the grant itself is refused.
     const late = await member("Late");
     await expect(
@@ -439,6 +454,26 @@ describe("finding 3: a member that leaves for good makes the door stale", () => 
       ),
     );
     expect(fresh.room.view.doorStale).toBeUndefined();
+    // The new door's statement is signed; the old door's is refused.
+    const rotated = fresh.room.view;
+    const statement = {
+      ...headOf(rotated),
+      signatures: await Promise.all(
+        [...fresh.room.devices.values()]
+          .filter((d) =>
+            rotated.members.some((m) => m.identity === d.card.identity),
+          )
+          .map((d) => signDoorFreshness(rotated, d.signer)),
+      ),
+    };
+    await readClaimedHead(statement, {
+      locatorCommitment: rotated.door!.locatorCommitment!,
+    });
+    await expect(
+      readClaimedHead(statement, {
+        locatorCommitment: fresh.room.words.locatorCommitment,
+      }),
+    ).rejects.toThrow("not of this door's room");
   });
 });
 

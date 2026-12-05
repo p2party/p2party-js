@@ -67,6 +67,9 @@ export type DoorHeadStatement = {
   door: DoorRecord;
   members: string[];
   coordinator: RollingMember;
+  /** The door is current at this head: no member left for good since it
+   * opened. Members sign only such heads. */
+  doorCurrent: true;
   signatures: DoorFreshness[];
 };
 type Head = Omit<DoorHeadStatement, "signatures">;
@@ -74,7 +77,8 @@ type Head = Omit<DoorHeadStatement, "signatures">;
 /** The statement of a member's view, unsigned. */
 export function headOf(view: RollingView): Head {
   const coordinator = view.members.find((m) => m.identity === view.host);
-  if (!view.door || !coordinator) throw Error("This head has no open door.");
+  if (view.door?.state !== "on" || view.doorStale || !coordinator)
+    throw Error("This head has no current door.");
   return {
     roomId: view.roomId,
     anchor: view.anchor,
@@ -83,6 +87,7 @@ export function headOf(view: RollingView): Head {
     door: view.door,
     members: view.members.map((m) => m.identity),
     coordinator,
+    doorCurrent: true,
   };
 }
 const headBytes = (h: Head, member: string, at: number) =>
@@ -94,6 +99,7 @@ const headBytes = (h: Head, member: string, at: number) =>
     doorFields(h.door),
     h.members,
     memberFields(h.coordinator),
+    h.doorCurrent,
     member,
     at,
   ]);
@@ -161,7 +167,8 @@ function readHead(value: unknown): Head {
     !s.members.length ||
     s.members.length > MAX_MEMBERS ||
     !s.members.every(isGroupIdentity) ||
-    new Set(s.members).size !== s.members.length
+    new Set(s.members).size !== s.members.length ||
+    s.doorCurrent !== true
   )
     throw Error("The room's statement is malformed.");
   const coordinator = rollingMember(s.coordinator);
@@ -175,6 +182,7 @@ function readHead(value: unknown): Head {
     door: doorRecord(s.door),
     members: s.members,
     coordinator,
+    doorCurrent: true,
   };
 }
 
@@ -247,6 +255,7 @@ export class DoorFreshnessBook {
 
   /** Keep a member's signature over `view`'s head, once it verifies. */
   async add(view: RollingView, value: unknown, now = Date.now()) {
+    if (view.door?.state !== "on" || view.doorStale) return false;
     const read = await readSignature(headOf(view), value, now);
     if (!read) return false;
     if (this.head !== view.head) {
@@ -263,7 +272,7 @@ export class DoorFreshnessBook {
     view: RollingView,
     now = Date.now(),
   ): DoorHeadStatement | undefined {
-    if (this.head !== view.head) return undefined;
+    if (this.head !== view.head || view.doorStale) return undefined;
     const signatures = [...this.signatures.values()].filter((s) =>
       fresh(s.at, now),
     );

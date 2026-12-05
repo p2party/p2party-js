@@ -1053,7 +1053,8 @@ export async function createDynamicGroup(
    * every minute while the door is on. */
   function scheduleFreshness() {
     const v = view;
-    if (closed || !v || v.door?.state !== "on" || !localMember()) return;
+    if (closed || !v || v.door?.state !== "on" || v.doorStale || !localMember())
+      return;
     const due = freshSigned !== v.head;
     if (!due && freshTimer !== undefined) return;
     clearTimeout(freshTimer);
@@ -1061,7 +1062,13 @@ export async function createDynamicGroup(
       () => {
         freshTimer = undefined;
         const current = view;
-        if (closed || !current || current.door?.state !== "on") return;
+        if (
+          closed ||
+          !current ||
+          current.door?.state !== "on" ||
+          current.doorStale
+        )
+          return;
         freshSigned = current.head;
         void signDoorFreshness(current, signer)
           .then(async (signed) => {
@@ -1100,6 +1107,7 @@ export async function createDynamicGroup(
       !v ||
       v.host !== self ||
       v.door?.state !== "on" ||
+      v.doorStale ||
       f.member !== from ||
       f.head !== v.head
     )

@@ -3199,7 +3199,10 @@ export async function createDynamicGroup(
       return;
     }
     if (f.kind === "path-probe") {
+      // The link works both ways: use it, and tell the prober to as well.
       heard(from, from);
+      if (f.reply !== true)
+        await edge.send({ kind: "path-probe", reply: true }).catch(() => {});
       return;
     }
     if (
@@ -3248,21 +3251,28 @@ export async function createDynamicGroup(
   // direct edge this tab still counts as live; answer it the same way.
   const heardVia = new Map<string, "direct" | "coordinator">();
   const probedAt = new Map<string, number>();
+  const lastDirect = new Map<string, number>();
   function heard(source: string, author: string) {
     if (!view || author === view.host || author === self) return;
-    if (source === author) heardVia.set(author, "direct");
-    else if (source === view.host) {
-      heardVia.set(author, "coordinator");
-      // The member's records come through the coordinator although this tab
-      // has a live link to it. Ask over that link: if the member gets it, its
-      // side is alive, and it answers directly again. Without this, two
-      // members that once used the coordinator would keep using it.
-      const edge = edges.get(author);
-      const now = Date.now();
-      if (edge?.ready && now - (probedAt.get(author) ?? 0) > 10_000) {
-        probedAt.set(author, now);
-        void edge.send({ kind: "path-probe" }).catch(() => {});
-      }
+    const now = Date.now();
+    if (source === author) {
+      heardVia.set(author, "direct");
+      lastDirect.set(author, now);
+      return;
+    }
+    // A member whose side of the link answered lately is still reachable
+    // over it, whatever path its other records take.
+    if (source !== view.host || now - (lastDirect.get(author) ?? 0) < 30_000)
+      return;
+    heardVia.set(author, "coordinator");
+    // The member's records come through the coordinator although this tab
+    // has a live link to it. Ask over that link: if the member gets it, its
+    // side is alive, and both answer directly again. Without this, two
+    // members that once used the coordinator would keep using it.
+    const edge = edges.get(author);
+    if (edge?.ready && now - (probedAt.get(author) ?? 0) > 10_000) {
+      probedAt.set(author, now);
+      void edge.send({ kind: "path-probe" }).catch(() => {});
     }
   }
   function viaHostOnly(id: string) {

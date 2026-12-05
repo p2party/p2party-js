@@ -1,10 +1,9 @@
 /**
  * Signaling protocol 8: the words-and-PIN door of a one room
  * (research/plans/2026-12-02/08-one-room-spec.md, section 2.2), as
- * p2party-server implements it on branch feat/signaling-v8-door
- * (src/door/protocol.ts).
+ * p2party-server implements it (src/door/protocol.ts).
  *
- * A door holder logs in on `/ws?protocol=8` with a fresh Ed25519 key and
+ * A door holder logs in on `/ws` with a fresh Ed25519 key and
  * registers the room's locator with `doorOpen`, proving its door key. An
  * arrival that typed the words logs in the same way and knocks. The server
  * relays opaque `doorFrame`s between the two sockets until one end sends
@@ -149,12 +148,13 @@ const loginProofBytes = (host: string, nonceHex: string) => {
   return out;
 };
 
-/** The door socket for a signal-role URL: protocol 8 on `/ws?protocol=8`. */
+/** The door socket for a signal-role URL. The server speaks protocol 8 on
+ * every socket, so the URL carries no query. */
 export function doorSocketUrl(signalUrl: string): string {
   const url = new URL(signalUrl);
   if (url.protocol !== "wss:" && url.protocol !== "ws:")
     throw Error("A signaling URL uses wss.");
-  url.search = "?protocol=8";
+  url.search = "";
   url.hash = "";
   return url.toString();
 }

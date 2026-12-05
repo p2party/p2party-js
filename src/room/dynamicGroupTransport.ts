@@ -106,6 +106,11 @@ import {
 } from "./linkAdmission";
 import { sameMember as same } from "./rollingGroupRecords";
 import {
+  connectionProblemWords,
+  problemOf,
+  type ConnectionProblem,
+} from "./connectionProblems";
+import {
   DoorDirectory,
   DoorOperators,
   readDoorHeld,
@@ -215,6 +220,10 @@ export type DynamicGroupState = {
   reusableInvitation?: true;
   admissionQuorum?: true;
   checkingReturnHead?: true;
+  /** This member has a room with others in it and no live path to any of
+   * them yet: after a reload, or while a lost link is retried. Messages
+   * queue meanwhile. */
+  reconnecting?: true;
   epoch: number;
   connected: string[];
   reachable: string[];
@@ -303,7 +312,9 @@ export type DynamicGroupOptions = {
     progress: RoomFileProgress | null,
     transferId?: string,
   ) => void | Promise<void>;
-  onError?: (text: string) => void;
+  /** A failure to show: plain wording, and its stable code
+   * (connectionProblems.ts). Never an internal error's text. */
+  onError?: (text: string, problem: ConnectionProblem) => void;
   /** The per-recipient envelope implementation. Defaults to the SDK's. */
   envelopes?: GroupEnvelopeModule | (() => Promise<GroupEnvelopeModule>);
   /** The room's words-and-PIN door. */
@@ -855,11 +866,7 @@ export async function createDynamicGroup(
         // that needs the session asks again; the retry starts the pools.
         envelopeFailures++;
         if (!closed && (envelopeFailures === 1 || envelopeFailures % 5 === 0))
-          error(
-            "This browser could not start the room's encryption (" +
-              (cause instanceof Error ? cause.message : String(cause)) +
-              "). It keeps trying.",
-          );
+          error("encryption");
         clearTimeout(envelopeRetry);
         envelopeRetry = setTimeout(
           () => {
@@ -922,7 +929,8 @@ export async function createDynamicGroup(
   }
   let serialized: Promise<void> = Promise.resolve(),
     previousStatus = "";
-  const error = (message: string) => options.onError?.(message);
+  const error = (problem: ConnectionProblem) =>
+    options.onError?.(connectionProblemWords[problem], problem);
   function live() {
     if (closed) throw new Error("The group is closed.");
   }
@@ -1774,6 +1782,11 @@ export async function createDynamicGroup(
       phase,
       ...(admissionQuorum && { admissionQuorum: true as const }),
       ...(checkingReturnHead && { checkingReturnHead: true as const }),
+      ...(!closed &&
+        !leaveToken &&
+        (localMember() || !!view?.paused?.some((m) => same(m, contact))) &&
+        members.length > 1 &&
+        !reachable.length && { reconnecting: true as const }),
       members,
       connected,
       reachable,
@@ -1865,7 +1878,7 @@ export async function createDynamicGroup(
     sponsor = undefined;
     changed();
   }
-  function prune(edge: DynamicGroupLink, why: string) {
+  function prune(edge: DynamicGroupLink) {
     const id =
       edge.peer?.identity ??
       [...edges].find(([, existing]) => existing === edge)?.[0];
@@ -1912,7 +1925,9 @@ export async function createDynamicGroup(
     ) {
       joinFailed = true;
       clearTimeout(admissionTimer);
-      error(why);
+      // This browser's own refusal of the room says why; otherwise the link
+      // to the coordinator dropped before the room admitted it.
+      error(admissionRefusal ? problemOf(admissionRefusal) : "link");
     }
     changed();
     void announceOptions();
@@ -2802,7 +2817,7 @@ export async function createDynamicGroup(
       joinFailed = true;
       retireFiles();
       if (leaveToken) leaveConfirmed.resolve();
-      else error("This tab's membership was retired.");
+      else error("retired");
       for (const e of edges.values()) e.close();
     }
     retryCounts.clear();
@@ -3537,7 +3552,7 @@ export async function createDynamicGroup(
       } catch (cause) {
         // A door suite this browser does not know: leave, never fall back.
         if (cause instanceof DoorSuiteUnknown) {
-          error(cause.message);
+          error("door-suite");
           close();
           return;
         }
@@ -4124,13 +4139,7 @@ export async function createDynamicGroup(
     clearTimeout(outboxTimer);
     outboxTimer = setTimeout(() => {
       outboxTimer = undefined;
-      void flushTexts().catch((e) =>
-        error(
-          e instanceof Error
-            ? e.message
-            : "The queued message could not be sent.",
-        ),
-      );
+      void flushTexts().catch(() => error("unsent"));
     }, delay);
   }
   async function flushTexts() {
@@ -4696,9 +4705,7 @@ export async function createDynamicGroup(
         .finally(() => {
           if (roomRecovery === controller) roomRecovery = undefined;
           if (!closed && !leaveToken && !snapshot().connected.length)
-            error(
-              "The room couldn’t restore your place. Ask a member for a new invitation.",
-            );
+            error("seat-lost");
         });
     },
     async createInvite(target, ticket, handCarried = true, roomReturn, via) {
@@ -4888,7 +4895,7 @@ export async function createDynamicGroup(
         admissionTimer = setTimeout(() => {
           if (!localMember()) {
             edge.close("The invitation expired.");
-            error("This invitation expired.");
+            error("expired");
           }
         }, expiresAt - Date.now());
       try {

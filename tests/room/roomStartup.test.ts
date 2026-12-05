@@ -137,7 +137,7 @@ describe("finding 14: a failed start of the envelope session is surfaced and ret
     const { createDynamicGroup, newDynamicGroupId } =
       await import("../../src/room/dynamicGroupTransport");
     let attempts = 0;
-    const errors: string[] = [];
+    const errors: [string, string][] = [];
     await withFakePeers(async () => {
       const room = await createDynamicGroup({
         groupId: newDynamicGroupId(),
@@ -148,14 +148,17 @@ describe("finding 14: a failed start of the envelope session is surfaced and ret
             throw Error("HQC-5 is unavailable");
           },
         } as never,
-        onError: (text) => errors.push(text),
+        onError: (text, problem) => errors.push([text, problem]),
       });
       const deadline = Date.now() + 5000;
       while (attempts < 2 && Date.now() < deadline) await Bun.sleep(25);
       room.close();
     });
     expect(attempts).toBeGreaterThanOrEqual(2);
-    expect(errors[0]).toContain("could not start the room's encryption");
-    expect(errors[0]).toContain("HQC-5 is unavailable");
+    // A code and its plain wording: the cause's own text stays inside.
+    expect(errors[0]).toEqual([
+      "This browser could not start the room's encryption. It keeps trying.",
+      "encryption",
+    ]);
   });
 });

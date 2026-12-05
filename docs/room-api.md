@@ -133,6 +133,16 @@ Pass `door` (at least `instances`) to every room, also one entered by link: a me
 
 Lower layers are exported for tools and tests: `DoorSignaling`, `openDoorSession`, `holdDoorSession`, `DoorRefusals`, `offerLink`, `answerLink`, `admitThroughCarrier`, `joinThroughCarrier`, `LinkCarrier`, `forwardAdmission`, `memoryCarriers`, the `IntroductionCarrier` interface, `ControlLane`, `verifyAdmissionHead`, `packSuccessorProof`, `verifySuccessorProof`, `DoorKeeper`, `doorRank`, `DoorOperators`, `signDoorHeld`, `readDoorHeld`, `signDoorPass` and `readDoorPass`.
 
+## What a page shows: states, steps, notices and problems
+
+A page never shows an internal error's text. Everything the room tells a person is a stable code with plain wording from one table, `connectionProblemWords` (`connectionProblems.ts`).
+
+- **States** (`onState`, `DynamicGroupState`). `phase`: `waiting`, `joining`, `ready`, `electing`, `unavailable`, `closed`. `reconnecting: true` while this member has a room with others in it and no live path to any of them (after a reload, or while a lost link is retried): show "Reconnecting…"; texts queue meanwhile. `checkingReturnHead: true` while a restored member confirms its head. Lost links and a lost coordinator are retried with backoff by the room itself; `retryLinks()` and `reconnect()` start an attempt at once, for a "Try again" button.
+- **Steps of an entry through a door** (`enterThroughDoor({ onStep })`): `finding`, `checking`, `confirming`, `waiting` (nobody holds the door; it is asked again every 30 s for ten minutes) and `retrying` (an attempt failed and another follows, from 1 s doubling to 15 s). `detail` is wording to show.
+- **Problems.** `onError(text, problem)` and every rejected entry carry a code: `describeProblem(error)` gives `{ problem, message, retry }` for any error, mapping one the room did not word (a browser's, the introduction module's) to `introduction`, `slow` or `failed`. `retry: false` marks the final ones, which another attempt cannot fix: `door-pin`, `door-squatted`, `door-unproven`, `door-stale`, `door-suite`, `link-too-old`, `retired`, `expired`. For the others the entry has already been retried until its patience ran out: offer "Try again", which calls `enterThroughDoor` again.
+- **Door notices** (`door.onNotice`): `squatted`, `rotated`, `closed`, `absent`.
+- **Received files** (`onFile`): copy or store the file before the promise you return settles; the room deletes its stored copy then.
+
 ## One reader per ciphertext
 
 Every text is sealed for each recipient under that recipient's own content key, from its own envelope capsule, and every file under a per-recipient, per-file key. No byte a sender encrypts can be opened by two recipients, and a member that forwards a record opens none of it.

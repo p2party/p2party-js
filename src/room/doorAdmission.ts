@@ -59,7 +59,12 @@ import {
 } from "./doorSession";
 import { roomWasmBinary } from "./services";
 import { ControlLane } from "./controlLane";
-import { DoorAbsent, DoorPinRefused, DoorSquatted } from "./connectionProblems";
+import {
+  describeProblem,
+  DoorAbsent,
+  DoorPinRefused,
+  DoorSquatted,
+} from "./connectionProblems";
 import type { AdmissionDoor } from "./linkAdmission";
 import {
   answerLink,
@@ -1005,6 +1010,13 @@ export type DoorArrival = {
   /** Return to a seat instead of joining: the seat's identity and the
    * view this member stored (`DynamicGroup.view()`). */
   seat?: { identity: string; view: RollingView };
+  /**
+   * Where the entry is: `finding` (deriving the keys, reaching the door),
+   * `checking` (the PIN session), `confirming` (the room admits this
+   * browser), `waiting` (nobody holds the door; it is asked again), and
+   * `retrying` (an attempt failed and another follows, with backoff).
+   * `detail` is plain wording to show.
+   */
   onStep?(
     step: "finding" | "checking" | "confirming" | "waiting" | "retrying",
     detail?: string,
@@ -1091,6 +1103,8 @@ export async function enterThroughDoor(
       .slice(0, 3);
     for (const instance of ranked) {
       let busy = 0;
+      // Why the last attempt at this rank failed, for the final error.
+      let failure: unknown;
       for (;;) {
         signal.throwIfAborted();
         let socket: DoorSignaling;
@@ -1117,8 +1131,13 @@ export async function enterThroughDoor(
           if (entry) return entry;
         } catch (error) {
           signal.throwIfAborted();
-          if (!(error instanceof DoorKnockEnded)) throw error;
-          ended = error;
+          if (error instanceof DoorKnockEnded) ended = error;
+          // A failure another attempt cannot fix ends the entry. Anything
+          // else (a link that did not open, a room that was busy, a holder
+          // that went away) is tried again, like a busy door.
+          else if (!describeProblem(error).retry) throw error;
+          else ended = new DoorKnockEnded("gone");
+          failure = error;
         } finally {
           socket.disconnect();
         }
@@ -1133,8 +1152,13 @@ export async function enterThroughDoor(
             (options.busyMs ?? 1000) * 2 ** busy++,
           ),
         );
-        if (Date.now() + wait > until) throw ended;
-        options.onStep?.("retrying", ended.message);
+        if (Date.now() + wait > until) throw failure ?? ended;
+        options.onStep?.(
+          "retrying",
+          failure instanceof DoorKnockEnded || !failure
+            ? ended.message
+            : describeProblem(failure).message,
+        );
         await pause(wait);
       }
     }
@@ -1179,6 +1203,10 @@ async function knockOnce(
   }
   answered();
   let carrier: IntroductionCarrier | undefined;
+  // The room this attempt made, to close if the attempt fails: the next
+  // attempt makes its own. A returning member's room is its own, and stays.
+  let made: (JoiningGroup & { close?(): void }) | undefined;
+  let admitted = false;
   try {
     // Ask at once; the holder's hello comes with the room's answer.
     const stored = options.seat?.view;
@@ -1201,7 +1229,8 @@ async function knockOnce(
     // anchor: the room's one admission runs over its first link. A
     // returning member also knows its coordinator and head.
     const { group, invite } = await joinThroughCarrier(carrier, {
-      group: (invite) => options.group(invite, origin, keys),
+      group: async (invite) =>
+        (made = await options.group(invite, origin, keys)),
       module: options.module,
       room: stored
         ? {
@@ -1222,8 +1251,10 @@ async function knockOnce(
       signal: options.signal,
     });
     knock.end("done");
+    admitted = true;
     return { group, invite, origin, door: hello.door, keys };
   } finally {
+    if (!admitted && !options.seat) made?.close?.();
     if (knock.isOpen) knock.end("gone");
     if (carrier) carrier.close();
     else void channel.destroy().catch(() => {});

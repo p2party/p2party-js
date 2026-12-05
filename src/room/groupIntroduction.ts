@@ -11,6 +11,7 @@ import { connectionAttempt } from "./connectionTimeline";
 import {
   connectionProblemWords,
   IntroductionError,
+  problemOf,
   type ConnectionProblem,
 } from "./connectionProblems";
 import {
@@ -558,16 +559,14 @@ export async function listenForGuest(options: Meet) {
         options.onStep?.("");
       } catch (error) {
         signal.throwIfAborted();
-        const cause =
-          error instanceof Error && error.name === "TimeoutError"
-            ? "The introduction timed out before the guest joined."
-            : error instanceof Error && error.message
-              ? error.message
-              : "The introduction stopped before the guest joined.";
-        options.onStep?.(
-          `${cause} The same invitation is still open.`,
-          error instanceof IntroductionError ? error.problem : undefined,
-        );
+        // The code and its wording, never the error's own text.
+        const problem =
+          error instanceof IntroductionError
+            ? error.problem
+            : problemOf(error) === "slow"
+              ? "slow"
+              : "introduction-ended";
+        options.onStep?.(connectionProblemWords[problem], problem);
       }
     }
     return;

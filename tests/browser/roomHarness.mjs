@@ -90,6 +90,12 @@ export async function openHarness() {
     const page = await context.newPage();
     page.on("websocket", (socket) => strays.push(name + ": " + socket.url()));
     await page.goto(origin);
+    // A slower processor, as a stand-in for a phone: Chromium's own CPU
+    // throttling, by this factor.
+    if (options.cpu)
+      await (
+        await context.newCDPSession(page)
+      ).send("Emulation.setCPUThrottlingRate", { rate: options.cpu });
     const sockets = [];
     page.on("websocket", (socket) => {
       // The kinds of frame the server sent, for a report that explains a
@@ -276,11 +282,12 @@ async function start(a) {
         name: a.arrive.name,
         pin: a.arrive.words,
         instances: a.door.instances,
-        group: async (invite, origin) =>
+        group: async (invite, origin, keys) =>
           (window.room = await open(invite.groupId, {
             origin,
             name: a.arrive.name,
             words: a.arrive.words,
+            keys,
             holdDoor: true,
           })),
         signal: AbortSignal.timeout(60_000),
@@ -435,11 +442,12 @@ export function sentBetween(before, after, roles) {
 
 /**
  * A STUN server on a port of its own, so requests count per page: it answers
- * every Binding request with the sender's address. `hostname` 127.0.0.1;
- * pages reach a second operator's servers as `localhost`, so the two
- * operators have different hosts on one machine.
+ * every Binding request with the sender's address, after `delayMs` when a
+ * test wants a slow lookup. `hostname` 127.0.0.1; pages reach a second
+ * operator's servers as `localhost`, so the two operators have different
+ * hosts on one machine.
  */
-export async function stunServer() {
+export async function stunServer(delayMs = 0) {
   const counts = { requests: 0 };
   const socket = await Bun.udpSocket({
     hostname: "127.0.0.1",
@@ -466,7 +474,16 @@ export async function stunServer() {
         head.writeUInt16BE(0x0101, 0);
         head.writeUInt16BE(attr.length, 2);
         buf.copy(head, 4, 4, 20);
-        sock.send(Buffer.concat([head, attr]), port, address);
+        const answer = Buffer.concat([head, attr]);
+        const reply = () => {
+          try {
+            sock.send(answer, port, address);
+          } catch {
+            /* The test ended and closed the server before a late answer. */
+          }
+        };
+        if (delayMs) setTimeout(reply, delayMs);
+        else reply();
       },
     },
   });

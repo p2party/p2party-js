@@ -180,6 +180,9 @@ export class Room {
       page: (request: DynamicFrame) => DynamicFrame | undefined,
     ) => Promise<RollingProposal>
   >();
+  /** A test may hold an arrival's link back, as a real one takes time to
+   * open: until then the door keeps carrying candidates. */
+  linkOpens?: () => Promise<void>;
   /** The coordinator this room's invitations name; a test replaces it to
    * play a holder that substitutes the coordinator. */
   coordinator?: RollingMember;
@@ -265,26 +268,33 @@ export class Room {
       impostor?: Device;
       /** Change what the coordinator's first message carries. */
       tamper?: (offer: Record<string, unknown>) => Record<string, unknown>;
-      /** Stand between the two ends: see or drop what the coordinator sends. */
-      relay?: (message: Uint8Array) => Uint8Array | undefined;
+      /** Stand between the two ends, as a holder that forwards does: see,
+       * change, drop or add to what one end sends the other. */
+      relay?: (
+        message: Uint8Array,
+        to: "arrival" | "coordinator",
+      ) => Uint8Array | Uint8Array[] | undefined;
     } = {},
   ) {
     const coordinator = options.impostor ?? this.devices.get(this.view.host)!;
     if (options.impostor) this.coordinator = options.impostor.card;
-    const [host, plain] = memoryCarriers();
+    const [plainHost, plainGuest] = memoryCarriers();
     const { tamper, relay } = options;
     let first = true;
-    // What the arrival's end receives, as a holder in between could change
-    // it: the offer's fields, or any message.
-    const guest: IntroductionCarrier =
-      !tamper && !relay
-        ? plain
+    // What each end receives, as a holder in between could change it: the
+    // offer's fields, or any message either way.
+    const between = (
+      end: IntroductionCarrier,
+      to: "arrival" | "coordinator",
+    ): IntroductionCarrier =>
+      !relay && !(tamper && to === "arrival")
+        ? end
         : {
-            ...plain,
+            ...end,
             async *receive(signal) {
-              for await (const message of plain.receive(signal)) {
-                let passed: Uint8Array | undefined = message;
-                if (first && tamper && message[0] === 0x7b) {
+              for await (const message of end.receive(signal)) {
+                let passed: Uint8Array = message;
+                if (to === "arrival" && first && tamper) {
                   first = false;
                   passed = new TextEncoder().encode(
                     JSON.stringify(
@@ -297,11 +307,14 @@ export class Room {
                     ),
                   );
                 }
-                if (relay) passed = relay(passed);
-                if (passed) yield passed;
+                const out = relay ? relay(passed, to) : passed;
+                if (out instanceof Uint8Array) yield out;
+                else if (out) yield* out;
               }
             },
           };
+    const host = between(plainHost, "coordinator");
+    const guest = between(plainGuest, "arrival");
     const knockId = crypto
       .getRandomValues(new Uint8Array(16))
       .toBase64(BASE64URL);
@@ -378,9 +391,22 @@ export class Room {
    * names an earlier coordinator. */
   proof = async (from?: string) =>
     packSuccessorProof(this.chain, await this.fresh(), from);
+  /** Candidates each end finds for an arrival's link, and what each end
+   * applied of the other's. No WebRTC here: tests name them. */
+  readonly ice = {
+    coordinator: [] as string[],
+    arrival: [] as string[],
+    appliedByCoordinator: [] as (string | null)[],
+    appliedByArrival: [] as (string | null)[],
+  };
   readonly group = {
-    // No WebRTC here: there are no candidates to trickle.
-    trickle: () => undefined,
+    trickle: (_id: string, found: (candidate: string | null) => void) => {
+      for (const candidate of [...this.ice.coordinator, null])
+        queueMicrotask(() => found(candidate));
+      return async (candidate: string | null) => {
+        this.ice.appliedByCoordinator.push(candidate);
+      };
+    },
     createInvite: async (
       _target?: string,
       _ticket?: string,
@@ -417,6 +443,7 @@ export class Room {
       if (answer.id !== sponsor?.invite.id) throw Error("No invitation.");
       const link = this.links.get(m.identity);
       if (!link) throw Error("The arrival's link never opened.");
+      await this.linkOpens?.();
       // The link opened: welcome, the chain in pages, the arrival's proof.
       const grant = await authorizeRollingJoin(
         this.view,
@@ -454,7 +481,13 @@ export class Room {
       seen,
       group: {
         contact: guest.card,
-        trickle: () => undefined,
+        trickle: (_id: string, found: (candidate: string | null) => void) => {
+          for (const candidate of [...this.ice.arrival, null])
+            queueMicrotask(() => found(candidate));
+          return async (candidate: string | null) => {
+            this.ice.appliedByArrival.push(candidate);
+          };
+        },
         advance: async (certificates: readonly RollingCertificate[]) => {
           for (const certificate of certificates)
             stored = await applyRollingCertificate(stored!, certificate);

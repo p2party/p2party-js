@@ -14,7 +14,14 @@ import {
   holdDoorSession,
   openDoorSession,
 } from "../../src/room/doorSession";
-import { readHello, serveKnock, signHello } from "../../src/room/doorAdmission";
+import {
+  admitThroughCarrier,
+  channelCarrier,
+  joinThroughCarrier,
+  readHello,
+  serveKnock,
+  signHello,
+} from "../../src/room/doorAdmission";
 import { DoorSquatted } from "../../src/room/connectionProblems";
 import { rollingInviteLink } from "../../src/room/rollingGroupInvite";
 import type { DynamicGroupInvite } from "../../src/room/dynamicGroupTransport";
@@ -367,5 +374,97 @@ describe("the holder's hello names who the arrival answers", () => {
     await serving;
     expect(steps).toEqual(["failed"]);
     await channel.destroy();
+  });
+});
+
+describe("a whole admission through a door session", () => {
+  test("thirty candidates each way, sealed, stay inside the knock's budget", async () => {
+    const room = await Room.create();
+    const many = (net: string) =>
+      Array.from(
+        { length: 30 },
+        (_, n) =>
+          `candidate:${String(n)} 1 udp 2122260223 ${net}.${String(n)} 5${String(n).padStart(4, "0")} typ host generation 0 ufrag abcd network-id 1`,
+      );
+    room.ice.coordinator.push(...many("192.0.2"));
+    room.ice.arrival.push(...many("198.51.100"));
+    // The link opens once every candidate crossed the door, both ways.
+    room.linkOpens = async () => {
+      for (
+        let i = 0;
+        i < 400 &&
+        (room.ice.appliedByCoordinator.length < 31 ||
+          room.ice.appliedByArrival.length < 31);
+        i++
+      )
+        await Bun.sleep(5);
+    };
+    const pair = knockPair(room.words.locator);
+    const steps: string[] = [];
+    const serving = serveKnock(
+      pair.holder,
+      { loginKey: key() } as unknown as DoorSignaling,
+      {
+        sdk: session,
+        wasmBinary,
+        origin,
+        pin: room.words.pin,
+        anchor: room.view.anchor,
+        door: room.view.door!,
+        doorKey: room.doorKey,
+        coordinator: () => room.host(),
+        refusals: new DoorRefusals(),
+        admit: (request, carrier, knockId, signal) =>
+          admitThroughCarrier(carrier, request, {
+            group: room.group,
+            module: session,
+            anchor: room.view.anchor,
+            coordinator: room.view.host,
+            signer: room.founder.signer,
+            knockId,
+            door: room.view.door!.epoch,
+            proof: room.proof,
+            wasmBinary,
+            signal,
+          }),
+        onStep: (step) => steps.push(step),
+      },
+    );
+    // The arrival, as enterThroughDoor runs one knock.
+    const channel = await openDoorSession(pair.arrival, {
+      ...options(),
+      pin: room.words.pin,
+    });
+    await channel.send({ t: "request", kind: "join" });
+    const hello = await readHello(
+      channel,
+      await channel.receive(),
+      room.words.locatorCommitment,
+    );
+    const arrival = await room.arrival("Arrival");
+    await joinThroughCarrier(channelCarrier(channel, hello.offer), {
+      group: async () => arrival.group,
+      module: session,
+      room: { anchor: hello.invite.anchor },
+      knockId: pair.knockId,
+      door: {
+        locatorCommitment: room.words.locatorCommitment,
+        doorKey: hello.door.doorKey!,
+      },
+      wasmBinary,
+      signal: AbortSignal.timeout(20_000),
+    });
+    expect(room.view.members.length).toBe(2);
+    // Every candidate crossed, in order, with the end of candidates.
+    expect(room.ice.appliedByArrival).toEqual([...room.ice.coordinator, null]);
+    expect(room.ice.appliedByCoordinator).toEqual([...room.ice.arrival, null]);
+    // Inside what the server allows a knock each way: 64 frames, 256 KiB.
+    for (const end of [pair.arrival, pair.holder]) {
+      expect(end.budget.frames).toBeGreaterThanOrEqual(0);
+      expect(end.budget.bytes).toBeGreaterThan(64 * 1024);
+    }
+    pair.arrival.end("done");
+    await serving;
+    expect(steps).toEqual(["admitted"]);
   });
 });

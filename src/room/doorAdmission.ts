@@ -58,6 +58,7 @@ import {
   type DoorChannel,
 } from "./doorSession";
 import { roomWasmBinary } from "./services";
+import { ControlLane } from "./controlLane";
 import { DoorAbsent, DoorPinRefused, DoorSquatted } from "./connectionProblems";
 import type { AdmissionDoor } from "./linkAdmission";
 import {
@@ -250,22 +251,22 @@ export async function readHello(
   return { door, invite, offer: exchangeMessage(offer) };
 }
 
-// --------------------------------------------------- admission prekey
+// ------------------------------------- the sealed channel at a door
 
 const knockDigest = (knockId: string) => sha512(fromBase64Url(knockId));
 
+/** The secret an arrival and the coordinator share once the arrival
+ * encapsulated to the coordinator's one-time prekey. */
+type AdmissionSecret = {
+  /** A 64-byte value only the two ends can compute for `label`. */
+  receipt(label: Uint8Array): Promise<Uint8Array>;
+  wipe(): void;
+};
 /** The coordinator's one-time admission prekey for one knock. */
 export type AdmissionPrekey = {
   advert: Uint8Array;
-  /** The key the arrival sealed to: its answer at index 0, then its
-   * candidates. */
-  key(
-    envelope: string,
-    capsule: Uint8Array,
-  ): Promise<{
-    open(index: number, body: Uint8Array): Promise<Uint8Array>;
-    wipe(): void;
-  }>;
+  /** The secret of the capsule an arrival sealed to this prekey. */
+  open(envelope: string, capsule: Uint8Array): Promise<AdmissionSecret>;
   destroy(): void;
 };
 export async function admissionPrekey(
@@ -298,7 +299,7 @@ export async function admissionPrekey(
     if (!advert) throw Error("No admission prekey was made.");
     return {
       advert,
-      key: (envelope, capsule) =>
+      open: (envelope, capsule) =>
         envelopes.openKey(from, Uint8Array.fromHex(envelope), capsule),
       destroy: () => envelopes.destroy(),
     };
@@ -307,12 +308,10 @@ export async function admissionPrekey(
     throw error;
   }
 }
-/** The arrival's key for one knock, sealed to the coordinator's prekey. */
-export type AdmissionSeal = {
+/** The arrival's capsule for the coordinator's prekey, and their secret. */
+export type AdmissionCapsule = AdmissionSecret & {
   envelope: string;
   capsule: Uint8Array;
-  seal(index: number, plain: Uint8Array): Promise<Uint8Array>;
-  destroy(): void;
 };
 export async function sealAdmission(
   module: GroupEnvelopeModule,
@@ -323,7 +322,7 @@ export async function sealAdmission(
     advert: Uint8Array;
     wasmBinary?: ArrayBuffer | Uint8Array;
   },
-): Promise<AdmissionSeal> {
+): Promise<AdmissionCapsule> {
   const [self, coordinator, policyDigest] = await Promise.all([
     knockDigest(options.knockId),
     memberDigest(options.anchor, options.coordinator),
@@ -369,8 +368,8 @@ export async function sealAdmission(
     return {
       envelope: id.toHex(),
       capsule,
-      seal: (index, plain) => key.seal(index, plain),
-      destroy() {
+      receipt: (label) => key.receipt(label),
+      wipe() {
         key.wipe();
         envelopes.destroy();
       },
@@ -381,59 +380,185 @@ export async function sealAdmission(
   }
 }
 
+/** The first byte of a sealed message: `0x02 ‖ u32 seq ‖ AES-256-GCM`. */
+const SEALED = 2;
+const SEALED_DOMAIN = "p2party/door/sealed/v1";
+/** What both ends hold of one knock, bound into its sealed channel. */
+type SealedBinding = { knockId: string; anchor: string; coordinator: string };
 /**
- * The coordinator's end of a door, sealed: its offer leaves with the
- * prekey, and what the arrival sends back (its answer, then its candidates)
- * is opened with the key the arrival sealed to it, in order.
+ * The sealed channel between an arrival and the coordinator: one lane each
+ * way (controlLane.ts), under AES-256-GCM keys that HKDF-SHA-512 derives
+ * from the admission capsule's secret, salted with the knock, the room's
+ * anchor and both ends' identities. Each lane counts its own records, and
+ * a receiver accepts only the next: a holder in between can drop a record,
+ * which ends the channel, but cannot read, alter, insert, reorder or
+ * replay one in either direction.
  */
-function unsealing(
-  carrier: IntroductionCarrier,
-  prekey: AdmissionPrekey,
-): IntroductionCarrier {
-  let offered = false;
-  return {
-    send(message) {
-      const offer = offered ? {} : readExchangeMessage(message);
-      if (typeof offer.invite !== "string") return carrier.send(message);
-      offered = true;
-      return carrier.send(
-        exchangeMessage({
-          ...offer,
-          prekey: prekey.advert.toBase64(BASE64URL),
-        }),
-      );
+async function sealedLane(
+  secret: AdmissionSecret,
+  bound: SealedBinding,
+  arrival: boolean,
+): Promise<ControlLane> {
+  const material = await secret.receipt(exchangeMessage(SEALED_DOMAIN));
+  const [base, salt] = await Promise.all([
+    crypto.subtle.importKey("raw", Uint8Array.from(material), "HKDF", false, [
+      "deriveBits",
+    ]),
+    sha512(
+      exchangeMessage([
+        SEALED_DOMAIN,
+        bound.knockId,
+        bound.anchor,
+        bound.coordinator,
+        // The arrival's identity in this exchange, as the capsule names it.
+        (await knockDigest(bound.knockId)).toHex(),
+      ]),
+    ),
+  ]);
+  material.fill(0);
+  return ControlLane.create(
+    {
+      exportSecret: async (label) =>
+        new Uint8Array(
+          await crypto.subtle.deriveBits(
+            {
+              name: "HKDF",
+              hash: "SHA-512",
+              salt,
+              info: new TextEncoder().encode(label),
+            },
+            base,
+            256,
+          ),
+        ),
     },
-    async *receive(signal) {
-      let key: Awaited<ReturnType<AdmissionPrekey["key"]>> | undefined;
-      let next = 0;
-      try {
-        for await (const message of carrier.receive(signal)) {
-          const sealed = readExchangeMessage(message);
-          if (sealed.n !== next || typeof sealed.body !== "string")
-            throw Error("Invalid sealed door message.");
-          if (!key) {
-            if (
-              typeof sealed.envelope !== "string" ||
-              typeof sealed.capsule !== "string"
-            )
-              throw Error("Invalid sealed answer.");
-            key = await prekey.key(
-              sealed.envelope,
-              fromBase64Url(sealed.capsule),
-            );
-          }
-          yield await key.open(next++, fromBase64Url(sealed.body));
-        }
-      } finally {
-        key?.wipe();
-      }
-    },
-    close: () => carrier.close(),
+    SEALED_DOMAIN + "/",
+    ["arrival", "coordinator"],
+    arrival,
+    SEALED,
+  );
+}
+/** What the two ends confirm to each other, sealed, before anything of the
+ * offer is used: the invitation, the prekey and the proof it announced. */
+const offerDigest = async (offer: Record<string, unknown>) =>
+  (
+    await sha512(
+      exchangeMessage([
+        "p2party/door/offer/v1",
+        offer.invite,
+        offer.prekey,
+        (offer.proof as { pieces?: unknown } | undefined)?.pieces ?? null,
+      ]),
+    )
+  ).toHex();
+/** One reader for the life of a sealed end: its counters are the knock's. */
+function singleReader() {
+  let taken = false;
+  return () => {
+    if (taken) throw Error("A sealed door channel has one reader.");
+    taken = true;
   };
 }
-/** The arrival's end: it takes the prekey from the offer, and seals to it
- * everything it sends. */
-function sealing(
+
+/**
+ * The coordinator's end of a door. Its offer leaves in the clear with the
+ * prekey (a holder that forwards it signs the hello over it). The arrival's
+ * first message carries its capsule, exactly once; from then on every
+ * message is sealed, each way under its own key and counter. The first
+ * sealed records are each end's digest of the offer: the coordinator ends
+ * the exchange when the arrival saw another offer than it sent.
+ */
+export function sealedOffering(
+  carrier: IntroductionCarrier,
+  prekey: AdmissionPrekey,
+  bound: SealedBinding,
+): IntroductionCarrier {
+  let offered: string | undefined;
+  let secret: AdmissionSecret | undefined;
+  let lane: ControlLane | undefined;
+  let closed = false;
+  // What this end has to say before the arrival's capsule is here.
+  const waiting: Uint8Array[] = [];
+  let last: Promise<unknown> = Promise.resolve();
+  const sealed = (message: Uint8Array) => {
+    const sent = last.then(async () => {
+      if (!lane) throw Error("The sealed channel is closed.");
+      await carrier.send(await lane.seal(message));
+    });
+    last = sent.catch(() => {});
+    return sent;
+  };
+  const read = singleReader();
+  return {
+    async send(message) {
+      if (closed) throw Error("The sealed channel is closed.");
+      if (lane) return sealed(message);
+      const offer = offered ? {} : readExchangeMessage(message);
+      if (typeof offer.invite === "string") {
+        const full = {
+          ...offer,
+          prekey: prekey.advert.toBase64(BASE64URL),
+        };
+        offered = await offerDigest(full);
+        return carrier.send(exchangeMessage(full));
+      }
+      // A proof's pieces verify by themselves, and a refusal before any
+      // offer has nothing to protect; everything else waits for the key.
+      if (!offered || message[0] !== 0x7b) return carrier.send(message);
+      waiting.push(Uint8Array.from(message));
+    },
+    async *receive(signal) {
+      read();
+      for await (const message of carrier.receive(signal)) {
+        if (closed) throw Error("The sealed channel is closed.");
+        if (lane) {
+          // No second capsule, nothing in clear, nothing out of order.
+          if (message[0] !== SEALED)
+            throw Error("An unsealed message on a sealed door channel.");
+          yield await lane.open(message);
+          continue;
+        }
+        const first = readExchangeMessage(message);
+        if (
+          !offered ||
+          typeof first.envelope !== "string" ||
+          typeof first.capsule !== "string" ||
+          typeof first.body !== "string"
+        )
+          throw Error("Invalid admission capsule.");
+        secret = await prekey.open(
+          first.envelope,
+          fromBase64Url(first.capsule),
+        );
+        const opened = await sealedLane(secret, bound, false);
+        const seen = readExchangeMessage(
+          await opened.open(fromBase64Url(first.body)),
+        );
+        if (seen.offer !== offered)
+          throw Error("The arrival was shown another offer.");
+        lane = opened;
+        await sealed(exchangeMessage({ offer: offered }));
+        for (const queued of waiting.splice(0)) await sealed(queued);
+      }
+    },
+    close() {
+      closed = true;
+      lane = undefined;
+      secret?.wipe();
+      secret = undefined;
+      carrier.close();
+    },
+  };
+}
+/**
+ * The arrival's end. It takes the prekey from the offer, sends its capsule
+ * with its sealed digest of the offer, and hands the offer on only once the
+ * coordinator confirmed, under the coordinator's key, that it is the offer
+ * it sent. Everything after is sealed each way: a description, a candidate,
+ * the end of candidates or an outcome reaches the exchange only
+ * authenticated. A proof's pieces pass as they are: they verify themselves.
+ */
+export function sealedAnswering(
   carrier: IntroductionCarrier,
   options: {
     module: GroupEnvelopeModule;
@@ -441,56 +566,94 @@ function sealing(
     wasmBinary?: ArrayBuffer | Uint8Array;
   },
 ): IntroductionCarrier {
-  let seal: AdmissionSeal | undefined;
-  let next = 0;
+  let secret: AdmissionCapsule | undefined;
+  let lane: ControlLane | undefined;
+  let closed = false;
   let last: Promise<unknown> = Promise.resolve();
+  const read = singleReader();
   return {
     async *receive(signal) {
+      read();
+      let offer: Record<string, unknown> | undefined;
+      let confirmed = false;
+      const pieces: Uint8Array[] = [];
       for await (const message of carrier.receive(signal)) {
-        const offer = seal ? {} : readExchangeMessage(message);
-        if (
-          typeof offer.invite !== "string" ||
-          typeof offer.prekey !== "string"
-        ) {
-          yield message;
+        if (closed) throw Error("The sealed channel is closed.");
+        if (!offer) {
+          const first = readExchangeMessage(message);
+          if (
+            typeof first.invite !== "string" ||
+            typeof first.prekey !== "string"
+          ) {
+            // No offer: a refusal, which the exchange reports.
+            yield message;
+            continue;
+          }
+          offer = first;
+          const invite = readRollingInvite(first.invite);
+          secret = await sealAdmission(options.module, {
+            anchor: invite.anchor,
+            coordinator: invite.coordinator.identity,
+            knockId: options.knockId,
+            advert: fromBase64Url(first.prekey),
+            wasmBinary: options.wasmBinary,
+          });
+          lane = await sealedLane(
+            secret,
+            {
+              knockId: options.knockId,
+              anchor: invite.anchor,
+              coordinator: invite.coordinator.identity,
+            },
+            true,
+          );
+          await carrier.send(
+            exchangeMessage({
+              envelope: secret.envelope,
+              capsule: secret.capsule.toBase64(BASE64URL),
+              body: (
+                await lane.seal(
+                  exchangeMessage({ offer: await offerDigest(first) }),
+                )
+              ).toBase64(BASE64URL),
+            }),
+          );
           continue;
         }
-        const invite = readRollingInvite(offer.invite);
-        seal = await sealAdmission(options.module, {
-          anchor: invite.anchor,
-          coordinator: invite.coordinator.identity,
-          knockId: options.knockId,
-          advert: fromBase64Url(offer.prekey),
-          wasmBinary: options.wasmBinary,
-        });
+        if (!confirmed && message[0] === 1) {
+          // A piece of a successor's proof, sent before the capsule arrived.
+          pieces.push(message);
+          continue;
+        }
+        if (!lane || message[0] !== SEALED)
+          throw Error("An unsealed message on a sealed door channel.");
+        const plain = await lane.open(message);
+        if (confirmed) {
+          yield plain;
+          continue;
+        }
+        if (readExchangeMessage(plain).offer !== (await offerDigest(offer)))
+          throw Error("The coordinator sent another offer.");
+        confirmed = true;
         const { prekey: _, ...rest } = offer;
         yield exchangeMessage(rest);
+        yield* pieces.splice(0);
       }
     },
     send(message) {
       // One at a time: the coordinator opens them in order.
       const sent = last.then(async () => {
-        if (!seal) throw Error("The door sent no prekey.");
-        const n = next++;
-        const body = (await seal.seal(n, message)).toBase64(BASE64URL);
-        await carrier.send(
-          exchangeMessage(
-            n
-              ? { n, body }
-              : {
-                  envelope: seal.envelope,
-                  capsule: seal.capsule.toBase64(BASE64URL),
-                  n,
-                  body,
-                },
-          ),
-        );
+        if (!lane) throw Error("The door sent no prekey.");
+        await carrier.send(await lane.seal(message));
       });
       last = sent.catch(() => {});
       return sent;
     },
     close() {
-      seal?.destroy();
+      closed = true;
+      lane = undefined;
+      secret?.wipe();
+      secret = undefined;
       carrier.close();
     },
   };
@@ -527,9 +690,11 @@ export async function admitThroughCarrier(
 ): Promise<void> {
   const returning = request.kind === "return";
   const prekey = await admissionPrekey(options.module, options);
+  let sealed: IntroductionCarrier | undefined;
   try {
     const { knows } = request;
-    await offerLink(unsealing(carrier, prekey), {
+    sealed = sealedOffering(carrier, prekey, options);
+    await offerLink(sealed, {
       group: options.group,
       invite: () =>
         options.group.createInvite(
@@ -549,6 +714,8 @@ export async function admitThroughCarrier(
       answerMs: options.answerMs,
     });
   } finally {
+    // The channel's keys go with the knock; the carrier is the caller's.
+    sealed?.close();
     prekey.destroy();
   }
 }
@@ -571,7 +738,7 @@ export async function joinThroughCarrier(
     signal: AbortSignal;
   },
 ): Promise<{ group: JoiningGroup; invite: DynamicGroupInvite }> {
-  const sealed = sealing(carrier, options);
+  const sealed = sealedAnswering(carrier, options);
   try {
     return await answerLink(sealed, options);
   } finally {
@@ -601,7 +768,8 @@ export class LinkCarrier implements IntroductionCarrier {
   private received = 0;
   private readonly inbox: Uint8Array[] = [];
   private wake?: () => void;
-  private done?: Error;
+  // Why this end stopped: an error, or true once the other end closed.
+  private done?: Error | true;
   constructor(
     private readonly knock: string,
     private readonly kind: "door-admit" | "door-reply",
@@ -619,7 +787,10 @@ export class LinkCarrier implements IntroductionCarrier {
     this.expected = receiveFirst;
   }
   send(message: Uint8Array) {
-    if (this.done) return Promise.reject(this.done);
+    if (this.done)
+      return Promise.reject(
+        this.done === true ? Error("The door session closed.") : this.done,
+      );
     return this.route({
       kind: this.kind,
       knock: this.knock,
@@ -647,14 +818,17 @@ export class LinkCarrier implements IntroductionCarrier {
     this.inbox.push(bytes);
     this.wake?.();
   }
-  cancel(reason = Error("The door session was cancelled.")) {
+  /** The other end closed the session (`door-cancel`): what it sent is
+   * still read, then the session ends. With `reason`, it ends in error. */
+  cancel(reason?: Error) {
     if (this.done) return;
-    this.done = reason;
+    this.done = reason ?? true;
     this.wake?.();
   }
   async *receive(signal: AbortSignal) {
     for (;;) {
       while (this.inbox.length) yield this.inbox.shift()!;
+      if (this.done === true) return;
       if (this.done) throw this.done;
       signal.throwIfAborted();
       await new Promise<void>((resolve, reject) => {
@@ -667,13 +841,19 @@ export class LinkCarrier implements IntroductionCarrier {
   }
   close() {
     if (this.done) return;
-    this.done = Error("The door session closed.");
+    this.done = true;
     void this.route({ kind: "door-cancel", knock: this.knock }).catch(() => {});
     this.wake?.();
   }
 }
 
-/** Relay a door session to the coordinator and back, unread. */
+/**
+ * Relay a door session to the coordinator and back. The holder reads the
+ * arrival's request and the coordinator's offer, which it signs its hello
+ * over; everything after is sealed between the two, so it learns no
+ * description, no candidate and no outcome. The relay ends when the
+ * coordinator closes its end, or with the arrival's knock.
+ */
 export async function forwardAdmission(
   carrier: IntroductionCarrier,
   link: LinkCarrier,
@@ -681,25 +861,19 @@ export async function forwardAdmission(
   signal: AbortSignal,
 ): Promise<void> {
   await link.send(exchangeMessage(request));
-  const up = (async () => {
-    for await (const message of carrier.receive(signal))
-      await link.send(message);
-  })();
+  const pass = async (
+    from: IntroductionCarrier,
+    to: IntroductionCarrier,
+  ): Promise<void> => {
+    for await (const message of from.receive(signal)) await to.send(message);
+  };
+  const up = pass(carrier, link),
+    down = pass(link, carrier);
   try {
-    for await (const message of link.receive(signal)) {
-      await carrier.send(message);
-      const outcome = (() => {
-        try {
-          return readExchangeMessage(message);
-        } catch {
-          return {};
-        }
-      })();
-      if (outcome.joined === true || typeof outcome.refused === "string")
-        return;
-    }
+    await Promise.race([up, down]);
   } finally {
     void up.catch(() => {});
+    void down.catch(() => {});
   }
 }
 
@@ -817,8 +991,16 @@ export type DoorArrival = {
   pin: string;
   /** Signal-role entries of the signed directory. */
   instances: readonly DoorInstance[];
-  /** The arrival's room, made once the invitation names it. */
-  group(invite: DynamicGroupInvite, origin: string): Promise<JoiningGroup>;
+  /**
+   * The arrival's room, made once the invitation names it. Pass `keys` on
+   * as the room's `door.entered.keys`: the room then does not derive them
+   * from the words a second time (an Argon2id run of 64 MiB).
+   */
+  group(
+    invite: DynamicGroupInvite,
+    origin: string,
+    keys: DoorEntry["keys"],
+  ): Promise<JoiningGroup>;
   signal: AbortSignal;
   /** Return to a seat instead of joining: the seat's identity and the
    * view this member stored (`DynamicGroup.view()`). */
@@ -1019,7 +1201,7 @@ async function knockOnce(
     // anchor: the room's one admission runs over its first link. A
     // returning member also knows its coordinator and head.
     const { group, invite } = await joinThroughCarrier(carrier, {
-      group: (invite) => options.group(invite, origin),
+      group: (invite) => options.group(invite, origin, keys),
       module: options.module,
       room: stored
         ? {

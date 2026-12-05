@@ -103,10 +103,14 @@ const entry = await enterThroughDoor({
   instances: signalEntries,
   // Show the one-line disclosure first: holding the door lets the
   // signaling operator see this browser online.
-  group: (invite, origin) =>
+  // Pass the derived keys on: the room does not derive them again.
+  group: (invite, origin, keys) =>
     createDynamicGroup({
       groupId: invite.groupId,
-      door: { ...door, entered: { origin, name, words: pin, holdDoor: true } },
+      door: {
+        ...door,
+        entered: { origin, name, words: pin, keys, holdDoor: true },
+      },
       onState,
     }),
   signal,

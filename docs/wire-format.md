@@ -284,14 +284,31 @@ opener]`, with the anchor, head and coordinator of the invitation in `m`:
    an offer that names anything else does not verify;
 3. when the offer has `proof: {pieces}`: that many short records
    `0x01 ‖ index ‖ bytes` (at most 16,000 bytes each, 16 pieces), the
-   successor's proof. `pieces: 0` says there is a successor and no proof
-   to carry;
-4. arrival, in a cell: `{envelope, capsule, n: 0, body}`, its answer
-   `{answer}` sealed to the prekey at index 0;
-5. both ends, as short records, as the browser finds them: the
-   coordinator's `{ice}` (a candidate line, or `null` for no more), and the
-   arrival's `{n, body}`, the same sealed at index `n` ≥ 1;
-6. holder, as a short record: `{joined: true}` or `{refused}`.
+   successor's proof, which verifies by itself. `pieces: 0` says there is a
+   successor and no proof to carry;
+4. arrival, in a cell: `{envelope, capsule, body}`: its capsule for the
+   prekey, once, and `body`, the first record of its sealed lane;
+5. from here on every message between the arrival and the coordinator is a
+   sealed record `0x02 ‖ u32 seq ‖ AES-256-GCM(message) ‖ tag(16)`, a short
+   record at a door, each direction under its own key and counter. The
+   first record each way is `{offer: digest}`, the hex SHA-512 of the JSON
+   `["p2party/door/offer/v1", invite, prekey, proof pieces or null]`: the
+   coordinator ends the exchange if the arrival was shown another offer,
+   and the arrival uses nothing of the offer before the coordinator's
+   record confirms it. Then the arrival's `{answer}`, each end's `{ice}` (a
+   candidate line as the browser finds it, or `null` for no more) and the
+   coordinator's `{joined: true}` or `{refused}`.
+
+The sealed lane's keys are `HKDF-SHA-512` outputs of 32 bytes: the input
+key is the capsule's content key's 64-byte receipt of
+`"p2party/door/sealed/v1"`, the salt the SHA-512 of the JSON
+`["p2party/door/sealed/v1", knock id, anchor, coordinator identity, hex
+SHA-512 of the knock id's bytes]`, and the info `"p2party/door/sealed/v1/"`
+followed by `arrival` or `coordinator`, the side that sends. The nonce is
+`0⁸ ‖ u32 seq` and the additional data `0x02 ‖ u32 seq`; a receiver accepts
+only the next number, so a holder that forwards can drop a record, which
+ends the channel, and can read, alter, insert, reorder or replay none. A
+capsule is accepted once, and each end has one reader.
 
 A successor's proof is raw DEFLATE of the JSON `{genesis?, certificates,
 fresh}`, at most 160 KiB: for an arrival by link the founding record and

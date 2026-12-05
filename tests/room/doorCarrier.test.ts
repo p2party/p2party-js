@@ -56,6 +56,14 @@ describe("the door as an introduction carrier", () => {
 
   test("R4.5: a holder that is not the coordinator forwards in-band and reads no answer", async () => {
     const room = await Room.create();
+    room.ice.coordinator.push(
+      "candidate:1 1 udp 1 192.0.2.7 50007 typ host",
+      "candidate:2 1 udp 1 192.0.2.8 50008 typ host",
+    );
+    room.ice.arrival.push(
+      "candidate:1 1 udp 1 198.51.100.7 51007 typ host",
+      "candidate:2 1 udp 1 198.51.100.8 51008 typ host",
+    );
     const arrival = await room.arrival("Arrival");
     const knock = knockId();
     // Arrival <-> holder: the PIN session, here a plain carrier.
@@ -82,7 +90,11 @@ describe("the door as an introduction carrier", () => {
           "door-reply",
           async (reply) => {
             relayed.push(reply);
-            queueMicrotask(() => holderLink.push(reply.seq!, reply.bytes!));
+            queueMicrotask(() =>
+              reply.kind === "door-cancel"
+                ? holderLink.cancel()
+                : holderLink.push(reply.seq!, reply.bytes!),
+            );
           },
           0,
           1,
@@ -138,7 +150,16 @@ describe("the door as an introduction carrier", () => {
     for (const record of relayed) {
       expect(text(record.bytes)).not.toContain(pin);
       expect(text(record.bytes)).not.toContain("a=setup:active");
+      // Nor a candidate or the outcome, of either end.
+      expect(text(record.bytes)).not.toContain("192.0.2.");
+      expect(text(record.bytes)).not.toContain("198.51.100.");
+      expect(text(record.bytes)).not.toContain("joined");
     }
+    // Both ends applied the other's candidates, in order.
+    expect(room.ice.appliedByArrival).toEqual([...room.ice.coordinator, null]);
+    for (let i = 0; i < 200 && room.ice.appliedByCoordinator.length < 3; i++)
+      await Bun.sleep(5);
+    expect(room.ice.appliedByCoordinator).toEqual([...room.ice.arrival, null]);
   });
 
   test("a coordinator that cannot admit answers refused, and the arrival stops", async () => {

@@ -221,10 +221,14 @@ describe("one admission: the door carries a link, the link admits", () => {
     expect(transport).toContain('await edge.description("answer");');
     // One control lane, for a hop and for a door session.
     expect(calling("new ControlLane(")).toEqual(["controlLane.ts"]);
+    // One lane implementation: a hop's control records, a door session's
+    // short records, and the sealed channel between arrival and coordinator.
     expect(calling("ControlLane.create(")).toEqual([
+      "doorAdmission.ts",
       "doorSession.ts",
       "dynamicGroupLink.ts",
     ]);
+    expect(calling("AES-GCM")).not.toContain("doorAdmission.ts");
   });
 
   test("a door verifies no chain and no member set of its own", () => {
@@ -637,7 +641,9 @@ describe("who an arrival answers", () => {
       "This link is too old for this room. Ask for a new link.",
     );
     expect(none.seen.answered).toBe(0);
-    // A holder that strips the proof's announcement from the offer.
+    // A holder that strips the proof's announcement from the offer: the
+    // coordinator learns, sealed, that the arrival saw another offer than
+    // it sent, and ends the exchange before the arrival is handed any.
     room.proof = async (from?: string) =>
       packSuccessorProof(room.chain, await room.fresh(), from);
     const stripped = await room.arrival("Stripped");
@@ -647,7 +653,7 @@ describe("who an arrival answers", () => {
         room: known,
         tamper: ({ proof: _, ...offer }) => offer,
       }),
-    ).rejects.toBeInstanceOf(LinkTooOld);
+    ).rejects.toThrow();
     expect(stripped.seen.answered).toBe(0);
     // A holder that drops a piece: the proof never completes.
     const dropped = await room.arrival("Dropped");

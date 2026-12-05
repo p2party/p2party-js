@@ -38,6 +38,7 @@ import {
   rollingReplyText,
 } from "./rollingGroupInvite";
 import type { RollingMember, RollingView } from "./rollingGroupRecords";
+import { until } from "./volunteerChannels";
 
 /** One door of a room, as every carrier presents it (spec section 8). */
 export interface IntroductionCarrier {
@@ -75,6 +76,15 @@ export async function nextMessage(
 ): Promise<Uint8Array> {
   for await (const message of carrier.receive(signal)) return message;
   throw Error("The introduction ended.");
+}
+/** One reader for a whole exchange: every message of a carrier in order,
+ * from a single iterator. */
+function reader(carrier: IntroductionCarrier, signal: AbortSignal) {
+  const inbox = carrier.receive(signal)[Symbol.asyncIterator]();
+  return async (): Promise<Uint8Array | undefined> => {
+    const read = await inbox.next();
+    return read.done ? undefined : read.value;
+  };
 }
 
 /** A carrier made of two in-memory queues, for tests and local handoffs. */
@@ -144,7 +154,7 @@ function proofPieces(proof: Uint8Array) {
 /** Collect the pieces an offer announced. A carrier that ends, or sends
  * anything else, before the last one leaves the newcomer without a proof. */
 async function readProof(
-  carrier: IntroductionCarrier,
+  next: () => Promise<Uint8Array | undefined>,
   header: unknown,
   signal: AbortSignal,
 ): Promise<Uint8Array<ArrayBuffer>> {
@@ -158,9 +168,10 @@ async function readProof(
     throw new LinkTooOld();
   const parts: Uint8Array<ArrayBuffer>[] = [];
   try {
-    for await (const message of carrier.receive(signal)) {
+    for (;;) {
+      const message = await next();
       if (
-        message[0] !== PROOF_PIECE ||
+        message?.[0] !== PROOF_PIECE ||
         message[1] !== parts.length ||
         message.length < 3 ||
         message.length > 2 + PROOF_PIECE_BYTES
@@ -173,7 +184,6 @@ async function readProof(
     signal.throwIfAborted();
     throw new LinkTooOld(cause);
   }
-  throw new LinkTooOld();
 }
 
 // ------------------------------------------------ the shared exchange
@@ -242,6 +252,7 @@ export async function offerLink(
   const stop = new AbortController();
   const active = AbortSignal.any([options.signal, stop.signal]);
   const say = inOrder(carrier);
+  const next = reader(carrier, active);
   try {
     const proof = options.proof && (await options.proof());
     const pieces = proof ? proofPieces(proof) : [];
@@ -258,15 +269,15 @@ export async function offerLink(
     );
     // A holder or newcomer that stalls holds up every other admission:
     // the answer comes within this time or the admission ends.
-    const first = readExchangeMessage(
-      await nextMessage(
-        carrier,
-        AbortSignal.any([
-          active,
-          AbortSignal.timeout(options.answerMs ?? 20_000),
-        ]),
-      ),
+    const answered = await until(
+      next(),
+      AbortSignal.any([
+        active,
+        AbortSignal.timeout(options.answerMs ?? 20_000),
+      ]),
     );
+    if (!answered) throw Error("The introduction ended.");
+    const first = readExchangeMessage(answered);
     if (typeof first.answer !== "string") throw Error("Invalid answer.");
     const reply = options.verify
       ? await options.verify(first.answer)
@@ -283,16 +294,18 @@ export async function offerLink(
     options.onAnswer?.();
     // The newcomer's candidates, while the room admits it.
     void (async () => {
-      let read = 0;
-      for await (const message of carrier.receive(active)) {
+      for (let read = 0; read < EXCHANGE_MESSAGES; read++) {
+        const message = await next();
+        if (!message) break;
         const { ice } = readExchangeMessage(message);
         if (ice === null || typeof ice === "string") await remote?.(ice);
-        if (++read >= EXCHANGE_MESSAGES) break;
       }
     })().catch(() => {});
     await options.group.acceptAnswer(answer, answer.member, back);
     await options.afterAccept?.(back);
-    await carrier.send(exchangeMessage({ joined: true }));
+    // The room certified the newcomer: a carrier that is already gone
+    // does not undo that.
+    await carrier.send(exchangeMessage({ joined: true })).catch(() => {});
   } catch (error) {
     try {
       options.group.cancelInvite(invite.id);
@@ -355,8 +368,25 @@ export async function answerLink(
     signal: AbortSignal;
   },
 ): Promise<{ group: JoiningGroup; invite: DynamicGroupInvite }> {
+  const stop = new AbortController();
+  const active = AbortSignal.any([options.signal, stop.signal]);
+  const next = reader(carrier, active);
+  try {
+    return await answer(carrier, options, next, active);
+  } finally {
+    stop.abort();
+  }
+}
+async function answer(
+  carrier: IntroductionCarrier,
+  options: Parameters<typeof answerLink>[1],
+  next: () => Promise<Uint8Array | undefined>,
+  active: AbortSignal,
+): Promise<{ group: JoiningGroup; invite: DynamicGroupInvite }> {
   const { room } = options;
-  const first = readExchangeMessage(await nextMessage(carrier, options.signal));
+  const offered = await next();
+  if (!offered) throw Error("The introduction ended.");
+  const first = readExchangeMessage(offered);
   if (typeof first.invite !== "string")
     throw Error(
       typeof first.refused === "string"
@@ -386,7 +416,7 @@ export async function answerLink(
       view: room.view,
     };
     proven = await verifySuccessorProof(
-      await readProof(carrier, first.proof, options.signal),
+      await readProof(next, first.proof, options.signal),
       known,
       invite,
     );
@@ -394,7 +424,7 @@ export async function answerLink(
     throw new DoorCoordinatorUnproven();
   const group = await options.group(invite);
   if (proven && room.view) await group.advance(proven.certificates);
-  const answer = await group.answerInvite(
+  const answered = await group.answerInvite(
     invite,
     invite.coordinator,
     options.ticket,
@@ -403,9 +433,7 @@ export async function answerLink(
   );
   const reply =
     ((options.announceReturn ?? options.returning) ? RETURN_PREFIX : "") +
-    rollingReplyText(answer, invite);
-  const stop = new AbortController();
-  const active = AbortSignal.any([options.signal, stop.signal]);
+    rollingReplyText(answered, invite);
   const say = inOrder(carrier);
   say({ answer: options.prove ? await options.prove(reply) : reply });
   const remote = group.trickle(invite.id, (candidate) =>
@@ -416,8 +444,9 @@ export async function answerLink(
   let refused: Error | undefined;
   const outcome = (async () => {
     try {
-      let read = 0;
-      for await (const message of carrier.receive(active)) {
+      for (let read = 0; read < EXCHANGE_MESSAGES; read++) {
+        const message = await next();
+        if (!message) break;
         const told = readExchangeMessage(message);
         if (told.ice === null || typeof told.ice === "string")
           await remote?.(told.ice).catch(() => {});
@@ -426,7 +455,6 @@ export async function answerLink(
           refused = Error(told.refused);
           break;
         }
-        if (++read >= EXCHANGE_MESSAGES) break;
       }
     } catch {
       /* The carrier ended. */
@@ -460,7 +488,6 @@ export async function answerLink(
     );
     throw error;
   } finally {
-    stop.abort();
     void outcome.catch(() => {});
   }
 }

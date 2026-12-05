@@ -87,14 +87,24 @@ export async function openHarness() {
     const page = await context.newPage();
     page.on("websocket", (socket) => strays.push(name + ": " + socket.url()));
     await page.goto(origin);
+    const sockets = [];
+    page.on("websocket", (socket) => {
+      const entry = { url: socket.url(), closed: false };
+      sockets.push(entry);
+      socket.on("close", () => {
+        entry.closed = true;
+      });
+    });
     const card = await page.evaluate(start, {
       groupId,
       name,
       founder,
       allowDirect,
       fakeEnvelopes: !!options.fakeEnvelopes,
+      door: options.door,
+      arrive: options.arrive,
     });
-    const peer = { p: page, card, context, name };
+    const peer = { p: page, card, context, name, sockets };
     peers.push(peer);
     return peer;
   }
@@ -200,39 +210,84 @@ async function start(a) {
   window.chat = [];
   window.files = [];
   window.errors = [];
-  window.room = await api.createDynamicGroup({
-    groupId: a.groupId,
-    name: a.name,
-    founder: a.founder,
-    allowDirect: a.allowDirect,
-    useStun: false,
-    ...(a.fakeEnvelopes && {
-      envelopes: api.fakeGroupEnvelopeModule(api.newFakeStats(), {
-        hidden: new Set(),
-      }),
-    }),
-    onState: (state) => {
-      window.current = state;
-    },
-    onMessage: (message) => {
-      window.chat.push({ ...message, at: Date.now() });
-    },
-    onFile: async (from, progress) => {
-      if (!progress?.file) return;
-      const bytes = await progress.file.arrayBuffer();
-      window.files.push({
-        from,
-        name: progress.filename,
-        size: bytes.byteLength,
-        sha512: Array.from(
-          new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)),
-          (b) => b.toString(16).padStart(2, "0"),
-        ).join(""),
+  window.notices = [];
+  // A words-and-PIN door: the signed directory's signal entries.
+  const door = a.door && {
+    instances: async () => a.door.instances,
+    onNotice: (notice) => window.notices.push(notice),
+  };
+  const open = (groupId, entered) =>
+    api.createDynamicGroup(options(groupId, entered));
+  if (a.arrive) {
+    // An arrival: words and a PIN, then the room the door leads to.
+    void api
+      .enterThroughDoor({
+        sdk: api.session,
+        module: api.session,
+        name: a.arrive.name,
+        pin: a.arrive.words,
+        instances: a.door.instances,
+        group: async (invite, origin) =>
+          (window.room = await open(invite.groupId, {
+            origin,
+            name: a.arrive.name,
+            words: a.arrive.words,
+            holdDoor: true,
+          })),
+        signal: AbortSignal.timeout(60_000),
+        patienceMs: a.arrive.patienceMs ?? 0,
+        retryMs: 1,
+      })
+      .then(() => (window.entry = "admitted"))
+      .catch((error) => {
+        window.entryDetail = String(error?.stack ?? error);
+        return (window.entryError = String(error?.name ?? error));
       });
-    },
-    onError: (text) => window.errors.push(text),
-  });
+    return null;
+  }
+  window.room = await open(a.groupId);
   return window.room.contact;
+  function options(groupId, entered) {
+    return {
+      groupId,
+      name: a.name,
+      founder: a.founder,
+      allowDirect: a.allowDirect,
+      useStun: false,
+      ...(door && {
+        door: {
+          ...door,
+          ...(a.founder && a.door.open && { open: {} }),
+          ...(entered && { entered }),
+        },
+      }),
+      ...(a.fakeEnvelopes && {
+        envelopes: api.fakeGroupEnvelopeModule(api.newFakeStats(), {
+          hidden: new Set(),
+        }),
+      }),
+      onState: (state) => {
+        window.current = state;
+      },
+      onMessage: (message) => {
+        window.chat.push({ ...message, at: Date.now() });
+      },
+      onFile: async (from, progress) => {
+        if (!progress?.file) return;
+        const bytes = await progress.file.arrayBuffer();
+        window.files.push({
+          from,
+          name: progress.filename,
+          size: bytes.byteLength,
+          sha512: Array.from(
+            new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)),
+            (b) => b.toString(16).padStart(2, "0"),
+          ).join(""),
+        });
+      },
+      onError: (text) => window.errors.push(text),
+    };
+  }
 }
 
 /** Call a method of the page's room. */

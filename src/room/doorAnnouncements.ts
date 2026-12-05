@@ -178,38 +178,66 @@ export function doorOperatorHosts(
 }
 
 /**
- * R1: the lookup servers a member may use while the room's door is on.
+ * R1: the operators a member keeps out of its ICE servers.
  *
- * - A member that contacted the door's operator for this room (it entered
- *   through the door, or held it) uses the room's lookup as is.
- * - With no holder announced yet, the door's operator is unknown and nothing
- *   is removed.
- * - Once an eligible holder announced its origin, the operator's hosts come
- *   from the signed directory. Until that directory is loaded and verified,
- *   no lookup server can be shown not to be the operator's, so none is used:
- *   the link tries without STUN. Fail closed, never open.
+ * An operator that served as this room's door in any epoch this member has
+ * seen knows the door existed, its holder and its arrivals; a member that
+ * did not enter through it, or hold the door there, never sends it STUN or
+ * TURN afterwards, whether the door is now off or held elsewhere. The set
+ * lives as long as the room session and travels in the room's checkpoint.
+ * Origins come from verified door-held announcements of eligible holders;
+ * their hosts from the signed directory.
  */
-export function r1LookupUrls(
-  lookupUrls: readonly string[],
-  state: {
-    contacted: boolean;
-    doorOn: boolean;
-    holderOrigins: ReadonlySet<string>;
-    /** The verified directory, or undefined while it is not loaded. */
-    directory: readonly DoorInstance[] | undefined;
-  },
-): string[] {
-  if (state.contacted || !state.doorOn || !state.holderOrigins.size)
-    return [...lookupUrls];
-  if (!state.directory) return [];
-  const known = new Set(state.directory.map((i) => i.origin));
-  // An announced origin the directory does not list: its hosts are unknown.
-  if ([...state.holderOrigins].some((origin) => !known.has(origin))) return [];
-  const blocked = doorOperatorHosts(state.holderOrigins, state.directory);
-  return lookupUrls.filter((url) => {
-    const host = /^(?:stuns?|turns?):\[?([^\]:?/]+)/iu.exec(url)?.[1];
-    return !!host && !blocked.has(host.toLowerCase());
-  });
+export class DoorOperators {
+  private readonly served: Set<string>;
+  private readonly contacted: Set<string>;
+  constructor(saved?: {
+    served?: readonly string[];
+    contacted?: readonly string[];
+  }) {
+    this.served = new Set(saved?.served ?? []);
+    this.contacted = new Set(saved?.contacted ?? []);
+  }
+  /** An eligible holder announced the door at this origin. */
+  servedAt(origin: string) {
+    if (!origin || this.served.has(origin)) return false;
+    this.served.add(origin);
+    return true;
+  }
+  /** This browser entered through, or held the door at, this origin. */
+  contactedAt(origin: string) {
+    if (!origin || this.contacted.has(origin)) return false;
+    this.contacted.add(origin);
+    return true;
+  }
+  /** Origins whose operator this member must not contact. */
+  excluded(): Set<string> {
+    return new Set([...this.served].filter((o) => !this.contacted.has(o)));
+  }
+  checkpoint() {
+    return { served: [...this.served], contacted: [...this.contacted] };
+  }
+  /**
+   * The lookup servers a link may use. Until the signed directory is loaded
+   * and lists every excluded origin, no lookup server can be shown not to be
+   * an excluded operator's, so none is used: the link tries without STUN.
+   * Fail closed, never open.
+   */
+  lookup(
+    lookupUrls: readonly string[],
+    directory: readonly DoorInstance[] | undefined,
+  ): string[] {
+    const excluded = this.excluded();
+    if (!excluded.size) return [...lookupUrls];
+    if (!directory) return [];
+    const known = new Set(directory.map((i) => i.origin));
+    if ([...excluded].some((origin) => !known.has(origin))) return [];
+    const blocked = doorOperatorHosts(excluded, directory);
+    return lookupUrls.filter((url) => {
+      const host = /^(?:stuns?|turns?):\[?([^\]:?/]+)/iu.exec(url)?.[1];
+      return !!host && !blocked.has(host.toLowerCase());
+    });
+  }
 }
 
 /**

@@ -85,7 +85,7 @@ import {
 import { rollingBytes, verifyRollingSignature } from "./rollingGroupKeys";
 import {
   DoorDirectory,
-  r1LookupUrls,
+  DoorOperators,
   readDoorHeld,
   readDoorPass,
   signDoorHeld,
@@ -302,6 +302,9 @@ export type GroupCheckpoint = {
   roomRecovery?: RecoveryContact;
   /** The door's words, and its key's seed for an eligible holder. */
   door?: { epoch: number; name: string; words: string; seed?: string };
+  /** R1: operators that served this room's door, and those this member
+   * contacted for it. */
+  doorOperators?: { served: string[]; contacted: string[] };
 };
 type RecoveryContact = { coordinator: string; anchor: string } & (
   { route: "invitation" } | { route: "members"; key: string; secret: string }
@@ -536,8 +539,10 @@ export async function createDynamicGroup(
         };
     }
   }
-  // R1: whether this browser contacted the door's operator for this room.
-  let doorContacted = !!entered;
+  // R1: the operators that served this room's door in any epoch seen, and
+  // those this browser contacted for it; kept for the life of the room.
+  const doorOperators = new DoorOperators(saved?.doorOperators);
+  if (entered) doorOperators.contactedAt(entered.origin);
   // A restored identity and room chain have been verified locally. Confirm
   // the named lookup origin before any edge or recovery listener can start.
   const lookupUrls = (await options.confirmLookup?.()) ?? [];
@@ -1143,6 +1148,7 @@ export async function createDynamicGroup(
     const held = await readDoorHeld(v, f);
     if (!held || view !== v) return;
     keeper?.heardHolder(held as DoorHeld);
+    if (doorOperators.servedAt(held.origin)) doorDirectory?.ensure();
     // The coordinator passes a holder's announcement on to the others.
     if (self === v.host && from === held.holder)
       for (const [id, other] of edges)
@@ -1391,13 +1397,7 @@ export async function createDynamicGroup(
   /** R1: ICE servers without the door operator's hosts unless this browser
    * contacted that operator for this room. */
   function iceUrls() {
-    if (!keeper) return lookupUrls;
-    return r1LookupUrls(lookupUrls, {
-      contacted: doorContacted,
-      doorOn: view?.door?.state === "on",
-      holderOrigins: keeper.holderOrigins(),
-      directory: doorDirectory?.value,
-    });
+    return doorOperators.lookup(lookupUrls, doorDirectory?.value);
   }
   const keeper = options.door
     ? new DoorKeeper({
@@ -1414,8 +1414,9 @@ export async function createDynamicGroup(
         admit: doorAdmit,
         announce: announceDoor,
         pass: (to) => passDoor(to),
-        contacted: () => {
-          doorContacted = true;
+        contacted: (origin) => {
+          doorOperators.contactedAt(origin);
+          doorOperators.servedAt(origin);
         },
         notice: doorNotice,
         changed: () => changed(),
@@ -1522,7 +1523,8 @@ export async function createDynamicGroup(
       if (outbox.size) scheduleTexts();
       scheduleAdverts();
       keeper?.schedule();
-      if (view?.door?.state === "on" && !doorContacted) doorDirectory?.ensure();
+      if (view?.door?.state === "on" || doorOperators.excluded().size)
+        doorDirectory?.ensure();
     }
   }
   function clearAttempt(id: string) {
@@ -4386,6 +4388,7 @@ export async function createDynamicGroup(
         received: [...received].map(([id, w]) => [id, w.checkpoint()]),
         recoveryLinks: [...recoveryLinks],
         ...(recoveryContact && { roomRecovery: recoveryContact }),
+        doorOperators: doorOperators.checkpoint(),
         ...(doorSecrets() && {
           door: {
             epoch: doorSecrets()!.epoch,

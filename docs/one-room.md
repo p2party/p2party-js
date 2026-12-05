@@ -1,0 +1,398 @@
+# One room: design note and wire specification
+
+Stage 2 of `research/plans/2026-12-02/08-one-room.md`. Written on 5 December 2026 against SDK `791aabe` (0.23.0), server `d86e42f` (0.12.0, signaling protocol 7) and site `bcfb015`. SDK 0.24.0-room.1 builds the SDK half of stage 4 and the content layer; [how the implementation refines this text](#implementation-notes-0240-room1) is at the end.
+
+There is one kind of room, and its members keep it. A room has several doors, and every door leads to the same certified member list. The words-and-PIN door is off by default. When it is on, one member holds it on a signaling server. The server stores that member's socket, and it never stores the member list.
+
+## 1. What this builds on (verified on 5 December)
+
+- **Words to keys** (SDK `src/namedRoom.ts`): a two-word name and four PIN words, with an optional fifth check word. Argon2id (64 MiB, two passes) is salted by the name, then HKDF-SHA-512 gives `capability` and `pin`.
+- **Locator** (SDK `src/utils/roomLocator.ts`): the 64-byte SHA-512 of the capability, the only room value an operator sees.
+- **PAKE** (SDK `handshakeCore.ts`): CPace inside the 3DH + ML-KEM handshake. `session.ts:270` runs it over any transport with `mode: "pin"`.
+- **Online-guess limiter** (SDK `roomPinAttempts.ts`): 30 failures per 5 minutes.
+- **Directory** (SDK `directory.ts`): signed descriptors and `pick`.
+- **Relay grants** (server `relay/signaling.ts`, `relay/grants.ts:21`): 32,000 B/s for 900 s.
+- **Member list** (site `rollingGroupMembership.ts`): the genesis certifies `messagePolicy`. Proposals are `add` (only the coordinator grants, `:230-245`), `remove` (`retain` means pause), `handoff` and `invitation`. A majority certifies each change.
+- **Transport** (site `dynamicGroupTransport.ts`):
+  - links exist only between a member and the coordinator or a backup (`:1331`);
+  - an `allowDirect:false` member refuses direct offers (`:1608`);
+  - fan-out sends one capsule per forwarded target (`:2980-3020`);
+  - a pause carries the coordinator's signed disconnect (`:1983-1999`);
+  - a return is matched to the paused seat (`:3942-3972`).
+- **Envelopes, carrier, operator's eye**: SDK `groupEnvelopes.ts`, site `groupEnvelopeSession.ts`, `groupIntroduction.ts` (`meetGroup`) and `e2e/netlab/operator-view.mjs`.
+
+**Terms.**
+
+- **Door holder**: the member whose signaling socket holds the door.
+- **Arrival**: a browser that typed the words.
+- **Coordinator**: the member that grants additions.
+- **Private member**: a member who came in by a link, a live contact or a member-run door, and never held the door.
+- **Contacted**: a browser has contacted operator O for room X once, in this page session, it opened a connection to one of O's hosts for X.
+
+## 2. Door registration (signaling protocol 8)
+
+### 2.1 Keys from the words
+
+The words and the Argon2id parameters stay as they are. The domains change: `capability` and `pin` use `p2party/one-room/v1`.
+
+- `locator = SHA-512("p2party/one-room/locator/v1\0" ‖ hex(capability))`, sent as 128 hex.
+- `locatorCommitment = SHA-512("p2party/one-room/locator-commitment/v1\0" ‖ locator)`.
+
+The locator depends on the PIN. A wrong PIN therefore finds no door and never reaches the PAKE (open question 1). The check word catches a mistyped PIN before any request is sent.
+
+### 2.2 Frames
+
+The server speaks protocol 8 only. Every frame is JSON and carries `protocolVersion: 8`. Byte fields are unpadded base64url. Login, `ping`, `pong` and the relay frames keep their v7 shapes. The v7 room mesh is removed: `room`, `roomId`, `peers`, `peerConnection`, `connection`, `description`, `candidate`, `leaveRoom`, `roomLeft` and `peerLeft`.
+
+| Frame                      | Direction           | Fields                                                                 | Server action                                                                            |
+| -------------------------- | ------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `doorOpen`                 | holder → server     | `requestId`, `locator`, `doorKey` (Ed25519), `proof`, `replace?: true` | see the rules below                                                                      |
+| `doorOpened` / `doorHeld`  | server → holder     | `requestId`, `locator`; `doorHeld` adds the holder's `doorKey`         |                                                                                          |
+| `doorReplaced`             | server → old holder | `locator`                                                              |                                                                                          |
+| `doorClose` / `doorClosed` | holder ↔ server     | `requestId`, `locator`                                                 | forget the door and its key at once                                                      |
+| `doorKnock`                | arrival → server    | `knockId` (16 random bytes), `locator`                                 | limits (3.3); no door: `doorAbsent`; else `doorKnocked {knockId, locator}` to the holder |
+| `doorAbsent` / `doorBusy`  | server → arrival    | `knockId`, `retryAfterSeconds`                                         | forget the knock                                                                         |
+| `doorFrame`                | either end          | `knockId`, `seq` (0–63), `data` (≤ 16 KiB)                             | forward between the two sockets; ≤ 64 frames and 256 KiB each way                        |
+| `doorEnd`                  | either end          | `knockId`, `reason`: `done`, `refused`, `busy`, `gone`                 | forward, count `refused`, forget the knock                                               |
+
+**`doorOpen` rules.**
+
+- `proof` is a `doorKey` signature over `"p2party/door-open/v1\0" ‖ host ‖ "\0" ‖ challengeId ‖ "\0" ‖ locator ‖ "\0" ‖ requestId`.
+- A free locator is registered.
+- If the door is held, or in its grace period, under the same key, the server answers `doorHeld`. With `replace`, it swaps the holder instead and sends the old one `doorReplaced`.
+- A different key gets `doorHeld` while the door is held or in grace.
+- A socket holds at most 16 doors.
+
+### 2.3 What the server stores, and for how long
+
+All of it lives in the memory of the worker that holds the socket:
+
+- **Door:** `locator → {socket, doorKey, since}`, while the holder's socket is open.
+- **Grace:** after that socket closes, `locator → doorKey` for 120 s, then nothing.
+- **Knock:** `knockId → {two sockets, counters}`, until `doorEnd`, until a socket closes, or for 60 s.
+- **Admission buckets:** the existing per-source buckets (least recently used dropped).
+
+There is no member list, no `Peer`, `Room` or membership row for door sessions, and no locator in any log. Relay grants keep their existing PostgreSQL rows for 900 s. A door session's grant principal is `HMAC-SHA-512(process key, locator)`.
+
+Sibling workers announce `["o", locator]` and `["c", locator]` over the existing sibling link (`src/siblings.ts`), and forward knocks and frames to the holder's worker as they forward relayed frames today. A dead worker's doors vanish; their holders reopen them (section 5). One origin served by several hosts is out of scope (open question 9).
+
+## 3. Arrival
+
+### 3.1 Sequence
+
+1. **Knock.** Join derives the keys, ranks instances with `pickForRoom` (section 5), logs in with a fresh Ed25519 key and knocks.
+2. **Door session.** Arrival and holder run it (3.2) over `doorFrame`. The holder sends `hello`: the room anchor, the door record and a `doorKey` signature over the transcript hash.
+3. **Request.** The arrival sends `request {join}` or `request {return, seat}`.
+4. **Invitation.** A holder that is not the coordinator forwards the request in-band (3.4). The coordinator answers with today's signed `DynamicGroupInvite`, plus a one-time admission prekey in the envelope advert entry format (`id ‖ X25519 ‖ ML-KEM-1024 ‖ HQC-5`).
+5. **Sealed answer.** The arrival seals its `DynamicGroupAnswer` to that prekey in the envelope capsule format, with `from = SHA-512(knockId)`. The holder relays it but cannot read it.
+6. **Vote.** The coordinator's `add` grant records `via: "door"` and the door epoch. Members vote for it only if the door record at that head is `on`.
+7. **First link.** The arrival's first WebRTC link goes to the coordinator. The first attempt uses no STUN (plan 06, Task 3a); later attempts may use the door operator's STUN. TURN follows R1.
+8. **Joined.** After `joined`, the arrival checks the certified chain: an `add` for its card at a head whose door record holds its locator's commitment and the `doorKey` that signed `hello`. It sends `doorEnd {done}`.
+9. **Close.** The arrival links to other members through the coordinator, following R2. Once it is admitted and authenticated to the coordinator, it closes the signaling socket.
+
+A paused member returns the same way. Its proof of presence is the hop handshake with its certified identity and pinned certificate, as today.
+
+### 3.2 Door session
+
+- **Session:** `createSession` from `p2party/session` with `mode: "pin"`, `pin` from 2.1 and `pqMode: "hybrid-mlkem1024"`. The arrival is the initiator.
+- **Binding:** `channelId = "p2party/door/v1\0" ‖ origin ‖ "\0" ‖ locator ‖ knockId`. Each fingerprint is the first 32 bytes of SHA-512 of that side's signaling key.
+- **Wrong PIN:** key confirmation fails, and the holder sends `doorEnd {refused}`.
+- **After the handshake:** every frame is a session message. The server sees sizes and timing, never descriptions.
+
+### 3.3 Online-guess limits
+
+Only someone who knows the locator can knock: a person with the words, or the operator and whoever it tells. Each knock tests one guess of the 44-bit PIN.
+
+- **Server:**
+  - 10 knocks a minute per source (IPv4 address or IPv6 /64), 60 per /24 or /48;
+  - after 3 refusals in 10 minutes, a source waits 500 ms × 2^(n−3), up to 5 minutes, before each knock to any door;
+  - per door: 4 knocks at once and 30 a minute, then `doorBusy`.
+- **Holder:** the `roomPinAttempts` window, scoped to the locator: 30 refusals per 5 minutes, then `doorEnd {busy}` until the window ends. Arrival keys are fresh, so the per-identity backoff does not apply.
+- At the holder's limit an attacker gets 8,640 guesses a day, which means 2.8 million years on average to find the PIN.
+
+### 3.4 In-band forwarding when the holder is not the coordinator
+
+There are three new binary group records, with JSON headers like `group-file`:
+
+- `door-admit {knock, seq}` + bytes, holder → coordinator;
+- `door-reply {knock, seq}` + bytes, coordinator → holder;
+- `door-cancel {knock}`, either way.
+
+They travel on the holder's link to the coordinator, which every member has. The holder learns the request kind, the invitation and the outcome. It never sees the arrival's description, because the answer is sealed (step 5).
+
+## 4. Door policy and handoff
+
+### 4.1 The certified door record
+
+There is a new proposal type `door`, voted like `invitation`. The genesis carries it when the switch is on at Create.
+
+```ts
+type DoorRecord = {
+  state: "on" | "off";
+  epoch: number; // +1 on every change
+  suite: "p2party/door/v1/cpace-ristretto255-3dh-mlkem1024";
+  locatorCommitment?: string; // when on
+  doorKey?: string; // Ed25519 public key, when on; fresh each time the door turns on
+};
+```
+
+Every member validates each record:
+
+- the suite is known;
+- the key is well-formed;
+- the epoch rises by one;
+- `on` has a key and a commitment, and `off` has neither.
+
+An unknown suite makes the member leave with an explanation, with no fallback.
+
+**Turning the door on or off.** Any member may propose it.
+
+- **On:** creates a fresh `doorKey`. The words default to the previous words (open question 2). The private key goes only to eligible holders, in a sealed `door-key` control record.
+- **Off:** once it is certified, the holder sends `doorClose`.
+
+### 4.2 Who may hold the door, and handoff
+
+Two kinds of member are eligible: the member who turned the door on, and members who entered through it. All of them have already contacted the operator, so holding the door adds their online times and nothing else (open question 3). A private member is never eligible. There is no setting.
+
+Eligible online members are ranked by `SHA-512(anchor ‖ door epoch ‖ identity)`, lowest first. The holder tells them in-band, `door-held {epoch, origin}`, signed with its group identity.
+
+- **Graceful.** The holder sends `door-pass` to the next-ranked member, which opens with `replace: true`. The old holder receives `doorReplaced` and closes its socket.
+- **Socket lost.** The next-ranked member reopens the door after it observes the holder's link loss, the same evidence that pauses a seat. Within the 120-s grace only the certified key can take the door.
+- **Partition.** The holder is still on the server but lost to the room. The successor uses `replace: true` only once the holder's pause is certified.
+- **No eligible member online.** The door closes and the room carries on. The record stays `on`, and the first eligible member to return reopens the door with no tap.
+- **Squatting.** A member that receives `doorHeld` with an uncertified key shows "Another browser holds this room's door" and stands aside (open question 4). A first-time arrival cannot tell a squatter's room from the real one. That is a limit of any door opened by words alone.
+
+## 5. Room-to-instance selection
+
+```ts
+export function pickForRoom(
+  directory: readonly ServerDescriptor[],
+  role: "signal",
+  locator: Uint8Array,
+  down?: ReadonlySet<string>,
+): ServerDescriptor[]; // ranked, best first
+```
+
+- **Score:** `SHA-512("p2party/pick-for-room/v1\0" ‖ locator ‖ utf8(origin) ‖ "\0" ‖ utf8(operator.key))`, compared as unsigned big-endian. Only verified descriptors with `roles.signal` take part, once per origin, and origins in `down` are skipped.
+- **Holder:** opens at rank 0. If login fails within 6 s, or after two `1013` refusals, it marks the origin down for 10 minutes and tries the next rank.
+- **Arrival:** knocks at ranks 0, 1 and 2. If none answers, it shows "Nobody holding this door is online. This page keeps trying." and repeats every 30 s for 10 minutes. Each probed operator learns that someone looked for the locator.
+- **Instance death:** the holder marks the instance down and reopens at the next rank with the same `doorKey`. The new instance has no grace state for the door, so the first `doorOpen` wins. Arrivals find the door at rank 1. Only the dead instance's doors move, about 1/N of them. Holders move back at their next reconnect.
+- **Capacity:** with doors, an instance holds one socket per room with its door on, plus knocks that last at most 60 s.
+
+## 6. R1 and R2 as checkable rules
+
+**R1.** A browser sends no packet to any address of operator O for room X unless it has contacted O for X. That covers STUN, TURN, and relayed candidates that other members offer from O.
+
+- A browser gathers candidates from O's lookup or relay only after it has contacted O.
+- It offers an O relay candidate on a link only when the other end's signed link setup lists O in `contacted`.
+- It drops remote relay candidates from operators it has not contacted.
+- **Fallback:** if no path is left, its traffic goes through the coordinator, which forwards envelopes. An arrival that cannot reach a private coordinator within 10 s links to the holder, which forwards for it (open question 7). Both have contacted O, so O's TURN is allowed on that link.
+
+**R2.** A member with `allowDirect:false` holds WebRTC links only to the current coordinator. Its descriptions go to the coordinator only, and at a door they are sealed (3.1, step 5).
+
+**Tests.** The operator's-eye harness gains a role `signal`, and it records `relay` traffic per operator. The lab runs the door's signaling as operator A and the introduction stores as operator B, as in the two-operator lab of plan 01, Task 7b, Step 4. If one operator ran both, L1 would legitimately have contacted it. The mixed room has creator C and holder H, PIN arrivals P1 and P2, and private members L1 (by link) and V1 (by live contact).
+
+- **R1, operator's view:** for A, `seenBy` is empty for L1 and V1. For B, L1 shows only `gateway`, `store` and `lookup`, and V1 shows nothing.
+- **R1, browser:** the ICE servers of every `RTCPeerConnection` on L1's and V1's pages, and every remote candidate they apply, name no host or address of the door operator.
+- **R1, packets:** the hub captures zero datagrams and zero connections from L1's or V1's namespace to the door operator's addresses.
+- **R2, browser:** with L1 at `allowDirect:false`, no description or candidate that P1's or P2's pages apply contains an address of L1's namespace.
+- **R2, packets:** the hub captures no packet between L1's NAT and the NATs of P1, P2 or H. L1 exchanges packets with the coordinator only.
+
+## 7. The content layer: one, not two
+
+**Decision: group envelopes.** Named per-message prekeys retire together with named rooms.
+
+**Measurements.** All on an Apple M2 Max with SDK 0.23.0, Bun 1.4.5 and Chromium 159.0.8154.6:
+
+- SDK tests `namedPrekeys.test.ts` and `groupEnvelopes.test.ts`: 40 pass.
+- Site `tests/dynamicGroup.browser.mjs` (`--coordinator-path`, `--direct-path`, `--reload`), run from a `git archive` of site master. The site itself was not edited. The byte counts come from a copy of that file with two additions: a byte counter on `RTCDataChannel.prototype.send`, and a scenario in which three members exchange 20 texts of 39 B and then a 1 MiB file.
+- `e2e/named-room.mjs` with `P2PARTY_ROOM_PROFILE=1`, three runs on a local stack: server master on port 53201 and a throwaway PostgreSQL on 55481.
+
+|                                              | Named per-message prekeys                                                                                                                 | Group envelopes                                                                                                                                                                                  |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Through a forwarding member                  | **No.** The capsule and message keys depend on the pairwise handshake exporter, so a forwarded member needs a tunnelled pairwise session. | **Yes.** The forwarder carries the body once and one capsule per target, and can open neither.                                                                                                   |
+| Short text, bytes per recipient              | 74,311 B direct, 74,337 B relay: one 65,490-B cell plus 8,821–8,847 B of adverts                                                          | as built on the site: 216 KB, all direct in a room of three; 249 KB with one member behind the coordinator. Every record is its own 65,490-B frame on each hop (`volunteerChannels.ts:366-391`). |
+| Post-quantum bytes per recipient per message | 15,989 + 8,805 refill                                                                                                                     | 16,089 + 8,837 refill                                                                                                                                                                            |
+| 1 MiB to 2 recipients, sender's upload       | about 2 × 1.32 MB                                                                                                                         | 1.84 MB measured, 0.54 MB of it hop framing; the coordinator sends the second copy                                                                                                               |
+| Send, encapsulation precomputed              | 0.12 ms                                                                                                                                   | 0.12 ms (one recipient)                                                                                                                                                                          |
+| Delivery, loopback                           | text visible 188–190 ms, reply 101–115 ms (through the UI)                                                                                | text 25–56 ms (API); 10 texts 194–275 ms; 1.5 MB confirmed 314–325 ms                                                                                                                            |
+| Reload                                       | durable outbox; both re-authenticated 216–220 ms after refresh; reply 102–105 ms                                                          | re-seal: 6 texts in flight arrived once, 3.06–3.07 s after the reload                                                                                                                            |
+| Resume                                       | only the missing cells, under a new prekey                                                                                                | the stored job's unacknowledged writes                                                                                                                                                           |
+| Receipts                                     | 65-B tokens, durable                                                                                                                      | signed records via the coordinator, one 65,490-B frame each per hop                                                                                                                              |
+| Scheduled cover                              | implemented, direct paths only                                                                                                            | uniform hop frames, no scheduler                                                                                                                                                                 |
+| Code                                         | `namedPrekeys.ts` 901 lines + 150 lines of frame helpers; its commits added about 2,370 lines of `src`                                    | `groupEnvelopes.ts` 1,042 + site `groupEnvelopeSession.ts` 1,118                                                                                                                                 |
+
+**Why envelopes.**
+
+- **Blind relay.** R2 members, and most members of rooms of five or more, are reached through the coordinator. Only envelopes let it forward blind.
+- **One upload.** A file is sealed once, so the sender uploads it once however many recipients sit behind the coordinator.
+- **Same cost per recipient.** Both spend about 25 KB of post-quantum material per recipient, and both seal in 0.12 ms.
+
+The site's carriage, not the envelope, causes the 3× bytes and the slow reload. Stage 3 replaces that carriage with the named side's machinery:
+
+1. **Cells.** The 0.23.0 geometry stays: 65,490-B cells, a first cell carrying one capsule (16,089 B) and 41,306 real bytes, and later cells of 55,721 B. A hop to a forwarder starts with capsule cells, three capsules per cell, then carries the body once. The body is sealed once (`key.seal(index, …)`). Each hop's session encryption makes the same body cell look different on every hop.
+2. **Control records.** Adverts, receipts and stock requests travel as unpadded authenticated frames under a key exported from the hop session, as named adverts do now. In a scheduled room they take cover slots.
+3. **Delivery.** One durable outbox in the SDK database, a Merkle root per message and OPFS writes at chunk offsets. Resume sends only the missing chunks, re-sealed to a fresh prekey of the recipient that reloaded.
+4. **Receipts.** `receiptKey = HKDF-SHA-512(that capsule's wrap input, info = "p2party/one-room/receipt/v1" ‖ messageId ‖ recipient, 64)`. A token is the first 64 bytes of `HMAC-SHA-512(receiptKey, root ‖ u64(index) ‖ leaf)`. A forwarder cannot forge one. Up to 64 tokens fit in a frame.
+5. **Author signature.** The author's per-instance ML-DSA-65 delegate signs `(messageId, root)` once per message.
+6. **Prekey pools.** Pools stay at 7 on a direct link and 2 through a forwarder or TURN, refilled at half, with encapsulations precomputed. A message waits only when a pool is empty.
+
+## 8. Carriers and Join
+
+```ts
+export interface IntroductionCarrier {
+  send(message: Uint8Array): Promise<void>;
+  receive(signal: AbortSignal): AsyncIterable<Uint8Array>;
+  close(): void;
+}
+export type CarrierHint =
+  | { via: "stores" } // invite link: blind stores, later mailbox + forwarder (plan 06, Tasks 5–6)
+  | { via: "live" } // a member already in a session with the newcomer (plan 06, Task 4)
+  | { via: "door"; origin: string } // words and PIN
+  | { via: "node"; card: Uint8Array }; // member-run door (plan 06, Task 7), later
+export function meet(
+  carrier: IntroductionCarrier,
+  role: "host" | "guest",
+  capability: Uint8Array,
+): Promise<PeerLink>;
+```
+
+The door carrier is made of three parts: the door session, the holder's forwarding and the sealed answer. Every carrier runs the same invite, answer and "joined" exchange, and passes one conformance test over in-memory fakes. The hand-carried and volunteer paths stay in the offline reader only (plan 06, Task 10).
+
+**Join** is one field.
+
+- A link that decodes as an invitation is routed by its `CarrierHint`.
+- Two words bring up the PIN field. The PIN is never part of a link.
+- Words plus a PIN go to the door: derive the keys, run `pickForRoom`, knock.
+- Anything else shows "This is not a room link or a room name." and sends nothing.
+
+## 9. What each party learns
+
+| Party                 | Link (stores)                                                                                | Live contact | PIN door                                                                                                                             | Member-run door (later) |
+| --------------------- | -------------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- |
+| Signaling operator    | nothing                                                                                      | nothing      | the holder's IP address, online times and locator; each arrival's IP address and time, the locator, the PAKE outcome and frame sizes | nothing                 |
+| Introduction operator | newcomer's and coordinator's IP addresses, the time, and that they were paired (plan 06, E2) | nothing      | nothing                                                                                                                              | nothing                 |
+| Door holder           | —                                                                                            | —            | knock times and outcomes; the arrival's card once certified                                                                          | —                       |
+| PIN entrant           | —                                                                                            | —            | the member list; IP addresses of members it links to, never an R2 member's                                                           | —                       |
+| Private member        | the member list; IP addresses of members it links to                                         | same         | same                                                                                                                                 | same                    |
+| Forwarding member     | author, targets, envelope IDs, sizes, times; no content                                      | same         | same, plus admission frame sizes                                                                                                     | same                    |
+| TURN operator         | both ends' addresses, only on links where both ends contacted it                             | —            | same                                                                                                                                 | —                       |
+| Node operator         | —                                                                                            | —            | —                                                                                                                                    | arrivals' IP addresses  |
+
+**Collusion.**
+
+- **Signaling with introduction operator** (both p2party today): everyone who entered by PIN or by a stores link. Live-contact and member-run arrivals stay unseen (R1).
+- **Signaling operator with a PIN entrant:** the identities and addresses of the members that entrant links to. Not R2 members, and not private members it has no link to.
+- **Signaling operator with any member:** the room and its member list, but no address of an R2 member, or of a private member the colluder has no link to.
+
+## 10. Retirement
+
+There is no backward compatibility.
+
+- **SDK.** `joinNamedRoom` is removed, along with the named mesh, frame types 8 and 9, `namedPrekeys.ts` and the `v5.` links with their 24-word invitations.
+- **Server.** Protocol 8 drops the v7 mesh frames. Its migration drops `Room` and the named membership tables, with their retention sweep.
+- **Old links.** The one room uses chain version 6. Links to v5 groups and to named rooms show the existing retired notice before any network request.
+- **History.** Old message history stays in the browser, unread, until the person chooses Delete local data.
+- **Words (owner recommendation pending: keep them).** People who type the same words and PIN knock at the new door.
+  - Opening an old named room from Your rooms knocks too.
+  - If no door answers, that browser creates a one room with the door on and the same words. Concurrent creators race; the first `doorOpen` wins, and the others knock.
+  - A typed name never creates a room.
+
+## 11. Site views after the cutover
+
+1. **Home / Join:** one field and the PIN field (section 8).
+2. **Create:** a prefilled name and one switch, off by default: "Let people join with words and a PIN — our server will see you and anyone who joins that way." It opens the room with its link shown.
+3. **Guest before joining:** at most two lines and Join. The first-time tap stays (plan 06, Task 2).
+4. **Arrival by words:** "Finding the door…", "Checking the PIN…", "The room is confirming you…" or the "Nobody holding this door is online" line.
+5. **Room** (`/r/#…`): header, messages, composer, files and pending transfers. Every member sees the same page.
+6. **Invite panel:** the link and QR, plus the words and PIN while the door is on.
+7. **Room settings:** the name, the door switch ("Waiting for members to confirm" until it is certified), Leave, and under Advanced "Hide my address from other members" (R2).
+8. **Members:** the list, with paused seats shown as "away", and Verify identity.
+9. **Your rooms:** one kind of entry.
+10. **Retired notices.**
+
+Deleted: `NamedRoomInvitation`, the named PIN prompts, `PrivateGroupDialog`, `PrivateGroupMessages`, the dialog half of `RollingPrivateGroup` and the named Connect dialog.
+
+## 12. Acceptance tests, stages 3 to 6
+
+**Stage 3: SDK room module.** Every test passes in CI and on the local stack.
+
+- **R3.1** The site's membership, election, liveness, envelope and wire tests move to `tests/room/` and pass.
+- **R3.2** Rooms of 2, 3, 4 and 8 members: every member displays every text, and the SHA-512 of a 1 MiB file matches.
+- **R3.3** Room of three, C behind coordinator B: B's records carry no plaintext; each record B forwards holds one capsule; a receipt token that B alters is rejected.
+- **R3.4** 20 texts of 39 B:
+  - all direct: at most 80,000 B on the wire per recipient per text, refills and receipts included;
+  - with C behind B: at most 80,000 B per recipient per hop.
+- **R3.5** A 1 MiB file to two recipients through the coordinator: the sender uploads at most 1.40 MB.
+- **R3.6** Twenty texts within one second: none waits longer than one refill.
+- **R3.7** A recipient reloads with 6 texts in flight. Each text arrives once, in order, within 1 s of the recipient's hop session authenticating.
+- **R3.8** The sender reloads at 50 % of a file. Only the missing chunks are sent.
+- **R3.9** The coordinator's tab closes. A successor is certified, and the next text reaches everyone within 35 s.
+- **R3.10** A paused seat returns through members with the same identity.
+
+**Stage 4: PIN door.**
+
+- **R4.1** Server unit tests:
+  - frame limits: 16 KiB, 64 frames, 256 KiB, 60 s;
+  - `doorHeld` for a different key, and a swap on `replace` with the same key;
+  - during the grace only the same key opens the door, after it any key;
+  - `doorClose` forgets the door at once.
+- **R4.2** After a session with 10 knocks, PostgreSQL has no new row outside `p2party_relay`. 121 s after the holder closes, the worker's door and grace maps are empty (test hook).
+- **R4.3** With `SIGNALING_WORKERS=2`, the holder on worker 1 admits an arrival on worker 2, and no `PendingSignal` row is written.
+- **R4.4** Wrong PIN:
+  - the knock ends with `doorEnd {refused}`;
+  - after three refusals, the source's next knock waits at least 500 ms;
+  - 30 refusals in 5 minutes make the holder answer `busy`.
+- **R4.5** Holder ≠ coordinator: the arrival is admitted. The holder's log shows `door-admit` and `door-reply`, and none of the answer's plaintext.
+- **R4.6** Handoff:
+  - graceful: the next member holds the door within 2 s;
+  - socket killed: the door is reopened within the grace, after the pause evidence;
+  - no eligible member online: the door closes and reopens when one returns;
+  - a squatter's key: `doorHeld` and the warning.
+- **R4.7** With the door record `off`, door grants are refused and get no votes. A tampered record breaks the chain.
+- **R4.8** `pickForRoom`: fixed vectors. Over 10,000 locators from a fixed seed and 5 instances, removing one instance moves 20 ± 1 % of rooms, all of them rooms that ranked it first.
+- **R4.9** Two instances with different operator keys, on ports above 5000: killing the door's instance moves the door, and a new arrival is admitted within 20 s.
+- **R4.10** With the 4 December harness extended to protocol 8, 1,000 rooms with the door on hold 1,000 sockets, at most 16 KiB each when idle.
+- **R4.11** The five R1 and R2 checks of section 6.
+
+**Stage 5: site cutover.**
+
+- **R5.1** The views of section 11 at 320, 390 and 1366 px, with word counts no higher than stage 1's.
+- **R5.2** Create with the switch off makes no request to any signaling host.
+- **R5.3** Old links and old named rooms show the retired notice with zero network requests.
+- **R5.4** Two fresh browsers that type the words of a room whose door is held reach that room.
+- **R5.5** The `named-room.mjs` scenarios pass against the PIN door: text, file, refresh, expired session and Leave.
+
+**Stage 6: verification.**
+
+- **R6.1** Operator's eye, for each door (stores link, live contact, PIN door):
+  - `darkMembers` contains every live-contact entrant and every private member of the mixed room;
+  - `linkedPairs` computed from the signaling operator alone links no private member.
+- **R6.2** Physical devices on independent networks: two phones on different mobile carriers and a laptop on home Wi-Fi. Join by link and by PIN, then an R2 member, a reload, a coordinator handoff and a door handoff. Each result names its networks.
+
+## 13. Open questions for the owner
+
+1. **PIN and locator.** Plan 08 says a mistyped PIN fails at the PAKE. Today's derivation, kept here, makes the locator depend on the PIN, so a wrong PIN finds no door. A locator made from the name alone would let anyone with the two words probe whether a door exists and when its holder is online. Keep today's derivation (recommended)?
+2. **Words when turning the door back on.** Reuse the previous words, or issue new ones?
+3. **Who holds the door.** Holders are PIN entrants and whoever turned the door on, automatically, so the operator sees their online times. Accept that, or make holding opt-in, which adds a setting?
+4. **Squatted door.** Should members only warn, or propose new words automatically?
+5. **Scheduled cover.** Per-hop cover in stages 3–6, or later?
+6. **Door session.** It is CPace + 3DH + ML-KEM-1024, without HQC-5, because it carries an admission and no message content. Acceptable?
+7. **Holder as forwarder.** When the arrival cannot reach a private coordinator, it links to the holder, which sees its address. Acceptable?
+8. **Limits.** Keep the numbers in 3.3?
+9. **Server scope.** Protocol 8 removes the named mesh and writes no identity row for door sessions. Doors on one origin served by several hosts would need a PostgreSQL table. Confirm both.
+
+## Implementation notes (0.24.0-room.1)
+
+Where the SDK refines or departs from the text above, as built on branch `feat/room-door` against the server's `feat/signaling-v8-door`:
+
+- **Protocol 8 endpoint.** Until the site's cutover the server speaks protocol 8 on `/ws?protocol=8` and protocol 7 elsewhere. It adds `doorRefused {requestId, locator, reason: "proof" | "limit"}`, and `doorAccept {knockId}`, which the holder sends once key confirmation succeeded: only an accepted knock that ends `done` is not counted as a guess, and only an accepted arrival may draw relay grants.
+- **pickForRoom** ranks the highest score first, as the server's reference does (the text does not say which end ranks first).
+- **Door session binding.** `channelId` is UTF-8 `"p2party/door/v1\0" ‖ origin ‖ "\0" ‖ locator ‖ knockId` with the knock id in its base64url form. Before the handshake the two ends exchange their signaling key and a fresh session identity in an introduction frame; both are bound into the handshake. The SDK session exports no transcript hash, so the hello's door-key signature covers SHA-512(`"p2party/door-hello/v1\0"` ‖ channelId ‖ arrival key ‖ holder key) and the door record.
+- **Consent.** The door record names the member that turned it on (`by`), and an open record carries that member's signature over the record at its position; a PIN entrant becomes an eligible holder only with its own signature over the door record of its admission (`holding` in its add proposal). Eligible holders are the opener and the consenting entrants of the current door epoch. Holder ranking hashes `anchor ‖ "\0" ‖ epoch ‖ "\0" ‖ identity` as UTF-8.
+- **Door secrets.** The opener or the holder gives every member the words (for the invite panel) and every eligible holder the door key, each sealed to that member alone (`group-door`).
+- **Announcements.** `door-held` and `door-pass` are signed by the holder and accepted only from eligible holders of the current epoch; a pass is used once and within a minute. Hosts to keep out of ICE come from the signed directory entry of the announced origin.
+- **R1.** A member keeps every operator that served the room's door in any epoch it has seen out of its lookup servers for the life of the room, unless it entered through that operator or held the door there. Until the directory names the hosts, it uses no lookup server. Group links carry no TURN, so the door's relay grants are not used, and the arrival's fallback to a holder that forwards for it is not built.
+- **Holder limit.** An attempt reserves its place in the five-minute window before the handshake and gives it back only after key confirmation; at most two handshakes run at once.
+- **Content layer.** The owner's rule of 5 December replaces section 7's shared body: every text and file is sealed per recipient, a file chunk by chunk with a signed, salted plaintext Merkle root. Receipt tokens derive from the recipient's content key rather than the capsule's wrap input (with one key per recipient they have the same holders). Texts stay signed by the member's group identity, not by a per-message ML-DSA delegate. Chunks are 59,392 bytes and are stored by file id and index in the origin-private file system or the reload store. Prekey batches carry one signature, the record's.
+- **Paths.** A member that hears another through the coordinator while it holds a live link to it probes the link; a direct answer keeps it direct for 30 s.

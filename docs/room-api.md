@@ -69,3 +69,69 @@ The membership, delivery, liveness and envelope records (`rollingGroup*`, `group
 ## Bundling
 
 Each source module is its own file under `lib/room/`, and the package marks them free of side effects. A bundler can therefore split the room the way it splits the application's code. For example, a page that only parses an invitation does not load the transport. The room imports the store-free session through `p2party/session`, so a page holds one copy of it and one WASM loader.
+
+## The words-and-PIN door
+
+A room may have a door that people enter by typing its two words and four PIN words. It is off by default. One member holds it at a signaling server that speaks protocol 8 (`/ws?protocol=8`); the server keeps that member's socket and relays the PIN session between it and an arrival. It never sees the member list. [Design and wire](one-room.md)
+
+```ts
+import { createDynamicGroup, enterThroughDoor } from "p2party/room";
+import * as session from "p2party/session";
+
+// The signal-role entries of the signed directory (loadDirectory). Load them
+// without contacting the operators, for example from the application's own
+// origin: a member that never entered through an operator must not reach it.
+const door = { instances: async () => signalEntries };
+
+// Create with the door on, or turn it on later with room.setDoor(true).
+const room = await createDynamicGroup({
+  groupId,
+  founder: true,
+  door: { ...door, open: {} },
+  onState,
+});
+// state.door: { state, epoch, name, words, holding, key?, holder?, pending? }
+
+// Someone types the words and the PIN.
+const entry = await enterThroughDoor({
+  sdk: session,
+  module: session,
+  name,
+  pin,
+  instances: signalEntries,
+  // Show the one-line disclosure first: holding the door lets the
+  // signaling operator see this browser online.
+  group: (invite, origin) =>
+    createDynamicGroup({
+      groupId: invite.groupId,
+      door: { ...door, entered: { origin, name, words: pin, holdDoor: true } },
+      onState,
+    }),
+  signal,
+  onStep, // "finding", "checking", "confirming", "waiting"
+});
+```
+
+- **Keys.** `deriveOneRoomDoor(name, pin, { wasmBinary })` gives the PIN key, the locator and its commitment. The locator depends on the PIN, so a wrong PIN finds no door (`DoorAbsent`); a right locator with a wrong PIN key ends as `DoorPinRefused`.
+- **Instances.** `pickForRoom(entries, "signal", locator)` ranks instances by SHA-512 rendezvous hashing, highest score first. The holder opens at the first rank and moves to the next when one fails; an arrival knocks at the top three and keeps trying every 30 s for ten minutes.
+- **Admission.** The holder signs a hello with the door key; the arrival checks it against its locator's commitment. The coordinator's invitation carries a one-time admission prekey, and the arrival seals its answer, with its WebRTC description, to it. A holder that is not the coordinator forwards the exchange in-band (`door-admit`, `door-reply`) and cannot read the answer. The grant names the door's epoch; the arrival checks the certified chain with `verifyDoorAdmission`, ends the knock and closes its socket.
+- **Who holds it.** The member that turned the door on, and PIN entrants of this door epoch that consented (`holdDoor`). Each consent is a signature in the certified member list. Among those online, the lowest SHA-512(anchor, epoch, identity) holds the door. A holder that is no longer first passes it (`door-pass`); after a lost socket the next one reopens it within the server's 120 s grace; a door held under another key is a squatter, and the room turns its door on again with new words (`onNotice("squatted")`, then `"rotated"`).
+- **Limits.** The holder refuses after 30 unconfirmed attempts in five minutes and runs at most two PIN handshakes at once; the server adds its own per-source and per-door limits.
+- **R1.** A member that did not enter through an operator keeps every operator that served the room's door out of its lookup servers for the life of the room, and uses none until the signed directory names that operator's hosts.
+
+Lower layers are exported for tools and tests: `DoorSignaling`, `openDoorSession`, `holdDoorSession`, `DoorRefusals`, `admitThroughCarrier`, `joinThroughCarrier`, `LinkCarrier`, `forwardAdmission`, `memoryCarriers`, the `IntroductionCarrier` interface, `DoorKeeper`, `doorRank`, `DoorOperators`, `signDoorHeld`, `readDoorHeld`, `signDoorPass` and `readDoorPass`.
+
+## One reader per ciphertext
+
+Every text is sealed for each recipient under that recipient's own content key, from its own envelope capsule, and every file under a per-recipient, per-file key. No byte a sender encrypts can be opened by two recipients, and a member that forwards a record opens none of it.
+
+- **Texts.** One cell per recipient on a direct link; through the coordinator, one record with each relayed recipient's part. The receipt is `GroupContentKey.receipt` over the text's id: only that recipient and the author can make it.
+- **Files.** The author signs a manifest: file id, name, type, size, chunk size (59,392 bytes) and the SHA-512 Merkle root over the plaintext chunks, each leaf salted with a random per-file value. Each recipient receives the manifest at index 0 and chunk i at index i + 1, with its Merkle path inside the encryption, and checks every chunk against the signed root after decryption, whoever delivered it. It answers with what it misses, acknowledges runs with key tokens and signs a receipt over the root once the file verifies whole.
+- **Stores and resume.** Chunks are stored by (file id, chunk index): at their offsets in the origin-private file system when the browser offers it, otherwise in the room's reload store. After a reload on either side the sender seals a fresh key and sends only the chunks the recipient misses.
+- **The swarm path.** A chunk is accepted from any member that sealed it to this recipient under its own key with the author's signed manifest. A later scheduler can therefore let a member that holds chunk i decrypt and verify it, seal it again for one other recipient, and spare the author that upload.
+
+In a room of three, a 39-byte text costs 76,369 bytes per recipient on the wire, refills and receipts included; a member reached through the coordinator, 66,153 and 65,856 bytes on its two hops. A 1 MiB file to two recipients costs its sender 2,491,198 bytes: two copies of 1,245,599 (`tests/browser/roomBytes.browser.mjs`).
+
+## Hop records
+
+Sealed content (texts, file manifests and chunks, door secrets) fills uniform 65,490-byte cells of the hop session. Everything else travels as unpadded control records under AES-256-GCM keys the hop session exports (`exportSecret`), one per direction, numbered and accepted only in order. [Wire format](wire-format.md#peer-hosted-room-hops)

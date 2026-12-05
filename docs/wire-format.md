@@ -204,3 +204,59 @@ carry a watermark.
 Scheduled cover has a hard floor: `cadence / (lanes × frames) >= 25 ms`.
 Validate a schedule with `p2party.validateRoomPolicyV1()` before building a
 policy rather than discovering the rejection at connect time.
+
+## Peer-hosted room hops
+
+`p2party/room` links carry two kinds of record on one ordered data channel,
+each acknowledged by a 5-byte credit (`0x06 ‖ u32`), eight in flight:
+
+| Tag    | Record         | Bytes                                            |
+| ------ | -------------- | ------------------------------------------------ |
+| `0x03` | cell root      | `0x03 ‖ root(64)`                                |
+| `0x04` | cell           | `0x04 ‖ frame(65,490)`: one `encrypt` of a piece |
+| `0x07` | control record | `0x07 ‖ u32 seq ‖ AES-256-GCM(piece) ‖ tag(16)`  |
+
+A record is encoded (JSON, or a zero byte, a `u32` JSON length, the JSON
+header and binary bytes) and split into pieces of at most 61,912 bytes:
+`version(1) ‖ u32 total ‖ u32 offset ‖ bytes`. Sealed content
+(`group-text`, `group-file`, `group-chunk`, `group-door`) travels in cells, so
+its size is hidden; every other record in control records. The control keys
+are the first 32 bytes of `exportSecret("p2party/one-room/hop-control/v1/" +
+side)` for the offerer's and the answerer's direction; the nonce is
+`0⁸ ‖ u32 seq` and the additional data `0x07 ‖ u32 seq`. A receiver accepts
+only the next sequence number.
+
+A sealed record's header lists one part per recipient,
+`parts: [[memberDigest, envelope, capsuleBytes, bodyBytes], …]`, and its bytes
+hold each capsule and body in that order. A text's body is
+`key.seal(0, signedText)`; a file's manifest `key.seal(0, manifest)` and chunk
+`i` `key.seal(i + 1, depth(1) ‖ path(64 × depth) ‖ chunk)`, under one key per
+recipient. `targets` names the members a coordinator passes parts to. The
+recipient's text receipt is `{kind: "group-receipt", from, to, id, envelope,
+token}` with `token = key.receipt(["p2party/one-room/text-receipt", id])`;
+a file's `group-file-have` and `group-file-ack` carry ranges `[[start, end), …]`
+and a key token, and `group-file-receipt` a signature over
+`["file-receipt", anchor, file, root, author, recipient]`.
+
+Prekey control records carry their signatures as bytes:
+`u16 length ‖ signature ‖ u16 length ‖ certificate signature ‖ batch`; a
+batch's own signature slot holds one zero byte, since the record's signature
+covers the batch's SHA-512.
+
+## The words-and-PIN door
+
+Signaling protocol 8 frames (JSON, `protocolVersion: 8`, byte fields unpadded
+base64url, the locator 128 hex) are those of
+[the one-room specification](one-room.md#22-frames), plus the server's
+`doorRefused {requestId, locator, reason}` and `doorAccept {knockId}`, which
+the holder sends once the PIN handshake confirmed its key.
+
+A knock's `doorFrame` data is `kind(1) ‖ more(1) ‖ piece`: kind 1 is an
+introduction (`signaling key(32) ‖ session identity(32)`), 2 a handshake
+flight, 3 a session message (`root(64) ‖ frames`). `more` is 1 when the record
+continues in the next frame. Session messages are JSON: the holder's
+`hello {anchor, door, sig}` (an Ed25519 door-key signature over the session
+binding and the door record), the arrival's `request {kind}`, then `carry`
+records with the invitation, the sealed answer and the outcome. Between a
+holder and the coordinator the same exchange travels as `door-admit` and
+`door-reply` records (`{knock, seq}` and bytes) and `door-cancel`.

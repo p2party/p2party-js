@@ -73,6 +73,10 @@ import {
   rollingProposalId,
   voteRecord,
   rollingMajority,
+  doorFields,
+  doorRecord,
+  DOOR_RECORD_SUITE,
+  type DoorRecord,
   type RollingMember,
   type RollingChain,
   type RollingView,
@@ -81,6 +85,12 @@ import {
   type RollingVote,
   type RollingCertificate,
   type RollingDelegation,
+} from "./rollingGroupRecords";
+export {
+  DOOR_RECORD_SUITE,
+  DoorSuiteUnknown,
+  doorRecord,
+  type DoorRecord,
 } from "./rollingGroupRecords";
 export { createRollingSigner, type RollingSigner } from "./rollingGroupKeys";
 export { ROLLING_VERSION, ROLLING_TEXT_BYTES } from "./rollingGroupProtocol";
@@ -127,35 +137,69 @@ function genesisFields(
   member: RollingMember,
   policy: GroupMessagePolicy,
   retainSeats?: true,
+  door?: DoorRecord,
 ) {
   return [
     roomId,
     memberFields(member),
     ...(retainSeats ? ["retain-seats"] : []),
     messagePolicyFields(policy),
+    ...(door ? [doorFields(door)] : []),
   ];
+}
+/** The door a founder turns on at Create: epoch 1, by the founder. */
+export function foundingDoor(
+  founder: string,
+  locatorCommitment: string,
+  doorKey: string,
+): DoorRecord {
+  return doorRecord({
+    state: "on",
+    epoch: 1,
+    suite: DOOR_RECORD_SUITE,
+    locatorCommitment,
+    doorKey,
+    by: founder,
+  });
 }
 export async function createRollingGenesis(
   roomId: string,
   founder: RollingMember,
   signer: RollingSigner,
   retainSeats = true,
+  door?: DoorRecord,
 ): Promise<RollingChain> {
   const member = rollingMember(founder);
   if (!validRollingRoomId(roomId) || member.identity !== signer.identity)
     throw Error("Invalid founding room identity.");
   const seats = retainSeats ? { retainSeats: true as const } : {};
+  const opened = door && doorRecord(door);
+  if (
+    opened &&
+    (opened.state !== "on" ||
+      opened.epoch !== 1 ||
+      opened.by !== member.identity)
+  )
+    throw Error("A founding door is open, at epoch 1, by the founder.");
   const messagePolicy = GROUP_MESSAGE_POLICY;
   const fields = genesisFields(
     roomId,
     member,
     messagePolicy,
     seats.retainSeats,
+    opened,
   );
   bind(signer, await rollingHash("genesis", fields));
   const signature = await signer.sign(rollingBytes("founder", fields));
   return {
-    genesis: { roomId, founder: member, messagePolicy, signature, ...seats },
+    genesis: {
+      roomId,
+      founder: member,
+      messagePolicy,
+      signature,
+      ...seats,
+      ...(opened && { door: opened }),
+    },
     certificates: [],
   };
 }
@@ -170,6 +214,7 @@ export async function verifyRollingGenesis(
     g.founder,
     g.messagePolicy,
     g.retainSeats,
+    g.door,
   );
   const anchor = await rollingHash("genesis", fields);
   if (expectedAnchor !== undefined && anchor !== expectedAnchor)
@@ -188,6 +233,7 @@ export async function verifyRollingGenesis(
       anchor,
       members: [g.founder],
       ...(g.retainSeats && { retainSeats: true as const }),
+      ...(g.door && { door: g.door, doorEntrants: [] }),
     },
     {
       retired: new Set(),
@@ -223,11 +269,19 @@ function inWindow(g: RollingGrant, at: number) {
   )
     throw Error("The guest authorization is outside its time window.");
 }
+function checkDoorGrant(view: RollingView, door?: number) {
+  if (
+    door !== undefined &&
+    (view.door?.state !== "on" || view.door.epoch !== door)
+  )
+    throw Error("The room's door is not open for this admission.");
+}
 async function checkGrant(view: RollingView, g: RollingGrant) {
   context(view, g);
   eligible(view, g.member);
   if (g.host !== view.host)
     throw Error("Only the current coordinator can authorize an addition.");
+  checkDoorGrant(view, g.door);
   await verifyRollingSignature(
     view.host,
     rollingBytes("authorize-add", grantFields(g)),
@@ -238,12 +292,15 @@ export async function authorizeRollingJoin(
   view: RollingView,
   candidate: RollingMember,
   hostSigner: RollingSigner,
+  /** The candidate came in through the door of this epoch. */
+  door?: number,
 ): Promise<RollingGrant> {
   const at = next(view),
     member = rollingMember(candidate);
   if (view.host !== hostSigner.identity)
     throw Error("Only the current coordinator can authorize an addition.");
   eligible(view, member);
+  checkDoorGrant(view, door);
   currentJournal(hostSigner, view);
   const issuedAt = Date.now();
   const grant = {
@@ -253,6 +310,7 @@ export async function authorizeRollingJoin(
     nonce: hex(crypto.getRandomValues(new Uint8Array(16))),
     issuedAt,
     expiresAt: issuedAt + ROLLING_GRANT_MS,
+    ...(door !== undefined && { door }),
   };
   return {
     ...grant,
@@ -333,8 +391,45 @@ export function rollingInvitation(
     ...(reusable && { reusable: true as const }),
   };
 }
+/**
+ * A change of the room's door (spec section 4.1): the epoch rises by one, an
+ * open door names a key, a commitment and a current member that opened it,
+ * and only an open door can be closed. Turning an open door on again rotates
+ * its words and key.
+ */
+export function rollingDoor(
+  view: RollingView,
+  door: Omit<DoorRecord, "epoch" | "suite">,
+): Extract<RollingProposal, { type: "door" }> {
+  const record = doorRecord({
+    ...door,
+    epoch: (view.door?.epoch ?? 0) + 1,
+    suite: DOOR_RECORD_SUITE,
+  });
+  checkDoorChange(view, record);
+  return { ...next(view), type: "door", door: record };
+}
+function checkDoorChange(view: RollingView, door: DoorRecord) {
+  if (door.epoch !== (view.door?.epoch ?? 0) + 1)
+    throw Error("A door change raises the door epoch by one.");
+  if (door.state === "off" && view.door?.state !== "on")
+    throw Error("Only an open door can be closed.");
+  if (door.state === "on" && !history(view).active.has(door.by!))
+    throw Error("A current member opens the door.");
+  if (
+    door.state === "on" &&
+    view.door?.state === "on" &&
+    (door.doorKey === view.door.doorKey ||
+      door.locatorCommitment === view.door.locatorCommitment)
+  )
+    throw Error("A door turned on again gets new words and a new key.");
+}
 async function checkProposal(view: RollingView, p: RollingProposal) {
   context(view, p);
+  if (p.type === "door") {
+    checkDoorChange(view, p.door);
+    return;
+  }
   if (p.type === "handoff") {
     rollingHandoff(view, p.successor);
     return;
@@ -686,8 +781,12 @@ function advance(view: RollingView, p: RollingProposal, head: string) {
     p.type === "invitation" ? p.reusable : view.reusableInvitation;
   const invitationParent =
     p.type === "invitation" ? p.parent : view.invitationParent;
-  if (p.type === "invitation") members = [...view.members];
+  const door = p.type === "door" ? p.door : view.door;
+  let doorEntrants = p.type === "door" ? [] : [...(view.doorEntrants ?? [])];
+  if (p.type === "invitation" || p.type === "door") members = [...view.members];
   else if (p.type === "add") {
+    if (p.grant.door !== undefined && p.grant.door === view.door?.epoch)
+      doorEntrants.push(p.grant.member.identity);
     members = [...view.members, p.grant.member];
     paused = paused?.filter((m) => m.identity !== p.grant.member.identity);
   } else {
@@ -700,6 +799,7 @@ function advance(view: RollingView, p: RollingProposal, head: string) {
     }
     members = view.members.filter((m) => m.identity !== leaving);
     if (p.type === "handoff") host = p.successor;
+    if (!p.retain) doorEntrants = doorEntrants.filter((id) => id !== leaving);
   }
   return verified(
     {
@@ -719,6 +819,7 @@ function advance(view: RollingView, p: RollingProposal, head: string) {
         invitationParent,
         ...(reusableInvitation && { reusableInvitation }),
       }),
+      ...(door && { door, doorEntrants: Object.freeze(doorEntrants) }),
     },
     { retired, retiredPins },
     h.lineage,
@@ -895,5 +996,57 @@ export async function verifyRollingChain(
   }
   if (expectedHead !== undefined && view.head !== expectedHead)
     throw Error("The chain does not match the invited epoch.");
+  return view;
+}
+
+/**
+ * Members who may hold the door (spec section 4.2): the member that turned
+ * it on, and members that came in through it at this epoch. All of them have
+ * contacted the door's operator already. A private member is never eligible.
+ * Paused seats stay eligible for when they return.
+ */
+export function doorHolders(view: RollingView): string[] {
+  const door = view.door;
+  if (door?.state !== "on") return [];
+  const seated = new Set(
+    [...view.members, ...(view.paused ?? [])].map((m) => m.identity),
+  );
+  return [...new Set([door.by!, ...(view.doorEntrants ?? [])])].filter((id) =>
+    seated.has(id),
+  );
+}
+
+/**
+ * What an arrival checks once admitted (spec section 3.1, step 8): the
+ * certified chain holds an `add` for its card through the door, at a head
+ * whose door record is open with its locator's commitment and the door key
+ * that signed the holder's hello.
+ */
+export async function verifyDoorAdmission(
+  chain: RollingChain,
+  member: RollingMember,
+  locatorCommitment: string,
+  doorKey: string,
+  anchor?: string,
+): Promise<RollingView> {
+  let view = await verifyRollingGenesis(chain.genesis, anchor);
+  let admitted = false;
+  for (const certificate of chain.certificates) {
+    const p = certificate.proposal;
+    if (
+      p.type === "add" &&
+      p.grant.member.identity === member.identity &&
+      p.grant.member.fingerprint === member.fingerprint
+    )
+      admitted =
+        p.grant.door !== undefined &&
+        view.door?.state === "on" &&
+        view.door.epoch === p.grant.door &&
+        view.door.locatorCommitment === locatorCommitment &&
+        view.door.doorKey === doorKey;
+    view = await applyRollingCertificate(view, certificate);
+  }
+  if (!admitted)
+    throw Error("The room did not certify this admission through its door.");
   return view;
 }

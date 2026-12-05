@@ -15,10 +15,103 @@ export type RollingMember = Readonly<{
   fingerprint: string;
   name?: string;
 }>;
+/** The words-and-PIN door's suite (spec section 4.1). A record naming any
+ * other suite is refused: the member leaves rather than falls back. */
+export const DOOR_RECORD_SUITE =
+  "p2party/door/v1/cpace-ristretto255-3dh-mlkem1024";
+/**
+ * The certified state of a room's words-and-PIN door. `epoch` rises by one
+ * with every change. While the door is on, the record holds the commitment to
+ * the door's locator, the door key that proves a holder at the signaling
+ * server (fresh each time the door turns on) and the member who turned it on.
+ */
+export type DoorRecord = Readonly<{
+  state: "on" | "off";
+  epoch: number;
+  suite: typeof DOOR_RECORD_SUITE;
+  /** SHA-512 of the locator, 128 lowercase hex; only while on. */
+  locatorCommitment?: string;
+  /** Ed25519 public key, unpadded base64url; only while on. */
+  doorKey?: string;
+  /** The member that turned the door on; only while on. */
+  by?: string;
+}>;
+export class DoorSuiteUnknown extends Error {
+  constructor() {
+    super(
+      "This room's door uses a cryptographic suite this browser does not know. Leave the room and open it in an updated browser.",
+    );
+    this.name = "DoorSuiteUnknown";
+  }
+}
+/** 32 bytes as canonical unpadded base64url (43 characters). */
+function isDoorKey(value: unknown): value is string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(value))
+    return false;
+  const raw = atob(value.replaceAll("-", "+").replaceAll("_", "/") + "=");
+  return (
+    raw.length === 32 &&
+    btoa(raw).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "") ===
+      value
+  );
+}
+export function doorRecord(value: unknown): DoorRecord {
+  const raw = exact(value, [
+    "state",
+    "epoch",
+    "suite",
+    "locatorCommitment",
+    "doorKey",
+    "by",
+  ]);
+  const { state, epoch, suite, locatorCommitment, doorKey, by } = raw;
+  if (suite !== DOOR_RECORD_SUITE) {
+    if (typeof suite === "string") throw new DoorSuiteUnknown();
+    throw Error("Invalid door record.");
+  }
+  if (
+    (state !== "on" && state !== "off") ||
+    typeof epoch !== "number" ||
+    !Number.isSafeInteger(epoch) ||
+    epoch < 1
+  )
+    throw Error("Invalid door record.");
+  if (state === "off") {
+    if (
+      locatorCommitment !== undefined ||
+      doorKey !== undefined ||
+      by !== undefined
+    )
+      throw Error("A closed door holds no key or commitment.");
+    return { state, epoch, suite };
+  }
+  if (
+    typeof locatorCommitment !== "string" ||
+    !/^[0-9a-f]{128}$/u.test(locatorCommitment) ||
+    !isDoorKey(doorKey) ||
+    !isGroupIdentity(by)
+  )
+    throw Error("An open door needs a key, a commitment and its opener.");
+  return { state, epoch, suite, locatorCommitment, doorKey, by };
+}
+export function doorFields(d: DoorRecord) {
+  return [
+    "door",
+    d.state,
+    d.epoch,
+    d.suite,
+    d.locatorCommitment ?? "",
+    d.doorKey ?? "",
+    d.by ?? "",
+  ];
+}
+
 export type RollingGenesis = {
   roomId: string;
   founder: RollingMember;
   retainSeats?: true;
+  /** The door, when the switch was on at Create (epoch 1, by the founder). */
+  door?: DoorRecord;
   /** Certified with the founding record and bound into its anchor. */
   messagePolicy: GroupMessagePolicy;
   signature: string;
@@ -30,6 +123,8 @@ export type RollingGrant = Position & {
   nonce: string;
   issuedAt: number;
   expiresAt: number;
+  /** The candidate came in through the words-and-PIN door of this epoch. */
+  door?: number;
   signature: string;
 };
 export type RollingProposal = Position &
@@ -38,6 +133,7 @@ export type RollingProposal = Position &
     | { type: "invitation"; ticket: string | null; reusable?: true }
     | { type: "handoff"; successor: string; retain?: true }
     | { type: "remove"; departed: string; retain?: true }
+    | { type: "door"; door: DoorRecord }
   );
 export type RollingVote = {
   voter: string;
@@ -76,6 +172,10 @@ export type RollingView = Readonly<{
   invitation?: string;
   invitationParent?: string;
   reusableInvitation?: true;
+  /** The current door record, once a door was ever turned on. */
+  door?: DoorRecord;
+  /** Members admitted through the door at its current epoch. */
+  doorEntrants?: readonly string[];
 }>;
 
 export function exact(value: unknown, allowed: string[]) {
@@ -120,22 +220,37 @@ export function memberFields(m: RollingMember) {
   return [m.identity, m.fingerprint, m.name ?? ""];
 }
 export function genesisRecord(value: unknown): RollingGenesis {
-  const { roomId, founder, signature, retainSeats, messagePolicy } = exact(
-    value,
-    ["roomId", "founder", "signature", "retainSeats", "messagePolicy"],
-  );
+  const { roomId, founder, signature, retainSeats, messagePolicy, door } =
+    exact(value, [
+      "roomId",
+      "founder",
+      "signature",
+      "retainSeats",
+      "messagePolicy",
+      "door",
+    ]);
   if (
     !validGroupId(roomId) ||
     !isSignature(signature) ||
     (retainSeats !== undefined && retainSeats !== true)
   )
     throw Error("Invalid room genesis.");
+  const member = rollingMember(founder);
+  const opened = door === undefined ? undefined : doorRecord(door);
+  if (
+    opened &&
+    (opened.state !== "on" ||
+      opened.epoch !== 1 ||
+      opened.by !== member.identity)
+  )
+    throw Error("A founding door is open, at epoch 1, by the founder.");
   return {
     roomId,
-    founder: rollingMember(founder),
+    founder: member,
     messagePolicy: messagePolicyRecord(messagePolicy),
     signature,
     ...(retainSeats && { retainSeats }),
+    ...(opened && { door: opened }),
   };
 }
 export const validRollingTime = (v: unknown): v is number =>
@@ -168,9 +283,10 @@ export function grantRecord(value: unknown): RollingGrant {
     "nonce",
     "issuedAt",
     "expiresAt",
+    "door",
     "signature",
   ]);
-  const { host, member, nonce, issuedAt, expiresAt, signature } = raw;
+  const { host, member, nonce, issuedAt, expiresAt, door, signature } = raw;
   if (
     !isGroupIdentity(host) ||
     !validGroupId(nonce) ||
@@ -178,6 +294,8 @@ export function grantRecord(value: unknown): RollingGrant {
     !validRollingTime(expiresAt) ||
     expiresAt <= issuedAt ||
     expiresAt - issuedAt > ROLLING_GRANT_MS ||
+    (door !== undefined &&
+      (typeof door !== "number" || !Number.isSafeInteger(door) || door < 1)) ||
     !isSignature(signature)
   )
     throw Error("Invalid room admission grant.");
@@ -188,6 +306,7 @@ export function grantRecord(value: unknown): RollingGrant {
     nonce,
     issuedAt,
     expiresAt,
+    ...(door !== undefined && { door: door as number }),
     signature,
   };
 }
@@ -199,6 +318,7 @@ export function grantFields(g: Omit<RollingGrant, "signature">) {
     g.nonce,
     g.issuedAt,
     g.expiresAt,
+    ...(g.door !== undefined ? ["via-door", g.door] : []),
   ];
 }
 export function proofFields(g: RollingGrant) {
@@ -216,6 +336,10 @@ export function proposalRecord(value: unknown): RollingProposal {
       grant: grantRecord(raw.grant),
       proof: raw.proof,
     };
+  }
+  if (value.type === "door") {
+    const raw = exact(value, [...positionKeys, "type", "door"]);
+    return { ...position(raw), type: "door", door: doorRecord(raw.door) };
   }
   if (value.type === "invitation") {
     const reusable = "reusable" in value;
@@ -283,13 +407,15 @@ export function rollingProposalId(value: RollingProposal) {
     ...(p.type === "invitation" && p.reusable ? ["reusable"] : []),
     ...(p.type === "add"
       ? [proofFields(p.grant), p.proof]
-      : [
-          p.type === "invitation"
-            ? p.ticket
-            : p.type === "handoff"
-              ? p.successor
-              : p.departed,
-        ]),
+      : p.type === "door"
+        ? doorFields(p.door)
+        : [
+            p.type === "invitation"
+              ? p.ticket
+              : p.type === "handoff"
+                ? p.successor
+                : p.departed,
+          ]),
   ]);
 }
 export function voteRecord(value: unknown): RollingVote {

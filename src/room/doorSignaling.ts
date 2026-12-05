@@ -22,6 +22,9 @@ export const DOOR_FRAMES_PER_DIRECTION = 64;
 export const DOOR_BYTES_PER_DIRECTION = 256 * 1024;
 /** A knock lasts at most this long on the server. */
 export const DOOR_KNOCK_MS = 60_000;
+/** How long a request on a door socket waits for its answer. A socket the
+ * server is closing may never send one. */
+export const DOOR_REQUEST_MS = 8000;
 
 export type DoorEndReason = "done" | "refused" | "busy" | "gone";
 export type DoorOpenOutcome =
@@ -331,6 +334,8 @@ export type DoorSignalingOptions = {
   /** For tests: the public authority proofs bind when a socket is opened on
    * one worker's own port. Defaults to the URL's host. */
   authority?: string;
+  /** How long a request waits for its answer ({@link DOOR_REQUEST_MS}). */
+  requestMs?: number;
 };
 
 /**
@@ -357,6 +362,7 @@ export class DoorSignaling {
     readonly url: string,
     private readonly login: DoorSigningKey,
     authority?: string,
+    private readonly requestMs = DOOR_REQUEST_MS,
   ) {
     this.host = (authority ?? new URL(url).host).toLowerCase();
     this.closedPromise = new Promise((resolve) => {
@@ -372,7 +378,13 @@ export class DoorSignaling {
     const url = doorSocketUrl(signalUrl);
     const login = await newDoorSigningKey();
     const ws = options.webSocket?.(url) ?? new WebSocket(url);
-    const socket = new DoorSignaling(ws, url, login, options.authority);
+    const socket = new DoorSignaling(
+      ws,
+      url,
+      login,
+      options.authority,
+      options.requestMs,
+    );
     return socket.start(options);
   }
 
@@ -568,18 +580,24 @@ export class DoorSignaling {
   }
 
   private request(frame: Frame & { requestId: string }): Promise<Frame> {
-    return new Promise((resolve, reject) => {
-      if (this.closedError) {
-        reject(this.closedError);
-        return;
-      }
-      this.pending.set(frame.requestId, { resolve, reject });
-      try {
-        this.send(frame);
-      } catch (error) {
-        this.pending.delete(frame.requestId);
-        reject(error);
-      }
+    const { promise, resolve, reject } = Promise.withResolvers<Frame>();
+    if (this.closedError) {
+      reject(this.closedError);
+      return promise;
+    }
+    const unanswered = setTimeout(
+      () => reject(new DoorClosedError("The signaling server did not answer.")),
+      this.requestMs,
+    );
+    this.pending.set(frame.requestId, { resolve, reject });
+    try {
+      this.send(frame);
+    } catch (error) {
+      reject(error);
+    }
+    return promise.finally(() => {
+      clearTimeout(unanswered);
+      this.pending.delete(frame.requestId);
     });
   }
 

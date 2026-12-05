@@ -1,4 +1,5 @@
 import {
+  DoorClosedError,
   DoorKnock,
   DoorKnockEnded,
   type DoorEndReason,
@@ -61,6 +62,9 @@ export class FakeDoorServers {
   >();
   /** Opens per origin, in order. */
   readonly opens: string[] = [];
+  /** How many of an origin's next opens get no answer, as on a socket the
+   * server is closing: the request times out. */
+  readonly unanswered = new Map<string, number>();
   connect = async (_url: string, origin: string) =>
     new FakeDoorSocket(this, origin) as unknown as DoorSignaling;
   /** Someone else takes the door at `origin` under `key`, with replace. */
@@ -87,6 +91,11 @@ export class FakeDoorSocket {
     replace = false,
   ) {
     this.server.opens.push(this.origin);
+    const silent = this.server.unanswered.get(this.origin) ?? 0;
+    if (silent > 0) {
+      this.server.unanswered.set(this.origin, silent - 1);
+      throw new DoorClosedError("The signaling server did not answer.");
+    }
     const key = doorKey.publicKey.toBase64(BASE64URL);
     const name = this.origin + locator;
     const existing = this.server.doors.get(name);

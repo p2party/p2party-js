@@ -30,7 +30,9 @@ import { verifyAdmissionHead } from "../../src/room/linkAdmission";
 import {
   BASE64URL,
   DoorKnockEnded,
+  DoorSignaling,
   fromBase64Url,
+  newDoorSigningKey,
 } from "../../src/room/doorSignaling";
 import { doorRank, iceUrlHost, operatorHosts } from "../../src/room/doorKeeper";
 import { DoorNotCurrent } from "../../src/room/connectionProblems";
@@ -299,6 +301,93 @@ describe("finding 2: squatters at lower ranks", () => {
     // Rank 2 was free: the probe opened it and closed it again at once.
     expect(servers.doors.has(order[2] + room.words.locator)).toBe(false);
     keeper.close();
+  });
+});
+
+describe("a doorOpen that gets no answer", () => {
+  const keeperAt = async (silent: number) => {
+    const room = await Room.create();
+    const servers = new FakeDoorServers();
+    const order = ranked(room);
+    room.connect = (url) =>
+      servers.connect(
+        url,
+        origins.find((o) => url.includes(new URL(o).host))!,
+      );
+    servers.unanswered.set(order[0], silent);
+    const keeper = room.keeper(
+      room.founder.card.identity,
+      origins.map(instance),
+    );
+    return { room, servers, order, keeper };
+  };
+  test("is asked again at the same instance, on a new socket", async () => {
+    const { servers, order, keeper } = await keeperAt(2);
+    // Before the timeout existed this never returned.
+    await keeper.evaluate();
+    expect(keeper.held).toBeUndefined();
+    await until(() => !!keeper.held, 6000);
+    expect(keeper.held?.origin).toBe(order[0]);
+    expect(servers.opens.slice(0, 3)).toEqual([order[0], order[0], order[0]]);
+    keeper.close();
+  });
+  test("three times in a row: that instance is down, the next rank holds the door", async () => {
+    const { servers, order, keeper } = await keeperAt(3);
+    await keeper.evaluate();
+    await until(() => !!keeper.held, 8000);
+    expect(keeper.held?.origin).toBe(order[1]);
+    expect(servers.opens.filter((o) => o === order[0]).length).toBe(3);
+    keeper.close();
+  });
+  test("a request on a door socket ends when the server stays silent", async () => {
+    // A server that logs a socket in and then answers nothing.
+    const sent: Record<string, unknown>[] = [];
+    const socket = await DoorSignaling.connect("wss://silent.test/ws", {
+      requestMs: 60,
+      webSocket: () => {
+        const ws = {
+          onmessage: undefined as ((e: { data: string }) => void) | undefined,
+          onclose: undefined as unknown,
+          onerror: undefined as unknown,
+          send(data: string) {
+            const frame = JSON.parse(data) as Record<string, unknown>;
+            sent.push(frame);
+            if (frame.type === "challenge")
+              queueMicrotask(() =>
+                ws.onmessage?.({
+                  data: JSON.stringify({
+                    type: "challenge",
+                    protocolVersion: 8,
+                    peerId: "peer",
+                    challengeId: "generation",
+                  }),
+                }),
+              );
+          },
+          close() {},
+        };
+        setTimeout(() =>
+          ws.onmessage?.({
+            data: JSON.stringify({
+              type: "authChallenge",
+              protocolVersion: 8,
+              challenge: "ab".repeat(32),
+            }),
+          }),
+        );
+        return ws as unknown as WebSocket;
+      },
+    });
+    const started = Date.now();
+    await expect(
+      socket.open("cd".repeat(64), await newDoorSigningKey()),
+    ).rejects.toThrow("did not answer");
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(sent.at(-1)?.type).toBe("doorOpen");
+    await expect(socket.close("cd".repeat(64))).rejects.toThrow(
+      "did not answer",
+    );
+    socket.disconnect();
   });
 });
 

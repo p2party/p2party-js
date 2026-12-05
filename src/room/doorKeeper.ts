@@ -46,6 +46,7 @@ import {
 import {
   DoorSignaling,
   type DoorKnock,
+  type DoorOpenOutcome,
   type DoorSigningKey,
 } from "./doorSignaling";
 import { DoorRefusals } from "./doorSession";
@@ -125,6 +126,10 @@ const REPLACED_MS = 2 * 60_000;
 /** A pass this browser sent explains a replacement for this long. */
 const PASS_MS = 60_000;
 const PROBE_MS = 3 * 60_000;
+/** After a `doorOpen` that got no answer, the next attempt waits this long. */
+const UNANSWERED_MS = 1500;
+/** Unanswered opens in a row before an instance counts as down. */
+const UNANSWERED_TRIES = 3;
 const utf8 = new TextEncoder();
 
 /** The holder ranking of one member at one door epoch. */
@@ -190,6 +195,8 @@ export class DoorKeeper {
   private replacedAt = 0;
   /** Opens met by the certified key that no eligible holder announced. */
   private heldTries = 0;
+  /** Opens in a row that got no answer, by instance. */
+  private readonly unanswered = new Map<string, number>();
   private probeTimer?: ReturnType<typeof setTimeout>;
   private closed = false;
   constructor(private readonly host: DoorKeeperHost) {}
@@ -394,26 +401,45 @@ export class DoorKeeper {
       }
       const hosts = operatorHosts(instance);
       this.host.contacted(instance.origin, hosts);
-      let outcome = await socket.open(
-        secrets.keys.locator,
-        secrets.doorKey!,
-        replace,
-      );
-      if (
-        outcome.kind === "held" &&
-        outcome.doorKey === door.doorKey &&
-        !replace &&
-        announced &&
-        announced.holder !== this.host.self &&
-        view.paused?.some((m) => m.identity === announced.holder)
-      ) {
-        replace = true;
+      let outcome: DoorOpenOutcome;
+      try {
         outcome = await socket.open(
           secrets.keys.locator,
           secrets.doorKey!,
-          true,
+          replace,
         );
+        if (
+          outcome.kind === "held" &&
+          outcome.doorKey === door.doorKey &&
+          !replace &&
+          announced &&
+          announced.holder !== this.host.self &&
+          view.paused?.some((m) => m.identity === announced.holder)
+        ) {
+          replace = true;
+          outcome = await socket.open(
+            secrets.keys.locator,
+            secrets.doorKey!,
+            true,
+          );
+        }
+      } catch {
+        // No answer: the server was closing this socket, or it dropped. Ask
+        // the same instance again on a new socket; one that stays silent
+        // counts as down, and the door opens at the next rank.
+        socket.disconnect();
+        const tries = (this.unanswered.get(instance.origin) ?? 0) + 1;
+        if (tries < UNANSWERED_TRIES) {
+          this.unanswered.set(instance.origin, tries);
+          this.replaceNext = replace;
+          this.schedule(UNANSWERED_MS);
+          return;
+        }
+        this.unanswered.delete(instance.origin);
+        this.down.set(instance.origin, Date.now() + DOWN_MS);
+        continue;
       }
+      this.unanswered.delete(instance.origin);
       if (outcome.kind === "opened") {
         this.hold(socket, door, secrets, instance.origin, hosts);
         return;

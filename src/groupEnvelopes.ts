@@ -67,6 +67,14 @@ export interface GroupContentKey {
   /** AES-256-GCM. Nonce = 4 zero bytes || u64 big-endian index; AAD = domain || id || u64(index). */
   seal(index: number, plaintext: Uint8Array): Promise<Uint8Array>;
   open(index: number, ciphertext: Uint8Array): Promise<Uint8Array>;
+  /**
+   * A 64-byte receipt token: HMAC-SHA-512 of `data` under
+   * HKDF-SHA-512(content key, info = "p2party/one-room/receipt/v1" || id).
+   * Only the sender and the recipients of this key can make one, so a member
+   * that forwards the envelope cannot forge it. With one key per recipient
+   * the token is that recipient's alone.
+   */
+  receipt(data: Uint8Array): Promise<Uint8Array>;
   wipe(): void;
 }
 
@@ -81,9 +89,10 @@ export class GroupEnvelopeUnknownKey extends Error {
 }
 
 export interface GroupEnvelopes {
-  /** A signed batch of fresh prekeys addressed to `peer`, enough to bring its unused stock to `target` (2 or 7).
-   *  Returns null when the peer already holds at least `target` unused ones. At most 7 outstanding per peer. */
-  advertise(peer: Uint8Array, target: 2 | 7): Promise<Uint8Array | null>;
+  /** A signed batch of fresh prekeys addressed to `peer`, enough to bring its unused stock to `target` (2 or 7;
+   *  1 for a one-time admission prekey at a door). Returns null when the peer already holds at least `target`
+   *  unused ones. At most 7 outstanding per peer. */
+  advertise(peer: Uint8Array, target: 1 | 2 | 7): Promise<Uint8Array | null>;
   /** Verify (via `verify`, the sender's certified identity) and store an advertisement addressed to this member.
    *  Rejects: wrong scope or addressee, replayed or older identifiers, more than 7 unused, bad sizes. A batch from a
    *  new generation (the peer reloaded) replaces that peer's older unused prekeys. */
@@ -121,6 +130,7 @@ export interface GroupEnvelopes {
 const text = new TextEncoder();
 const DOMAIN = text.encode("p2party/group-envelope/v1");
 const WRAP = text.encode("wrap");
+const RECEIPT = text.encode("p2party/one-room/receipt/v1");
 const VERSION = 1;
 const DIGEST_BYTES = 64;
 const GENERATION_BYTES = 16;
@@ -179,6 +189,19 @@ const contentKey = async (
     false,
     ["encrypt", "decrypt"],
   );
+  const receiptSecret = await hkdfSha512Expand(
+    await hkdfSha512Extract(DOMAIN, raw),
+    concatBytes(RECEIPT, id),
+    64,
+  );
+  let receipts: CryptoKey | null = await crypto.subtle.importKey(
+    "raw",
+    Uint8Array.from(receiptSecret),
+    { name: "HMAC", hash: "SHA-512" },
+    false,
+    ["sign"],
+  );
+  receiptSecret.fill(0);
   const messageId = Uint8Array.from(id);
   const sealed = new Map<number, Uint8Array>();
   const params = (index: number): AesGcmParams => {
@@ -223,8 +246,15 @@ const contentKey = async (
         await crypto.subtle.decrypt(iv, active(), Uint8Array.from(ciphertext)),
       );
     },
+    async receipt(data) {
+      if (!receipts) throw new Error("This group content key was wiped");
+      return new Uint8Array(
+        await crypto.subtle.sign("HMAC", receipts, Uint8Array.from(data)),
+      );
+    },
     wipe() {
       key = null;
+      receipts = null;
       sealed.clear();
     },
   };
@@ -660,8 +690,8 @@ export async function openGroupEnvelopes(
   return {
     async advertise(peer, target) {
       requireOpen();
-      if (target !== 2 && target !== 7)
-        throw new RangeError("The prekey target must be 2 or 7");
+      if (target !== 1 && target !== 2 && target !== 7)
+        throw new RangeError("The prekey target must be 1, 2 or 7");
       const name = peerName(peer, "peer");
       return advertising.runExclusive(async () => {
         requireOpen();

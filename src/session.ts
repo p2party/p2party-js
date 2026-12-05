@@ -28,7 +28,11 @@ export type {
   ConfirmedMessageChannel,
   ConfirmedMessageSuite,
 } from "./cryptography/confirmedMessageChannel";
-import { concatBytes, hkdfSha512Extract } from "./cryptography/webCryptoSha512";
+import {
+  concatBytes,
+  hkdfSha512Expand,
+  hkdfSha512Extract,
+} from "./cryptography/webCryptoSha512";
 export {
   solveAdmissionWork,
   type AdmissionChallenge,
@@ -211,6 +215,9 @@ export type { RoomPqMode } from "./roomPolicy";
  * invalidate.
  */
 export { PROTOCOL_VERSION, WIRE_CHUNK_FRAME_LEN };
+/** The plaintext one uniform cell carries: an `encrypt` of at most this
+ * many bytes returns exactly one frame. */
+export const SESSION_CELL_PLAINTEXT_BYTES = CHUNK_LEN;
 
 /**
  * `decrypt()` rejects with this when the session cannot open the message
@@ -320,6 +327,16 @@ export interface P2PartySession {
   ): Promise<ConfirmedMessageChannel>;
   encrypt(plaintext: Uint8Array): Promise<EncryptedSessionMessage>;
   decrypt(message: EncryptedSessionMessage): Promise<Uint8Array>;
+  /**
+   * A 64-byte secret exported from this live pair's handshake:
+   * HKDF-SHA-512-Expand(pair exporter, "p2party/session/export/v1\0" ‖
+   * label, 64). Both ends derive the same value for the same label; nobody
+   * else can. Use it to authenticate small records beside the uniform cells,
+   * as the room's hop control frames do. Available on a freshly created
+   * session until a confirmed message channel consumes the exporter; a
+   * restored session has none.
+   */
+  exportSecret(label: string): Promise<Uint8Array>;
   /**
    * Store-free sparse-PQ healing for custom transports. Contract: after any of
    * these returns a frame, the caller MUST persist `serialize()` BEFORE
@@ -753,6 +770,21 @@ class Session implements P2PartySession {
       this.#exporter = null;
       this.#confirmed = channel;
       return channel;
+    });
+  }
+
+  async exportSecret(label: string): Promise<Uint8Array> {
+    if (typeof label !== "string" || !label || label.length > 256)
+      throw new TypeError("label must be a short nonempty string");
+    return this.#mutex.runExclusive(async () => {
+      this.#assertLive();
+      if (!this.#exporter)
+        throw new Error("this session has no exporter to derive from");
+      return hkdfSha512Expand(
+        this.#exporter,
+        new TextEncoder().encode("p2party/session/export/v1\0" + label),
+        64,
+      );
     });
   }
 

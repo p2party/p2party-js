@@ -97,6 +97,19 @@ function contentKey(key: CryptoKey, id: Uint8Array): GroupContentKey {
         ),
       );
     },
+    // Key-dependent and deterministic, like the SDK's HMAC token.
+    async receipt(data) {
+      return sha512(
+        id,
+        new Uint8Array(
+          await crypto.subtle.encrypt(
+            params(Number.MAX_SAFE_INTEGER),
+            key,
+            Uint8Array.from(data),
+          ),
+        ),
+      );
+    },
     wipe() {
       wiped = true;
     },

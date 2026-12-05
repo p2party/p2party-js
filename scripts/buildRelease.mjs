@@ -574,6 +574,7 @@ const validatePackList = (packResult, declarationPaths) => {
     "lib/contact-verifier.mjs",
     "lib/room-words.mjs",
     "lib/room.mjs",
+    "lib/room-testing.mjs",
     ...roomModules().map((fileName) => `lib/${fileName}`),
     "lib/session.d.ts",
     "lib/db.worker.js",
@@ -601,6 +602,7 @@ const runtimeArtifacts = [
   "contact-verifier.mjs",
   "room-words.mjs",
   "room.mjs",
+  "room-testing.mjs",
   "libcrypto.wasm",
   "libcrypto.provenance.json",
 ];

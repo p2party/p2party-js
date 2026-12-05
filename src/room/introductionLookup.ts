@@ -1,7 +1,6 @@
 import { roomPilot } from "./environment";
 import type { BlindService } from "./roomOptions";
-
-export const DEFAULT_STUN_URLS = ["stun:stun.p2party.com:3478"];
+import { DEFAULT_STUN_URLS } from "./defaults";
 
 /** What can be disclosed locally before the operator has seen this join. */
 export type IntroductionLookup = {

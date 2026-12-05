@@ -58,7 +58,7 @@ describe("finding 9: every ICE configuration of a room passes R1", () => {
     );
     // The room's links take their list from the link runtime.
     expect(sources["volunteerChannels.ts"]).toMatch(
-      /roomIceConfig\(options\.useStun \? \(options\.lookupUrls \?\? \[\]\) : \[\]\)/u,
+      /iceConfig\(options\.useStun \? \(options\.lookupUrls \?\? \[\]\) : \[\]\)/u,
     );
   });
   test("the transport hands no unfiltered lookup list to a link or an introduction", () => {

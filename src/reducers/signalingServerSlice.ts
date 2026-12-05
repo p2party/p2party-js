@@ -1,4 +1,5 @@
 import { createSlice } from "@reduxjs/toolkit";
+import { DEFAULT_SIGNALING_URL } from "../room/defaults";
 
 import type { PayloadAction } from "@reduxjs/toolkit";
 
@@ -10,7 +11,7 @@ export interface SignalingState {
   refusal?: "version-mismatch";
 }
 
-const defaultServerUrl = "wss://signaling.p2party.com/ws";
+const defaultServerUrl = DEFAULT_SIGNALING_URL;
 
 const initialState: SignalingState = {
   isEstablishingConnection: false,

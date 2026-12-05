@@ -62,6 +62,7 @@ The signer uses the SDK's `ContactSignatureProvider` interface and its suite reg
 - **Invitations:** `rollingInviteLink`, `readRollingInvite`, `rollingReplyText` and `readRollingReply` for the link door; `peerInviteFragment` and `privateGroupInviteFragment` route a pasted link.
 - **Introductions:** `newGroupEntry`, `protectGroupEntry`, `groupEntryLink`, `readGroupEntry`, `listenForGuest` and `enterGroup` introduce a member through stores; `bookOperators` and `operatorAccess` through two chosen operators; `createVolunteerRelay` and `createVolunteerEndpoint` through a volunteer.
 - **Address lookup:** `selectRoomLookup`, `verifyLookupDirectory`, `signRoomLookup` and `verifyRoomLookup` choose and certify which STUN servers a room may use.
+- **Defaults:** `DEFAULT_SIGNALING_URL`, `DEFAULT_STUN_URLS` and `iceConfig(urls)`, the one home of the servers a browser uses until told otherwise, for named rooms too. The module is small and imports nothing else.
 - **Diagnostics:** `connectionAttempt`, `subscribeTimeline` and `timelineReport` record a copyable connection report that names no peer.
 
 The membership, delivery, liveness and envelope records (`rollingGroup*`, `groupEnvelope*`, `dynamicGroup*`) are exported for tests and tools.

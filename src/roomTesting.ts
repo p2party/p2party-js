@@ -1,5 +1,7 @@
 /**
- * A test-only stand-in for the p2party 0.23.0 group envelopes.
+ * p2party/room-testing: a test-only stand-in for the group envelopes, for
+ * the SDK's tests and the tests of applications that run p2party/room. Never
+ * use it where people send real messages.
  *
  * It keeps the interface and the semantics the site relies on: signed
  * per-addressee prekey batches checked through the caller's verify callback,
@@ -18,7 +20,7 @@ import {
   type GroupEnvelopeModule,
   type GroupEnvelopeScope,
   type GroupEnvelopes,
-} from "../../../src/room/groupEnvelopeApi";
+} from "./room/groupEnvelopeApi";
 
 const encoder = new TextEncoder();
 const DOMAIN = encoder.encode("p2party/group-envelope/v1");

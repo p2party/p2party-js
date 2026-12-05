@@ -4,7 +4,7 @@ import {
   readSigningIdentityId,
 } from "../session";
 import type { P2PartySession } from "../session";
-import { roomIceConfig } from "./roomOptions";
+import { iceConfig } from "./defaults";
 import {
   VOLUNTEER_DEFAULT_BYTES,
   VOLUNTEER_INTRO_MS,
@@ -216,7 +216,7 @@ export class VolunteerLink {
   }
   constructor(options: LinkOptions) {
     this.pc = new RTCPeerConnection({
-      ...roomIceConfig(options.useStun ? (options.lookupUrls ?? []) : []),
+      ...iceConfig(options.useStun ? (options.lookupUrls ?? []) : []),
       certificates: options.certificate ? [options.certificate] : undefined,
     });
     const fail = (message: string) => {

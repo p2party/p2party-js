@@ -28,7 +28,7 @@ import {
   fakeGroupEnvelopeModule,
   newFakeStats,
   type FakeEnvelopeStats,
-} from "./support/fakeGroupEnvelopes";
+} from "../../src/roomTesting";
 import { group, type Device } from "./support/rollingGroup";
 
 const encoder = new TextEncoder();

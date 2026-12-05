@@ -18,6 +18,7 @@ export * from "./room/blindConnection";
 export * from "./room/connectionProblems";
 export * from "./room/connectionTimeline";
 export * from "./room/cryptoPolicy";
+export * from "./room/defaults";
 export * from "./room/doorAdmission";
 export * from "./room/doorAnnouncements";
 export * from "./room/doorKeeper";

@@ -1,3 +1,4 @@
+import { DEFAULT_STUN_URLS } from "../room/defaults";
 import { directIceConfiguration } from "../utils/directIce";
 import { createSlice } from "@reduxjs/toolkit";
 import { isUUID } from "../utils/formatValidation";
@@ -355,10 +356,7 @@ export interface ManagedRoom extends Room {
 
 export const defaultRTCConfig = {
   iceServers: [
-    {
-      // Use single STUN URL - multiple STUN servers slow down ICE gathering
-      urls: "stun:stun.p2party.com:3478",
-    },
+    { urls: [...DEFAULT_STUN_URLS] },
     // No TURN entry here on purpose: relay credentials are short-lived and
     // bound to this client's identity, so they cannot be a static default.
     // The signaling server issues them with the room response and

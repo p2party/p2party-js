@@ -1,3 +1,4 @@
+import { DEFAULT_SIGNALING_URL } from "./room/defaults";
 import { isSigningIdentityId } from "./utils/identityRole";
 import {
   normalizeNamedRoomName,
@@ -490,8 +491,7 @@ const completeSignalingRoomJoin = (
 
 const connect = async (
   roomUrl: string,
-  signalingServerUrl = "wss://signaling.p2party.com/ws",
-  // signalingServerUrl = "ws://localhost:3001/ws",
+  signalingServerUrl = DEFAULT_SIGNALING_URL,
   rtcConfig?: RTCConfiguration,
   options: ConnectRoomOptions = {},
 ) => {
@@ -887,8 +887,7 @@ const onMessage = (
 
 const connectToSignalingServer = async (
   roomUrl: string,
-  signalingServerUrl = "wss://signaling.p2party.com/ws",
-  // signalingServerUrl = "ws://localhost:3001/ws",
+  signalingServerUrl = DEFAULT_SIGNALING_URL,
 ) => {
   await connect(roomUrl, signalingServerUrl);
 };

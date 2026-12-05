@@ -8,8 +8,8 @@ import {
   type IntroductionLookup,
 } from "./introductionLookup";
 
-import { DEFAULT_SIGNALING_URL, type PrivateOptions } from "./roomOptions";
-import { DEFAULT_STUN_URLS } from "./introductionLookup";
+import type { PrivateOptions } from "./roomOptions";
+import { DEFAULT_SIGNALING_URL, DEFAULT_STUN_URLS } from "./defaults";
 
 /** Public role and operator identity. An invitation hint still needs its
  * origin verified before the browser may contact the STUN endpoint. */

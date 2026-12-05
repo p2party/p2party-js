@@ -1,3 +1,4 @@
+import { DEFAULT_STUN_URLS, iceConfig } from "../../room/defaults";
 import { createApi } from "@reduxjs/toolkit/query";
 
 import webrtcBaseQuery from "./baseQuery";
@@ -73,12 +74,7 @@ const webrtcApi = createApi({
       // spread through, so a future parameter cannot be lost the same way.
       query: ({
         rtcConfig = {
-          iceServers: [
-            {
-              // Use single STUN URL - multiple STUN servers slow down ICE gathering
-              urls: "stun:stun.p2party.com:3478",
-            },
-          ],
+          ...iceConfig(DEFAULT_STUN_URLS),
           // Pre-allocate ICE candidates for faster connection setup
           iceCandidatePoolSize: 2,
         },

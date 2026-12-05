@@ -23,10 +23,7 @@ export {
   GroupReload,
   takeGroupHandoff,
 } from "../../src/room";
-export {
-  fakeGroupEnvelopeModule,
-  newFakeStats,
-} from "../room/support/fakeGroupEnvelopes";
+export { fakeGroupEnvelopeModule, newFakeStats } from "../../src/roomTesting";
 
 /** Configure the room for this page. The WASM is fetched once, from the
  * harness server, and each caller receives its own copy. */

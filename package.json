@@ -84,6 +84,10 @@
       "types": "./lib/room.d.ts",
       "import": "./lib/room.mjs"
     },
+    "./room-testing": {
+      "types": "./lib/roomTesting.d.ts",
+      "import": "./lib/room-testing.mjs"
+    },
     "./docs/room-api.md": "./docs/room-api.md",
     "./docs/one-room.md": "./docs/one-room.md"
   },
@@ -108,6 +112,7 @@
     "lib/contact-verifier.mjs",
     "lib/room-words.mjs",
     "lib/room.mjs",
+    "lib/room-testing.mjs",
     "lib/room/*.mjs",
     "lib/libcrypto.wasm",
     "lib/libcrypto.provenance.json",
@@ -137,8 +142,8 @@
     "dist:map": "rm -rf lib/*.map lib/**/*.map",
     "dist": "npm run dist:worker && npm run dist:package && npm run copy:wasm",
     "release:pack": "node scripts/buildRelease.mjs",
-    "format": "bun prettier --write '.github/**/*.{yml,yaml}' 'scripts/**/*.{js,mjs,ts,json}' 'examples/**/*.ts' '*.{json,mjs,ts}' README.md ROADMAP.md CHANGELOG.md SECURITY.md CONTRIBUTING.md THIRD_PARTY_NOTICES.md 'docs/{getting-started.md,session-api.md,protocol-v4-security.md,references.md,room-api.md}' 'src/cryptography/{mnemonic.ts,random.ts,testModule.ts,wasmLoader.ts}' 'tests/cryptography/pake_ratchet.test.ts' 'src/handlers/{handleHandshake.ts,ratchetPersist.ts}' 'tests/handlers/handleHandshake.test.ts' src/index.ts src/session.ts src/room.ts 'src/room/*.ts' 'tests/room/**/*.ts' && clang-format -i src/cryptography/mlkem*.[ch]",
-    "format:check": "bun prettier --check '.github/**/*.{yml,yaml}' 'scripts/**/*.{js,mjs,ts,json}' 'examples/**/*.ts' '*.{json,mjs,ts}' README.md ROADMAP.md CHANGELOG.md SECURITY.md CONTRIBUTING.md THIRD_PARTY_NOTICES.md 'docs/{getting-started.md,session-api.md,protocol-v4-security.md,references.md,room-api.md}' 'src/cryptography/{mnemonic.ts,random.ts,testModule.ts,wasmLoader.ts}' 'tests/cryptography/pake_ratchet.test.ts' 'src/handlers/{handleHandshake.ts,ratchetPersist.ts}' 'tests/handlers/handleHandshake.test.ts' src/index.ts src/session.ts src/room.ts 'src/room/*.ts' 'tests/room/**/*.ts' && clang-format --dry-run --Werror src/cryptography/mlkem*.[ch]",
+    "format": "bun prettier --write '.github/**/*.{yml,yaml}' 'scripts/**/*.{js,mjs,ts,json}' 'examples/**/*.ts' '*.{json,mjs,ts}' README.md ROADMAP.md CHANGELOG.md SECURITY.md CONTRIBUTING.md THIRD_PARTY_NOTICES.md 'docs/{getting-started.md,session-api.md,protocol-v4-security.md,references.md,room-api.md}' 'src/cryptography/{mnemonic.ts,random.ts,testModule.ts,wasmLoader.ts}' 'tests/cryptography/pake_ratchet.test.ts' 'src/handlers/{handleHandshake.ts,ratchetPersist.ts}' 'tests/handlers/handleHandshake.test.ts' src/index.ts src/session.ts src/room.ts src/roomTesting.ts 'src/room/*.ts' 'tests/room/**/*.ts' && clang-format -i src/cryptography/mlkem*.[ch]",
+    "format:check": "bun prettier --check '.github/**/*.{yml,yaml}' 'scripts/**/*.{js,mjs,ts,json}' 'examples/**/*.ts' '*.{json,mjs,ts}' README.md ROADMAP.md CHANGELOG.md SECURITY.md CONTRIBUTING.md THIRD_PARTY_NOTICES.md 'docs/{getting-started.md,session-api.md,protocol-v4-security.md,references.md,room-api.md}' 'src/cryptography/{mnemonic.ts,random.ts,testModule.ts,wasmLoader.ts}' 'tests/cryptography/pake_ratchet.test.ts' 'src/handlers/{handleHandshake.ts,ratchetPersist.ts}' 'tests/handlers/handleHandshake.test.ts' src/index.ts src/session.ts src/room.ts src/roomTesting.ts 'src/room/*.ts' 'tests/room/**/*.ts' && clang-format --dry-run --Werror src/cryptography/mlkem*.[ch]",
     "lint": "eslint --config eslint.config.mjs .",
     "test": "bun test ./tests",
     "test:reverse": "node scripts/testOrder.mjs --reverse",

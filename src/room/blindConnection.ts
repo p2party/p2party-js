@@ -9,8 +9,7 @@ import { type BlindChatInvite } from "./blindChatInvite";
 import { activateHosted } from "./hostedBlindChat";
 import { discoveryProblem, IntroductionError } from "./connectionProblems";
 import { roomCryptoEnabled } from "./cryptoPolicy";
-import { DEFAULT_STUN_URLS } from "./introductionLookup";
-import { roomIceConfig } from "./roomOptions";
+import { DEFAULT_STUN_URLS, iceConfig } from "./defaults";
 const introductionProgress: Record<Exclude<Stage, "authenticated">, string> = {
   discovery: "Looking for the other browser. Keep both tabs open…",
   identity: "Found the other browser. Checking the invitation…",
@@ -60,10 +59,10 @@ export async function connectBlindPeer(options: Options): Promise<BrowserPeer> {
       ? []
       : access && options.afterActivation
         ? await options.afterActivation(access.contactedStores, signal)
-        : (options.lookupUrls ?? DEFAULT_STUN_URLS);
+        : (options.lookupUrls ?? [...DEFAULT_STUN_URLS]);
   const urls = options.filterLookup ? options.filterLookup(chosen) : chosen;
   signal.throwIfAborted();
-  const rtc = roomIceConfig(urls);
+  const rtc = iceConfig(urls);
   const remainingMs = access?.remainingMs ?? roomPilot().seconds * 1000;
   options.onAdmission?.(Date.now() + remainingMs);
   const deadline = new AbortController();

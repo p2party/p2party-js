@@ -1,8 +1,5 @@
 import type { OperatorService } from "./introductionOperators";
 
-/** The server a browser uses until Settings names another. */
-export const DEFAULT_SIGNALING_URL = "wss://signaling.p2party.com/ws";
-
 export type BlindService =
   | OperatorService
   | { kind: "custom"; origins: [string, string]; windowMs: number }
@@ -16,10 +13,6 @@ export type PrivateOptions = {
   inviterOnly: boolean;
   service?: BlindService;
 };
-
-export function roomIceConfig(urls: string[]): RTCConfiguration {
-  return { iceServers: urls.length ? [{ urls }] : [] };
-}
 
 export function operatorOrigin(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 512 || !URL.canParse(value))

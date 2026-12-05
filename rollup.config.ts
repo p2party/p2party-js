@@ -118,6 +118,13 @@ const wordSuggestionsConfig = {
   output: { file: path.join(dir, "room-words.mjs"), format: "es" },
 };
 
+// p2party/room-testing: the test stand-in for group envelopes, one file.
+const roomTestingConfig = {
+  input: "src/roomTesting.ts",
+  plugins: createPlugins(false),
+  output: { file: path.join(dir, "room-testing.mjs"), format: "es" },
+};
+
 // p2party/room is browser ESM, one output file per source module, so an
 // application's bundler can split it the way it splits its own code: a page
 // that only parses an invitation link does not load the room transport.
@@ -204,11 +211,18 @@ const rootConfigs = [
 export default isRoomOnly
   ? [roomConfig]
   : isSessionOnly
-    ? [sessionConfig, verifierConfig, wordSuggestionsConfig, roomConfig]
+    ? [
+        sessionConfig,
+        verifierConfig,
+        wordSuggestionsConfig,
+        roomConfig,
+        roomTestingConfig,
+      ]
     : [
         ...rootConfigs,
         sessionConfig,
         verifierConfig,
         wordSuggestionsConfig,
         roomConfig,
+        roomTestingConfig,
       ];

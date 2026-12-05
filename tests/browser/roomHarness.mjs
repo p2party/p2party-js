@@ -1,4 +1,4 @@
-/* global Bun */
+/* global Bun, Buffer */
 /**
  * Shared helpers for the room's browser harnesses.
  *
@@ -7,8 +7,11 @@
  * Chromium context. Every page counts what it hands to
  * `RTCDataChannel.prototype.send` (strings by UTF-8 length, binary by byte
  * length), per channel and in total, and every group record it sends, by
- * kind. A page may not contact anything but the harness server and opens no
- * signaling socket: members meet through codes passed by `page.evaluate`.
+ * kind. A page may not contact anything but the harness server, the STUN
+ * servers a test gives it and the signaling servers of a door: members meet
+ * through codes passed by `page.evaluate`. Every page records the ICE
+ * servers of each peer connection it makes, each description and candidate
+ * it applies, and its own local descriptions, for the R1 and R2 checks.
  *
  * Playwright is not an SDK dependency. Set PLAYWRIGHT_MODULE to an installed
  * copy's entry, for example `.../node_modules/playwright/index.mjs`.
@@ -89,7 +92,19 @@ export async function openHarness() {
     await page.goto(origin);
     const sockets = [];
     page.on("websocket", (socket) => {
-      const entry = { url: socket.url(), closed: false };
+      // The kinds of frame the server sent, for a report that explains a
+      // failure.
+      const entry = { url: socket.url(), closed: false, received: [] };
+      socket.on("framereceived", ({ payload }) => {
+        try {
+          const frame = JSON.parse(String(payload));
+          entry.received.push(
+            frame.type + (frame.reason ? ":" + frame.reason : ""),
+          );
+        } catch {
+          entry.received.push("?");
+        }
+      });
       sockets.push(entry);
       socket.on("close", () => {
         entry.closed = true;
@@ -103,6 +118,8 @@ export async function openHarness() {
       fakeEnvelopes: !!options.fakeEnvelopes,
       door: options.door,
       arrive: options.arrive,
+      lookupUrls: options.lookupUrls,
+      useStun: options.useStun,
     });
     const peer = { p: page, card, context, name, sockets };
     peers.push(peer);
@@ -197,14 +214,35 @@ async function start(a) {
       ).length,
     };
   };
-  // The room is told to use no address helper; any ICE server is an error.
+  // Each peer connection's ICE servers, every description and candidate the
+  // page applies, and the descriptions it makes (R1 and R2 checks).
   const Native = window.RTCPeerConnection;
   window.pcs = [];
+  window.iceServers = [];
+  window.applied = [];
+  window.local = [];
   window.RTCPeerConnection = class extends Native {
     constructor(config) {
-      if (config?.iceServers?.length) throw new Error("Unexpected ICE server");
       super(config);
+      window.iceServers.push(
+        (config?.iceServers ?? []).flatMap((s) => [s.urls].flat()),
+      );
       window.pcs.push(this);
+      this.addEventListener("icecandidate", (event) => {
+        if (event.candidate) window.local.push(event.candidate.candidate);
+      });
+    }
+    setRemoteDescription(description) {
+      window.applied.push(description?.sdp ?? "");
+      return super.setRemoteDescription(description);
+    }
+    addIceCandidate(candidate) {
+      if (candidate?.candidate) window.applied.push(candidate.candidate);
+      return super.addIceCandidate(candidate);
+    }
+    async setLocalDescription(description) {
+      await super.setLocalDescription(description);
+      window.local.push(this.localDescription?.sdp ?? "");
     }
   };
   window.chat = [];
@@ -253,11 +291,12 @@ async function start(a) {
       name: a.name,
       founder: a.founder,
       allowDirect: a.allowDirect,
-      useStun: false,
+      useStun: a.useStun ?? false,
+      ...(a.lookupUrls && { confirmLookup: async () => a.lookupUrls }),
       ...(door && {
         door: {
           ...door,
-          ...(a.founder && a.door.open && { open: {} }),
+          ...(a.founder && a.door.open && { open: true }),
           ...(entered && { entered }),
         },
       }),
@@ -376,4 +415,48 @@ export function sentBetween(before, after, roles) {
       ...(Object.keys(refused).length && { refused }),
     };
   });
+}
+
+/**
+ * A STUN server on a port of its own, so requests count per page: it answers
+ * every Binding request with the sender's address. `hostname` 127.0.0.1;
+ * pages reach a second operator's servers as `localhost`, so the two
+ * operators have different hosts on one machine.
+ */
+export async function stunServer() {
+  const counts = { requests: 0 };
+  const socket = await Bun.udpSocket({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      data(sock, buf, port, address) {
+        if (
+          buf.length < 20 ||
+          buf.readUInt16BE(0) !== 0x0001 ||
+          buf.readUInt32BE(4) !== 0x2112a442
+        )
+          return;
+        counts.requests++;
+        const attr = Buffer.alloc(12);
+        attr.writeUInt16BE(0x0020, 0);
+        attr.writeUInt16BE(8, 2);
+        attr.writeUInt8(1, 5);
+        attr.writeUInt16BE(port ^ 0x2112, 6);
+        const ip = address.split(".").map(Number);
+        [0x21, 0x12, 0xa4, 0x42].forEach((x, i) =>
+          attr.writeUInt8((ip[i] ?? 0) ^ x, 8 + i),
+        );
+        const head = Buffer.alloc(20);
+        head.writeUInt16BE(0x0101, 0);
+        head.writeUInt16BE(attr.length, 2);
+        buf.copy(head, 4, 4, 20);
+        sock.send(Buffer.concat([head, attr]), port, address);
+      },
+    },
+  });
+  if (socket.port <= 5000) {
+    socket.close();
+    throw new Error("A STUN server must listen above port 5000.");
+  }
+  return { port: socket.port, counts, close: () => socket.close() };
 }

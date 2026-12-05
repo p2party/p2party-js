@@ -18,6 +18,9 @@ export const BINARY_GROUP_KINDS: ReadonlySet<string> = new Set([
   "group-text",
   "group-file",
   "group-advert",
+  "group-door",
+  "door-admit",
+  "door-reply",
 ]);
 // JSON control records begin with "{". Binary records use a zero tag and a
 // length-prefixed JSON routing header, followed by the binary body.

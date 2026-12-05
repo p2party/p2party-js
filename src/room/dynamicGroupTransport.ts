@@ -58,6 +58,31 @@ import {
 } from "./rollingGroupDelivery";
 import { DynamicGroupLink, type DynamicFrame } from "./dynamicGroupLink";
 import { ControlQueue, EarlyRecords } from "./groupControlQueue";
+import {
+  DoorKeeper,
+  type DoorHeld,
+  type DoorNotice,
+  type DoorSecrets,
+} from "./doorKeeper";
+import {
+  admitThroughCarrier,
+  forwardAdmission,
+  LinkCarrier,
+  type DoorInstance,
+  type DoorRequest,
+  type IntroductionCarrier,
+} from "./doorAdmission";
+import {
+  exportDoorKey,
+  importDoorKey,
+  newDoorSigningKey,
+  signDoor,
+  toBase64Url,
+  verifyDoor,
+  type DoorSignaling,
+  type DoorSigningKey,
+} from "./doorSignaling";
+import { rollingBytes, verifyRollingSignature } from "./rollingGroupKeys";
 import { TextOrder } from "./groupTextOrder";
 import {
   GROUP_ENVELOPE_ADVERT_ENTRY_BYTES,
@@ -75,6 +100,7 @@ import {
   ENVELOPE_CONTROL_KINDS,
   GroupEnvelopeSession,
   forwardedFrame,
+  packSealed,
   sealedFrame,
   packSignedText,
   packSignedWrite,
@@ -116,6 +142,12 @@ import {
   verifyRollingGenesis,
   signRollingStandby,
   verifyRollingStandby,
+  doorHolders,
+  foundingDoor,
+  nextDoor,
+  rollingDoor,
+  signDoorConsent,
+  DoorSuiteUnknown,
   type RollingDelegation,
   type RollingChain,
   type RollingGenesis,
@@ -166,6 +198,41 @@ export type DynamicGroupState = {
   pendingTexts: { id: string; waiting: string[] }[];
   fileWaiting: string[];
   canInvite: boolean;
+  /** The words-and-PIN door, once the room ever had one. */
+  door?: {
+    state: "on" | "off";
+    epoch: number;
+    /** The door's words, for the invite panel, while it is on. */
+    name?: string;
+    words?: string;
+    /** This browser holds the door at a signaling server now. */
+    holding: boolean;
+    /** The member that announced it holds the door. */
+    holder?: string;
+    /** A door change this browser asked for is waiting for votes. */
+    pending?: true;
+  };
+};
+/** The words-and-PIN door of a room (spec sections 2 to 6). */
+export type DynamicGroupDoorOptions = {
+  /** Signal-role entries of the signed directory. Read only by a member
+   * that holds the door: a private member never contacts its operator. */
+  instances(): Promise<readonly DoorInstance[]>;
+  /** Turn the door on at Create, with fresh words. */
+  open?: { name?: string };
+  /** This browser came in through the door with these words. `holdDoor`:
+   * it agreed to hold the door when no other holder is online, after the
+   * one-line disclosure. */
+  entered?: {
+    origin: string;
+    name: string;
+    words: string;
+    keys?: import("../session").OneRoomDoorKeys;
+    holdDoor: boolean;
+  };
+  onNotice?(notice: DoorNotice): void;
+  /** For tests: open door sockets another way. */
+  connect?(url: string, origin: string): Promise<DoorSignaling>;
 };
 type VerifyIntroducers = (
   operators: import("./introductionOperators").OperatorPair,
@@ -210,6 +277,8 @@ export type DynamicGroupOptions = {
   onError?: (text: string) => void;
   /** The per-recipient envelope implementation. Defaults to the SDK's. */
   envelopes?: GroupEnvelopeModule | (() => Promise<GroupEnvelopeModule>);
+  /** The room's words-and-PIN door. */
+  door?: DynamicGroupDoorOptions;
 };
 export type GroupCheckpoint = {
   version: typeof ROLLING_VERSION;
@@ -223,6 +292,8 @@ export type GroupCheckpoint = {
   recoveryLinks: [string, GroupEntry][];
   introduction?: GroupIntroductionContact;
   roomRecovery?: RecoveryContact;
+  /** The door's words, and its key's seed for an eligible holder. */
+  door?: { epoch: number; name: string; words: string; seed?: string };
 };
 type RecoveryContact = { coordinator: string; anchor: string } & (
   { route: "invitation" } | { route: "members"; key: string; secret: string }
@@ -281,6 +352,7 @@ export type DynamicGroup = {
     ticket?: string,
     handCarried?: boolean,
     roomReturn?: "member-link" | "members-only",
+    via?: { door: number },
   ): Promise<DynamicGroupInvite>;
   waitForAdmission(
     invite: DynamicGroupInvite,
@@ -314,6 +386,11 @@ export type DynamicGroup = {
   ): Promise<void>;
   leave(): Promise<void>;
   close(): void;
+  /**
+   * Turn the words-and-PIN door on, with fresh words, or off. Resolves once
+   * the room certified the change: the words to show while it is on.
+   */
+  setDoor(on: boolean): Promise<{ name: string; words: string } | null>;
 };
 export const newDynamicGroupId = () =>
   hex(crypto.getRandomValues(new Uint8Array(16)));
@@ -335,6 +412,8 @@ type Sponsor = {
   done: ReturnType<typeof deferred<boolean>>;
   voted: boolean;
   accepting: boolean;
+  /** An admission through the door of this epoch. */
+  door?: number;
 };
 type Poll = {
   proposal: RollingProposal;
@@ -387,10 +466,31 @@ export async function createDynamicGroup(
     signer = await createRollingSigner(identity),
     voter = createRollingVoter(signer);
   const saved = options.restored?.state;
+  // The door's words, and the door key's seed while this member may hold it.
+  let doorWords:
+    | {
+        name: string;
+        words: string;
+        keys: import("../session").OneRoomDoorKeys;
+      }
+    | undefined;
+  let doorKey: { epoch: number; key: DoorSigningKey; seed: string } | undefined;
+  let founding: import("./rollingGroupMembership").DoorRecord | undefined;
+  if (options.founder && !saved && options.door?.open) {
+    const fresh = await sdk.createOneRoomDoor(options.door.open.name ?? "");
+    const key = await newDoorSigningKey();
+    doorWords = { name: fresh.name, words: fresh.words, keys: fresh };
+    doorKey = { epoch: 1, key, seed: await exportDoorKey(key) };
+    founding = foundingDoor(
+      self,
+      fresh.locatorCommitment,
+      toBase64Url(key.publicKey),
+    );
+  }
   let chain: RollingChain | undefined =
     saved?.chain ??
     (options.founder
-      ? await createRollingGenesis(groupId, contact, signer)
+      ? await createRollingGenesis(groupId, contact, signer, true, founding)
       : undefined);
   let view: RollingView | undefined = chain
     ? await verifyRollingChain(chain)
@@ -407,6 +507,29 @@ export async function createDynamicGroup(
       throw Error("The saved identity is outside the certified group.");
     restoreVoteCheckpoint(signer, view, saved?.vote);
   }
+  const entered = options.door?.entered;
+  if (entered)
+    doorWords = {
+      name: entered.name,
+      words: entered.words,
+      keys:
+        entered.keys ??
+        (await sdk.deriveOneRoomDoor(entered.name, entered.words)),
+    };
+  if (saved?.door && view?.door?.state === "on") {
+    const keys = await sdk.deriveOneRoomDoor(saved.door.name, saved.door.words);
+    if (keys.locatorCommitment === view.door.locatorCommitment) {
+      doorWords = { name: keys.name, words: saved.door.words, keys };
+      if (saved.door.seed && saved.door.epoch === view.door.epoch)
+        doorKey = {
+          epoch: saved.door.epoch,
+          key: await importDoorKey(view.door.doorKey!, saved.door.seed),
+          seed: saved.door.seed,
+        };
+    }
+  }
+  // R1: whether this browser contacted the door's operator for this room.
+  let doorContacted = !!entered;
   // A restored identity and room chain have been verified locally. Confirm
   // the named lookup origin before any edge or recovery listener can start.
   const lookupUrls = (await options.confirmLookup?.()) ?? [];
@@ -820,6 +943,505 @@ export async function createDynamicGroup(
       ]),
     ].find((id) => id !== view?.host && online(id));
   }
+  // ------------------------------------------------ the words-and-PIN door
+  const utf8 = new TextEncoder();
+  /** A door change this browser proposed, kept until it is certified. */
+  let pendingDoor:
+    | {
+        words: NonNullable<typeof doorWords>;
+        key: NonNullable<typeof doorKey>;
+      }
+    | undefined;
+  let doorChanging = false;
+  /** What this member knows of the current door, if it is on. */
+  function doorSecrets(): DoorSecrets | undefined {
+    const door = view?.door;
+    if (
+      door?.state !== "on" ||
+      !doorWords ||
+      doorWords.keys.locatorCommitment !== door.locatorCommitment
+    )
+      return;
+    const key =
+      doorKey?.epoch === door.epoch &&
+      toBase64Url(doorKey.key.publicKey) === door.doorKey
+        ? doorKey
+        : undefined;
+    return {
+      epoch: door.epoch,
+      name: doorWords.name,
+      words: doorWords.words,
+      keys: doorWords.keys,
+      ...(key && { doorKey: key.key, seed: key.seed }),
+    };
+  }
+  /** Only one admission runs at a time: the room has one sponsor. */
+  let admissions: Promise<unknown> = Promise.resolve();
+  function queueAdmission(task: () => Promise<void>) {
+    const run = admissions.then(task, task);
+    admissions = run.catch(() => {});
+    return run;
+  }
+  // Door sessions this browser forwards (holder) or answers (coordinator).
+  const doorLinks = new Map<string, LinkCarrier>();
+  /** Run a door arrival's exchange: here when this browser coordinates,
+   * otherwise in-band through its link to the coordinator, unread. */
+  async function doorAdmit(
+    request: DoorRequest,
+    carrier: IntroductionCarrier,
+    knockId: string,
+    signal: AbortSignal,
+  ) {
+    const v = view;
+    if (!v || v.door?.state !== "on" || !localMember())
+      throw Error("The door is closed.");
+    if (v.host === self) {
+      const door = v.door.epoch;
+      await queueAdmission(() =>
+        admitThroughCarrier(carrier, request, {
+          group: api,
+          module: envelopeModule,
+          anchor: v.anchor,
+          coordinator: self,
+          signer,
+          knockId,
+          door,
+          wasmBinary,
+          signal,
+        }),
+      );
+      return;
+    }
+    const host = v.host;
+    const link = new LinkCarrier(knockId, "door-admit", (frame) =>
+      route(host, frame as DynamicFrame),
+    );
+    doorLinks.set(knockId, link);
+    try {
+      await forwardAdmission(carrier, link, request, signal);
+    } finally {
+      doorLinks.delete(knockId);
+      link.close();
+    }
+  }
+  /** door-admit, door-reply and door-cancel records on a member link. */
+  async function onDoorRecord(from: string, f: DynamicFrame) {
+    const knock = f.knock;
+    if (typeof knock !== "string" || !/^[A-Za-z0-9_-]{22}$/u.test(knock))
+      return;
+    if (f.kind === "door-cancel") {
+      doorLinks.get(knock)?.cancel();
+      return;
+    }
+    if (
+      typeof f.seq !== "number" ||
+      !Number.isSafeInteger(f.seq) ||
+      !(f.bytes instanceof Uint8Array)
+    )
+      return;
+    if (f.kind === "door-reply") {
+      if (from === view?.host) doorLinks.get(knock)?.push(f.seq, f.bytes);
+      return;
+    }
+    const v = view;
+    // Only an eligible holder forwards arrivals, and only to the coordinator.
+    if (
+      !v ||
+      v.host !== self ||
+      v.door?.state !== "on" ||
+      !doorHolders(v).includes(from)
+    )
+      return;
+    const known = doorLinks.get(knock);
+    if (known) {
+      known.push(f.seq, f.bytes);
+      return;
+    }
+    if (f.seq !== 0 || doorLinks.size >= 4) return;
+    let request: DoorRequest;
+    try {
+      const raw = JSON.parse(new TextDecoder().decode(f.bytes)) as DoorRequest;
+      if (
+        raw?.t !== "request" ||
+        (raw.kind !== "join" &&
+          (raw.kind !== "return" || !isGroupIdentity(raw.seat)))
+      )
+        return;
+      request = raw;
+    } catch {
+      return;
+    }
+    const link = new LinkCarrier(
+      knock,
+      "door-reply",
+      (frame) => route(from, frame as DynamicFrame),
+      0,
+      1,
+    );
+    doorLinks.set(knock, link);
+    const door = v.door.epoch;
+    const signal = AbortSignal.any([
+      lifetime.signal,
+      AbortSignal.timeout(58_000),
+    ]);
+    void queueAdmission(() =>
+      admitThroughCarrier(link, request, {
+        group: api,
+        module: envelopeModule,
+        anchor: v.anchor,
+        coordinator: self,
+        signer,
+        knockId: knock,
+        door,
+        wasmBinary,
+        signal,
+      }),
+    )
+      .catch(() => {})
+      .finally(() => {
+        if (doorLinks.get(knock) === link) doorLinks.delete(knock);
+      });
+  }
+  const doorHeldBytes = (anchor: string, held: DoorHeld) =>
+    rollingBytes("door-held", [
+      anchor,
+      held.holder,
+      held.epoch,
+      held.origin,
+      held.hosts,
+      held.at,
+    ]);
+  let lastHeld: DynamicFrame | undefined;
+  /** Tell the room this browser holds the door, or stopped holding it. */
+  function announceDoor(
+    held: { epoch: number; origin: string; hosts: string[] } | null,
+  ) {
+    const v = view;
+    if (!v || !localMember()) return;
+    const record: DoorHeld = held
+      ? { holder: self, ...held, at: Date.now() }
+      : {
+          holder: self,
+          epoch: v.door?.epoch ?? 0,
+          origin: "",
+          hosts: [],
+          at: Date.now(),
+        };
+    void signer
+      .sign(doorHeldBytes(v.anchor, record))
+      .then((signature) => {
+        if (view !== v || closed) return;
+        lastHeld = { kind: "door-held", ...record, signature };
+        for (const [id, edge] of edges)
+          if (edge.ready && member(id))
+            void edge.send(lastHeld).catch(() => {});
+        void shareDoorSecrets();
+      })
+      .catch(() => {});
+  }
+  async function onDoorHeld(
+    edge: DynamicGroupLink,
+    from: string,
+    f: DynamicFrame,
+  ) {
+    const v = view;
+    if (
+      !v ||
+      typeof f.holder !== "string" ||
+      !member(f.holder) ||
+      (from !== f.holder && from !== v.host) ||
+      typeof f.epoch !== "number" ||
+      typeof f.origin !== "string" ||
+      f.origin.length > 512 ||
+      !Array.isArray(f.hosts) ||
+      f.hosts.length > 16 ||
+      !f.hosts.every((h) => typeof h === "string" && h.length <= 255) ||
+      typeof f.at !== "number" ||
+      typeof f.signature !== "string"
+    )
+      return;
+    const held: DoorHeld = {
+      holder: f.holder,
+      epoch: f.epoch,
+      origin: f.origin,
+      hosts: f.hosts as string[],
+      at: f.at,
+    };
+    try {
+      await verifyRollingSignature(
+        held.holder,
+        doorHeldBytes(v.anchor, held),
+        f.signature,
+      );
+    } catch {
+      return;
+    }
+    keeper?.heardHolder(held);
+    // The coordinator passes a holder's announcement on to the others.
+    if (self === v.host && from === held.holder)
+      for (const [id, other] of edges)
+        if (other !== edge && other.ready && member(id))
+          void other.send(f).catch(() => {});
+    changed();
+  }
+  /** door-pass: the holder asks the first-ranked member to take over. */
+  function passDoor(to: string, epoch: number) {
+    const path = sendPath(to);
+    if (path)
+      void route(path, { kind: "door-pass", to, epoch }).catch(() => {});
+  }
+  async function onDoorPass(from: string, f: DynamicFrame) {
+    const v = view;
+    if (!v || typeof f.to !== "string" || typeof f.epoch !== "number") return;
+    if (f.to === self) {
+      if (doorHolders(v).includes(from)) keeper?.takeOver(f.epoch);
+      return;
+    }
+    if (self === v.host && member(f.to) && online(f.to))
+      await route(f.to, f).catch(() => {});
+  }
+  // Members this browser gave the door's words ("w") or key ("k") to.
+  const doorShared = new Map<string, string>();
+  /** The opener, or whoever holds the door, gives every member the words
+   * and every eligible holder the door key, sealed to each alone. */
+  async function shareDoorSecrets() {
+    const secrets = doorSecrets(),
+      v = view;
+    if (!secrets?.doorKey || !v || closed || !localMember()) return;
+    if (!keeper?.held && v.door?.by !== self) return;
+    const eligible = new Set(doorHolders(v));
+    for (const m of v.members) {
+      const id = m.identity;
+      if (id === self || !pathTo(id)) continue;
+      const level = `${String(secrets.epoch)}:${eligible.has(id) ? "k" : "w"}`;
+      if (doorShared.get(id) === level) continue;
+      doorShared.set(id, level);
+      void sendDoorSecret(id, secrets, eligible.has(id)).catch(() => {
+        if (doorShared.get(id) === level) doorShared.delete(id);
+      });
+    }
+  }
+  async function sendDoorSecret(
+    to: string,
+    secrets: DoorSecrets,
+    withKey: boolean,
+  ) {
+    const session = await envelopes();
+    const v = view;
+    if (!session || !v) throw Error("The room is not ready.");
+    const seed = withKey ? (secrets.seed ?? "") : "";
+    const signature = await signer.sign(
+      rollingBytes("door-secret", [
+        v.anchor,
+        self,
+        to,
+        secrets.epoch,
+        secrets.name,
+        secrets.words,
+        seed,
+      ]),
+    );
+    const { key } = await session.seal([to], lifetime.signal);
+    if (!key) throw Error("No prekey of this member yet.");
+    let body: Uint8Array<ArrayBuffer>;
+    try {
+      body = (await key.key.seal(
+        0,
+        utf8.encode(
+          JSON.stringify({
+            epoch: secrets.epoch,
+            name: secrets.name,
+            words: secrets.words,
+            seed,
+            signature,
+          }),
+        ),
+      )) as Uint8Array<ArrayBuffer>;
+    } finally {
+      key.key.wipe();
+    }
+    const digest = (await session.digest(to)).hex;
+    const capsule = key.capsules.get(digest);
+    const path = sendPath(to);
+    if (!capsule || !path || view !== v) throw Error("The member moved.");
+    await route(
+      path,
+      packSealed(
+        {
+          kind: "group-door",
+          head: v.head,
+          epoch: v.epoch,
+          author: self,
+          envelope: key.envelope,
+          index: 0,
+          ...(path !== to && { targets: [to] }),
+        },
+        body,
+        [[digest, capsule]],
+      ),
+    );
+  }
+  async function onDoorSecret(source: string, f: DynamicFrame) {
+    const current = view;
+    if (!current || !localMember()) return;
+    const author = f.author;
+    if (
+      typeof author !== "string" ||
+      author === self ||
+      !member(author) ||
+      (source !== author && source !== current.host) ||
+      !isRollingDigest(f.envelope) ||
+      f.index !== 0
+    )
+      return;
+    const session = await envelopes();
+    if (!session || view !== current) return;
+    const parts = readSealed(f, 1);
+    if (
+      self === current.host &&
+      source === author &&
+      Array.isArray(f.targets) &&
+      f.targets.length === 1
+    ) {
+      const to = f.targets[0];
+      if (typeof to === "string" && to !== self && member(to) && online(to)) {
+        const frame = forwardedFrame(f, parts, (await session.digest(to)).hex);
+        if (frame) await route(to, frame).catch(() => {});
+      }
+      return;
+    }
+    const capsule = parts.capsules.get(session.self.hex);
+    if (!capsule) return;
+    const plain = await session
+      .open(author, f.envelope, capsule, 0, parts.body)
+      .catch(() => "unknown" as const);
+    if (plain === "unknown" || view !== current) return;
+    const secret = JSON.parse(new TextDecoder().decode(plain)) as Record<
+      string,
+      unknown
+    >;
+    const door = current.door;
+    if (
+      door?.state !== "on" ||
+      secret.epoch !== door.epoch ||
+      typeof secret.name !== "string" ||
+      typeof secret.words !== "string" ||
+      typeof secret.seed !== "string" ||
+      typeof secret.signature !== "string"
+    )
+      return;
+    await verifyRollingSignature(
+      author,
+      rollingBytes("door-secret", [
+        current.anchor,
+        author,
+        self,
+        secret.epoch,
+        secret.name,
+        secret.words,
+        secret.seed,
+      ]),
+      secret.signature,
+    );
+    const keys = await sdk.deriveOneRoomDoor(secret.name, secret.words);
+    if (keys.locatorCommitment !== door.locatorCommitment || view !== current)
+      return;
+    doorWords = { name: keys.name, words: secret.words, keys };
+    if (secret.seed && doorHolders(current).includes(self)) {
+      const key = await importDoorKey(door.doorKey!, secret.seed);
+      const probe = utf8.encode("p2party/door-key-check/v1");
+      if (await verifyDoor(door.doorKey!, probe, await signDoor(key, probe)))
+        doorKey = { epoch: door.epoch, key, seed: secret.seed };
+    }
+    changed();
+  }
+  function doorNotice(notice: DoorNotice) {
+    options.door?.onNotice?.(notice);
+    // A door held under another key belongs to someone outside the room:
+    // turn it on again with new words (owner decision, 5 December).
+    if (notice === "squatted" && !doorChanging)
+      void api
+        .setDoor(true)
+        .then(() => options.door?.onNotice?.("rotated"))
+        .catch(() => {});
+  }
+  /** Ask for a door change and wait until the room certifies it. */
+  async function proposeDoor(
+    v: RollingView,
+    fields: Parameters<typeof rollingDoor>[1],
+    consent?: string,
+  ) {
+    const target = (v.door?.epoch ?? 0) + 1;
+    if (v.host === self) {
+      const task = serialized.then(async () => {
+        if (view === v) await begin(await rollingDoor(v, fields, consent));
+      });
+      serialized = task.catch(() => {});
+      await task;
+    } else
+      await route(v.host, {
+        kind: "door-request",
+        head: v.head,
+        door: fields,
+        ...(consent && { consent }),
+      });
+    const waiting = AbortSignal.any([
+      lifetime.signal,
+      AbortSignal.timeout(45_000),
+    ]);
+    while (!closed && (view?.door?.epoch ?? 0) < target)
+      await until(connectivity.promise, waiting);
+    if (view?.door?.epoch !== target || view.door.state !== fields.state)
+      throw Error("The room did not confirm the door change.");
+  }
+  async function onDoorRequest(from: string, f: DynamicFrame) {
+    const v = view;
+    if (!v || v.host !== self || f.head !== v.head) return;
+    const fields = f.door as Parameters<typeof rollingDoor>[1];
+    if (!fields || typeof fields !== "object") return;
+    // Anyone may close the door; an open door names its own requester.
+    if (fields.state === "on" && fields.by !== from) return;
+    await begin(
+      await rollingDoor(
+        v,
+        fields,
+        typeof f.consent === "string" ? f.consent : undefined,
+      ),
+    );
+  }
+  /** R1: ICE servers without the door operator's hosts unless this browser
+   * contacted that operator for this room. */
+  function iceUrls() {
+    if (doorContacted || !keeper) return lookupUrls;
+    const blocked = keeper.announcedHosts();
+    if (!blocked.size) return lookupUrls;
+    return lookupUrls.filter((url) => {
+      const host = /^(?:stuns?|turns?):\[?([^\]:?/]+)/iu.exec(url)?.[1];
+      return !host || !blocked.has(host.toLowerCase());
+    });
+  }
+  const keeper = options.door
+    ? new DoorKeeper({
+        self,
+        sdk,
+        module: envelopeModule,
+        wasmBinary,
+        view: () => view,
+        reachable: (id) =>
+          online(id) || (!!view && online(view.host) && viaCoordinator.has(id)),
+        secrets: doorSecrets,
+        instances: () => options.door!.instances(),
+        connect: options.door.connect,
+        admit: doorAdmit,
+        announce: announceDoor,
+        pass: passDoor,
+        contacted: () => {
+          doorContacted = true;
+        },
+        notice: doorNotice,
+        changed: () => changed(),
+      })
+    : undefined;
   function snapshot(): DynamicGroupState {
     const voters = view?.members ?? [];
     const members = [...voters, ...(view?.paused ?? [])],
@@ -886,6 +1508,21 @@ export async function createDynamicGroup(
             : !!delegation
           : !!preparedBackup()),
       epoch: view?.epoch ?? 0,
+      ...(view?.door && {
+        door: {
+          state: view.door.state,
+          epoch: view.door.epoch,
+          ...(doorSecrets() && {
+            name: doorSecrets()!.name,
+            words: doorSecrets()!.words,
+          }),
+          holding: !!keeper?.held,
+          ...(keeper?.holder()?.origin && {
+            holder: keeper.holder()!.holder,
+          }),
+          ...((pendingDoor || doorChanging) && { pending: true as const }),
+        },
+      }),
       canInvite:
         !leaveToken &&
         !closed &&
@@ -905,6 +1542,7 @@ export async function createDynamicGroup(
       options.onState?.(state);
       if (outbox.size) scheduleTexts();
       scheduleAdverts();
+      keeper?.schedule();
     }
   }
   function clearAttempt(id: string) {
@@ -1001,7 +1639,7 @@ export async function createDynamicGroup(
         groupId,
         anchor,
         useStun: ice,
-        lookupUrls,
+        lookupUrls: iceUrls(),
       },
       offerer,
       {
@@ -1038,7 +1676,12 @@ export async function createDynamicGroup(
           )
             finishInvite(true);
           if (sponsor?.edge === edge && !sponsor.target && view && chain) {
-            const grant = await authorizeRollingJoin(view, remote, signer);
+            const grant = await authorizeRollingJoin(
+              view,
+              remote,
+              signer,
+              sponsor.door,
+            );
             await edge.send({
               kind: "welcome",
               genesis: chain.genesis,
@@ -1120,7 +1763,13 @@ export async function createDynamicGroup(
           if (
             data.kind === "group-text" ||
             data.kind === "group-file" ||
-            data.kind === "group-receipt"
+            data.kind === "group-receipt" ||
+            data.kind === "group-door" ||
+            data.kind === "door-admit" ||
+            data.kind === "door-reply" ||
+            data.kind === "door-cancel" ||
+            data.kind === "door-held" ||
+            data.kind === "door-pass"
           )
             return receive(edge, data);
           const task = serialized.then(() => receive(edge, data));
@@ -1742,6 +2391,22 @@ export async function createDynamicGroup(
             .get(before.identity)
             ?.close("The roster retired this membership.");
       }
+    if (
+      pendingDoor &&
+      verified.door?.state === "on" &&
+      verified.door.epoch === pendingDoor.key.epoch &&
+      verified.door.doorKey === toBase64Url(pendingDoor.key.key.publicKey)
+    ) {
+      doorWords = pendingDoor.words;
+      doorKey = pendingDoor.key;
+      pendingDoor = undefined;
+    }
+    if (
+      verified.door?.state !== "on" ||
+      verified.door.epoch !== previous.door?.epoch
+    )
+      doorShared.clear();
+    queueMicrotask(() => void shareDoorSecrets());
     if (localMember() && guestInvite) {
       admittedInviteId = guestInvite.id;
       guestInvite = undefined;
@@ -1855,7 +2520,13 @@ export async function createDynamicGroup(
       )
         throw Error("This invitation belongs to another host.");
       observeRollingView(signer, verified);
-      const proof = await proveRollingJoin(verified, s.grant, signer);
+      const proof = await proveRollingJoin(
+        verified,
+        s.grant,
+        signer,
+        options.door?.entered?.holdDoor === true &&
+          (s.grant as RollingGrant).door !== undefined,
+      );
       if (proof.type !== "add" || !same(proof.grant.member, contact))
         throw Error("The admission grant is for another contact.");
       if (s.base) {
@@ -2444,9 +3115,19 @@ export async function createDynamicGroup(
     }
     if (f.kind === "commit") {
       const c = f.cert as RollingCertificate;
-      if (c.proposal.parent === view.head) await apply(c);
-      else if (c.proposal.epoch > view.epoch)
-        await edge.send({ kind: "tip-request" });
+      try {
+        if (c.proposal.parent === view.head) await apply(c);
+        else if (c.proposal.epoch > view.epoch)
+          await edge.send({ kind: "tip-request" });
+      } catch (cause) {
+        // A door suite this browser does not know: leave, never fall back.
+        if (cause instanceof DoorSuiteUnknown) {
+          error(cause.message);
+          close();
+          return;
+        }
+        throw cause;
+      }
       return;
     }
     if (!localMember()) return;
@@ -2530,6 +3211,30 @@ export async function createDynamicGroup(
     }
     if (f.kind === "signal") {
       await signal(from, f);
+      return;
+    }
+    if (
+      f.kind === "door-admit" ||
+      f.kind === "door-reply" ||
+      f.kind === "door-cancel"
+    ) {
+      await onDoorRecord(from, f);
+      return;
+    }
+    if (f.kind === "door-held") {
+      await onDoorHeld(edge, from, f);
+      return;
+    }
+    if (f.kind === "door-pass") {
+      await onDoorPass(from, f);
+      return;
+    }
+    if (f.kind === "door-request") {
+      await onDoorRequest(from, f);
+      return;
+    }
+    if (f.kind === "group-door") {
+      await onDoorSecret(from, f);
       return;
     }
     if (f.kind === "paths" || f.kind === "path-request") {
@@ -3476,6 +4181,9 @@ export async function createDynamicGroup(
     edges.clear();
     clearTimeout(advertTimer);
     clearTimeout(rotateTimer);
+    keeper?.close();
+    for (const link of doorLinks.values()) link.cancel();
+    doorLinks.clear();
     void envelopeSession?.then((session) => session.destroy()).catch(() => {});
     wipeGroupIdentity(identity);
     changed();
@@ -3694,6 +4402,14 @@ export async function createDynamicGroup(
         received: [...received].map(([id, w]) => [id, w.checkpoint()]),
         recoveryLinks: [...recoveryLinks],
         ...(recoveryContact && { roomRecovery: recoveryContact }),
+        ...(doorSecrets() && {
+          door: {
+            epoch: doorSecrets()!.epoch,
+            name: doorSecrets()!.name,
+            words: doorSecrets()!.words,
+            ...(doorSecrets()!.seed && { seed: doorSecrets()!.seed }),
+          },
+        }),
         ...(view.invitation && {
           introduction: contacts.get(view.invitation)?.contact,
         }),
@@ -3782,8 +4498,16 @@ export async function createDynamicGroup(
             );
         });
     },
-    async createInvite(target, ticket, handCarried = true, roomReturn) {
+    async createInvite(target, ticket, handCarried = true, roomReturn, via) {
       live();
+      const door =
+        via?.door !== undefined &&
+        view?.door?.state === "on" &&
+        view.door.epoch === via.door
+          ? via.door
+          : undefined;
+      if (via?.door !== undefined && door === undefined)
+        throw new Error("The room's door is not open.");
       const acceptsReturn = !!(
         roomReturn &&
         !checkingReturnHead &&
@@ -3805,7 +4529,10 @@ export async function createDynamicGroup(
       const canAdd = snapshot().canInvite;
       if (
         !view ||
-        (!target && !acceptsReturn && ticket !== view.invitation) ||
+        (!target &&
+          !acceptsReturn &&
+          door === undefined &&
+          ticket !== view.invitation) ||
         (target
           ? !localMember() ||
             !member(target) ||
@@ -3831,6 +4558,7 @@ export async function createDynamicGroup(
         done: deferred<boolean>(),
         voted: false,
         accepting: false,
+        ...(door !== undefined && !target && { door }),
       };
       sponsor = active;
       admissionTimer = setTimeout(() => {
@@ -4117,6 +4845,42 @@ export async function createDynamicGroup(
         confirmed,
       );
     },
+    async setDoor(on) {
+      live();
+      const v = view;
+      if (!v || !localMember() || checkingReturnHead || doorChanging)
+        throw Error("Wait until the room is connected to change its door.");
+      if (!options.door)
+        throw Error("This room was opened without a door service.");
+      doorChanging = true;
+      changed();
+      try {
+        if (!on) {
+          if (v.door?.state !== "on") return null;
+          await proposeDoor(v, { state: "off" });
+          return null;
+        }
+        const fresh = await sdk.createOneRoomDoor();
+        const key = await newDoorSigningKey();
+        const fields = {
+          state: "on" as const,
+          locatorCommitment: fresh.locatorCommitment,
+          doorKey: toBase64Url(key.publicKey),
+          by: self,
+        };
+        if (view !== v) throw Error("The room changed. Try again.");
+        const record = nextDoor(v, fields);
+        pendingDoor = {
+          words: { name: fresh.name, words: fresh.words, keys: fresh },
+          key: { epoch: record.epoch, key, seed: await exportDoorKey(key) },
+        };
+        await proposeDoor(v, fields, await signDoorConsent(v, record, signer));
+        return { name: fresh.name, words: fresh.words };
+      } finally {
+        doorChanging = false;
+        changed();
+      }
+    },
     leave() {
       if (closed) return Promise.resolve();
       if (leaving) return leaving;
@@ -4128,6 +4892,7 @@ export async function createDynamicGroup(
         members = [...edges].filter(([id, e]) => e.ready && !!member(id));
       let timer: ReturnType<typeof setTimeout>;
       leaving = (async () => {
+        await keeper?.leave().catch(() => {});
         if (!membership || !localMember() || membership.members.length === 1) {
           close();
           return;

@@ -96,11 +96,9 @@ class HopControl {
   }
   async open(record: Uint8Array): Promise<Uint8Array> {
     if (record.length < 5 + 16) throw Error("Invalid control record.");
-    const seq = new DataView(
-      record.buffer,
-      record.byteOffset + 1,
-      4,
-    ).getUint32(0);
+    const seq = new DataView(record.buffer, record.byteOffset + 1, 4).getUint32(
+      0,
+    );
     if (seq !== this.received) throw Error("A control record is out of order.");
     const plain = new Uint8Array(
       await crypto.subtle.decrypt(
@@ -345,8 +343,7 @@ export class DynamicGroupLink {
    * unpadded control record. */
   private async nextRecord(signal: AbortSignal): Promise<Uint8Array> {
     const record = await this.inbox.next(signal);
-    if (record[0] === GROUP_WIRE_CONTROL)
-      return this.control!.open(record);
+    if (record[0] === GROUP_WIRE_CONTROL) return this.control!.open(record);
     if (record[0] !== ROOT || record.length !== 65)
       throw new Error("Unexpected group record.");
     const frame = await this.inbox.next(signal);

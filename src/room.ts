@@ -59,6 +59,8 @@ export * from "./room/rollingGroupLiveness";
 export * from "./room/rollingGroupMembership";
 export * from "./room/rollingGroupProtocol";
 export * from "./room/rollingGroupRecords";
+export * from "./room/roomContent";
+export * from "./room/roomFiles";
 export * from "./room/roomLookup";
 export * from "./room/roomLookupAuthority";
 export * from "./room/roomOptions";

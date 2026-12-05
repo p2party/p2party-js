@@ -930,6 +930,17 @@ export class GroupEnvelopeSession {
     index: number,
     body: Uint8Array,
   ): Promise<Uint8Array | "unknown"> {
+    const key = await this.openKey(author, envelope, capsule);
+    return key === "unknown" ? key : key.open(index, body);
+  }
+  /** Unwrap this member's capsule into its own content key, which only it
+   * and the author hold. "unknown": the capsule names a prekey this browser
+   * no longer holds. */
+  async openKey(
+    author: string,
+    envelope: string,
+    capsule: Uint8Array,
+  ): Promise<GroupContentKey | "unknown"> {
     this.live();
     if (!isRollingDigest(envelope)) throw new Error("Invalid envelope ID.");
     const d = await this.digest(author),
@@ -962,7 +973,31 @@ export class GroupEnvelopeSession {
         if (!this.closed) this.envelopes.release(d.bytes, id);
       }, RELEASE_MS),
     });
-    return key.open(index, body);
+    return key;
+  }
+  /** A fresh content key for one recipient alone: one reader per
+   * ciphertext. Undefined while this browser holds none of its prekeys. */
+  async sealFor(
+    to: string,
+    signal?: AbortSignal,
+  ): Promise<
+    | {
+        key: GroupContentKey;
+        envelope: string;
+        capsule: Uint8Array;
+        digest: string;
+      }
+    | undefined
+  > {
+    const { key } = await this.seal([to], signal);
+    if (!key) return undefined;
+    const digest = (await this.digest(to)).hex;
+    const capsule = key.capsules.get(digest);
+    if (!capsule) {
+      key.key.wipe();
+      throw new Error("The group envelope is missing its capsule.");
+    }
+    return { key: key.key, envelope: key.envelope, capsule, digest };
   }
 
   /** Ask the author for a fresh envelope, signed so a relay cannot spend the

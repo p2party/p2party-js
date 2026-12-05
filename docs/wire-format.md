@@ -243,6 +243,39 @@ Prekey control records carry their signatures as bytes:
 batch's own signature slot holds one zero byte, since the record's signature
 covers the batch's SHA-512.
 
+## Room membership records
+
+Version 6 (`ROLLING_VERSION`). Everything a member signs or hashes is the
+UTF-8 JSON of an ordered array `["p2party/rolling-membership/v6", purpose,
+…fields]`, hashed with SHA-512 where a digest is wanted; digests travel as
+128 lowercase hex. No object-key order enters a signature or a digest.
+
+A proposed change is `{roomId, parent, epoch, type, …, state}`: `parent` is
+the head it extends, and `state` is the digest, purpose `state`, of the room
+the change makes:
+
+```
+roomId, anchor, epoch, coordinator,
+members:  [[identity, fingerprint, name or ""], …]   in joining order
+paused:   [[identity, fingerprint, name or ""], …]
+retainSeats (boolean),
+invitation or null, invitationParent or null, reusableInvitation (boolean),
+door:     ["door", state, epoch, suite, locator commitment, door key, opener] or null
+doorEntrants: [identity, …],
+doorStale (boolean),
+retired:     [identity, …]      identities that left for good, in order
+retiredPins: [fingerprint, …]   their connection certificates
+["message-policy", envelope suite, hop suite]
+```
+
+A head is the digest, purpose `head`, of `[change, state]`, where `change`
+is the digest of the change's own fields (purpose `transition`). A vote
+signs `[head, voter, at]` and the next change names the head as its
+`parent`. A member computes the state itself before it votes and whenever
+it applies a certificate, and refuses a change that records another: a head
+therefore commits to the whole room, and a verifier that trusts a head can
+start there. The founding record's head is its anchor (purpose `genesis`).
+
 ## The words-and-PIN door
 
 Signaling protocol 8 frames (JSON, `protocolVersion: 8`, byte fields unpadded
@@ -310,10 +343,15 @@ only the next number, so a holder that forwards can drop a record, which
 ends the channel, and can read, alter, insert, reorder or replay none. A
 capsule is accepted once, and each end has one reader.
 
-A successor's proof is raw DEFLATE of the JSON `{genesis?, certificates,
-fresh}`, at most 160 KiB: for an arrival by link the founding record and
-every certified change, for a returning member the changes from the head it
-stored, and members' freshness signatures over the offered head (below).
+A successor's proof is raw DEFLATE of the JSON `{genesis? | start?,
+certificates, fresh}`, at most 160 KiB. It starts at the head the arrival
+holds: for an arrival by link `start: {change, state}`, the change digest
+and the state array of the head its link names (above), which must hash to
+that head, or `genesis` when the link was made at the founding record; for
+a returning member neither, since it stored the view. Then the certified
+changes after that head, none skipped, and members' freshness signatures
+over the offered head (below): all the coordinator holds when they fit,
+otherwise the newest that make a quorum.
 Between a holder and the coordinator the same messages travel as
 `door-admit` and `door-reply` records (`{knock, seq}` and bytes, at most 64
 records and 1 MiB each way, 48 unread) and `door-cancel`.
@@ -328,7 +366,8 @@ from the head it stored) to the invitation's head, then the arrival's
 certified group identity, over `["door-fresh", anchor, head, epoch, door
 epoch, door current, member, at]`. Members send theirs to the coordinator
 as `door-fresh {head, member, at, signature}` when their head changes and
-every minute while the door is current. The arrival counts only signatures
+every minute while the room has a door to attest for: the typed door while
+it is current, or the door of a certified invitation link. The arrival counts only signatures
 of members of the head its verified chain reached, and needs at least half
 of them, rounded up, each at most three minutes old with five minutes of
 clock difference allowed.

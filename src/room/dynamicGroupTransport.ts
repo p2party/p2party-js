@@ -95,8 +95,10 @@ import {
 import { rollingBytes, verifyRollingSignature } from "./rollingGroupKeys";
 import {
   DOOR_FRESH_EVERY_MS,
+  doorAttested,
   doorCurrent,
   DoorFreshnessBook,
+  doorQuorum,
   signDoorFreshness,
 } from "./doorFreshness";
 import {
@@ -1091,10 +1093,11 @@ export async function createDynamicGroup(
   let freshTimer: ReturnType<typeof setTimeout> | undefined;
   let freshSigned = "";
   /** Sign this member's head for the coordinator: when it changes, and
-   * every minute while the door is on. */
+   * every minute while the room has a door to attest for (the typed door,
+   * or the door of a live invitation link). */
   function scheduleFreshness() {
     const v = view;
-    if (closed || !v || !doorCurrent(v) || !localMember()) return;
+    if (closed || !v || !doorAttested(v) || !localMember()) return;
     const due = freshSigned !== v.head;
     if (!due && freshTimer !== undefined) return;
     clearTimeout(freshTimer);
@@ -1102,7 +1105,7 @@ export async function createDynamicGroup(
       () => {
         freshTimer = undefined;
         const current = view;
-        if (closed || !current || !doorCurrent(current)) return;
+        if (closed || !current || !doorAttested(current)) return;
         freshSigned = current.head;
         void signDoorFreshness(current, signer)
           .then(async (signed) => {
@@ -1141,7 +1144,7 @@ export async function createDynamicGroup(
     if (
       !v ||
       v.host !== self ||
-      !doorCurrent(v) ||
+      !doorAttested(v) ||
       f.member !== from ||
       f.head !== v.head
     )
@@ -1193,9 +1196,12 @@ export async function createDynamicGroup(
       door: v.door.epoch,
       // For an arrival that names an earlier coordinator: the changes that
       // made this one, with the members' signatures that its head is current.
-      proof: async (from) =>
+      proof: async (known) =>
         view === v && chain
-          ? packSuccessorProof(chain, freshBook.attestation(v), from)
+          ? packSuccessorProof(chain, freshBook.attestation(v), {
+              ...known,
+              quorum: doorQuorum(v),
+            })
           : undefined,
       wasmBinary,
       signal,
@@ -3268,7 +3274,7 @@ export async function createDynamicGroup(
       }
       const work = serialized.then(async () => {
         if (view?.head === head && observedLoss(id))
-          await begin(rollingDeparture(view, id, true));
+          await begin(await rollingDeparture(view, id, true));
       });
       serialized = work.catch(() => {});
       void work
@@ -3313,7 +3319,7 @@ export async function createDynamicGroup(
           (!allowDirect && directMemberOnline())
         )
           return;
-        await begin(rollingHandoff(v, self, true));
+        await begin(await rollingHandoff(v, self, true));
       });
       serialized = task.catch(() => {
         unavailableElection = true;
@@ -4574,7 +4580,7 @@ export async function createDynamicGroup(
         throw Error("The group changed while preparing the invitation.");
       if (view !== before)
         throw Error("The group changed while preparing the invitation.");
-      const proposal = rollingInvitation(
+      const proposal = await rollingInvitation(
         before,
         ticket,
         !!ticket && contacts.get(ticket)?.entry.expires === 0,

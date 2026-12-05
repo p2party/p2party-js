@@ -140,11 +140,13 @@ describe("the room's certified door record", () => {
     await expect(rollingDoor(view, { state: "off" })).rejects.toThrow();
     // A record that skips an epoch, names an unknown suite or holds a key
     // while off is refused.
+    // Each carries a state digest, so it is the record that is refused.
     const position = {
       type: "door",
       roomId: view.roomId,
       parent: view.head,
       epoch: view.epoch + 1,
+      state: randomHex(64),
     };
     for (const door of [
       { ...off.door, epoch: 5 },
@@ -200,6 +202,7 @@ describe("the room's certified door record", () => {
         epoch: closed.epoch + 1,
         door: { ...first.door, epoch: 3 },
         consent,
+        state: randomHex(64),
       }),
     ).rejects.toThrow();
     // Voters refuse it as well.
@@ -211,6 +214,7 @@ describe("the room's certified door record", () => {
         epoch: closed.epoch + 1,
         door: { ...first.door, epoch: 3 },
         consent,
+        state: randomHex(64),
       }),
     ).rejects.toThrow();
     // Properly signed, it passes.
@@ -296,6 +300,7 @@ describe("the room's certified door record", () => {
         epoch: view.epoch + 1,
         grant: { ...grant, parent: view.head, epoch: view.epoch + 1 },
         proof: "00",
+        state: randomHex(64),
       }),
     ).rejects.toThrow();
     // Tampering with a certified door record breaks the chain.

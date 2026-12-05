@@ -4,6 +4,16 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.24.0-room.4 (pre-release)
+
+**Wire, storage, invitation and API breaks** against 0.24.0-room.3: membership records are version 6, so rooms, saved rooms and links made before this release are retired (`p2party-private-group-v5.` and `p2party-group-blind-v3.` links show the retired notice).
+
+- **A head commits to the room's state.** Every proposed change records the SHA-512 digest of the room it makes (`state`): members with their connection certificates, the coordinator, paused seats, the invitation, the door record, retired identities and the message policy. The head is the digest of the change and of that state. Members compute the state themselves before they vote and whenever they apply a certificate, and refuse a change that records another. [Encoding](docs/wire-format.md#room-membership-records)
+  - **A successor's proof starts at the link's head.** It carries the state at the head a link names, which must hash to what that head commits to, and only the changes after it; a returning member's proof still starts at the view it stored. When the proof is too large with every member's freshness signature it carries the newest that make a quorum. Measured (`scripts/measure-successor-proof.ts`): after a link was made, an Ed25519 room of 2, 4, 8 or 16 members fits 530, 351, 261 or 172 further changes; ML-DSA-65 rooms 35, 7 and 3, and a room of sixteen none (209 KB against 160 KiB); SLH-DSA-SHA2-192s a room of two 5, larger rooms none. Before, an ML-DSA-65 room of four fitted three changes counted from its founding and a room of eight none. [Table and what is left](docs/one-room.md#who-admits-the-arrival)
+  - **API.** `rollingHandoff`, `rollingDeparture` and `rollingInvitation` return promises, as `rollingDoor` and `proveRollingJoin` did. `packSuccessorProof(chain, fresh, { head, stored, quorum? })` takes the head a proof starts at. New: `rollingStateDigest`, `rollingStartAt`, `verifyRollingStart`, `rollingChangeId`, `rollingHead`, `RollingChange`, `RollingStart`, `verifyHeadFreshness`, `doorAttested`; `p2party/room` now exports the freshness module it documented.
+  - Members sign that their head is current while the room has any door to attest for: the typed door while it is current, or a certified invitation link.
+- A door record's key is read with the platform's base64url decoder (`Uint8Array.fromBase64`), like every other door byte field.
+
 ## 0.24.0-room.3 (pre-release)
 
 **Wire and API breaks** against 0.24.0-room.2: the door exchange, the room's `welcome` record and the door errors changed. Needs p2party-server with signaling protocol 8 on `/ws` (its cutover release).

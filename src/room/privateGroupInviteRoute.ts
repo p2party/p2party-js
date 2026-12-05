@@ -7,16 +7,19 @@ export const LOOKUP_DIRECTORY_KEY = "p2party.lookup-directory.v1";
 export const GROUP_HANDOFF_KEY = "p2party.groupReload.v3";
 
 export const PRIVATE_GROUP_INVITE_PREFIX = "p2party-private-group-v1.";
-export const BLIND_GROUP_INVITE_PREFIX = "p2party-group-blind-v3.";
-// Version 5 groups carry per-recipient envelopes and a certified message
-// policy. Every earlier peer-hosted group retired with no compatibility reader.
+export const BLIND_GROUP_INVITE_PREFIX = "p2party-group-blind-v4.";
+// Version 6 groups commit every certified change to the room's state, so a
+// head stands for the whole room. Every earlier peer-hosted group retired
+// with no compatibility reader.
 export const retiredGroupPrefixes = [
   PRIVATE_GROUP_INVITE_PREFIX,
   "p2party-private-group-v2.",
   "p2party-private-group-v3.",
   "p2party-private-group-v4.",
+  "p2party-private-group-v5.",
   "p2party-group-blind-v1.",
   "p2party-group-blind-v2.",
+  "p2party-group-blind-v3.",
 ];
 export const ROLLING_GROUP_INVITE_PREFIX = `p2party-private-group-v${ROLLING_VERSION}.`;
 export const MAX_GROUP_CODE = 4 * Math.ceil((2 * VOLUNTEER_MAX_SDP + 1024) / 3);

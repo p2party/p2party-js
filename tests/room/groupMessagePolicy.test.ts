@@ -91,7 +91,7 @@ describe("the certified group message policy", () => {
         "SHA-512",
         new TextEncoder().encode(
           JSON.stringify([
-            "p2party/rolling-membership/v5",
+            "p2party/rolling-membership/v6",
             "message-policy",
             "message-policy",
             GROUP_ENVELOPE_SUITE,

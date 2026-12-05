@@ -30,7 +30,7 @@ describe("corroborating a disconnected ordinary member", () => {
       devices: [host, witness, a, b, target, remaining],
     } = await group(6);
     const targetId = target.card.identity,
-      p = rollingDeparture(view, targetId);
+      p = await rollingDeparture(view, targetId);
     const time = Date.now();
     setSystemTime(time);
     const votes = await Promise.all(
@@ -110,7 +110,7 @@ describe("corroborating a disconnected ordinary member", () => {
       now = Date.now();
     setSystemTime(now);
     const id = t.card.identity,
-      remove = rollingDeparture(view, id),
+      remove = await rollingDeparture(view, id),
       token = randomHex(16);
     const challenge = await signRollingProbe(view, v.signer, id, token),
       lossEvidence = await Promise.all(
@@ -247,10 +247,10 @@ describe("corroborating a disconnected ordinary member", () => {
       challengeUnanswered: target,
     };
     await expect(
-      v.voter.vote(view, rollingHandoff(view, v.card.identity), inputs),
+      v.voter.vote(view, await rollingHandoff(view, v.card.identity), inputs),
     ).rejects.toThrow("disconnect");
     await expect(
-      v.voter.vote(view, rollingDeparture(view, w.card.identity), inputs),
+      v.voter.vote(view, await rollingDeparture(view, w.card.identity), inputs),
     ).rejects.toThrow("disconnect");
   });
 });
@@ -260,7 +260,7 @@ describe("pausing a disconnected member's seat", () => {
     const g = await group(5, true);
     const [host, , , , target] = g.devices;
     const targetId = target.card.identity,
-      pause = rollingDeparture(g.view, targetId, true);
+      pause = await rollingDeparture(g.view, targetId, true);
     const lostAt = Date.now();
     setSystemTime(lostAt + ROLLING_PROBE_GRACE_MS);
     const observation = await signRollingDisconnect(
@@ -307,7 +307,7 @@ describe("pausing a disconnected member's seat", () => {
     expect(paused.members.map((m) => m.identity)).not.toContain(targetId);
     expect(paused.paused?.map((m) => m.identity)).toEqual([targetId]);
     await expect(
-      c.voter.vote(view, rollingDeparture(view, targetId), {
+      c.voter.vote(view, await rollingDeparture(view, targetId), {
         observedDisconnect: observation,
       }),
     ).rejects.toThrow("disconnect");
@@ -335,7 +335,7 @@ describe("pausing a disconnected member's seat", () => {
     ).rejects.toThrow();
     // About another member, or signed by the departed member itself.
     await expect(
-      c.voter.vote(view, rollingDeparture(view, b.card.identity, true), {
+      c.voter.vote(view, await rollingDeparture(view, b.card.identity, true), {
         observedDisconnect: observation,
       }),
     ).rejects.toThrow("disconnect");
@@ -366,7 +366,7 @@ describe("pausing a disconnected member's seat", () => {
       "room or epoch",
     );
     await expect(
-      c.voter.vote(back, rollingDeparture(back, targetId, true), {
+      c.voter.vote(back, await rollingDeparture(back, targetId, true), {
         observedDisconnect: observation,
       }),
     ).rejects.toThrow("room or epoch");
@@ -408,7 +408,7 @@ describe("pausing a disconnected member's seat", () => {
     );
     expect(restored.members.map((m) => m.identity)).toContain(targetId);
     expect(restored.paused ?? []).toEqual([]);
-    const next = rollingDeparture(restored, c.card.identity, true);
+    const next = await rollingDeparture(restored, c.card.identity, true);
     await expect(
       target.voter.vote(restored, next, {
         disconnectedMember: c.card.identity,

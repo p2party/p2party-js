@@ -2,6 +2,7 @@ import { isRollingDigest } from "./rollingGroupProtocol";
 import { validGroupId } from "./privateGroupRoster";
 import { isGroupIdentity, isSignature, rollingHash } from "./rollingGroupKeys";
 import { VOLUNTEER_INTRO_MS } from "./volunteerLimits";
+import { fromBase64Url } from "./doorSignaling";
 import {
   messagePolicyRecord,
   type GroupMessagePolicy,
@@ -46,14 +47,12 @@ export class DoorSuiteUnknown extends Error {
 }
 /** 32 bytes as canonical unpadded base64url (43 characters). */
 function isDoorKey(value: unknown): value is string {
-  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(value))
+  if (typeof value !== "string") return false;
+  try {
+    return fromBase64Url(value).length === 32;
+  } catch {
     return false;
-  const raw = atob(value.replaceAll("-", "+").replaceAll("_", "/") + "=");
-  return (
-    raw.length === 32 &&
-    btoa(raw).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "") ===
-      value
-  );
+  }
 }
 export function doorRecord(value: unknown): DoorRecord {
   const raw = exact(value, [
@@ -127,7 +126,8 @@ export type RollingGrant = Position & {
   door?: number;
   signature: string;
 };
-export type RollingProposal = Position &
+/** A change to the room, before its proposer recorded the state it makes. */
+export type RollingChange = Position &
   (
     | {
         type: "add";
@@ -146,6 +146,14 @@ export type RollingProposal = Position &
         consent?: string;
       }
   );
+/**
+ * A proposed change. `state` is the SHA-512 digest of the room state the
+ * change makes (rollingGroupMembership.ts, `rollingStateDigest`): members
+ * check it before they vote and whenever they apply a certificate, and the
+ * head binds it, so a verifier can start at any head it trusts instead of
+ * the founding record.
+ */
+export type RollingProposal = RollingChange & { state: string };
 export type RollingVote = {
   voter: string;
   proposal: string;
@@ -348,6 +356,17 @@ export function proofFields(g: RollingGrant) {
   return [...grantFields(g), g.signature];
 }
 export function proposalRecord(value: unknown): RollingProposal {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw Error("Invalid membership proposal.");
+  for (const k in value)
+    if (!Object.hasOwn(value, k))
+      throw Error("Unexpected membership record fields.");
+  const { state, ...change } = value as Record<string, unknown>;
+  if (!isRollingDigest(state))
+    throw Error("A proposed change records the room state it makes.");
+  return { ...changeRecord(change), state };
+}
+export function changeRecord(value: unknown): RollingChange {
   if (!value || typeof value !== "object" || !("type" in value))
     throw Error("Invalid membership proposal.");
   if (value.type === "add") {
@@ -444,7 +463,8 @@ export function proposalRecord(value: unknown): RollingProposal {
     ...retain,
   };
 }
-export function rollingProposalId(value: RollingProposal) {
+/** The digest of a proposed change alone, without the state it makes. */
+export function rollingChangeId(value: RollingProposal) {
   const p = proposalRecord(value);
   return rollingHash("transition", [
     ...positionFields(p),
@@ -469,6 +489,17 @@ export function rollingProposalId(value: RollingProposal) {
                 : p.departed,
           ]),
   ]);
+}
+/**
+ * A head: the digest of a change and of the room state it makes. Votes sign
+ * it and the next change names it as its parent, so whoever holds a head
+ * holds a commitment to the whole room at that head.
+ */
+export const rollingHead = (change: string, state: string) =>
+  rollingHash("head", [change, state]);
+/** The head a proposed change makes once it is certified. */
+export async function rollingProposalId(value: RollingProposal) {
+  return rollingHead(await rollingChangeId(value), value.state);
 }
 export function voteRecord(value: unknown): RollingVote {
   const { voter, proposal, at, signature } = exact(value, [

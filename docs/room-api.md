@@ -131,6 +131,8 @@ Pass `door` (at least `instances`) to every room, also one entered by link: a me
 - **Limits.** The holder refuses after 30 unconfirmed attempts in five minutes and runs at most two PIN handshakes at once; the coordinator queues four door admissions, waits 20 s for a sealed answer and turns a stalling holder away for a minute; the server adds its own per-source and per-door limits.
 - **R1.** A member that did not enter through an operator keeps every operator that served the room's door, and the three that rank first for a locator it knows, out of its lookup servers for the life of the room, and uses none until the signed directory names their hosts. Every ICE configuration of the room and its introductions passes this filter (`filterLookup`).
 
+- **Membership records.** Version 6: every proposed change records the digest of the room state it makes, and a head commits to it, so `rollingStartAt(chain, head)` and `verifyRollingStart(start, anchor, head)` let a verifier begin at any head it trusts. The builders `rollingHandoff`, `rollingDeparture`, `rollingInvitation`, `rollingDoor` and `proveRollingJoin` are asynchronous. [Encoding](wire-format.md#room-membership-records)
+
 Lower layers are exported for tools and tests: `DoorSignaling`, `openDoorSession`, `holdDoorSession`, `DoorRefusals`, `offerLink`, `answerLink`, `admitThroughCarrier`, `joinThroughCarrier`, `LinkCarrier`, `forwardAdmission`, `memoryCarriers`, the `IntroductionCarrier` interface, `ControlLane`, `verifyAdmissionHead`, `packSuccessorProof`, `verifySuccessorProof`, `DoorKeeper`, `doorRank`, `DoorOperators`, `signDoorHeld`, `readDoorHeld`, `signDoorPass` and `readDoorPass`.
 
 ## What a page shows: states, steps, notices and problems

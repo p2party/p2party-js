@@ -7,19 +7,20 @@
  * was removed could show a newcomer the prefix in which it still belonged.
  *
  * So members attest their head. Each signs, with its certified group
- * identity, that this head, with this door epoch and a door that is current,
- * is the room's head at a time `at`: when its head changes and every minute
- * while there is a door to attest. The signatures go to the coordinator over
- * the room's own links, and the coordinator hands them to a newcomer over
- * the newcomer's first link, with the chain.
+ * identity, that this head, with this door epoch and whether that door is
+ * current, is the room's head at a time `at`: when its head changes and
+ * every minute while the room has a door to attest for, the typed
+ * words-and-PIN door while it is current or the door of a live invitation
+ * link. The signatures go to the coordinator over the room's own links, and
+ * the coordinator hands them to a newcomer with the chain, or with the
+ * proof of a successor.
  *
  * A newcomer counts a signature only from a member of the head it obtained
  * from the chain it verified itself, never from a list the attestation or
  * anyone else supplied. It needs at least half of that head's members,
  * rounded up, each signature at most three minutes old, allowing five
  * minutes of clock difference. Members never sign a head they left behind,
- * and never a head whose door is stale, so a removed member cannot gather a
- * current attestation for an old head.
+ * so a removed member cannot gather a current attestation for an old head.
  *
  * Half rounded up, not a majority: one offline member of two, or two of
  * five, never closes the door.
@@ -52,6 +53,10 @@ export type DoorFreshness = {
  * left for good since it opened. */
 export const doorCurrent = (view: RollingView) =>
   view.door?.state === "on" && !view.doorStale;
+/** A head has a door members attest for: the typed door while it is
+ * current, or the door of its certified invitation link. */
+export const doorAttested = (view: RollingView) =>
+  doorCurrent(view) || view.invitation !== undefined;
 
 /** What a member signs. Every field but `member` and `at` comes from the
  * signer's, and later the verifier's, own verified view of the chain. */
@@ -70,14 +75,14 @@ const freshBytes = (view: RollingView, member: string, at: number) =>
 export const doorQuorum = (view: RollingView) =>
   Math.max(1, Math.ceil(view.members.length / 2));
 
-/** This member's signature over its current head. Refused for a head whose
- * door is not current. */
+/** This member's signature over its current head. Refused for a head with
+ * no door to attest for. */
 export async function signDoorFreshness(
   view: RollingView,
   signer: RollingSigner,
   at = Date.now(),
 ): Promise<DoorFreshness> {
-  if (!doorCurrent(view)) throw new DoorNotCurrent();
+  if (!doorAttested(view)) throw new DoorNotCurrent();
   return {
     member: signer.identity,
     at,
@@ -119,17 +124,15 @@ async function readFreshness(
 }
 
 /**
- * A newcomer's check, over its first link: `view` is the head of the chain
- * it verified from the room's anchor, and `signatures` came with it. The
- * head's door must be current, and at least `doorQuorum` distinct members of
- * `view` must have signed it recently.
+ * A newcomer's check that `view`, a head it verified itself, is the room's
+ * current one: at least `doorQuorum` distinct members of `view` signed it
+ * recently.
  */
-export async function verifyDoorFreshness(
+export async function verifyHeadFreshness(
   view: RollingView,
   signatures: unknown,
   now = Date.now(),
 ): Promise<void> {
-  if (!doorCurrent(view)) throw new DoorNotCurrent();
   if (!Array.isArray(signatures) || signatures.length > view.members.length)
     throw new DoorNotCurrent();
   const signers = new Set<string>();
@@ -138,6 +141,18 @@ export async function verifyDoorFreshness(
     if (read) signers.add(read.member);
   }
   if (signers.size < doorQuorum(view)) throw new DoorNotCurrent();
+}
+/**
+ * The check of an arrival through the typed door, over its first link:
+ * the head's door must be current, and the head the room's current one.
+ */
+export async function verifyDoorFreshness(
+  view: RollingView,
+  signatures: unknown,
+  now = Date.now(),
+): Promise<void> {
+  if (!doorCurrent(view)) throw new DoorNotCurrent();
+  await verifyHeadFreshness(view, signatures, now);
 }
 
 /**
@@ -151,7 +166,7 @@ export class DoorFreshnessBook {
 
   /** Keep a member's signature over `view`, once it verifies. */
   async add(view: RollingView, value: unknown, now = Date.now()) {
-    if (!doorCurrent(view)) return false;
+    if (!doorAttested(view)) return false;
     const read = await readFreshness(view, value, now);
     if (!read) return false;
     if (this.head !== view.head) {
@@ -163,15 +178,16 @@ export class DoorFreshnessBook {
     for (const wake of this.waiters.splice(0)) wake();
     return true;
   }
-  /** The recent signatures over `view`, if they make a quorum. */
+  /** The recent signatures over `view`, newest first, if they make a
+   * quorum. */
   attestation(
     view: RollingView,
     now = Date.now(),
   ): DoorFreshness[] | undefined {
-    if (this.head !== view.head || !doorCurrent(view)) return undefined;
-    const signatures = [...this.signatures.values()].filter((s) =>
-      recent(s.at, now),
-    );
+    if (this.head !== view.head || !doorAttested(view)) return undefined;
+    const signatures = [...this.signatures.values()]
+      .filter((s) => recent(s.at, now))
+      .sort((a, b) => b.at - a.at);
     return signatures.length < doorQuorum(view) ? undefined : signatures;
   }
   /** Wait until a quorum signed `view`. */

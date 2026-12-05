@@ -388,9 +388,12 @@ export class Room {
   }
   // The coordinator's side, as the transport offers it.
   /** A successor's proof, as the transport makes it for an arrival that
-   * names an earlier coordinator. */
-  proof = async (from?: string) =>
-    packSuccessorProof(this.chain, await this.fresh(), from);
+   * names an earlier coordinator: from the head that arrival holds. */
+  proof = async (known: {
+    head: string;
+    stored: boolean;
+  }): Promise<Uint8Array | undefined> =>
+    packSuccessorProof(this.chain, await this.fresh(), known);
   /** Candidates each end finds for an arrival's link, and what each end
    * applied of the other's. No WebRTC here: tests name them. */
   readonly ice = {

@@ -16,6 +16,7 @@ import {
   rollingReplyText,
 } from "../../src/room/rollingGroupInvite";
 import { isPrivateGroupInviteFragment } from "../../src/room/privateGroupInviteRoute";
+import { ROLLING_VERSION } from "../../src/room/rollingGroupProtocol";
 import type {
   DynamicGroup,
   DynamicGroupAnswer,
@@ -39,7 +40,7 @@ const sdp = (card: DynamicGroupContact) =>
   "\r\n";
 const now = Date.now();
 const invite: DynamicGroupInvite = {
-  version: 5,
+  version: ROLLING_VERSION,
   groupId: "21".repeat(16),
   id: "01".repeat(16),
   anchor: "81".repeat(64),
@@ -49,7 +50,7 @@ const invite: DynamicGroupInvite = {
   description: { type: "offer", sdp: sdp(coordinator) },
 };
 const reply: DynamicGroupAnswer = {
-  version: 5,
+  version: ROLLING_VERSION,
   groupId: invite.groupId,
   id: invite.id,
   member: guest,
@@ -73,22 +74,22 @@ test("rolling invitations carry the genesis and current head only in the homepag
     url.href.replace("/#", "/?metadata=1#"),
     url.href.replace(".com", ".example"),
     url.href + "&bad",
-    url.href.replace("-v5.", "-v1."),
-    url.href.replace("-v5.", "-v4."),
+    url.href.replace("-v6.", "-v1."),
+    url.href.replace("-v6.", "-v5."),
     "x".repeat(100000),
   ])
     expect(() => readRollingInvite(wrong)).toThrow();
 });
 
 test("an older invitation stays on the page and cannot initiate a new group connection", () => {
-  const oldLink = rollingInviteLink(invite).replace("-v5.", "-v4.");
+  const oldLink = rollingInviteLink(invite).replace("-v6.", "-v5.");
   expect(isPrivateGroupInviteFragment(new URL(oldLink).hash)).toBe(true);
   expect(isRetiredRollingInvite(oldLink)).toBe(true);
   expect(isRollingInvite(oldLink)).toBe(false);
   expect(() => readRollingInvite(oldLink)).toThrow();
   const answer = rollingReplyText(reply, invite, now);
   expect(() =>
-    readRollingReply(answer.replace("-v5.", "-v4."), invite, now),
+    readRollingReply(answer.replace("-v6.", "-v5."), invite, now),
   ).toThrow();
 });
 

@@ -321,7 +321,7 @@ describe("finding 3: a member that leaves for good makes the door stale", () => 
     const { room, extra, certify } = await departed();
     room.devices.delete(extra.card.identity);
     await certify(
-      rollingDeparture(room.view, extra.card.identity, true),
+      await rollingDeparture(room.view, extra.card.identity, true),
       () => ({
         disconnectedMember: extra.card.identity,
       }),
@@ -330,7 +330,7 @@ describe("finding 3: a member that leaves for good makes the door stale", () => 
     const fresh = await departed();
     const before = await fresh.room.fresh();
     await fresh.certify(
-      rollingDeparture(fresh.room.view, fresh.extra.card.identity),
+      await rollingDeparture(fresh.room.view, fresh.extra.card.identity),
       fresh.evidence,
     );
     expect(fresh.room.view.doorStale).toBe(true);

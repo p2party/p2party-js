@@ -22,6 +22,7 @@ export * from "./room/cryptoPolicy";
 export * from "./room/defaults";
 export * from "./room/doorAdmission";
 export * from "./room/doorAnnouncements";
+export * from "./room/doorFreshness";
 export * from "./room/doorKeeper";
 export * from "./room/doorSession";
 export * from "./room/doorSignaling";

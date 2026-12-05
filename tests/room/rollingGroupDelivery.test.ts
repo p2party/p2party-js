@@ -53,7 +53,7 @@ describe("signed texts and recipient receipts for a certified roster", () => {
       chain,
       devices: [a, b],
     } = await group(2, true);
-    const handoff = rollingHandoff(view, b.card.identity, true);
+    const handoff = await rollingHandoff(view, b.card.identity, true);
     const certificate = await certifyRollingChange(
       view,
       handoff,
@@ -346,14 +346,14 @@ describe("signed texts and recipient receipts for a certified roster", () => {
     expect(await verifyRollingLeave(view, structuredClone(voluntary))).toEqual(
       voluntary,
     );
-    const p = rollingDeparture(view, a.card.identity);
+    const p = await rollingDeparture(view, a.card.identity);
     await expect(
       b.voter.vote(view, p, {
         signedLeave: { ...voluntary, signature: malicious.signature },
       }),
     ).rejects.toThrow("signature");
     await expect(
-      b.voter.vote(view, rollingHandoff(view, b.card.identity), {
+      b.voter.vote(view, await rollingHandoff(view, b.card.identity), {
         signedLeave: voluntary,
       }),
     ).rejects.toThrow("disconnect");
@@ -375,7 +375,7 @@ describe("signed texts and recipient receipts for a certified roster", () => {
       "room or epoch",
     );
     const second = await group(3);
-    const change = rollingHandoff(second.view),
+    const change = await rollingHandoff(second.view),
       evidence = await signRollingLeave(second.view, second.host.signer);
     const votes = await Promise.all(
       second.devices

@@ -48,6 +48,7 @@ export {
 import {
   GROUP_MESSAGE_POLICY,
   messagePolicyFields,
+  messagePolicyRecord,
   type GroupMessagePolicy,
 } from "./groupMessagePolicy";
 import {
@@ -69,6 +70,8 @@ import {
   grantFields,
   proofFields,
   proposalRecord,
+  rollingChangeId,
+  rollingHead,
   rollingProposalId,
   voteRecord,
   rollingMajority,
@@ -78,6 +81,8 @@ import {
   type DoorRecord,
   type RollingMember,
   type RollingChain,
+  type RollingChange,
+  type RollingGenesis,
   type RollingView,
   type RollingGrant,
   type RollingProposal,
@@ -103,6 +108,7 @@ export {
   type RollingMember,
   type RollingGenesis,
   type RollingChain,
+  type RollingChange,
   type RollingView,
   type RollingGrant,
   type RollingProposal,
@@ -346,7 +352,7 @@ export async function proveRollingJoin(
   value: RollingGrant,
   candidateSigner: RollingSigner,
   holdDoor = false,
-): Promise<RollingProposal> {
+): Promise<Extract<RollingProposal, { type: "add" }>> {
   const grant = grantRecord(value);
   await checkGrant(view, grant);
   inWindow(grant, Date.now());
@@ -361,13 +367,13 @@ export async function proveRollingJoin(
   const holding = holdDoor
     ? await candidateSigner.sign(holdingBytes(view, candidateSigner.identity))
     : undefined;
-  return {
+  return propose(view, {
     ...next(view),
     type: "add",
     grant,
     proof,
     ...(holding && { holding }),
-  };
+  });
 }
 function departurePosition(view: RollingView) {
   const at = next(view);
@@ -375,11 +381,11 @@ function departurePosition(view: RollingView) {
     throw Error("A departure needs a remaining room member.");
   return at;
 }
-export function rollingHandoff(
+function handoffChange(
   view: RollingView,
   successor?: string,
   retain = false,
-): Extract<RollingProposal, { type: "handoff" }> {
+): Extract<RollingChange, { type: "handoff" }> {
   const at = departurePosition(view);
   if (successor === undefined) {
     for (const m of view.members)
@@ -397,21 +403,35 @@ export function rollingHandoff(
     throw Error("Handoff requires a different current member as successor.");
   return { ...at, type: "handoff", successor, ...(retain && { retain: true }) };
 }
-export function rollingDeparture(
+export async function rollingHandoff(
+  view: RollingView,
+  successor?: string,
+  retain = false,
+) {
+  return propose(view, handoffChange(view, successor, retain));
+}
+function departureChange(
   view: RollingView,
   departed: string,
   retain = false,
-): Extract<RollingProposal, { type: "remove" }> {
+): Extract<RollingChange, { type: "remove" }> {
   const at = departurePosition(view);
   if (departed === view.host || !history(view).active.has(departed))
     throw Error("Removal requires a current non-coordinator member.");
   return { ...at, type: "remove", departed, ...(retain && { retain: true }) };
 }
-export function rollingInvitation(
+export async function rollingDeparture(
+  view: RollingView,
+  departed: string,
+  retain = false,
+) {
+  return propose(view, departureChange(view, departed, retain));
+}
+function invitationChange(
   view: RollingView,
   ticket: string | null,
   reusable = false,
-): Extract<RollingProposal, { type: "invitation" }> {
+): Extract<RollingChange, { type: "invitation" }> {
   if (
     (reusable && !ticket) ||
     (ticket !== null && !isRollingDigest(ticket)) ||
@@ -424,6 +444,13 @@ export function rollingInvitation(
     ticket,
     ...(reusable && { reusable: true as const }),
   };
+}
+export async function rollingInvitation(
+  view: RollingView,
+  ticket: string | null,
+  reusable = false,
+) {
+  return propose(view, invitationChange(view, ticket, reusable));
 }
 /**
  * A change of the room's door (spec section 4.1): the epoch rises by one, an
@@ -477,11 +504,11 @@ export async function rollingDoor(
     ...(consent !== undefined && { consent }),
   };
   await checkDoorChange(view, p);
-  return p;
+  return propose(view, p);
 }
 async function checkDoorChange(
   view: RollingView,
-  p: Extract<RollingProposal, { type: "door" }>,
+  p: Extract<RollingChange, { type: "door" }>,
 ) {
   const door = p.door;
   if (door.state === "on") {
@@ -507,22 +534,30 @@ async function checkDoorChange(
   )
     throw Error("A door turned on again gets new words and a new key.");
 }
+/** A proposed change is one this room can make, and the state it records
+ * is the state it makes: what a member checks before it votes for a change
+ * and whenever it applies a certificate. */
 async function checkProposal(view: RollingView, p: RollingProposal) {
   context(view, p);
+  await checkChange(view, p);
+  if (p.state !== (await stateDigest(after(view, p))))
+    throw Error("The change records another room state than the one it makes.");
+}
+async function checkChange(view: RollingView, p: RollingChange) {
   if (p.type === "door") {
     await checkDoorChange(view, p);
     return;
   }
   if (p.type === "handoff") {
-    rollingHandoff(view, p.successor);
+    handoffChange(view, p.successor);
     return;
   }
   if (p.type === "remove") {
-    rollingDeparture(view, p.departed);
+    departureChange(view, p.departed);
     return;
   }
   if (p.type === "invitation") {
-    rollingInvitation(view, p.ticket, p.reusable);
+    invitationChange(view, p.ticket, p.reusable);
     return;
   }
   await checkGrant(view, p.grant);
@@ -614,8 +649,10 @@ export type RollingLeave = RollingEpochContext &
     proposal: DepartureProposal;
     vote: RollingVote;
   }>;
-const departing = (v: RollingView, p: DepartureProposal) =>
-  p.type === "handoff" ? v.host : p.departed;
+const departing = (
+  v: RollingView,
+  p: Extract<RollingChange, { type: "remove" | "handoff" }>,
+) => (p.type === "handoff" ? v.host : p.departed);
 export async function signRollingLeave(
   view: RollingView,
   signer: RollingSigner,
@@ -626,8 +663,8 @@ export async function signRollingLeave(
   observeRollingView(signer, view);
   const proposal =
     from === view.host
-      ? rollingHandoff(view, successor)
-      : rollingDeparture(view, from);
+      ? await rollingHandoff(view, successor)
+      : await rollingDeparture(view, from);
   const vote = await createRollingVoter(signer).vote(view, proposal, {
     selfDeparture: true,
   });
@@ -692,7 +729,7 @@ export async function signRollingStandby(
       "Only the coordinator of a two-person roster can delegate its succession.",
     );
   observeRollingView(signer, view);
-  const p = rollingHandoff(view, undefined, retain),
+  const p = await rollingHandoff(view, undefined, retain),
     from = view.host,
     to = p.successor;
   const signature = await signer.sign(
@@ -733,7 +770,7 @@ export async function verifyRollingStandby(
     !isSignature(signature)
   )
     throw Error("Invalid two-person coordinator delegation.");
-  const p = rollingHandoff(view, to, retain);
+  const p = await rollingHandoff(view, to, retain);
   await verifyRollingSignature(
     view.host,
     rollingBytes("pair-standby-handoff", [
@@ -853,7 +890,15 @@ export function createRollingVoter(signer: RollingSigner): RollingVoter {
   return voter;
 }
 
-function advance(view: RollingView, p: RollingProposal, head: string) {
+/** A room at a head, less the head: what a change makes of the room before
+ * it, and what a head commits to. */
+type RoomState = {
+  room: Omit<RollingView, "head">;
+  retired: ReadonlySet<string>;
+  retiredPins: ReadonlySet<string>;
+};
+/** The room a checked change makes of `view`. */
+function after(view: RollingView, p: RollingChange): RoomState {
   const h = history(view);
   let paused = view.paused,
     retired = h.retired,
@@ -905,11 +950,10 @@ function advance(view: RollingView, p: RollingProposal, head: string) {
     if (p.type === "handoff") host = p.successor;
     if (!p.retain) doorEntrants = doorEntrants.filter((id) => id !== leaving);
   }
-  return verified(
-    {
+  return {
+    room: {
       roomId: view.roomId,
       epoch: p.epoch,
-      head,
       anchor: view.anchor,
       host,
       members,
@@ -926,9 +970,188 @@ function advance(view: RollingView, p: RollingProposal, head: string) {
       ...(door && { door, doorEntrants: Object.freeze(doorEntrants) }),
       ...(doorStale && { doorStale: true as const }),
     },
+    retired,
+    retiredPins,
+  };
+}
+/** The verified view a certified change makes of `view`. */
+function advance(view: RollingView, p: RollingProposal, head: string) {
+  const { room, retired, retiredPins } = after(view, p);
+  return verified(
+    { ...room, head },
     { retired, retiredPins },
-    h.lineage,
+    history(view).lineage,
   );
+}
+
+/**
+ * The canonical encoding of a room's state: ordered fields only, as every
+ * signed record here. It holds what a verifier needs to check the changes
+ * that follow: the members with their connection certificates, in the order
+ * they joined; the coordinator; paused seats; whether seats are retained;
+ * the certified invitation; the door record, its entrants and whether it is
+ * stale; the identities and certificates that may never return; and the
+ * message policy.
+ */
+function stateFields({ room, retired, retiredPins }: RoomState) {
+  return [
+    room.roomId,
+    room.anchor,
+    room.epoch,
+    room.host,
+    room.members.map(memberFields),
+    (room.paused ?? []).map(memberFields),
+    !!room.retainSeats,
+    room.invitation ?? null,
+    room.invitationParent ?? null,
+    !!room.reusableInvitation,
+    room.door ? doorFields(room.door) : null,
+    [...(room.doorEntrants ?? [])],
+    !!room.doorStale,
+    [...retired],
+    [...retiredPins],
+    messagePolicyFields(GROUP_MESSAGE_POLICY),
+  ];
+}
+const stateDigest = (state: RoomState) =>
+  rollingHash("state", stateFields(state));
+/** Record the state a change makes: what its proposer sends to be voted. */
+async function propose<Change extends RollingChange>(
+  view: RollingView,
+  change: Change,
+): Promise<Change & { state: string }> {
+  return { ...change, state: await stateDigest(after(view, change)) };
+}
+const stateOf = (view: RollingView): RoomState => {
+  const { retired, retiredPins } = history(view);
+  return { room: view, retired, retiredPins };
+};
+/** The SHA-512 digest of a verified view's state: what the change that
+ * made its head recorded. */
+export const rollingStateDigest = (view: RollingView) =>
+  stateDigest(stateOf(view));
+
+/**
+ * What a proof that starts at a head carries of it: the digest of the
+ * change that made the head, and the room's state there. The head is the
+ * digest of the two ({@link rollingHead}), so whoever trusts the head can
+ * check the state and verify the changes that follow, without the changes
+ * before it.
+ */
+export type RollingStart = { change: string; state: unknown[] };
+const text = (value: unknown): string | undefined =>
+  value === null ? undefined : (value as string);
+/** Read an untrusted state, strictly: only its canonical encoding passes. */
+function stateRecord(value: unknown): RoomState {
+  if (!Array.isArray(value) || value.length !== 16)
+    throw Error("Invalid room state.");
+  const fields = value as unknown[];
+  const list = (at: number): unknown[] => {
+    const items = fields[at];
+    if (!Array.isArray(items)) throw Error("Invalid room state.");
+    return items as unknown[];
+  };
+  const seats = (at: number) =>
+    list(at).map((seat) => {
+      if (!Array.isArray(seat) || seat.length !== 3)
+        throw Error("Invalid room state.");
+      const [identity, fingerprint, name] = seat as unknown[];
+      return rollingMember({ identity, fingerprint, name: name || undefined });
+    });
+  const door = fields[10] === null ? undefined : (fields[10] as unknown[]);
+  if (door && (!Array.isArray(door) || door.length !== 7 || door[0] !== "door"))
+    throw Error("Invalid room state.");
+  const policy = list(15);
+  messagePolicyRecord({ envelope: policy[1], hop: policy[2] });
+  const paused = seats(5);
+  const state: RoomState = {
+    room: {
+      roomId: fields[0] as string,
+      anchor: fields[1] as string,
+      epoch: fields[2] as number,
+      host: fields[3] as string,
+      members: seats(4),
+      ...(paused.length && { paused }),
+      ...(fields[6] === true && { retainSeats: true as const }),
+      ...(fields[7] !== null && {
+        invitation: text(fields[7]),
+        invitationParent: text(fields[8]),
+        ...(fields[9] === true && { reusableInvitation: true as const }),
+      }),
+      ...(door && {
+        door: doorRecord({
+          state: door[1],
+          epoch: door[2],
+          suite: door[3],
+          ...(door[1] === "on" && {
+            locatorCommitment: door[4],
+            doorKey: door[5],
+            by: door[6],
+          }),
+        }),
+        doorEntrants: Object.freeze(list(11) as string[]),
+      }),
+      ...(fields[12] === true && { doorStale: true as const }),
+    },
+    retired: new Set(list(13) as string[]),
+    retiredPins: new Set(list(14) as string[]),
+  };
+  // Whatever was read, only the one encoding of it is this state.
+  if (JSON.stringify(stateFields(state)) !== JSON.stringify(fields))
+    throw Error("Invalid room state.");
+  return state;
+}
+/**
+ * The verified view at `head`, from the state a proof carries: the state
+ * must be the one the head commits to, in the room `anchor` names. The
+ * caller trusts `head` (an invitation named it); nothing else is taken on
+ * trust.
+ */
+export async function verifyRollingStart(
+  value: unknown,
+  anchor: string,
+  head: string,
+): Promise<RollingView> {
+  const { change, state } = exact(value, ["change", "state"]);
+  if (!isRollingDigest(change) || !isRollingDigest(head))
+    throw Error("Invalid room state.");
+  const read = stateRecord(state);
+  if (
+    read.room.anchor !== anchor ||
+    (await rollingHead(change, await stateDigest(read))) !== head
+  )
+    throw Error("The state is not the one this head commits to.");
+  return verified({ ...read.room, head }, read);
+}
+/**
+ * Where a proof that starts at `head` begins in `chain`, and what it
+ * carries of that head: the founding record when the head is the anchor,
+ * else the head's change digest and state. `chain` is this member's own,
+ * which it verified when it received it: its changes are replayed here, not
+ * verified again. Undefined when the chain never passed through `head`.
+ */
+export async function rollingStartAt(
+  chain: RollingChain,
+  head: string,
+): Promise<
+  | { index: number; genesis: RollingGenesis; start?: undefined }
+  | { index: number; start: RollingStart; genesis?: undefined }
+  | undefined
+> {
+  let view = await verifyRollingGenesis(chain.genesis);
+  if (view.head === head) return { index: 0, genesis: chain.genesis };
+  for (const [at, { proposal }] of chain.certificates.entries()) {
+    view = advance(view, proposal, await rollingProposalId(proposal));
+    if (view.head === head)
+      return {
+        index: at + 1,
+        start: {
+          change: await rollingChangeId(proposal),
+          state: stateFields(stateOf(view)),
+        },
+      };
+  }
+  return undefined;
 }
 export type RollingCertificateVerifier = {
   addVote(raw: unknown): Promise<void>;

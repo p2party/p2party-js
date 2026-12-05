@@ -684,9 +684,12 @@ export async function admitThroughCarrier(
     knockId: string;
     /** The door epoch the grant names. */
     door: number;
-    /** The successor's proof: from the founding record, or from a
-     * returning member's stored head (linkAdmission.ts). */
-    proof(from?: string): Promise<Uint8Array | undefined>;
+    /** The successor's proof, from the head the arrival holds: a link's,
+     * or the one a returning member stored (linkAdmission.ts). */
+    proof(known: {
+      head: string;
+      stored: boolean;
+    }): Promise<Uint8Array | undefined>;
     wasmBinary?: ArrayBuffer | Uint8Array;
     signal: AbortSignal;
     /** How long the newcomer has to answer the invitation. */
@@ -711,7 +714,7 @@ export async function admitThroughCarrier(
         ),
       ...(knows &&
         knows.coordinator !== options.coordinator && {
-          proof: () => options.proof(returning ? knows.head : undefined),
+          proof: () => options.proof({ head: knows.head, stored: returning }),
         }),
       returning,
       ...(returning && { seat: request.seat }),

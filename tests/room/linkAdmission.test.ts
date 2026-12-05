@@ -159,7 +159,7 @@ async function rotate(room: Room) {
 async function handOff(room: Room, successor: string, retain = true) {
   const leaving = room.view.host;
   await room.certify(
-    rollingHandoff(room.view, successor, retain),
+    await rollingHandoff(room.view, successor, retain),
     (id) =>
       id === leaving ? { selfDeparture: true } : { hostDisconnected: true },
     retain ? [leaving] : [],
@@ -396,13 +396,13 @@ describe("what the link refuses", () => {
     // A seat is paused, then another member leaves for good.
     const stored = room.view;
     await room.certify(
-      rollingDeparture(room.view, staying.card.identity, true),
+      await rollingDeparture(room.view, staying.card.identity, true),
       () => ({ disconnectedMember: staying.card.identity }),
       [staying.card.identity],
     );
     const before = await room.fresh();
     await room.certify(
-      rollingDeparture(room.view, leaving.card.identity),
+      await rollingDeparture(room.view, leaving.card.identity),
       (id) =>
         id === leaving.card.identity
           ? { selfDeparture: true }
@@ -509,7 +509,7 @@ describe("what the link refuses", () => {
     const removed = [...room.devices.values()].at(-1)!;
     const before = room.view;
     await room.certify(
-      rollingDeparture(room.view, removed.card.identity, true),
+      await rollingDeparture(room.view, removed.card.identity, true),
       () => ({ disconnectedMember: removed.card.identity }),
       [removed.card.identity],
     );
@@ -644,7 +644,7 @@ describe("who an arrival answers", () => {
     // A holder that strips the proof's announcement from the offer: the
     // coordinator learns, sealed, that the arrival saw another offer than
     // it sent, and ends the exchange before the arrival is handed any.
-    room.proof = async (from?: string) =>
+    room.proof = async (from) =>
       packSuccessorProof(room.chain, await room.fresh(), from);
     const stripped = await room.arrival("Stripped");
     await expect(
@@ -689,7 +689,8 @@ describe("who an arrival answers", () => {
       coordinator: room.view.host,
     };
     await handOff(room, second.card.identity);
-    const proof = (await room.proof())!;
+    const from = { head: known.head, stored: false };
+    const proof = (await room.proof(from))!;
     expect(proof.length).toBeGreaterThan(PROOF_PIECE_BYTES);
     expect(proof.length).toBeLessThanOrEqual(SUCCESSOR_PROOF_BYTES);
     const arrival = await room.arrival("Arrival");
@@ -733,8 +734,8 @@ describe("who an arrival answers", () => {
     // A history too long for a door: no proof is made, and the arrival is
     // told its link is too old instead of being sent on unproven.
     for (let i = 0; i < 20; i++)
-      await room.certify(rollingInvitation(room.view, randomHex(64)));
-    expect(await room.proof()).toBeUndefined();
+      await room.certify(await rollingInvitation(room.view, randomHex(64)));
+    expect(await room.proof(from)).toBeUndefined();
     const late = await room.arrival("Late");
     await expect(
       room.admit(late, {
@@ -768,30 +769,45 @@ describe("who an arrival answers", () => {
       coordinator: then.members.find((m) => m.identity === then.host)!,
     };
     const position = { ...known, anchor: known.anchor };
+    const from = { head: known.head, stored: false };
     // With the signatures of that time, now aged past the window.
-    const aged = (await packSuccessorProof(prefix, signedThen))!;
+    const aged = (await packSuccessorProof(prefix, signedThen, from))!;
     await verifySuccessorProof(aged, position, offered);
     await expect(
       verifySuccessorProof(aged, position, offered, Date.now() + 9 * 60_000),
     ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
     // With its own signature of today: one of two members' is not enough
     // when the other moved on. (In a room of two it alone is half.)
-    const alone = (await packSuccessorProof(prefix, [
-      await signDoorFreshness(then, successor.signer),
-    ]))!;
     expect(doorQuorum(then)).toBe(1);
     const larger = await handedOverLarger();
     await expect(
       verifySuccessorProof(larger.proof, larger.known, larger.offered),
     ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
     // No signatures at all: no proof is made.
-    expect(await packSuccessorProof(prefix, [])).toBeUndefined();
-    expect(await packSuccessorProof(prefix, undefined)).toBeUndefined();
-    // The same checks for a returning member that stored the founder's room.
+    expect(await packSuccessorProof(prefix, [], from)).toBeUndefined();
+    expect(await packSuccessorProof(prefix, undefined, from)).toBeUndefined();
+    // The same for a returning member that stored the founder's room: the
+    // changes since its head verify with the signatures of that time, and
+    // no longer once those aged.
+    const kept = (await packSuccessorProof(prefix, signedThen, {
+      head: stored.head,
+      stored: true,
+    }))!;
+    const returns = { ...position, view: stored };
+    await verifySuccessorProof(kept, returns, offered);
     await expect(
-      verifySuccessorProof(alone, { ...position, view: stored }, offered),
+      verifySuccessorProof(kept, returns, offered, Date.now() + 9 * 60_000),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+    // A proof made for a newcomer is not one for a member that holds a
+    // view, nor the other way round.
+    await expect(
+      verifySuccessorProof(aged, returns, offered),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+    await expect(
+      verifySuccessorProof(kept, position, offered),
     ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
     void founder;
+    void successor;
   }, 60_000);
   /** Four members; the first successor signs its old head alone today. */
   async function handedOverLarger() {
@@ -813,9 +829,11 @@ describe("who an arrival answers", () => {
         head: then.head,
         coordinator: then.members.find((m) => m.identity === then.host)!,
       },
-      proof: (await packSuccessorProof(structuredClone(room.chain), [
-        await signDoorFreshness(then, successor.signer),
-      ]))!,
+      proof: (await packSuccessorProof(
+        structuredClone(room.chain),
+        [await signDoorFreshness(then, successor.signer)],
+        { head: known.head, stored: false },
+      ))!,
     };
   }
 
@@ -843,15 +861,16 @@ describe("who an arrival answers", () => {
     await rotate(room);
     const check = async () => {
       const view = room.view;
-      const proven = await verifySuccessorProof((await room.proof())!, known, {
-        head: view.head,
-        coordinator: room.host(),
-      });
+      const proven = await verifySuccessorProof(
+        (await room.proof({ head: known.head, stored: false }))!,
+        known,
+        { head: view.head, coordinator: room.host() },
+      );
       expect(proven.view.host).toBe(view.host);
     };
     await check();
     // Only a handoff moves the coordinator: it cannot be removed otherwise.
-    expect(() => rollingDeparture(room.view, room.view.host)).toThrow();
+    await expect(rollingDeparture(room.view, room.view.host)).rejects.toThrow();
     // A room of two: the standby takes over with the coordinator's
     // delegation instead of its vote.
     const pair = await Room.sized(2);
@@ -869,7 +888,11 @@ describe("who an arrival answers", () => {
       pair.founder.signer,
       true,
     );
-    const handoff = rollingHandoff(pair.view, standby.card.identity, true);
+    const handoff = await rollingHandoff(
+      pair.view,
+      standby.card.identity,
+      true,
+    );
     const certificate = await certifyRollingChange(
       pair.view,
       handoff,
@@ -884,7 +907,7 @@ describe("who an arrival answers", () => {
     pair.view = await applyRollingCertificate(pair.view, certificate);
     expect(pair.view.host).toBe(standby.card.identity);
     const proven = await verifySuccessorProof(
-      (await pair.proof())!,
+      (await pair.proof({ head: pairKnown.head, stored: false }))!,
       pairKnown,
       { head: pair.view.head, coordinator: pair.host() },
     );
@@ -893,7 +916,7 @@ describe("who an arrival answers", () => {
     // coordinate is not on the chain, whatever changed since.
     await expect(
       verifySuccessorProof(
-        (await room.proof())!,
+        (await room.proof({ head: known.head, stored: false }))!,
         { ...known, coordinator: hosts[1] },
         { head: room.view.head, coordinator: room.host() },
       ),
@@ -905,7 +928,7 @@ describe("who an arrival answers", () => {
     const [, staying, other] = [...room.devices.values()];
     const stored = room.view;
     await room.certify(
-      rollingDeparture(room.view, staying.card.identity, true),
+      await rollingDeparture(room.view, staying.card.identity, true),
       () => ({ disconnectedMember: staying.card.identity }),
       [staying.card.identity],
     );
@@ -918,7 +941,7 @@ describe("who an arrival answers", () => {
     // It is paused again, and the coordinator changes while it is away.
     const before = room.view;
     await room.certify(
-      rollingDeparture(room.view, staying.card.identity, true),
+      await rollingDeparture(room.view, staying.card.identity, true),
       () => ({ disconnectedMember: staying.card.identity }),
       [staying.card.identity],
     );
@@ -940,7 +963,7 @@ describe("who an arrival answers", () => {
     );
     // Without the proof it sends nothing.
     await room.certify(
-      rollingDeparture(room.view, staying.card.identity, true),
+      await rollingDeparture(room.view, staying.card.identity, true),
       () => ({ disconnectedMember: staying.card.identity }),
       [staying.card.identity],
     );
@@ -954,7 +977,7 @@ describe("who an arrival answers", () => {
     ).rejects.toBeInstanceOf(LinkTooOld);
     expect(again.seen.answered).toBe(0);
     // A coordinator with the stored identity and another certificate.
-    room.proof = async (from?: string) =>
+    room.proof = async (from) =>
       packSuccessorProof(room.chain, await room.fresh(), from);
     const current = room.view;
     room.coordinator = { ...room.host(), fingerprint: randomHex(32) };
@@ -970,7 +993,8 @@ describe("who an arrival answers", () => {
 
   test("a successor's proof: the invitation must lie on the chain it shows", async () => {
     const { room, successor, known } = await handedOver();
-    const proof = (await room.proof())!;
+    const from = { head: known.head, stored: false };
+    const proof = (await room.proof(from))!;
     const offered = { head: room.view.head, coordinator: room.host() };
     expect((await verifySuccessorProof(proof, known, offered)).view.host).toBe(
       successor.card.identity,
@@ -999,7 +1023,11 @@ describe("who an arrival answers", () => {
     // Another room's chain.
     const other = await handedOver();
     await expect(
-      verifySuccessorProof((await other.room.proof())!, known, offered),
+      verifySuccessorProof(
+        (await other.room.proof({ head: other.known.head, stored: false }))!,
+        known,
+        offered,
+      ),
     ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
     // Truncated or oversized input never reaches the chain verifier.
     await expect(
@@ -1020,14 +1048,15 @@ describe("a room with post-quantum identities and a long history", () => {
     const room = await Room.create(await postQuantumMember("Founder"));
     for (const name of ["Second", "Third", "Fourth"])
       await room.join(name, await postQuantumMember(name));
+    const old = { head: room.view.head, stored: false };
     // A long history: the room's invitation changes forty times.
     for (let i = 0; i < 40; i++)
-      await room.certify(rollingInvitation(room.view, randomHex(64)));
+      await room.certify(await rollingInvitation(room.view, randomHex(64)));
     const bytes = JSON.stringify(room.chain).length;
     // Far more than one knock carries each way (256 KiB), and more than a
-    // successor's proof may take.
+    // successor's proof may take, even from the head before those changes.
     expect(bytes).toBeGreaterThan(1024 * 1024);
-    expect(await room.proof()).toBeUndefined();
+    expect(await room.proof(old)).toBeUndefined();
     const arrival = await room.arrival("Arrival");
     await room.admit(arrival);
     expect(room.view.members.map((m) => m.identity)).toContain(
@@ -1044,4 +1073,200 @@ describe("a room with post-quantum identities and a long history", () => {
     await room.admit(next, { door });
     expect(room.view.members.length).toBe(7);
   }, 120_000);
+});
+
+describe("a successor's proof starts at the head a link names", () => {
+  const inflate = async (proof: Uint8Array) =>
+    JSON.parse(
+      await new Response(
+        new Blob([Uint8Array.from(proof)])
+          .stream()
+          .pipeThrough(new DecompressionStream("deflate-raw")),
+      ).text(),
+    ) as {
+      genesis?: unknown;
+      start?: { change: string; state: unknown[] };
+      certificates: RollingCertificate[];
+      fresh: unknown[];
+    };
+  const deflate = async (value: unknown) =>
+    new Uint8Array(
+      await new Response(
+        new Blob([JSON.stringify(value)])
+          .stream()
+          .pipeThrough(new CompressionStream("deflate-raw")),
+      ).arrayBuffer(),
+    );
+
+  test("a room of four post-quantum members proves its successor, whatever came before the link", async () => {
+    const room = await Room.create(await postQuantumMember("Founder"));
+    const second = await room.join("Second", await postQuantumMember("Second"));
+    for (const name of ["Third", "Fourth"])
+      await room.join(name, await postQuantumMember(name));
+    // A history before the link is made: from the founding record these
+    // changes alone are more than a door carries.
+    for (let i = 0; i < 12; i++)
+      await room.certify(await rollingInvitation(room.view, randomHex(64)));
+    expect((await deflate(room.chain)).length).toBeGreaterThan(
+      SUCCESSOR_PROOF_BYTES,
+    );
+    const known = {
+      anchor: room.view.anchor,
+      groupId: room.view.roomId,
+      head: room.view.head,
+      coordinator: room.view.host,
+    };
+    await handOff(room, second.card.identity);
+    const proof = (await room.proof({ head: known.head, stored: false }))!;
+    expect(proof.length).toBeLessThan(SUCCESSOR_PROOF_BYTES);
+    const plain = await inflate(proof);
+    expect(plain.genesis).toBeUndefined();
+    expect(plain.certificates.length).toBe(1);
+    const proven = await verifySuccessorProof(proof, known, {
+      head: room.view.head,
+      coordinator: room.host(),
+    });
+    expect(proven.view.host).toBe(second.card.identity);
+    expect(proven.view.head).toBe(room.view.head);
+    // A proof too large with every member's signature carries only the
+    // newest that make a quorum, and still verifies.
+    const offered = { head: room.view.head, coordinator: room.host() };
+    const fresh = (await room.fresh())!.reverse();
+    const quorum = doorQuorum(room.view);
+    expect(quorum).toBeLessThan(fresh.length);
+    const whole = (await packSuccessorProof(room.chain, fresh, {
+      head: known.head,
+      stored: false,
+      quorum,
+    }))!;
+    expect((await inflate(whole)).fresh.length).toBe(fresh.length);
+    const tight = (await packSuccessorProof(
+      room.chain,
+      fresh,
+      { head: known.head, stored: false, quorum },
+      whole.length - 1,
+    ))!;
+    expect((await inflate(tight)).fresh).toEqual(fresh.slice(0, quorum));
+    await verifySuccessorProof(tight, known, offered);
+    // One signature fewer than a quorum is never a proof.
+    const short = await deflate({
+      ...(await inflate(tight)),
+      fresh: fresh.slice(0, quorum - 1),
+    });
+    await expect(
+      verifySuccessorProof(short, known, offered),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+    // Through the door: the arrival answers the successor and is admitted.
+    const arrival = await room.arrival("Arrival");
+    await room.admit(arrival, {
+      request: {
+        t: "request",
+        kind: "join",
+        knows: { coordinator: known.coordinator, head: known.head },
+      },
+      room: known,
+    });
+    expect(arrival.seen.answered).toBe(1);
+    expect(room.view.members.map((m) => m.identity)).toContain(
+      arrival.guest.card.identity,
+    );
+  }, 120_000);
+
+  test("a tampered state, a state for another head and a skipped change are refused", async () => {
+    const room = await Room.sized(3);
+    const founded = {
+      anchor: room.view.anchor,
+      head: room.view.anchor,
+      coordinator: room.view.host,
+    };
+    const earlier = { ...founded, head: room.view.head };
+    await room.certify(await rollingInvitation(room.view, randomHex(64)));
+    const known = { ...founded, head: room.view.head };
+    const successor = [...room.devices.values()].find(
+      (d) => d.card.identity !== room.view.host,
+    )!;
+    await handOff(room, successor.card.identity);
+    await room.certify(await rollingInvitation(room.view, randomHex(64)));
+    const offered = { head: room.view.head, coordinator: room.host() };
+    const at = (position: { head: string }) =>
+      room.proof({ head: position.head, stored: false });
+    const proof = (await at(known))!;
+    await verifySuccessorProof(proof, known, offered);
+    const plain = await inflate(proof);
+    expect(plain.certificates.length).toBe(2);
+    // The same room from the head before, and from its founding record.
+    await verifySuccessorProof((await at(earlier))!, earlier, offered);
+    const first = await inflate((await at(founded))!);
+    expect(first.start).toBeUndefined();
+    expect(first.certificates.length).toBe(room.chain.certificates.length);
+    await verifySuccessorProof((await at(founded))!, founded, offered);
+
+    const refused = async (
+      change: (copy: Awaited<ReturnType<typeof inflate>>) => void,
+      position = known,
+    ) => {
+      const copy = structuredClone(plain);
+      change(copy);
+      await expect(
+        verifySuccessorProof(await deflate(copy), position, offered),
+      ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+    };
+    const outsider = await member("Outsider");
+    // Unpacked and packed again, the proof still verifies: what follows is
+    // refused for what was changed in it.
+    await verifySuccessorProof(await deflate(plain), known, offered);
+    // A tampered state: the successor made coordinator at the link's head,
+    // an outsider seated there, a member's certificate swapped.
+    await refused((copy) => (copy.start!.state[3] = successor.card.identity));
+    await refused((copy) =>
+      (copy.start!.state[4] as unknown[]).push([
+        outsider.card.identity,
+        outsider.card.fingerprint,
+        "",
+      ]),
+    );
+    await refused(
+      (copy) =>
+        ((copy.start!.state[4] as string[][])[1][1] =
+          outsider.card.fingerprint),
+    );
+    await refused((copy) => (copy.start!.change = randomHex(64)));
+    // A state for another head: the earlier head's, shown for this one,
+    // and this proof shown to a link that names the earlier head.
+    const before = await inflate((await at(earlier))!);
+    await refused((copy) => (copy.start = before.start));
+    await refused((copy) => (copy.start!.state = before.start!.state));
+    await refused(() => {}, earlier);
+    await refused(() => {}, { ...known, coordinator: successor.card.identity });
+    await refused(() => {}, { ...known, anchor: randomHex(64) });
+    // A skipped change, changes out of order, and one applied twice.
+    await refused((copy) => copy.certificates.shift());
+    await refused((copy) => copy.certificates.reverse());
+    await refused((copy) => copy.certificates.unshift(copy.certificates[0]));
+    // With the handoff left out, the chain it shows never certifies the
+    // one that offers.
+    await refused((copy) => copy.certificates.splice(0, 2));
+    // Neither a start nor a founding record, both, or anything else.
+    await refused((copy) => delete copy.start);
+    await refused((copy) => (copy.genesis = room.chain.genesis));
+    await refused((copy) => Object.assign(copy, { more: 1 }));
+    // A returning member's proof with a change skipped.
+    const stored = await verifyRollingChain(
+      {
+        genesis: room.chain.genesis,
+        certificates: room.chain.certificates.slice(0, -2),
+      },
+      known.anchor,
+      known.head,
+    );
+    const returning = { ...known, view: stored };
+    const kept = (await room.proof({ head: known.head, stored: true }))!;
+    await verifySuccessorProof(kept, returning, offered);
+    const keptPlain = await inflate(kept);
+    expect(keptPlain.start).toBeUndefined();
+    keptPlain.certificates.shift();
+    await expect(
+      verifySuccessorProof(await deflate(keptPlain), returning, offered),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+  }, 60_000);
 });

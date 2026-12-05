@@ -38,9 +38,14 @@ import {
   verifyRollingStandby,
   signRollingLeave,
   verifyRollingLeave,
+  rollingStartAt,
+  rollingStateDigest,
+  verifyRollingStart,
+  type RollingStart,
   type RollingView,
   type RollingProposal,
 } from "../../src/room/rollingGroupMembership";
+import { rollingBytes } from "../../src/room/rollingGroupKeys";
 
 const vote = (d: Device, view: RollingView, p: RollingProposal) =>
   d.voter.vote(view, p, { hostDisconnected: true });
@@ -49,7 +54,7 @@ describe("room-scoped membership certificates", () => {
   test("a restored voter retains its locked choice at the certified head", async () => {
     const { view, devices } = await group(3);
     const voter = devices[1],
-      proposal = rollingHandoff(view, voter.card.identity);
+      proposal = await rollingHandoff(view, voter.card.identity);
     const signed = await vote(voter, view, proposal);
     const saved = voteCheckpoint(voter.signer, view)!;
     expect(saved.proposal).toBe(signed.proposal);
@@ -68,7 +73,7 @@ describe("room-scoped membership certificates", () => {
     restoreVoteCheckpoint(voter.signer, view, structuredClone(saved));
     expect((await vote(voter, view, proposal)).proposal).toBe(signed.proposal);
     await expect(
-      vote(voter, view, rollingHandoff(view, devices[2].card.identity)),
+      vote(voter, view, await rollingHandoff(view, devices[2].card.identity)),
     ).rejects.toThrow();
   });
   test("native signatures use the room SDK key, with a pinned genesis and immutable verified roster", async () => {
@@ -108,11 +113,11 @@ describe("room-scoped membership certificates", () => {
     ).toThrow();
   });
 
-  test("a valid v4 founder signature cannot open a v5 room with the same keys and contacts", async () => {
+  test("a valid v5 founder signature cannot open a v6 room with the same keys and contacts", async () => {
     const { host, chain, view } = await group(1);
     const oldFounder = new TextEncoder().encode(
       JSON.stringify([
-        "p2party/rolling-membership/v4",
+        "p2party/rolling-membership/v5",
         "founder",
         view.roomId,
         [host.card.identity, host.card.fingerprint, host.card.name ?? ""],
@@ -257,7 +262,7 @@ describe("room-scoped membership certificates", () => {
     const { devices, host, view, chain } = await group(5),
       candidate = await member("Next");
     const stale = await admission(view, host, candidate);
-    const p = rollingHandoff(view);
+    const p = await rollingHandoff(view);
     if (p.type !== "handoff") throw Error();
     const next = devices.find((d) => d.card.identity === p.successor)!;
     const rest = devices.filter((d) => d !== host && d !== next);
@@ -325,7 +330,7 @@ describe("room-scoped membership certificates", () => {
       devices: [, g1, g2],
       view,
     } = await group(3);
-    const p = rollingHandoff(view);
+    const p = await rollingHandoff(view);
     const [a, b] = await Promise.all([g1, g2].map((d) => vote(d, view, p)));
     await expect(certifyRollingChange(view, p, [a])).rejects.toThrow(
       "majorities",
@@ -335,7 +340,7 @@ describe("room-scoped membership certificates", () => {
       await certifyRollingChange(view, p, [a, b]),
     );
     expect(pair.members).toHaveLength(2);
-    const fallback = rollingHandoff(pair);
+    const fallback = await rollingHandoff(pair);
     const survivor = [g1, g2].find(
       (d) => d.card.identity === fallback.successor,
     )!;
@@ -353,12 +358,12 @@ describe("room-scoped membership certificates", () => {
         chain,
       } = await group(5),
       id = a.card.identity;
-    const p = rollingDeparture(view, id),
+    const p = await rollingDeparture(view, id),
       observed = { disconnectedMember: id };
-    expect(() => rollingDeparture(view, h.card.identity)).toThrow(
+    await expect(rollingDeparture(view, h.card.identity)).rejects.toThrow(
       "non-coordinator",
     );
-    expect(() => rollingDeparture(view, randomHex(32))).toThrow(
+    await expect(rollingDeparture(view, randomHex(32))).rejects.toThrow(
       "non-coordinator",
     );
     await expect(a.voter.vote(view, p, observed)).rejects.toThrow("voluntary");
@@ -491,7 +496,7 @@ describe("room-scoped membership certificates", () => {
     for (let i = 0; i < 14; i++) {
       last = await member("Temporary " + i);
       current = await register(chain, current, devices, last);
-      const proposal = rollingDeparture(current, last.card.identity);
+      const proposal = await rollingDeparture(current, last.card.identity);
       const votes = await Promise.all(
         devices.map((d) =>
           d.voter.vote(current, proposal, {
@@ -607,7 +612,7 @@ describe("room-scoped membership certificates", () => {
         .sort((a, b) => a.card.identity.localeCompare(b.card.identity));
     const [missing, ...online] = ranked,
       next = online[0],
-      choice = rollingHandoff(view, next.card.identity);
+      choice = await rollingHandoff(view, next.card.identity);
     const votes = await Promise.all(online.map((d) => vote(d, view, choice)));
     const elected = await applyRollingCertificate(
       view,
@@ -618,14 +623,17 @@ describe("room-scoped membership certificates", () => {
       elected.members.some((m) => m.identity === missing.card.identity),
     ).toBe(true);
     await expect(
-      vote(next, view, rollingHandoff(view, missing.card.identity)),
+      vote(next, view, await rollingHandoff(view, missing.card.identity)),
     ).rejects.toThrow("already voted");
     await expect(
-      certifyRollingChange(view, rollingHandoff(view), [
-        await vote(missing, view, rollingHandoff(view)),
+      certifyRollingChange(view, await rollingHandoff(view), [
+        await vote(missing, view, await rollingHandoff(view)),
       ]),
     ).rejects.toThrow("majorities");
-    const removeMissing = rollingDeparture(elected, missing.card.identity);
+    const removeMissing = await rollingDeparture(
+      elected,
+      missing.card.identity,
+    );
     const removalVotes = await Promise.all(
       online.map((d) =>
         d.voter.vote(elected, removeMissing, {
@@ -693,7 +701,7 @@ describe("room-scoped membership certificates", () => {
       guest = await member("Unexpected"),
       unrelated = await group(2);
     const grant = await signRollingStandby(view, h.signer),
-      p = rollingHandoff(view, s.card.identity);
+      p = await rollingHandoff(view, s.card.identity);
     expect(await verifyRollingStandby(view, structuredClone(grant))).toEqual(
       grant,
     );
@@ -741,7 +749,7 @@ describe("room-scoped membership certificates", () => {
     await expect(verifyRollingStandby(successor, grant)).rejects.toThrow(
       "room or epoch",
     );
-    const mirror = rollingDeparture(view, s.card.identity);
+    const mirror = await rollingDeparture(view, s.card.identity);
     await expect(
       certifyRollingChange(view, mirror, [hostAdd], grant),
     ).rejects.toThrow("only authorizes");
@@ -753,7 +761,7 @@ describe("room-scoped membership certificates", () => {
           devices: [h, s],
         } = await group(2),
         grant = await signRollingStandby(view, h.signer),
-        p = rollingHandoff(view);
+        p = await rollingHandoff(view);
       if (action === "addition") {
         const newMember = await member("New"),
           add = await admission(view, h, newMember),
@@ -798,7 +806,7 @@ describe("room-scoped membership certificates", () => {
       signRollingStandby(view, h.signer),
       admission(view, h, guest),
     ]);
-    const p = rollingHandoff(view),
+    const p = await rollingHandoff(view),
       hostVote = await h.voter.vote(view, add);
     const [first, second] = await Promise.allSettled([
       s.voter.vote(view, add),
@@ -824,7 +832,7 @@ test("a blind invitation keeps its original checkpoint across host succession an
   for (const cancel of [true, false]) {
     const { view, devices, chain } = await group(3);
     const ticket = randomHex(64),
-      proposal = rollingInvitation(view, ticket);
+      proposal = await rollingInvitation(view, ticket);
     const votes = await Promise.all(
       devices.map((d) => vote(d, view, proposal)),
     );
@@ -840,7 +848,7 @@ test("a blind invitation keeps its original checkpoint across host succession an
     expect(active.members).toEqual(view.members);
     expect(active.invitationParent).toBe(view.head);
     const survivors = devices.slice(1),
-      handoff = rollingHandoff(active, survivors[0].card.identity);
+      handoff = await rollingHandoff(active, survivors[0].card.identity);
     const ballots = await Promise.all(
       survivors.map((d) => vote(d, active, handoff)),
     );
@@ -850,7 +858,7 @@ test("a blind invitation keeps its original checkpoint across host succession an
     expect(next.invitation).toBe(ticket);
     expect(next.invitationParent).toBe(view.head);
     if (cancel) {
-      const revoke = rollingInvitation(next, null);
+      const revoke = await rollingInvitation(next, null);
       const revocation = await certifyRollingChange(
         next,
         revoke,
@@ -866,10 +874,10 @@ test("a blind invitation keeps its original checkpoint across host succession an
 test("a reusable link survives admissions and requires a certified revocation", async () => {
   const { view, chain, devices } = await group(2),
     ticket = randomHex(64);
-  const issue = rollingInvitation(view, ticket, true);
+  const issue = await rollingInvitation(view, ticket, true);
   const signed = await Promise.all(devices.map((d) => vote(d, view, issue)));
   await expect(
-    certifyRollingChange(view, rollingInvitation(view, ticket), signed),
+    certifyRollingChange(view, await rollingInvitation(view, ticket), signed),
   ).rejects.toThrow();
   const issued = await certifyRollingChange(view, issue, signed);
   chain.certificates.push(issued);
@@ -882,7 +890,7 @@ test("a reusable link survives admissions and requires a certified revocation", 
     expect(current.invitationParent).toEqual(view.head);
   }
   expect((await verifyRollingChain(chain)).reusableInvitation).toBe(true);
-  const revoke = rollingInvitation(current, null);
+  const revoke = await rollingInvitation(current, null);
   const certificate = await certifyRollingChange(
     current,
     revoke,
@@ -901,7 +909,7 @@ test("a certified disconnect keeps the seat, pauses its vote, and only its owner
   } = await group(2);
   const grant = await signRollingStandby(view, founder.signer, true);
   const oldGrant = await signRollingStandby(view, founder.signer);
-  const transfer = rollingHandoff(view, successor.card.identity, true);
+  const transfer = await rollingHandoff(view, successor.card.identity, true);
   const ballot = await vote(successor, view, transfer);
   await expect(
     certifyRollingChange(view, transfer, [ballot], oldGrant),
@@ -912,7 +920,7 @@ test("a certified disconnect keeps the seat, pauses its vote, and only its owner
   await expect(
     certifyRollingChange(
       view,
-      rollingHandoff(view, successor.card.identity),
+      await rollingHandoff(view, successor.card.identity),
       [ballot],
       grant,
     ),
@@ -956,7 +964,7 @@ test("a retained-seat room requires the departing identity's own vote for perman
   const { retainSeats, ...stripped } = chain.genesis;
   expect(retainSeats).toBe(true);
   await expect(verifyRollingGenesis(stripped)).rejects.toThrow();
-  const proposal = rollingHandoff(view, b.card.identity);
+  const proposal = await rollingHandoff(view, b.card.identity);
   const votes = await Promise.all([
     vote(b, view, proposal),
     vote(c, view, proposal),
@@ -972,4 +980,221 @@ test("a retained-seat room requires the departing identity's own vote for perman
   const after = await applyRollingCertificate(view, cert);
   expect(after.paused).toBeUndefined();
   await expect(authorizeRollingJoin(after, a.card, b.signer)).rejects.toThrow();
+});
+
+describe("every certified change commits to the room state it makes", () => {
+  /** Votes of `devices` for a proposal, signed as it stands, right or wrong. */
+  const signedVotes = async (devices: Device[], p: RollingProposal) => {
+    const proposal = await rollingProposalId(p);
+    return Promise.all(
+      devices.map(async (d) => {
+        const at = Date.now();
+        return {
+          voter: d.card.identity,
+          proposal,
+          at,
+          signature: await d.signer.sign(
+            rollingBytes("vote", [proposal, d.card.identity, at]),
+          ),
+        };
+      }),
+    );
+  };
+
+  test("the recorded digest is the digest of the state the change makes", async () => {
+    const { devices, view, chain } = await group(3, true);
+    const last = chain.certificates.at(-1)!.proposal;
+    expect(last.state).toBe(await rollingStateDigest(view));
+    // Every kind of change records it.
+    const [host, a, b] = devices;
+    const changes = [
+      await rollingInvitation(view, randomHex(64)),
+      await rollingDeparture(view, a.card.identity, true),
+      await rollingHandoff(view, b.card.identity, true),
+      await admission(view, host, await member("Fourth")),
+    ];
+    for (const p of changes) {
+      expect(p.state).toMatch(/^[0-9a-f]{128}$/u);
+      expect(p.state).not.toBe(last.state);
+    }
+    expect(new Set(changes.map((p) => p.state)).size).toBe(changes.length);
+    // The head binds the change and the state: another state, another head.
+    const [invitation] = changes;
+    expect(
+      await rollingProposalId({ ...invitation, state: changes[1].state }),
+    ).not.toBe(await rollingProposalId(invitation));
+  });
+
+  test("a voter refuses a change that records another state than it makes", async () => {
+    const { devices, view } = await group(3);
+    const [host, a, b] = devices;
+    const honest = await rollingInvitation(view, randomHex(64));
+    // The state of another change at the same position, and a made-up one.
+    const other = await rollingDeparture(view, a.card.identity, true);
+    for (const state of [other.state, randomHex(64)]) {
+      const wrong = { ...honest, state };
+      for (const device of [host, a, b])
+        await expect(device.voter.vote(view, wrong)).rejects.toThrow(
+          "another room state",
+        );
+      await expect(verifyRollingProposal(view, wrong)).rejects.toThrow(
+        "another room state",
+      );
+    }
+    // A change with no state at all is not a proposal.
+    const { state: _, ...bare } = honest;
+    await expect(host.voter.vote(view, bare as never)).rejects.toThrow(
+      "records the room state",
+    );
+    // The honest one still gets its votes: nobody was locked by a refusal.
+    for (const device of [host, a, b]) await device.voter.vote(view, honest);
+  });
+
+  test("a verifier refuses a certificate whose state is not the one its change makes, whoever signed it", async () => {
+    const { devices, view, chain } = await group(3);
+    const honest = await rollingInvitation(view, randomHex(64));
+    // Every member signs a head that commits to a state the change does
+    // not make: a majority cannot certify a false state to a verifier.
+    const wrong = { ...honest, state: randomHex(64) };
+    const votes = await signedVotes(devices, wrong);
+    await expect(certifyRollingChange(view, wrong, votes)).rejects.toThrow(
+      "another room state",
+    );
+    await expect(
+      applyRollingCertificate(view, { proposal: wrong, votes }),
+    ).rejects.toThrow("another room state");
+    await expect(beginRollingCertificate(view, wrong)).rejects.toThrow(
+      "another room state",
+    );
+    await expect(
+      verifyRollingChain({
+        ...chain,
+        certificates: [...chain.certificates, { proposal: wrong, votes }],
+      }),
+    ).rejects.toThrow("another room state");
+    // The same votes do not certify the honest change either: they signed
+    // another head.
+    await expect(certifyRollingChange(view, honest, votes)).rejects.toThrow(
+      "different change",
+    );
+    // An honest certificate whose recorded state is altered afterwards.
+    const certificate = await certifyRollingChange(
+      view,
+      honest,
+      await signedVotes(devices, honest),
+    );
+    await expect(
+      applyRollingCertificate(view, {
+        ...certificate,
+        proposal: { ...honest, state: wrong.state },
+      }),
+    ).rejects.toThrow("another room state");
+    expect((await applyRollingCertificate(view, certificate)).invitation).toBe(
+      honest.ticket!,
+    );
+  });
+
+  test("a verifier can start at any head: the state it is shown must be the one the head commits to", async () => {
+    const { devices, chain, view: joined } = await group(4, true);
+    const [host, a, b, c] = devices;
+    let view = joined;
+    const certify = async (
+      p: RollingProposal,
+      voters: Device[],
+      options?: Parameters<Device["voter"]["vote"]>[2],
+    ) => {
+      const certificate = await certifyRollingChange(view, p, [
+        // A member that leaves for good votes for its own departure.
+        ...(options?.signedLeave ? [options.signedLeave.vote] : []),
+        ...(await Promise.all(
+          voters.map((d) => d.voter.vote(view, p, options)),
+        )),
+      ]);
+      chain.certificates.push(certificate);
+      view = await applyRollingCertificate(view, certificate);
+    };
+    // A seat paused, a member gone for good, an invitation: all of it is
+    // state a later verifier needs.
+    await certify(
+      await rollingDeparture(view, a.card.identity, true),
+      [host, b, c],
+      { disconnectedMember: a.card.identity },
+    );
+    const leave = await signRollingLeave(view, b.signer);
+    await certify(leave.proposal, [host, c], { signedLeave: leave });
+    await certify(await rollingInvitation(view, randomHex(64), true), [
+      host,
+      c,
+    ]);
+    const middle = view;
+    await certify(await rollingInvitation(view, null), [host, c]);
+    await certify(await rollingInvitation(view, randomHex(64)), [host, c]);
+    const from = (await rollingStartAt(chain, middle.head))!;
+    expect(from.genesis).toBeUndefined();
+    const start = from.start!;
+    const started = await verifyRollingStart(start, middle.anchor, middle.head);
+    expect(started).toEqual(middle);
+    expect(await rollingStateDigest(started)).toBe(
+      await rollingStateDigest(middle),
+    );
+    // What the room forbids stays forbidden for a verifier that started
+    // there: the retired member's identity and certificate never return.
+    await expect(
+      authorizeRollingJoin(started, b.card, host.signer),
+    ).rejects.toThrow("fresh identity");
+    // And the paused seat is still its owner's.
+    expect(started.paused?.map((m) => m.identity)).toEqual([a.card.identity]);
+    // The changes after it verify from there, as they do from the genesis.
+    let replayed = started;
+    for (const certificate of chain.certificates.slice(from.index))
+      replayed = await applyRollingCertificate(replayed, certificate);
+    expect(replayed.head).toBe(view.head);
+
+    const altered = (change: (state: unknown[]) => void): RollingStart => {
+      const copy = structuredClone(start);
+      change(copy.state);
+      return copy;
+    };
+    const refused = (value: unknown, head = middle.head) =>
+      expect(verifyRollingStart(value, middle.anchor, head)).rejects.toThrow();
+    // A member added, removed or given another certificate; another
+    // coordinator; a retired identity forgotten; a seat un-paused.
+    const outsider = await member("Outsider");
+    await refused(
+      altered((state) =>
+        (state[4] as unknown[]).push([
+          outsider.card.identity,
+          outsider.card.fingerprint,
+          "",
+        ]),
+      ),
+    );
+    await refused(altered((state) => (state[4] as unknown[]).pop()));
+    await refused(
+      altered(
+        (state) => ((state[4] as string[][])[0][1] = outsider.card.fingerprint),
+      ),
+    );
+    await refused(altered((state) => (state[3] = c.card.identity)));
+    await refused(altered((state) => (state[13] = [])));
+    await refused(altered((state) => (state[5] = [])));
+    // The state of another head of the same room, under either head.
+    const earlier = (await rollingStartAt(chain, joined.head))!.start!;
+    await refused(earlier);
+    await refused({ change: start.change, state: earlier.state });
+    await refused(start, joined.head);
+    // Another room's anchor, a shape that is not a state, and an encoding
+    // that is not the canonical one.
+    await expect(
+      verifyRollingStart(start, randomHex(64), middle.head),
+    ).rejects.toThrow();
+    await refused({ ...start, extra: 1 });
+    await refused({ change: start.change, state: [...start.state, 0] });
+    await refused(altered((state) => (state[6] = 1)));
+    // The founding record is where a proof starts at the anchor.
+    const first = (await rollingStartAt(chain, view.anchor))!;
+    expect(first.index).toBe(0);
+    expect(first.genesis).toEqual(chain.genesis);
+    expect(await rollingStartAt(chain, randomHex(64))).toBeUndefined();
+  }, 60_000);
 });

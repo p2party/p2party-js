@@ -714,8 +714,19 @@ describe("group envelopes", () => {
 
   test("three members: a forwarder that is not a recipient cannot open what it relays", async () => {
     const a = await member("a");
-    const b = await member("b");
-    const c = await member("c");
+    // Prekey identifiers start at the instance's start millisecond << 16, so
+    // B and C start in one pinned millisecond: B then holds a prekey under
+    // every identifier A seals to C with.
+    const startedAt = Date.now();
+    const clock = spyOn(Date, "now").mockReturnValue(startedAt);
+    let b: Member;
+    let c: Member;
+    try {
+      b = await member("b");
+      c = await member("c");
+    } finally {
+      clock.mockRestore();
+    }
     // C and B both stock A; B also holds prekeys with the same identifiers.
     await stock(c, a, 2);
     await stock(b, a, 2);

@@ -17,7 +17,6 @@ import {
 import {
   DoorDirectory,
   DoorOperators,
-  doorOperatorHosts,
   readDoorHeld,
   readDoorPass,
   signDoorHeld,
@@ -165,13 +164,11 @@ describe("door announcements", () => {
     const held = await readDoorHeld(r.view, announced, listed);
     expect(held).toBeDefined();
     expect(held).not.toHaveProperty("hosts");
-    expect([...doorOperatorHosts([held!.origin], directory)].sort()).toEqual([
-      "door.example",
-      "signal.door.example",
-      "stun.door.example",
+    const ops = new DoorOperators();
+    ops.servedAt(held!.origin, directory);
+    expect(ops.checkpoint().served).toEqual([
+      [origin, ["door.example", "signal.door.example", "stun.door.example"]],
     ]);
-    // An origin the directory does not list blocks nothing.
-    expect(doorOperatorHosts(["https://unknown.test"], directory).size).toBe(0);
   });
 
   test("a door-pass forged or replayed through the coordinator is rejected", async () => {
@@ -224,50 +221,69 @@ describe("door announcements", () => {
     const both = [...directory, second];
     const urls = [...lookup, "stun:stun.door-b.example"];
 
-    test("a private member sends no STUN to the door's operator while the directory loads, or after it failed", () => {
+    test("a private member sends no STUN while an origin waits for the directory", () => {
       const ops = new DoorOperators();
-      expect(ops.lookup(lookup, undefined)).toEqual(lookup);
+      expect(ops.lookup(lookup)).toEqual(lookup);
+      // Named before the directory loaded: nothing can be shown not to be
+      // the operator's, so no lookup server at all.
       ops.servedAt(origin);
-      // Pending or failed: nothing can be shown not to be the operator's.
-      expect(ops.lookup(lookup, undefined)).toEqual([]);
+      expect(ops.unverified).toBe(true);
+      expect(ops.lookup(lookup)).toEqual([]);
       // Verified: only the door operator's hosts are left out.
-      expect(ops.lookup(lookup, directory)).toEqual([
-        "stun:stun.other.example",
-      ]);
-      // An origin the directory does not list (from an older checkpoint, or
-      // since dropped from the directory) never turns lookups off.
+      ops.verify(directory);
+      expect(ops.lookup(lookup)).toEqual(["stun:stun.other.example"]);
+    });
+
+    test("an origin the directory does not list changes nothing", () => {
+      const ops = new DoorOperators();
+      // From an invitation or an announcement, checked against the directory.
+      expect(ops.servedAt("https://unlisted.test", directory)).toBe(false);
+      expect(ops.lookup(lookup)).toEqual(lookup);
+      // Pending before the directory came, then dropped by it.
       ops.servedAt("https://unlisted.test");
-      expect(ops.lookup(lookup, directory)).toEqual([
-        "stun:stun.other.example",
-      ]);
+      expect(ops.lookup(lookup)).toEqual([]);
+      ops.verify(directory);
+      expect(ops.unverified).toBe(false);
+      expect(ops.excluded().size).toBe(0);
+      expect(ops.lookup(lookup)).toEqual(lookup);
+    });
+
+    test("an operator that leaves the directory stays filtered, across a reload", () => {
+      const ops = new DoorOperators();
+      ops.servedAt(origin, directory);
+      // The directory no longer lists it; its hosts were kept when verified.
+      ops.verify([second]);
+      expect(ops.lookup(lookup)).toEqual(["stun:stun.other.example"]);
+      const restored = new DoorOperators(
+        JSON.parse(JSON.stringify(ops.checkpoint())),
+      );
+      expect(restored.lookup(lookup)).toEqual(["stun:stun.other.example"]);
+      restored.verify([second]);
+      expect(restored.lookup(lookup)).toEqual(["stun:stun.other.example"]);
     });
 
     test("after the door turns off or moves to another operator, both stay excluded, and a reload keeps them", () => {
       const ops = new DoorOperators();
-      ops.servedAt(origin);
-      // The door turned off: nothing in the set changes with it.
-      expect(ops.lookup(urls, both)).toEqual([
+      ops.servedAt(origin, both);
+      expect(ops.lookup(urls)).toEqual([
         "stun:stun.other.example",
         "stun:stun.door-b.example",
       ]);
-      // The door moved to the second operator.
-      ops.servedAt(second.origin);
-      expect(ops.lookup(urls, both)).toEqual(["stun:stun.other.example"]);
-      // The checkpoint carries the set through a reload.
+      ops.servedAt(second.origin, both);
+      expect(ops.lookup(urls)).toEqual(["stun:stun.other.example"]);
       const restored = new DoorOperators(
         JSON.parse(JSON.stringify(ops.checkpoint())),
       );
-      expect(restored.lookup(urls, both)).toEqual(["stun:stun.other.example"]);
-      expect(restored.lookup(urls, undefined)).toEqual([]);
+      expect(restored.lookup(urls)).toEqual(["stun:stun.other.example"]);
     });
 
     test("a member that entered through an operator still uses it, and only it", () => {
       const ops = new DoorOperators();
       ops.contactedAt(origin);
-      ops.servedAt(origin);
-      expect(ops.lookup(urls, undefined)).toEqual(urls);
-      ops.servedAt(second.origin);
-      expect(ops.lookup(urls, both)).toEqual(lookup);
+      ops.servedAt(origin, both);
+      expect(ops.lookup(urls)).toEqual(urls);
+      ops.servedAt(second.origin, both);
+      expect(ops.lookup(urls)).toEqual(lookup);
     });
 
     test("a failed or empty load is retried with backoff and never kept", async () => {

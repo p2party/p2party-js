@@ -23,9 +23,9 @@ import { doorHolders, type RollingView } from "./rollingGroupMembership";
 import type { DynamicFrame } from "./dynamicGroupWire";
 import type { DoorInstance } from "./doorAdmission";
 import { iceUrlHost, operatorHosts, type DoorHeld } from "./doorKeeper";
+import { DOOR_SKEW_MS } from "./doorFreshness";
 
 const PASS_MS = 60_000;
-const SKEW_MS = 5 * 60_000;
 
 const heldBytes = (anchor: string, held: DoorHeld) =>
   rollingBytes("door-held", [
@@ -82,7 +82,7 @@ export async function readDoorHeld(
     (f.origin !== "" && !origins.has(f.origin)) ||
     typeof f.at !== "number" ||
     !Number.isSafeInteger(f.at) ||
-    f.at > now + SKEW_MS ||
+    f.at > now + DOOR_SKEW_MS ||
     typeof f.signature !== "string"
   )
     return;
@@ -145,7 +145,7 @@ export async function readDoorPass(
     f.epoch !== view.door.epoch ||
     typeof f.at !== "number" ||
     !Number.isSafeInteger(f.at) ||
-    f.at > now + SKEW_MS ||
+    f.at > now + DOOR_SKEW_MS ||
     f.at < now - PASS_MS ||
     typeof f.signature !== "string" ||
     seen.has(f.signature)
@@ -165,20 +165,16 @@ export async function readDoorPass(
   return { holder: f.holder, to: f.to, epoch: f.epoch };
 }
 
-/** The hosts of the operators that announced holders use, from the signed
- * directory: what a member that never contacted them keeps out of ICE. */
-export function doorOperatorHosts(
-  origins: Iterable<string>,
-  instances: readonly DoorInstance[],
-): Set<string> {
-  const hosts = new Set<string>();
-  const byOrigin = new Map(instances.map((i) => [i.origin, i]));
-  for (const origin of origins) {
-    const entry = byOrigin.get(origin);
-    if (entry) for (const host of operatorHosts(entry)) hosts.add(host);
-  }
-  return hosts;
-}
+/** What a member keeps of R1 across reloads. */
+export type DoorOperatorsCheckpoint = {
+  /** Directory-verified origins that served the door, with their hosts as
+   * the signed directory named them when they were verified. */
+  served: [string, string[]][];
+  /** Origins named before the directory could verify them. */
+  pending: string[];
+  /** Origins this browser contacted for this room. */
+  contacted: string[];
+};
 
 /**
  * R1: the operators a member keeps out of its ICE servers.
@@ -186,26 +182,49 @@ export function doorOperatorHosts(
  * An operator that served as this room's door in any epoch this member has
  * seen knows the door existed, its holder and its arrivals; a member that
  * did not enter through it, or hold the door there, never sends it STUN or
- * TURN afterwards, whether the door is now off or held elsewhere. The set
- * lives as long as the room session and travels in the room's checkpoint.
- * Origins come from verified door-held announcements of eligible holders;
- * their hosts from the signed directory.
+ * TURN afterwards, whether the door is now off or held elsewhere.
+ *
+ * - Only an origin the signed directory lists enters the set, and its hosts
+ *   are taken from the directory once, when it is verified, and kept: an
+ *   operator that leaves the directory later stays filtered.
+ * - An origin named before the directory is here (in an invitation, an
+ *   announcement or a checkpoint) waits as pending, and no lookup server is
+ *   used meanwhile: fail closed, never open. The directory then admits it or
+ *   drops it; an unlisted origin changes nothing.
+ * - The set lives as long as the room session and travels in the room's
+ *   checkpoint.
  */
 export class DoorOperators {
-  private readonly served: Set<string>;
+  private readonly served: Map<string, readonly string[]>;
+  private readonly pending: Set<string>;
   private readonly contacted: Set<string>;
-  constructor(saved?: {
-    served?: readonly string[];
-    contacted?: readonly string[];
-  }) {
-    this.served = new Set(saved?.served ?? []);
+  constructor(saved?: Partial<DoorOperatorsCheckpoint>) {
+    this.served = new Map(
+      (saved?.served ?? []).map(([origin, hosts]) => [origin, [...hosts]]),
+    );
+    this.pending = new Set(saved?.pending ?? []);
     this.contacted = new Set(saved?.contacted ?? []);
   }
-  /** An eligible holder announced the door at this origin. */
-  servedAt(origin: string) {
+  /**
+   * An origin named as the door's: verified against the signed directory,
+   * or pending until it is. True when the set changed.
+   */
+  servedAt(origin: string, directory?: readonly DoorInstance[]) {
     if (!origin || this.served.has(origin)) return false;
-    this.served.add(origin);
+    if (!directory) {
+      if (this.pending.has(origin)) return false;
+      this.pending.add(origin);
+      return true;
+    }
+    const entry = directory.find((i) => i.origin === origin);
+    this.pending.delete(origin);
+    if (!entry) return false;
+    this.served.set(origin, operatorHosts(entry));
     return true;
+  }
+  /** Settle every pending origin against the signed directory. */
+  verify(directory: readonly DoorInstance[]) {
+    for (const origin of [...this.pending]) this.servedAt(origin, directory);
   }
   /** This browser entered through, or held the door at, this origin. */
   contactedAt(origin: string) {
@@ -213,29 +232,37 @@ export class DoorOperators {
     this.contacted.add(origin);
     return true;
   }
-  /** Origins whose operator this member must not contact. */
+  /** Verified origins whose operator this member must not contact. */
   excluded(): Set<string> {
-    return new Set([...this.served].filter((o) => !this.contacted.has(o)));
+    return new Set(
+      [...this.served.keys()].filter((o) => !this.contacted.has(o)),
+    );
   }
-  checkpoint() {
-    return { served: [...this.served], contacted: [...this.contacted] };
+  /** Some origin still waits for the directory. */
+  get unverified() {
+    return this.pending.size > 0;
+  }
+  /** Verified origins, for the next newcomer's invitation. */
+  origins(): string[] {
+    return [...this.served.keys()];
+  }
+  checkpoint(): DoorOperatorsCheckpoint {
+    return {
+      served: [...this.served].map(([origin, hosts]) => [origin, [...hosts]]),
+      pending: [...this.pending],
+      contacted: [...this.contacted],
+    };
   }
   /**
-   * The lookup servers a link may use. Until the signed directory is loaded
-   * and lists every excluded origin, no lookup server can be shown not to be
-   * an excluded operator's, so none is used: the link tries without STUN.
-   * Fail closed, never open.
+   * The lookup servers a link may use: none while an origin waits for the
+   * directory, otherwise every one whose host no excluded operator named.
    */
-  lookup(
-    lookupUrls: readonly string[],
-    directory: readonly DoorInstance[] | undefined,
-  ): string[] {
-    const excluded = this.excluded();
-    if (!excluded.size) return [...lookupUrls];
-    if (!directory) return [];
-    // Origins come only from the signed directory; one it no longer lists
-    // has no hosts to filter and never turns lookups off for the room.
-    const blocked = doorOperatorHosts(excluded, directory);
+  lookup(lookupUrls: readonly string[]): string[] {
+    if (this.pending.size) return [];
+    const blocked = new Set<string>();
+    for (const origin of this.excluded())
+      for (const host of this.served.get(origin) ?? []) blocked.add(host);
+    if (!blocked.size) return [...lookupUrls];
     return lookupUrls.filter((url) => {
       const host = iceUrlHost(url);
       return !!host && !blocked.has(host);

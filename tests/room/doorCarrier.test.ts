@@ -24,6 +24,7 @@ const coordinate = (room: Room, knock: string) => ({
   knockId: knock,
   door: room.view.door!.epoch,
   history: (head: string) => (room.view.head === head ? room.chain : undefined),
+  freshness: () => room.attest(),
   wasmBinary,
   signal: signal(),
 });

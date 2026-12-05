@@ -94,6 +94,11 @@ import {
 } from "./doorSignaling";
 import { rollingBytes, verifyRollingSignature } from "./rollingGroupKeys";
 import {
+  DOOR_FRESH_EVERY_MS,
+  DoorFreshnessBook,
+  signDoorFreshness,
+} from "./doorFreshness";
+import {
   DoorDirectory,
   DoorOperators,
   readDoorHeld,
@@ -311,9 +316,9 @@ export type GroupCheckpoint = {
   roomRecovery?: RecoveryContact;
   /** The door's words, and its key's seed for an eligible holder. */
   door?: { epoch: number; name: string; words: string; seed?: string };
-  /** R1: operators that served this room's door, and those this member
-   * contacted for it. */
-  doorOperators?: { served: string[]; contacted: string[] };
+  /** R1: operators that served this room's door, with their hosts, and
+   * those this member contacted for it. */
+  doorOperators?: import("./doorAnnouncements").DoorOperatorsCheckpoint;
 };
 type RecoveryContact = { coordinator: string; anchor: string } & (
   { route: "invitation" } | { route: "members"; key: string; secret: string }
@@ -1041,6 +1046,61 @@ export async function createDynamicGroup(
       ...(key && { doorKey: key.key, seed: key.seed }),
     };
   }
+  // Members' signatures that the current head is current, kept by the
+  // coordinator for the arrivals it admits through the door.
+  const freshBook = new DoorFreshnessBook();
+  let freshTimer: ReturnType<typeof setTimeout> | undefined;
+  let freshSigned = "";
+  /** Sign this member's head for the coordinator: when it changes, and
+   * every minute while the door is on. */
+  function scheduleFreshness() {
+    const v = view;
+    if (closed || !v || v.door?.state !== "on" || !localMember()) return;
+    const due = freshSigned !== v.head;
+    if (!due && freshTimer !== undefined) return;
+    clearTimeout(freshTimer);
+    freshTimer = setTimeout(
+      () => {
+        freshTimer = undefined;
+        const current = view;
+        if (closed || !current || current.door?.state !== "on") return;
+        freshSigned = current.head;
+        void signDoorFreshness(current, signer)
+          .then(async (signed) => {
+            if (view !== current) return;
+            if (current.host === self) await freshBook.add(current, signed);
+            else
+              await route(current.host, {
+                kind: "door-fresh",
+                head: current.head,
+                ...signed,
+              });
+          })
+          .catch(() => {
+            freshSigned = "";
+          })
+          .finally(() => scheduleFreshness());
+      },
+      due ? 0 : DOOR_FRESH_EVERY_MS,
+    );
+  }
+  /** The coordinator's attestation of `head`, once enough members sent it. */
+  function currentAttestation(head: string, signal: AbortSignal) {
+    const v = view;
+    if (!v || v.head !== head)
+      return Promise.reject(Error("The room changed during this admission."));
+    scheduleFreshness();
+    return freshBook.ready(
+      v,
+      AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    );
+  }
+  /** door-fresh: a member's signature over its head, for the coordinator. */
+  async function onDoorFresh(from: string, f: DynamicFrame) {
+    const v = view;
+    if (!v || v.host !== self || f.member !== from || f.head !== v.head) return;
+    await freshBook.add(v, f);
+  }
   /** The certified chain up to `head`, while it is the room's head. */
   function chainAt(head: string): RollingChain | undefined {
     if (!chain || !view || view.head !== head) return undefined;
@@ -1091,6 +1151,7 @@ export async function createDynamicGroup(
           knockId,
           door,
           history: chainAt,
+          freshness: currentAttestation,
           wasmBinary,
           signal,
         }),
@@ -1191,6 +1252,7 @@ export async function createDynamicGroup(
         knockId: knock,
         door,
         history: chainAt,
+        freshness: currentAttestation,
         wasmBinary,
         signal,
       }),
@@ -1261,13 +1323,14 @@ export async function createDynamicGroup(
   function rankDoorOperators() {
     const secrets = doorSecrets(),
       directory = doorDirectory?.value;
-    if (!secrets || !directory || rankedLocators.has(secrets.keys.locator))
-      return;
+    if (!directory) return;
+    doorOperators.verify(directory);
+    if (!secrets || rankedLocators.has(secrets.keys.locator)) return;
     rankedLocators.add(secrets.keys.locator);
     for (const instance of sdk
       .pickForRoom(directory, "signal", unhex(secrets.keys.locator))
       .slice(0, 3))
-      doorOperators.servedAt(instance.origin);
+      doorOperators.servedAt(instance.origin, directory);
   }
   async function onDoorHeld(
     edge: DynamicGroupLink,
@@ -1294,7 +1357,7 @@ export async function createDynamicGroup(
     if (!held || view !== v) return;
     keeper?.heardHolder(held as DoorHeld);
     heldFrames.set(held.holder, f);
-    doorOperators.servedAt(held.origin);
+    doorOperators.servedAt(held.origin, directory);
     // The coordinator passes a holder's announcement on to the others.
     if (self === v.host && from === held.holder)
       for (const [id, other] of edges)
@@ -1539,7 +1602,7 @@ export async function createDynamicGroup(
       return [];
     }
     rankDoorOperators();
-    return doorOperators.lookup(urls, doorDirectory?.value);
+    return doorOperators.lookup(urls);
   }
   const keeper = options.door
     ? new DoorKeeper({
@@ -1556,9 +1619,13 @@ export async function createDynamicGroup(
         admit: doorAdmit,
         announce: announceDoor,
         pass: (to) => passDoor(to),
+        // The keeper's instances come from the signed directory.
         contacted: (origin) => {
           doorOperators.contactedAt(origin);
-          doorOperators.servedAt(origin);
+          void options.door!.instances().then((directory) => {
+            doorOperators.servedAt(origin, directory);
+            changed();
+          });
         },
         notice: doorNotice,
         changed: () => changed(),
@@ -1745,7 +1812,8 @@ export async function createDynamicGroup(
       scheduleAdverts();
       keeper?.schedule();
       scheduleDoorRotation();
-      if (view?.door?.state === "on" || doorOperators.excluded().size)
+      scheduleFreshness();
+      if (view?.door?.state === "on" || doorOperators.unverified)
         doorDirectory?.ensure();
     }
   }
@@ -1983,7 +2051,8 @@ export async function createDynamicGroup(
             data.kind === "door-reply" ||
             data.kind === "door-cancel" ||
             data.kind === "door-held" ||
-            data.kind === "door-pass"
+            data.kind === "door-pass" ||
+            data.kind === "door-fresh"
           )
             return receive(edge, data);
           const task = serialized.then(() => receive(edge, data));
@@ -3470,6 +3539,10 @@ export async function createDynamicGroup(
       await onDoorPass(from, f);
       return;
     }
+    if (f.kind === "door-fresh") {
+      await onDoorFresh(from, f);
+      return;
+    }
     if (f.kind === "door-request") {
       await onDoorRequest(from, f);
       return;
@@ -4178,6 +4251,7 @@ export async function createDynamicGroup(
     clearTimeout(envelopeRetry);
     keeper?.close();
     clearTimeout(rotationTimer);
+    clearTimeout(freshTimer);
     doorDirectory?.close();
     for (const link of doorLinks.values()) link.cancel();
     doorLinks.clear();
@@ -4574,7 +4648,7 @@ export async function createDynamicGroup(
         const description = await edge.description("offer");
         if (sponsor !== active || view.head !== head)
           throw new Error("The invitation changed.");
-        const served = doorOperators.checkpoint().served.slice(0, 16);
+        const served = doorOperators.origins().slice(0, 16);
         const invitation: DynamicGroupInvite = {
           version: ROLLING_VERSION,
           groupId,
@@ -4639,7 +4713,8 @@ export async function createDynamicGroup(
       // (and of every link until the signed directory names their hosts).
       if (!view)
         for (const origin of invite.served ?? [])
-          if (doorOperators.servedAt(origin)) doorDirectory?.ensure();
+          if (doorOperators.servedAt(origin, doorDirectory?.value))
+            doorDirectory?.ensure();
       const expiresAt = deadline(invite.expiresAt),
         edge = make(false, invite.anchor);
       if (returning) {

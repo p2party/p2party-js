@@ -27,8 +27,16 @@ import {
   LinkCarrier,
   LINK_CARRIER_RECORDS,
   memoryCarriers,
+  packChainProof,
+  verifyInvitationProof,
   type DoorInstance,
 } from "../../src/room/doorAdmission";
+import {
+  DoorFreshnessBook,
+  doorQuorum,
+  signDoorFreshness,
+  verifyDoorAttestation,
+} from "../../src/room/doorFreshness";
 import { DoorKnockEnded, toBase64Url } from "../../src/room/doorSignaling";
 import { doorRank, iceUrlHost, operatorHosts } from "../../src/room/doorKeeper";
 import { FakeDoorServers } from "./support/doorFakes";
@@ -161,6 +169,7 @@ describe("finding 3: an unasked replacement under the certified key", () => {
           signer: room.founder.signer,
           knockId: knock,
           door: room.view.door!.epoch,
+          freshness: () => room.attest(),
           history: () => ({
             genesis: room.chain.genesis,
             certificates: [...room.chain.certificates],
@@ -458,6 +467,7 @@ describe("finding 6: the arrival checks who admits it before it seals anything",
           signer: room.founder.signer,
           knockId: knock,
           door: room.view.door!.epoch,
+          freshness: () => room.attest(),
           history: () => ({
             genesis: room.chain.genesis,
             certificates: [...room.chain.certificates],
@@ -509,6 +519,7 @@ describe("finding 6: the arrival checks who admits it before it seals anything",
           signer: room.founder.signer,
           knockId: knock,
           door: room.view.door!.epoch,
+          freshness: () => room.attest(),
           history: () => ({
             genesis: room.chain.genesis,
             certificates: [...room.chain.certificates],
@@ -578,5 +589,143 @@ describe("finding 9: ICE hosts", () => {
         },
       }).sort(),
     ).toEqual(["2001:db8::7", "door.test", "signal.door.test"]);
+  });
+});
+
+describe("freshness: an old prefix of the chain needs today's quorum", () => {
+  /** A room of `size` members with the door on. */
+  async function sized(size: number) {
+    const room = await Room.create();
+    for (let i = 1; i < size; i++) {
+      const extra = await member("Member " + String(i));
+      room.devices.set(extra.card.identity, extra);
+      const grant = await authorizeRollingJoin(
+        room.view,
+        extra.card,
+        room.founder.signer,
+      );
+      const p = await proveRollingJoin(room.view, grant, extra.signer);
+      const voters = [...room.devices.values()].filter((d) =>
+        room.view.members.some((m) => m.identity === d.card.identity),
+      );
+      const votes = await Promise.all(
+        voters.map((d) => d.voter.vote(room.view, p)),
+      );
+      const cert = await certifyRollingChange(room.view, p, votes);
+      room.chain.certificates.push(cert);
+      room.view = await applyRollingCertificate(room.view, cert);
+    }
+    return room;
+  }
+  const check = async (room: Room, attestation: unknown) =>
+    verifyInvitationProof(
+      await room.group.createInvite(undefined, undefined, false, undefined, {
+        door: room.view.door!.epoch,
+      }),
+      await packChainProof({
+        genesis: room.chain.genesis,
+        certificates: [...room.chain.certificates],
+      }),
+      room.view.anchor,
+      {
+        locatorCommitment: room.words.locatorCommitment,
+        doorKey: room.view.door!.doorKey!,
+        epoch: room.view.door!.epoch,
+        attestation,
+      },
+    );
+  const signedBy = async (room: Room, count: number, at = Date.now()) => {
+    const full = await room.attest(at);
+    return { ...full, signatures: full.signatures.slice(0, count) };
+  };
+
+  test("an honest holder's hello passes; none, or a stale one, is refused", async () => {
+    const room = await sized(3);
+    expect(doorQuorum(room.view)).toBe(2);
+    await check(room, await room.attest());
+    await expect(check(room, undefined)).rejects.toBeInstanceOf(
+      DoorCoordinatorUnproven,
+    );
+    // Replayed: signed nine minutes ago, past three minutes and the skew.
+    await expect(
+      check(room, await room.attest(Date.now() - 9 * 60_000)),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+  });
+
+  test("a removed member's old prefix has no fresh quorum", async () => {
+    const room = await sized(3);
+    const removed = [...room.devices.values()].find(
+      (d) => d.card.identity !== room.founder.card.identity,
+    )!;
+    // The old prefix, where the removed member still belonged: it signs it
+    // itself today, but the others moved on and sign only their new head.
+    const old = {
+      genesis: room.chain.genesis,
+      certificates: [...room.chain.certificates],
+    };
+    const oldView = room.view;
+    const own = await signDoorFreshness(oldView, removed.signer);
+    const attestation = {
+      head: oldView.head,
+      epoch: oldView.epoch,
+      door: oldView.door!.epoch,
+      signatures: [own],
+    };
+    await expect(
+      verifyInvitationProof(
+        await room.group.createInvite(undefined, undefined, false, undefined, {
+          door: oldView.door!.epoch,
+        }),
+        await packChainProof(old),
+        oldView.anchor,
+        {
+          locatorCommitment: room.words.locatorCommitment,
+          doorKey: oldView.door!.doorKey!,
+          epoch: oldView.door!.epoch,
+          attestation,
+        },
+      ),
+    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
+  });
+
+  test("one member offline closes no door, in a room of two or of five", async () => {
+    const two = await sized(2);
+    expect(doorQuorum(two.view)).toBe(1);
+    await check(two, await signedBy(two, 1));
+    const five = await sized(5);
+    expect(doorQuorum(five.view)).toBe(3);
+    await check(five, await signedBy(five, 4));
+    await check(five, await signedBy(five, 3));
+    await expect(check(five, await signedBy(five, 2))).rejects.toBeInstanceOf(
+      DoorCoordinatorUnproven,
+    );
+  });
+
+  test("the coordinator's book keeps the newest signature of each member of its head", async () => {
+    const room = await sized(3);
+    const book = new DoorFreshnessBook();
+    const devices = [...room.devices.values()];
+    expect(book.attestation(room.view)).toBeUndefined();
+    await book.add(
+      room.view,
+      await signDoorFreshness(room.view, devices[0].signer),
+    );
+    expect(book.attestation(room.view)).toBeUndefined();
+    // A forged signature, or one by a non-member, counts for nothing.
+    const outsider = await member("Outsider");
+    expect(
+      await book.add(
+        room.view,
+        await signDoorFreshness(room.view, outsider.signer),
+      ),
+    ).toBe(false);
+    const ready = book.ready(room.view, AbortSignal.timeout(2000));
+    await book.add(
+      room.view,
+      await signDoorFreshness(room.view, devices[1].signer),
+    );
+    const attestation = await ready;
+    expect(attestation.signatures.length).toBe(2);
+    await verifyDoorAttestation(room.view, attestation);
   });
 });

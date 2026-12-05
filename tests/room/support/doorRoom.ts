@@ -40,6 +40,10 @@ import type {
   DynamicGroupInvite,
 } from "../../../src/room/dynamicGroupTransport";
 import { member, randomHex, type Device } from "./rollingGroup";
+import {
+  signDoorFreshness,
+  type DoorAttestation,
+} from "../../../src/room/doorFreshness";
 
 export type Connect = (
   url: string,
@@ -93,6 +97,21 @@ export class Room {
     room.view = await verifyRollingChain(room.chain);
     room.devices.set(room.founder.card.identity, room.founder);
     return room;
+  }
+  /** Every member's signature that the current head is current. */
+  async attest(at = Date.now()): Promise<DoorAttestation> {
+    const view = this.view;
+    const signers = [...this.devices.values()].filter((d) =>
+      view.members.some((m) => m.identity === d.card.identity),
+    );
+    return {
+      head: view.head,
+      epoch: view.epoch,
+      door: view.door?.epoch ?? 0,
+      signatures: await Promise.all(
+        signers.map((d) => signDoorFreshness(view, d.signer, at)),
+      ),
+    };
   }
   secrets(): DoorSecrets {
     return {
@@ -220,6 +239,7 @@ export class Room {
                   certificates: [...this.chain.certificates],
                 }
               : undefined,
+          freshness: () => this.attest(),
           wasmBinary,
           signal,
         }),

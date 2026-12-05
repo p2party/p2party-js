@@ -52,6 +52,7 @@ import {
   type DoorChannel,
 } from "./doorSession";
 import { roomWasmBinary } from "./services";
+import { verifyDoorAttestation, type DoorAttestation } from "./doorFreshness";
 import { hex, unhex } from "./volunteerChannels";
 
 /** One door of a room, as every carrier presents it (spec section 8). */
@@ -469,13 +470,14 @@ export type DoorExpectation = {
  * coordinator it certifies there is the invitation's (identity, connection
  * certificate and name), and, at a door, the head's door record is open
  * with this browser's locator commitment and the key that signed the
- * holder's hello.
+ * holder's hello, and a quorum of the head's members attested recently that
+ * it is current (doorFreshness.ts).
  */
 export async function verifyInvitationProof(
   invite: DynamicGroupInvite,
   proof: unknown,
   anchor: string,
-  door?: DoorExpectation,
+  door?: DoorExpectation & { attestation: unknown },
   returning = false,
 ): Promise<RollingView> {
   try {
@@ -502,6 +504,9 @@ export async function verifyInvitationProof(
         (!returning && view.doorStale))
     )
       throw Error("The room's certified door is not this door.");
+    // At a door, the head must also be current: members of it signed so in
+    // the last few minutes. An old prefix of the chain has no such quorum.
+    if (door) await verifyDoorAttestation(view, door.attestation);
     return view;
   } catch (error) {
     throw new DoorCoordinatorUnproven(error);
@@ -540,6 +545,8 @@ export async function admitThroughCarrier(
     door: number;
     /** The certified chain up to this head, while it is the room's. */
     history: (head: string) => RollingChain | undefined;
+    /** Members' recent attestation that this head is current. */
+    freshness: (head: string, signal: AbortSignal) => Promise<DoorAttestation>;
     wasmBinary?: ArrayBuffer | Uint8Array;
     signal: AbortSignal;
     /** How long the newcomer has to answer the invitation. */
@@ -558,9 +565,10 @@ export async function admitThroughCarrier(
   try {
     const chain = options.history(invite.head);
     if (!chain) throw Error("The room changed during this admission.");
-    const [made, proof] = await Promise.all([
+    const [made, proof, fresh] = await Promise.all([
       admissionPrekey(options.module, options),
       packChainProof(chain),
+      options.freshness(invite.head, options.signal),
     ]);
     prekey = made;
     await carrier.send(
@@ -568,6 +576,7 @@ export async function admitThroughCarrier(
         invite: rollingInviteLink(invite),
         prekey: toBase64Url(prekey.advert),
         chain: proof,
+        fresh,
       }),
     );
     // A holder or newcomer that stalls holds up every other admission:
@@ -655,7 +664,7 @@ export async function joinThroughCarrier(
     invite,
     first.chain,
     options.anchor,
-    options.door,
+    options.door && { ...options.door, attestation: first.fresh },
     options.returning,
   );
   const group = await options.group(invite);

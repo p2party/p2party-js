@@ -450,10 +450,10 @@ How often a link's proof fits, measured at the suites' real key and signature si
 | ------------------------------------------------ | ---------------------- | ------- | ---------------------------------- | ---------------------- |
 | Desktop                                          | 8,792 ms               | 415 ms  | 318 ms                             | 15 ms                  |
 | Page at a quarter of the processor               | not measured           | 1,615 ms | 1,378 ms                           | 40 ms                  |
-| Arrival's address lookup answers after 5 s       | at least 5 s           | 435 ms  | 333 ms                             | 16 ms                  |
-| Coordinator's address lookup answers after 5 s   | at least 5 s           | 434 ms  | 336 ms                             | 15 ms                  |
+| Arrival's address lookup answers after 5 s       | not measured           | 435 ms  | 333 ms                             | 16 ms                  |
+| Coordinator's address lookup answers after 5 s   | not measured           | 434 ms  | 336 ms                             | 15 ms                  |
 
-The throttled page is a stand-in for a phone, not a phone, and loopback is not a mobile network: the cutover's gate remains an iPhone on mobile data. Before, the coordinator's offer waited for its browser to finish gathering (up to 8 s); the arrival's room also derived the door's keys from the words a second time, which `enterThroughDoor` now hands to it. What is left is one Argon2id derivation of 64 MiB and about 100 ms of handshakes.
+The throttled page is a stand-in for a phone, not a phone, and loopback is not a mobile network: the cutover's gate remains an iPhone on mobile data. Before, the coordinator's offer waited for its browser to finish gathering (up to 8 s), so a slow lookup on its side delayed every arrival; the arrival's room also derived the door's keys from the words a second time, which `enterThroughDoor` now hands to it. What is left is one Argon2id derivation of 64 MiB and about 100 ms of handshakes.
 
 Limits that stay:
 

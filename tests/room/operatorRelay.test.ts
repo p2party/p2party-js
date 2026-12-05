@@ -73,17 +73,51 @@ describe("an operator's relay for a member that entered through its door", () =>
 
   test("an operator that refuses, or runs no relay, leaves the link direct", async () => {
     const { fake, log } = socket(async () => {
-      throw new RelayRefusal("invalid_account");
+      throw new RelayRefusal("relay_busy");
+    });
+    const refused: string[] = [];
+    const relay = await OperatorRelay.request(
+      fake,
+      "https://door-a.test",
+      new AbortController().signal,
+      (code) => refused.push(code),
+    );
+    expect(relay).toBeUndefined();
+    // Asked once, and the page hears why; the socket is the knock's: the
+    // door still uses it.
+    expect(log).toEqual(["request"]);
+    expect(refused).toEqual(["relay_busy"]);
+  });
+
+  test("a request that comes before the holder's acceptance is asked again, a few times", async () => {
+    let early = 2;
+    const { fake, log } = socket(async () => {
+      if (early-- > 0) throw new RelayRefusal("invalid_account");
+      return grant;
     });
     const relay = await OperatorRelay.request(
       fake,
       "https://door-a.test",
       new AbortController().signal,
     );
-    expect(relay).toBeUndefined();
-    // The socket is the knock's: the door still uses it.
-    expect(log).toEqual(["request"]);
-  });
+    expect(relay?.servers).toEqual([grant]);
+    expect(log).toEqual(["request", "request", "request"]);
+    // Never accepted: four more tries, then direct.
+    const never = socket(async () => {
+      throw new RelayRefusal("invalid_account");
+    });
+    const refused: string[] = [];
+    expect(
+      await OperatorRelay.request(
+        never.fake,
+        "https://door-a.test",
+        new AbortController().signal,
+        (code) => refused.push(code),
+      ),
+    ).toBeUndefined();
+    expect(never.log).toHaveLength(5);
+    expect(refused).toEqual(["invalid_account"]);
+  }, 10_000);
 
   test("an abandoned entry is not mistaken for a refusal", async () => {
     const stop = new AbortController();

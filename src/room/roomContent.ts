@@ -37,6 +37,12 @@ import { hex, unhex } from "./volunteerChannels";
 /** Plaintext bytes per file chunk: one chunk, its proof and the record's
  * header fill one 65,490-byte cell. */
 export const ROOM_CHUNK_BYTES = 59_392;
+/** The largest file a room carries: 64 GiB. A manifest that names more is
+ * refused before anything is allocated for it. */
+export const ROOM_FILE_MAX_BYTES = 64 * 2 ** 30;
+export const ROOM_FILE_MAX_CHUNKS = Math.ceil(
+  ROOM_FILE_MAX_BYTES / ROOM_CHUNK_BYTES,
+);
 /** The longest Merkle path a chunk carries: 2^40 chunks. */
 const MAX_DEPTH = 40;
 const HASH = 64;
@@ -180,6 +186,8 @@ export async function prepareFile(
   signer: RollingSigner,
   signal?: AbortSignal,
 ): Promise<{ manifest: FileManifest; levels: Uint8Array[][] }> {
+  if (file.size > ROOM_FILE_MAX_BYTES)
+    throw Error("A room carries files of up to 64 GiB.");
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const chunks = Math.max(1, Math.ceil(file.size / ROOM_CHUNK_BYTES));
   const leaves: Uint8Array[] = [];
@@ -254,6 +262,7 @@ export async function verifyFileManifest(
     m.type.length > 255 ||
     !Number.isSafeInteger(m.size) ||
     m.size < 0 ||
+    m.size > ROOM_FILE_MAX_BYTES ||
     m.chunk !== ROOM_CHUNK_BYTES ||
     m.chunks !== Math.max(1, Math.ceil(m.size / m.chunk)) ||
     !/^[0-9a-f]{64}$/u.test(m.salt) ||

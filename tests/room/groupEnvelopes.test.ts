@@ -13,16 +13,17 @@ import {
   readControl,
   envelopeControlBytes,
   envelopeKeyBytes,
-  forwardedFrame,
   GroupEnvelopeSession,
   INSTANCE_LIFETIME_MS,
   instanceTime,
   type EnvelopeControl,
   type EnvelopeKeyCertificate,
-  readSealed,
-  sealedFrame,
-  type SealedEnvelope,
 } from "../../src/room/groupEnvelopeSession";
+import {
+  packParts,
+  readParts,
+  type SealedPart,
+} from "../../src/room/roomContent";
 import {
   fakeGroupEnvelopeModule,
   newFakeStats,
@@ -142,33 +143,46 @@ async function network(direct = false) {
     c = await make(devices[2], "C");
   async function handle(node: Node, source: string, f: DynamicFrame) {
     if (f.kind === "group-text") {
-      const parts = readSealed(f, 3);
+      // One part per recipient, each sealed for it alone: the coordinator
+      // passes each target its own part and opens only its own.
+      const parts = readParts(f, 3);
       if (node.id === B && source === f.author && Array.isArray(f.targets))
         for (const to of f.targets as string[]) {
-          const frame = forwardedFrame(
-            f,
-            parts,
-            (await node.session.digest(to)).hex,
-          );
-          if (frame) send(B, to, frame);
+          const name = (await node.session.digest(to)).hex;
+          const part = parts.find((p) => p.to === name);
+          if (part)
+            send(
+              B,
+              to,
+              packParts(
+                {
+                  kind: "group-text",
+                  head: f.head,
+                  epoch: f.epoch,
+                  author: f.author,
+                  index: f.index,
+                },
+                [part],
+              ),
+            );
         }
-      const mine = parts.capsules.get(node.session.self.hex);
+      const mine = parts.find((p) => p.to === node.session.self.hex);
       if (!mine) return;
       const plain = await node.session.open(
         f.author as string,
-        f.envelope as string,
-        mine,
+        mine.envelope,
+        mine.capsule,
         f.index as number,
-        parts.body,
+        mine.body,
       );
       if (plain === "unknown") {
-        node.unknown.push(f.envelope as string);
-        await node.session.askReseal(f.author as string, f.envelope as string);
+        node.unknown.push(mine.envelope);
+        await node.session.askReseal(f.author as string, mine.envelope);
         return;
       }
       node.delivered.push({
         text: decoder.decode(plain),
-        envelope: f.envelope as string,
+        envelope: mine.envelope,
       });
       return;
     }
@@ -208,48 +222,62 @@ async function network(direct = false) {
         if (peer !== node.id) await node.session.refresh(peer);
     await pump();
   }
-  /** Seal once for `to` and dispatch like the transport: direct recipients
-   * get their own capsule; members behind B travel in one record to B. */
+  /** Seal for each of `to` alone and dispatch like the transport: direct
+   * recipients get their own part; parts for members behind B travel in
+   * one record to B, which forwards each target its own. */
   async function sendText(from: Node, to: string[], text: string) {
-    const { key, starved } = await from.session.seal(to);
-    if (!key) return { starved };
-    const sealed: SealedEnvelope = {
-      envelope: key.envelope,
-      body: (await key.key.seal(
-        0,
-        encoder.encode(text),
-      )) as Uint8Array<ArrayBuffer>,
-      capsules: key.capsules,
-    };
-    key.key.wipe();
-    await dispatch(from, sealed, [...key.recipients]);
-    return { starved, sealed };
+    const parts = new Map<string, SealedPart>();
+    const starved: string[] = [];
+    for (const id of to) {
+      const one = await from.session.sealFor(id);
+      if (!one) {
+        starved.push(id);
+        continue;
+      }
+      try {
+        parts.set(id, {
+          to: one.digest,
+          envelope: one.envelope,
+          capsule: one.capsule,
+          body: await one.key.seal(0, encoder.encode(text)),
+        });
+      } finally {
+        one.key.wipe();
+      }
+    }
+    if (!parts.size) return { starved };
+    await dispatch(from, parts);
+    return { starved, parts, sealed: [...parts.values()][0] };
   }
-  async function dispatch(from: Node, sealed: SealedEnvelope, to: string[]) {
+  async function dispatch(from: Node, parts: ReadonlyMap<string, SealedPart>) {
     const header = {
       kind: "group-text" as const,
       head: view.head,
       epoch: view.epoch,
       author: from.id,
-      envelope: sealed.envelope,
       index: 0,
     };
-    const digest = (id: string) => from.session.digest(id);
-    const relayed = to.filter((id) => !linked(from.id, id));
-    for (const id of to.filter((id) => linked(from.id, id))) {
-      const frame = await sealedFrame(
-        digest,
-        header,
-        sealed,
-        [id, ...(id === B ? relayed : [])],
-        id === B ? relayed : undefined,
+    const relayed = [...parts.keys()].filter((id) => !linked(from.id, id));
+    for (const id of [...parts.keys()].filter((id) => linked(from.id, id))) {
+      const forwarding = id === B ? relayed : [];
+      send(
+        from.id,
+        id,
+        packParts(
+          { ...header, ...(forwarding.length && { targets: forwarding }) },
+          [parts.get(id)!, ...forwarding.map((to) => parts.get(to)!)],
+        ),
       );
-      if (frame) send(from.id, id, frame);
     }
-    if (relayed.length && !to.includes(B)) {
-      const frame = await sealedFrame(digest, header, sealed, relayed, relayed);
-      if (frame) send(from.id, B, frame);
-    }
+    if (relayed.length && !parts.has(B))
+      send(
+        from.id,
+        B,
+        packParts(
+          { ...header, targets: relayed },
+          relayed.map((to) => parts.get(to)!),
+        ),
+      );
   }
   return {
     a,
@@ -317,19 +345,18 @@ describe("per-recipient group envelopes", () => {
     ].filter((s) => s.frame.kind === "group-text");
     expect(carried.length).toBe(2);
     for (const { wire } of carried) expect(contains(wire, plain)).toBe(false);
-    // The forwarded record carries the body and exactly C's capsule.
+    // The forwarded record carries exactly C's part: its capsule and body.
     const forwarded = b.sent.find((s) => s.frame.kind === "group-text")!;
-    const parts = readSealed(
+    const parts = readParts(
       decodeGroupFrame(forwarded.wire as Uint8Array<ArrayBuffer>),
       3,
     );
-    expect([...parts.capsules.keys()]).toEqual([
+    expect(parts.map((p) => p.to)).toEqual([
       (await c.session.digest(ids.C)).hex,
     ]);
-    // B holds no capsule of its own and cannot open C's.
-    const capsule = [...parts.capsules.values()][0];
+    // B holds no part of its own and cannot open C's.
     const attempt = await b.session
-      .open(ids.A, sealed!.envelope, capsule, 0, parts.body)
+      .open(ids.A, sealed!.envelope, parts[0].capsule, 0, parts[0].body)
       .catch(() => "refused");
     expect(attempt === "unknown" || attempt === "refused").toBe(true);
   });
@@ -345,12 +372,19 @@ describe("per-recipient group envelopes", () => {
     const toB = a.sent.find((s) => s.frame.kind === "group-text")!;
     const incoming = decodeGroupFrame(toB.wire as Uint8Array<ArrayBuffer>);
     expect(incoming.targets).toEqual([ids.C]);
-    expect(readSealed(incoming, 3).capsules.size).toBe(2);
+    // One reader per ciphertext: B's part and C's part are two envelopes,
+    // two capsules and two bodies, never one body for both.
+    const both = readParts(incoming, 3);
+    expect(both.length).toBe(2);
+    expect(new Set(both.map((p) => p.envelope)).size).toBe(2);
+    expect(Buffer.from(both[0].body).equals(Buffer.from(both[1].body))).toBe(
+      false,
+    );
     const forwarded = b.sent.filter((s) => s.frame.kind === "group-text");
     expect(forwarded.length).toBe(1);
     const out = decodeGroupFrame(forwarded[0].wire as Uint8Array<ArrayBuffer>);
     expect(out.targets).toBeUndefined();
-    expect(readSealed(out, 3).capsules.size).toBe(1);
+    expect(readParts(out, 3).length).toBe(1);
     expect(contains(forwarded[0].wire, encoder.encode("to everyone"))).toBe(
       false,
     );
@@ -450,7 +484,7 @@ describe("per-recipient group envelopes", () => {
       { text: "across a reload", envelope: again.sealed!.envelope },
     ]);
     // Resending the old envelope cannot deliver a second copy.
-    await net.dispatch(a, first.sealed!, [ids.C]);
+    await net.dispatch(a, first.parts!);
     await net.pump();
     expect(reloaded.delivered.length).toBe(1);
     // A replayed re-seal request changes nothing.
@@ -543,11 +577,12 @@ describe("the test envelope implementation", () => {
     await net.pump();
     expect(b.delivered.map((d) => d.text)).toEqual(["once"]);
     const toB = a.sent.find((s) => s.frame.kind === "group-text")!;
-    const parts = readSealed(
+    const part = readParts(
       decodeGroupFrame(toB.wire as Uint8Array<ArrayBuffer>),
       3,
-    );
-    const capsule = parts.capsules.get(b.session.self.hex)!;
+    ).find((p) => p.to === b.session.self.hex)!;
+    const parts = { body: part.body };
+    const capsule = part.capsule;
     // A retry of the same envelope opens from the cache.
     expect(
       decoder.decode(

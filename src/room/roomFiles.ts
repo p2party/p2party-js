@@ -126,7 +126,11 @@ type Outgoing = {
   envelope?: string;
   manifestPart?: SealedPart;
   manifestAt: number;
+  /** The chunks still to send, read from `next` on: no shifting. */
   missing?: number[];
+  next: number;
+  /** Chunks to send again first, after their acknowledgement timed out. */
+  again: number[];
   inflight: Map<number, number>;
   acked: Set<number>;
 };
@@ -155,7 +159,13 @@ export class FileSender {
     if (!p)
       this.peers.set(
         id,
-        (p = { manifestAt: 0, inflight: new Map(), acked: new Set() }),
+        (p = {
+          manifestAt: 0,
+          next: 0,
+          again: [],
+          inflight: new Map(),
+          acked: new Set(),
+        }),
       );
     return p;
   }
@@ -225,6 +235,8 @@ export class FileSender {
       p.key = sealed.key;
       p.envelope = sealed.envelope;
       p.missing = undefined;
+      p.next = 0;
+      p.again = [];
       p.inflight.clear();
       p.manifestPart = {
         to: sealed.digest,
@@ -251,11 +263,14 @@ export class FileSender {
     for (const [index, at] of p.inflight)
       if (now - at > CHUNK_RETRY_MS) {
         p.inflight.delete(index);
-        p.missing.unshift(index);
+        p.again.push(index);
       }
-    while (p.inflight.size < FILE_WINDOW && p.missing.length) {
-      const index = p.missing.shift()!;
-      if (p.acked.has(index)) continue;
+    while (
+      p.inflight.size < FILE_WINDOW &&
+      (p.again.length || p.next < p.missing.length)
+    ) {
+      const index = p.again.length ? p.again.pop()! : p.missing[p.next++];
+      if (p.acked.has(index) || p.inflight.has(index)) continue;
       const start = index * this.manifest.chunk;
       const chunk = new Uint8Array(
         await this.source
@@ -301,9 +316,13 @@ export class FileSender {
       await p.key.receipt(tokenData("have", envelope, missing)),
     );
     if (expected !== token) return;
+    // Linear in the file's chunks: a set of the missing ones, one pass.
+    const wanted = new Set(list);
     for (let i = 0; i < this.manifest.chunks; i++)
-      if (!list.includes(i)) p.acked.add(i);
+      if (!wanted.has(i)) p.acked.add(i);
     p.missing = list.filter((i) => !p.inflight.has(i));
+    p.next = 0;
+    p.again = [];
     this.wakeUp();
   }
   /** A run of chunks the recipient verified and stored. */
@@ -360,29 +379,53 @@ export class FileSender {
 
 /** Where a recipient keeps a file's verified chunks, by index. */
 export type ChunkStore = {
+  /** Write a chunk. It is durable once a later `commit` resolves. */
   put(index: number, chunk: Uint8Array): Promise<void>;
+  /** Make every chunk written so far durable. */
+  commit(): Promise<void>;
+  /** Enough is written that a commit is due. */
+  due(): boolean;
   file(manifest: FileManifest): Promise<File>;
   drop(): Promise<void>;
 };
+
+/** A file's address in this recipient's stores: one per author and file
+ * id, so no member can take another's file over by naming its id. */
+export async function fileStoreId(author: string, file: string) {
+  return hex(
+    new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-512",
+        utf8.encode(`p2party/one-room/file-store/v1\0${author}\0${file}`),
+      ),
+    ).subarray(0, 32),
+  );
+}
+
 /** Chunks in the room's reload store, or in memory without one. */
-export function keyedChunks(fileId: string, storage?: FileStorage): ChunkStore {
+export function keyedChunks(
+  storeId: string,
+  storage?: FileStorage,
+): ChunkStore {
   const memory = new Map<number, Uint8Array>();
   return {
     async put(index, chunk) {
       if (storage)
         await storage.put(
-          ["file-chunk", fileId, index],
+          ["file-chunk", storeId, index],
           Uint8Array.from(chunk),
         );
       else memory.set(index, Uint8Array.from(chunk));
     },
+    commit: () => Promise.resolve(),
+    due: () => false,
     async file(manifest) {
       const parts: BlobPart[] = [];
       for (let i = 0; i < manifest.chunks; i++) {
         const chunk = storage
           ? await storage.get<Uint8Array<ArrayBuffer>>([
               "file-chunk",
-              fileId,
+              storeId,
               i,
             ])
           : memory.get(i);
@@ -395,40 +438,71 @@ export function keyedChunks(fileId: string, storage?: FileStorage): ChunkStore {
     },
     async drop() {
       memory.clear();
-      await storage?.drop("file-chunk", fileId);
+      await storage?.drop("file-chunk", storeId);
     },
   };
 }
-/** Chunks written at their offsets into the origin-private file system. */
-export async function opfsChunks(
-  fileId: string,
-  chunkBytes: number,
-): Promise<ChunkStore | undefined> {
+
+/** The origin-private directory where received files are written. */
+export const ROOM_FILES_DIRECTORY = "p2party-room-files";
+async function roomFilesDirectory(room: string, create: boolean) {
   const storage = (globalThis.navigator as Navigator | undefined)?.storage;
   if (!storage?.getDirectory) return undefined;
+  const root = await storage.getDirectory();
+  const top = await root.getDirectoryHandle(ROOM_FILES_DIRECTORY, { create });
+  return top.getDirectoryHandle(room, { create });
+}
+
+/**
+ * Chunks written at their offsets into the origin-private file system,
+ * under the room's own directory. One writable stays open per file and is
+ * committed whenever the bytes written since the last commit reach half of
+ * what is committed (at least 8 MiB): reopening a writable copies the file,
+ * so committing every chunk would cost the square of the file's size.
+ */
+export async function opfsChunks(
+  room: string,
+  storeId: string,
+  chunkBytes: number,
+): Promise<ChunkStore | undefined> {
   try {
-    const root = await storage.getDirectory();
-    const dir = await root.getDirectoryHandle("p2party-room-files", {
-      create: true,
-    });
-    const handle = await dir.getFileHandle(fileId, { create: true });
+    const dir = await roomFilesDirectory(room, true);
+    if (!dir) return undefined;
+    const handle = await dir.getFileHandle(storeId, { create: true });
     if (typeof handle.createWritable !== "function") return undefined;
+    let writable: FileSystemWritableFileStream | undefined;
+    let committed = (await handle.getFile()).size;
+    let pending = 0;
+    let queue: Promise<unknown> = Promise.resolve();
+    const serial = <T>(task: () => Promise<T>) => {
+      const run = queue.then(task, task);
+      queue = run.catch(() => {});
+      return run;
+    };
+    const commit = () =>
+      serial(async () => {
+        const open = writable;
+        writable = undefined;
+        if (!open) return;
+        await open.close();
+        committed += pending;
+        pending = 0;
+      });
     return {
-      async put(index, chunk) {
-        const writable = await handle.createWritable({
-          keepExistingData: true,
-        });
-        try {
+      put: (index, chunk) =>
+        serial(async () => {
+          writable ??= await handle.createWritable({ keepExistingData: true });
           await writable.write({
             type: "write",
             position: index * chunkBytes,
             data: Uint8Array.from(chunk),
           });
-        } finally {
-          await writable.close();
-        }
-      },
+          pending += chunk.length;
+        }),
+      commit,
+      due: () => pending >= Math.max(8 * 2 ** 20, committed / 2),
       async file(manifest) {
+        await commit();
         const file = await handle.getFile();
         if (file.size !== manifest.size)
           throw Error("The saved file has the wrong size.");
@@ -436,10 +510,64 @@ export async function opfsChunks(
           type: "application/octet-stream",
         });
       },
-      drop: () => dir.removeEntry(fileId).catch(() => {}),
+      drop: () =>
+        serial(async () => {
+          await writable?.abort().catch(() => {});
+          writable = undefined;
+          await dir.removeEntry(storeId).catch(() => {});
+        }),
     };
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * Remove what a room left in the origin-private file system: every file of
+ * its directory but those still being received (`keep`), and the files an
+ * older release wrote at the top of the directory.
+ */
+export async function cleanRoomFiles(
+  room: string,
+  keep: ReadonlySet<string>,
+): Promise<void> {
+  const storage = (globalThis.navigator as Navigator | undefined)?.storage;
+  if (!storage?.getDirectory) return;
+  try {
+    const root = await storage.getDirectory();
+    const top = await root.getDirectoryHandle(ROOM_FILES_DIRECTORY, {
+      create: true,
+    });
+    const entries = (
+      top as unknown as {
+        entries(): AsyncIterable<[string, FileSystemHandle]>;
+      }
+    ).entries();
+    for await (const [name, entry] of entries)
+      if (entry.kind === "file") await top.removeEntry(name).catch(() => {});
+    const dir = await roomFilesDirectory(room, false).catch(() => undefined);
+    if (!dir) return;
+    const files = (
+      dir as unknown as {
+        entries(): AsyncIterable<[string, FileSystemHandle]>;
+      }
+    ).entries();
+    for await (const [name] of files)
+      if (!keep.has(name)) await dir.removeEntry(name).catch(() => {});
+  } catch {
+    /* Nothing to clean, or no file system. */
+  }
+}
+/** Remove a room's directory of received files, when the room retires. */
+export async function dropRoomFiles(room: string): Promise<void> {
+  const storage = (globalThis.navigator as Navigator | undefined)?.storage;
+  if (!storage?.getDirectory) return;
+  try {
+    const root = await storage.getDirectory();
+    const top = await root.getDirectoryHandle(ROOM_FILES_DIRECTORY);
+    await top.removeEntry(room, { recursive: true });
+  } catch {
+    /* Already gone. */
   }
 }
 
@@ -455,22 +583,46 @@ export type FileReceiverHost = {
   ): Promise<void>;
   /** The author is a member of the roster the manifest names. */
   authorOf(manifest: FileManifest): Promise<boolean>;
+  /**
+   * The file's progress, and at the end the file. The stored copy is
+   * deleted once the promise returned for the complete file settles: copy
+   * or store the file before that.
+   */
   deliver(
     author: string,
     progress: RoomFileProgress,
     transferId: string,
   ): void | Promise<void>;
-  /** Use the origin-private file system for chunks when it is there. */
-  opfs?: boolean;
+  /** This room's directory in the origin-private file system, when it may
+   * use one for chunks. */
+  opfs?: string;
+  /** At start, before any file is stored: remove what is not `keep`. */
+  clean?(keep: ReadonlySet<string>): Promise<void>;
 };
 type Incoming = {
+  storeId: string;
   manifest: FileManifest;
   have: Uint8Array;
+  /** What is durable: `have` as of the store's last commit. */
+  saved: Uint8Array;
   count: number;
   store: ChunkStore;
   complete: boolean;
   receipt?: string;
 };
+/** What a recipient keeps of a file across reloads. */
+type SavedFile = {
+  manifest: FileManifest;
+  have?: Uint8Array;
+  complete?: boolean;
+  receipt?: string;
+  at?: number;
+};
+/** Files a recipient receives at once, in all and from one author. */
+export const FILES_IN_FLIGHT = 16;
+export const FILES_IN_FLIGHT_PER_AUTHOR = 2;
+/** Receipts of complete files kept for an author that asks again. */
+const DONE_KEPT = 256;
 
 /** Receives files, from their author or from any member that re-seals. */
 export class FileReceiver {
@@ -486,50 +638,77 @@ export class FileReceiver {
     }
   >();
   private readonly writing = new Map<string, Promise<unknown>>();
-  constructor(private readonly host: FileReceiverHost) {}
+  // Complete files, by store id, kept to answer a manifest sent again.
+  private readonly done = new Map<
+    string,
+    { manifest: FileManifest; receipt: string }
+  >();
+  /** Settles once saved state is read and leftovers are removed. */
+  private readonly started: Promise<void>;
+  constructor(private readonly host: FileReceiverHost) {
+    this.started = this.restore()
+      .then((keep) => host.clean?.(keep))
+      .catch(() => {});
+  }
 
   private async incoming(manifest: FileManifest): Promise<Incoming> {
-    const known = this.files.get(manifest.file);
+    await this.started;
+    const storeId = await fileStoreId(manifest.author, manifest.file);
+    const known = this.files.get(storeId);
     if (known) {
       if (known.manifest.root !== manifest.root)
         throw Error("Two manifests name one file.");
       return known;
     }
-    const saved = await this.host.storage?.get<{
-      manifest: FileManifest;
-      have: Uint8Array;
-      complete?: boolean;
-      receipt?: string;
-    }>(["file-in", manifest.file]);
+    const saved = await this.host.storage?.get<SavedFile>(["file-in", storeId]);
+    const same = saved?.manifest.root === manifest.root;
+    if (!(same && saved?.complete)) {
+      const open = [...this.files.values()].filter((f) => !f.complete);
+      if (
+        open.length >= FILES_IN_FLIGHT ||
+        open.filter((f) => f.manifest.author === manifest.author).length >=
+          FILES_IN_FLIGHT_PER_AUTHOR
+      )
+        throw Error("Too many files are arriving at once.");
+    }
     const store =
-      (this.host.opfs && (await opfsChunks(manifest.file, manifest.chunk))) ||
-      keyedChunks(manifest.file, this.host.storage);
+      (this.host.opfs &&
+        (await opfsChunks(this.host.opfs, storeId, manifest.chunk))) ||
+      keyedChunks(storeId, this.host.storage);
     const have =
-      saved?.manifest.root === manifest.root
+      same && saved?.have
         ? Uint8Array.from(saved.have)
         : new Uint8Array(Math.ceil(manifest.chunks / 8));
     let count = 0;
     for (let i = 0; i < manifest.chunks; i++)
       if (have[i >> 3] & (1 << (i & 7))) count++;
     const entry: Incoming = {
+      storeId,
       manifest,
       have,
+      saved: Uint8Array.from(have),
       count,
       store,
-      complete: !!saved?.complete && saved.manifest.root === manifest.root,
-      receipt:
-        saved?.manifest.root === manifest.root ? saved.receipt : undefined,
+      complete: !!saved?.complete && same,
+      receipt: same ? saved?.receipt : undefined,
     };
-    this.files.set(manifest.file, entry);
+    this.files.set(storeId, entry);
     return entry;
   }
+  /** Keep what is durable: the bitmap as of the store's last commit. */
   private save(entry: Incoming) {
-    return this.host.storage?.put(["file-in", entry.manifest.file], {
+    return this.host.storage?.put(["file-in", entry.storeId], {
       manifest: entry.manifest,
-      have: entry.have,
+      have: entry.saved,
       complete: entry.complete,
+      at: Date.now(),
       ...(entry.receipt && { receipt: entry.receipt }),
-    });
+    } satisfies SavedFile);
+  }
+  private async commit(entry: Incoming) {
+    await entry.store.commit();
+    entry.saved = Uint8Array.from(entry.have);
+    await this.save(entry);
   }
 
   /** A manifest sealed to this member by `sealer` under `key`. */
@@ -545,16 +724,23 @@ export class FileReceiver {
     );
     if (!(await this.host.authorOf(manifest)))
       throw Error("The file's author is not in its room.");
+    const storeId = await fileStoreId(manifest.author, manifest.file);
+    const finished = this.done.get(storeId);
+    if (finished && finished.manifest.root === manifest.root) {
+      await this.sendReceipt(finished.manifest, finished.receipt);
+      return;
+    }
     const entry = await this.incoming(manifest);
     this.keys.set(sealer + "/" + envelope, {
-      file: manifest.file,
+      file: storeId,
       key,
       sealer,
       envelope,
       pending: [],
     });
     if (entry.complete && entry.receipt) {
-      await this.sendReceipt(entry);
+      this.files.delete(storeId);
+      await this.sendReceipt(entry.manifest, entry.receipt);
       return;
     }
     const missing = ranges(entry.have, manifest.chunks, false);
@@ -582,7 +768,8 @@ export class FileReceiver {
   ) {
     const slot = this.keys.get(sealer + "/" + envelope);
     if (!slot) throw Error("Unknown file envelope.");
-    const entry = this.files.get(slot.file)!;
+    const entry = this.files.get(slot.file);
+    if (!entry) throw Error("This file is complete.");
     const plain = await slot.key.open(index + 1, body);
     const chunk = await verifyChunk(entry.manifest, index, plain);
     // One write at a time per file, in arrival order.
@@ -594,7 +781,7 @@ export class FileReceiver {
         await entry.store.put(index, chunk);
         entry.have[index >> 3] |= bit;
         entry.count++;
-        await this.save(entry);
+        if (entry.store.due()) await this.commit(entry);
       }
       slot.pending.push(index);
       const last = entry.count === entry.manifest.chunks;
@@ -627,46 +814,107 @@ export class FileReceiver {
       );
       if (last) await this.finish(entry);
     });
-    this.writing.set(
-      slot.file,
-      task.catch(() => {}),
-    );
+    const kept = task.catch(() => {});
+    this.writing.set(slot.file, kept);
+    void kept.then(() => {
+      if (this.writing.get(slot.file) === kept) this.writing.delete(slot.file);
+    });
     await task;
   }
 
   private async finish(entry: Incoming) {
+    await entry.store.commit();
     const file = await entry.store.file(entry.manifest);
     entry.complete = true;
     entry.receipt = await this.host.signer.sign(
       fileReceiptBytes(this.host.anchor(), entry.manifest, this.host.self),
     );
+    entry.saved = Uint8Array.from(entry.have);
     await this.save(entry);
-    await this.host.deliver(
-      entry.manifest.author,
-      {
-        filename: entry.manifest.name,
-        mimeType: entry.manifest.type,
-        savedSize: entry.manifest.size,
-        totalSize: entry.manifest.size,
-        file,
-      },
-      entry.manifest.file,
-    );
-    await this.sendReceipt(entry);
+    try {
+      await this.host.deliver(
+        entry.manifest.author,
+        {
+          filename: entry.manifest.name,
+          mimeType: entry.manifest.type,
+          savedSize: entry.manifest.size,
+          totalSize: entry.manifest.size,
+          file,
+        },
+        entry.manifest.file,
+      );
+    } finally {
+      // Handed over: the stored copy and the state of the transfer go.
+      this.forgetFile(entry);
+      await entry.store.drop().catch(() => {});
+      await this.host.storage
+        ?.put(["file-in", entry.storeId], {
+          manifest: entry.manifest,
+          complete: true,
+          receipt: entry.receipt,
+          at: Date.now(),
+        } satisfies SavedFile)
+        .catch(() => {});
+    }
+    await this.sendReceipt(entry.manifest, entry.receipt);
   }
-  private sendReceipt(entry: Incoming) {
-    return this.host.send(entry.manifest.author, {
+  private forgetFile(entry: Incoming) {
+    this.files.delete(entry.storeId);
+    for (const [name, slot] of this.keys)
+      if (slot.file === entry.storeId) this.keys.delete(name);
+    this.done.set(entry.storeId, {
+      manifest: entry.manifest,
+      receipt: entry.receipt!,
+    });
+    if (this.done.size > DONE_KEPT)
+      this.done.delete(this.done.keys().next().value!);
+  }
+  private sendReceipt(manifest: FileManifest, receipt: string) {
+    return this.host.send(manifest.author, {
       kind: "group-file-receipt",
       from: this.host.self,
-      to: entry.manifest.author,
-      file: entry.manifest.file,
-      root: entry.manifest.root,
-      signature: entry.receipt!,
+      to: manifest.author,
+      file: manifest.file,
+      root: manifest.root,
+      signature: receipt,
     });
+  }
+  /**
+   * At start: the files still being received (their store ids, for the
+   * origin-private file system's cleanup), and saved receipts beyond the
+   * newest few dropped.
+   */
+  private async restore(): Promise<Set<string>> {
+    const storage = this.host.storage;
+    const keep = new Set<string>();
+    if (!storage) return keep;
+    const saved = await storage.list<SavedFile>("file-in");
+    const complete: { id: string; at: number }[] = [];
+    for (const record of saved) {
+      if (!record?.manifest) continue;
+      const id = await fileStoreId(
+        record.manifest.author,
+        record.manifest.file,
+      );
+      if (record.complete) complete.push({ id, at: record.at ?? 0 });
+      else keep.add(id);
+    }
+    complete.sort((a, b) => b.at - a.at);
+    for (const old of complete.slice(DONE_KEPT))
+      await storage.drop("file-in", old.id).catch(() => {});
+    return keep;
   }
   /** The sealer reloaded or left: its envelopes open nothing now. */
   forget(sealer: string) {
     for (const [name, slot] of this.keys)
       if (slot.sealer === sealer) this.keys.delete(name);
+  }
+  /** Commit what was written, as before the page goes away. */
+  async flush() {
+    await Promise.all(
+      [...this.files.values()].map((entry) =>
+        this.commit(entry).catch(() => {}),
+      ),
+    );
   }
 }

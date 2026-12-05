@@ -863,18 +863,17 @@ export class GroupEnvelopeSession {
     );
   }
 
-  /** Wrap one fresh content key for every recipient that has a prekey in
-   * stock. The others are returned as starved; this browser asks them for
-   * prekeys and the caller retries once they arrive. */
-  seal(
-    recipients: readonly string[],
+  /** Wrap one fresh content key for one recipient, if it has a prekey in
+   * stock; otherwise this browser asks it for prekeys and the caller
+   * retries once they arrive. One reader per ciphertext: a key never has a
+   * second recipient. */
+  private sealOne(
+    recipient: string,
     signal?: AbortSignal,
   ): Promise<{ key?: EnvelopeKey; starved: string[] }> {
     const run = this.sealing.then(async () => {
       this.live();
-      const unique = [...new Set(recipients)].filter(
-        (id) => id !== this.host.self,
-      );
+      const unique = [recipient].filter((id) => id !== this.host.self);
       const digests = await Promise.all(unique.map((id) => this.digest(id)));
       this.live();
       const ready: [string, MemberDigest][] = [],
@@ -989,7 +988,7 @@ export class GroupEnvelopeSession {
       }
     | undefined
   > {
-    const { key } = await this.seal([to], signal);
+    const { key } = await this.sealOne(to, signal);
     if (!key) return undefined;
     const digest = (await this.digest(to)).hex;
     const capsule = key.capsules.get(digest);
@@ -1049,152 +1048,9 @@ export class GroupEnvelopeSession {
   }
 }
 
-/** Binary layout of a sealed text or file write: the body, then each capsule
- * in the order the header lists them. */
-export type SealedParts = {
-  body: Uint8Array<ArrayBuffer>;
-  capsules: Map<string, Uint8Array<ArrayBuffer>>;
-};
-const MAX_CAPSULE = 64 * 1024;
-export function packSealed(
-  header: { kind: string; bytes?: never; [key: string]: unknown },
-  body: Uint8Array,
-  capsules: readonly (readonly [string, Uint8Array])[],
-): DynamicFrame {
-  const bytes = new Uint8Array(
-    body.length + capsules.reduce((n, [, c]) => n + c.length, 0),
-  );
-  bytes.set(body);
-  let offset = body.length;
-  for (const [, capsule] of capsules) {
-    bytes.set(capsule, offset);
-    offset += capsule.length;
-  }
-  return {
-    ...header,
-    body: body.length,
-    capsules: capsules.map(([name, c]) => [name, c.length]),
-    bytes,
-  };
-}
-export function readSealed(f: DynamicFrame, limit: number): SealedParts {
-  const bytes = f.bytes,
-    list = f.capsules;
-  if (
-    !(bytes instanceof Uint8Array) ||
-    !Number.isSafeInteger(f.body) ||
-    (f.body as number) < 0 ||
-    !Array.isArray(list) ||
-    list.length > limit
-  )
-    throw new Error("Invalid sealed group record.");
-  let offset = f.body as number;
-  const capsules = new Map<string, Uint8Array<ArrayBuffer>>();
-  for (const entry of list as unknown[]) {
-    if (
-      !Array.isArray(entry) ||
-      entry.length !== 2 ||
-      !isRollingDigest(entry[0]) ||
-      capsules.has(entry[0]) ||
-      !Number.isSafeInteger(entry[1]) ||
-      entry[1] < 1 ||
-      entry[1] > MAX_CAPSULE ||
-      offset + entry[1] > bytes.length
-    )
-      throw new Error("Invalid sealed group record.");
-    capsules.set(entry[0], bytes.subarray(offset, offset + entry[1]));
-    offset += entry[1];
-  }
-  if (offset !== bytes.length) throw new Error("Invalid sealed group record.");
-  return { body: bytes.subarray(0, f.body as number), capsules };
-}
-
-export type SealedEnvelope = {
-  envelope: string;
-  body: Uint8Array<ArrayBuffer>;
-  capsules: ReadonlyMap<string, Uint8Array>;
-};
-export type SealedHeader = {
-  kind: "group-text" | "group-file";
-  head: unknown;
-  epoch: unknown;
-  author: string;
-  envelope: string;
-  index: number;
-};
-/** One hop of a sealed envelope: the body and the capsules this envelope
- * holds for `recipients`. `targets` names the members a coordinator forwards
- * to; their capsules must be among the recipients'. */
-export async function sealedFrame(
-  digest: (id: string) => Promise<MemberDigest>,
-  header: SealedHeader,
-  sealed: SealedEnvelope,
-  recipients: readonly string[],
-  targets?: readonly string[],
-): Promise<DynamicFrame | undefined> {
-  const capsules: [string, Uint8Array][] = [];
-  for (const id of recipients) {
-    const name = (await digest(id)).hex;
-    const capsule = sealed.capsules.get(name);
-    if (capsule) capsules.push([name, capsule]);
-  }
-  if (!capsules.length) return;
-  return packSealed(
-    { ...header, ...(targets?.length ? { targets: [...targets] } : {}) },
-    sealed.body,
-    capsules,
-  );
-}
-/** What a coordinator sends one target: the body and that target's capsule. */
-export function forwardedFrame(
-  f: DynamicFrame,
-  parts: SealedParts,
-  name: string,
-): DynamicFrame | undefined {
-  const capsule = parts.capsules.get(name);
-  if (!capsule) return;
-  return packSealed(
-    {
-      kind: f.kind,
-      head: f.head,
-      epoch: f.epoch,
-      author: f.author,
-      envelope: f.envelope,
-      index: f.index,
-    },
-    parts.body,
-    [[name, capsule]],
-  );
-}
-
 const decoder = new TextDecoder("utf-8", { fatal: true });
 /** The sealed plaintext of a text: the author's signed record. */
 export const packSignedText = (signed: unknown) =>
   encoder.encode(JSON.stringify(signed));
 export const readSignedText = (plain: Uint8Array): unknown =>
   JSON.parse(decoder.decode(plain));
-/** The sealed plaintext of a file write: the signed record, then SDK cells. */
-export function packSignedWrite(signed: unknown, bytes: Uint8Array) {
-  const json = encoder.encode(JSON.stringify(signed));
-  const out = new Uint8Array(4 + json.length + bytes.length);
-  new DataView(out.buffer).setUint32(0, json.length);
-  out.set(json, 4);
-  out.set(bytes, 4 + json.length);
-  return out;
-}
-export function readSignedWrite(plain: Uint8Array): {
-  signed: unknown;
-  bytes: Uint8Array<ArrayBuffer>;
-} {
-  if (plain.length < 4) throw new Error("Invalid sealed file write.");
-  const length = new DataView(
-    plain.buffer,
-    plain.byteOffset,
-    plain.byteLength,
-  ).getUint32(0);
-  if (4 + length > plain.length) throw new Error("Invalid sealed file write.");
-  return {
-    signed: JSON.parse(decoder.decode(plain.subarray(4, 4 + length))),
-    bytes: Uint8Array.from(plain.subarray(4 + length)),
-  };
-}

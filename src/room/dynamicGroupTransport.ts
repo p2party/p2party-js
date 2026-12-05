@@ -58,11 +58,17 @@ import {
   type FileManifest,
   type SealedPart,
 } from "./roomContent";
-import { FileReceiver, FileSender } from "./roomFiles";
+import {
+  cleanRoomFiles,
+  dropRoomFiles,
+  FileReceiver,
+  FileSender,
+} from "./roomFiles";
 import { DynamicGroupLink, type DynamicFrame } from "./dynamicGroupLink";
 import { ControlQueue, EarlyRecords } from "./groupControlQueue";
 import {
   DoorKeeper,
+  doorRank,
   type DoorHeld,
   type DoorNotice,
   type DoorSecrets,
@@ -473,6 +479,18 @@ export async function createDynamicGroup(
   const self = contact.identity,
     signer = await createRollingSigner(identity),
     voter = createRollingVoter(signer);
+  // This member's directory of received files in the origin-private file
+  // system: one per room and identity, removed when the room retires it.
+  const filesDirectory = hex(
+    new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-512",
+        new TextEncoder().encode(
+          `p2party/one-room/files/v1\0${groupId}\0${self}`,
+        ),
+      ),
+    ).subarray(0, 32),
+  );
   const saved = options.restored?.state;
   // The door's words, and the door key's seed while this member may hold it.
   let doorWords:
@@ -1194,11 +1212,11 @@ export async function createDynamicGroup(
         seed,
       ]),
     );
-    const { key } = await session.seal([to], lifetime.signal);
-    if (!key) throw Error("No prekey of this member yet.");
+    const one = await session.sealFor(to, lifetime.signal);
+    if (!one) throw Error("No prekey of this member yet.");
     let body: Uint8Array<ArrayBuffer>;
     try {
-      body = (await key.key.seal(
+      body = (await one.key.seal(
         0,
         utf8.encode(
           JSON.stringify({
@@ -1211,12 +1229,10 @@ export async function createDynamicGroup(
         ),
       )) as Uint8Array<ArrayBuffer>;
     } finally {
-      key.key.wipe();
+      one.key.wipe();
     }
-    const digest = (await session.digest(to)).hex;
-    const capsule = key.capsules.get(digest);
     const path = sendPath(to);
-    if (!capsule || !path || view !== v) throw Error("The member moved.");
+    if (!path || view !== v) throw Error("The member moved.");
     await route(
       path,
       packParts(
@@ -1228,7 +1244,14 @@ export async function createDynamicGroup(
           index: 0,
           ...(path !== to && { targets: [to] }),
         },
-        [{ to: digest, envelope: key.envelope, capsule, body }],
+        [
+          {
+            to: one.digest,
+            envelope: one.envelope,
+            capsule: one.capsule,
+            body,
+          },
+        ],
       ),
     );
   }
@@ -2342,6 +2365,7 @@ export async function createDynamicGroup(
       !verified.paused?.some((m) => m.identity === self)
     ) {
       joinFailed = true;
+      retireFiles();
       if (leaveToken) leaveConfirmed.resolve();
       else error("This tab's membership was retired.");
       for (const e of edges.values()) e.close();
@@ -3720,8 +3744,15 @@ export async function createDynamicGroup(
     },
     deliver: (author, progress, id) =>
       options.onFile?.(author, progress, author + "/" + id),
-    opfs: true,
+    opfs: filesDirectory,
+    // Files an earlier session of this room left behind: stored chunks of
+    // files no longer being received.
+    clean: (keep) => cleanRoomFiles(filesDirectory, keep),
   });
+  /** The room retired this browser's membership: its received files go. */
+  function retireFiles() {
+    void dropRoomFiles(filesDirectory);
+  }
   /** have, ack and receipt records of a file this tab sends; the
    * coordinator relays them between other members. */
   async function onFileControl(source: string, f: DynamicFrame) {
@@ -4584,6 +4615,7 @@ export async function createDynamicGroup(
       leaving = (async () => {
         await keeper?.leave().catch(() => {});
         if (!membership || !localMember() || membership.members.length === 1) {
+          retireFiles();
           close();
           return;
         }

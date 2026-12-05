@@ -83,6 +83,13 @@ import {
   type DoorSigningKey,
 } from "./doorSignaling";
 import { rollingBytes, verifyRollingSignature } from "./rollingGroupKeys";
+import {
+  doorOperatorHosts,
+  readDoorHeld,
+  readDoorPass,
+  signDoorHeld,
+  signDoorPass,
+} from "./doorAnnouncements";
 import { TextOrder } from "./groupTextOrder";
 import {
   GROUP_ENVELOPE_ADVERT_ENTRY_BYTES,
@@ -1102,81 +1109,45 @@ export async function createDynamicGroup(
         if (doorLinks.get(knock) === link) doorLinks.delete(knock);
       });
   }
-  const doorHeldBytes = (anchor: string, held: DoorHeld) =>
-    rollingBytes("door-held", [
-      anchor,
-      held.holder,
-      held.epoch,
-      held.origin,
-      held.hosts,
-      held.at,
-    ]);
   let lastHeld: DynamicFrame | undefined;
   /** Tell the room this browser holds the door, or stopped holding it. */
-  function announceDoor(
-    held: { epoch: number; origin: string; hosts: string[] } | null,
-  ) {
+  function announceDoor(held: { epoch: number; origin: string } | null) {
     const v = view;
     if (!v || !localMember()) return;
-    const record: DoorHeld = held
-      ? { holder: self, ...held, at: Date.now() }
-      : {
-          holder: self,
-          epoch: v.door?.epoch ?? 0,
-          origin: "",
-          hosts: [],
-          at: Date.now(),
-        };
-    void signer
-      .sign(doorHeldBytes(v.anchor, record))
-      .then((signature) => {
+    void signDoorHeld(v, signer, held?.origin ?? "")
+      .then((frame) => {
         if (view !== v || closed) return;
-        lastHeld = { kind: "door-held", ...record, signature };
+        lastHeld = frame;
         for (const [id, edge] of edges)
-          if (edge.ready && member(id))
-            void edge.send(lastHeld).catch(() => {});
+          if (edge.ready && member(id)) void edge.send(frame).catch(() => {});
         void shareDoorSecrets();
       })
       .catch(() => {});
   }
+  // The signed directory's entries, read once an eligible holder announced
+  // an origin: the hosts kept out of ICE come from them, never from members.
+  let doorDirectory: readonly DoorInstance[] = [];
+  let doorDirectoryLoading: Promise<void> | undefined;
   async function onDoorHeld(
     edge: DynamicGroupLink,
     from: string,
     f: DynamicFrame,
   ) {
     const v = view;
-    if (
-      !v ||
-      typeof f.holder !== "string" ||
-      !member(f.holder) ||
-      (from !== f.holder && from !== v.host) ||
-      typeof f.epoch !== "number" ||
-      typeof f.origin !== "string" ||
-      f.origin.length > 512 ||
-      !Array.isArray(f.hosts) ||
-      f.hosts.length > 16 ||
-      !f.hosts.every((h) => typeof h === "string" && h.length <= 255) ||
-      typeof f.at !== "number" ||
-      typeof f.signature !== "string"
-    )
-      return;
-    const held: DoorHeld = {
-      holder: f.holder,
-      epoch: f.epoch,
-      origin: f.origin,
-      hosts: f.hosts as string[],
-      at: f.at,
-    };
-    try {
-      await verifyRollingSignature(
-        held.holder,
-        doorHeldBytes(v.anchor, held),
-        f.signature,
-      );
-    } catch {
-      return;
-    }
-    keeper?.heardHolder(held);
+    if (!v || (from !== f.holder && from !== v.host)) return;
+    const held = await readDoorHeld(v, f);
+    if (!held || view !== v) return;
+    keeper?.heardHolder(held as DoorHeld);
+    if (held.origin && !doorContacted && options.door)
+      doorDirectoryLoading ??= options.door
+        .instances()
+        .then((entries) => {
+          doorDirectory = entries;
+        })
+        .catch(() => {})
+        .finally(() => {
+          doorDirectoryLoading = undefined;
+        });
     // The coordinator passes a holder's announcement on to the others.
     if (self === v.host && from === held.holder)
       for (const [id, other] of edges)
@@ -1185,19 +1156,32 @@ export async function createDynamicGroup(
     changed();
   }
   /** door-pass: the holder asks the first-ranked member to take over. */
-  function passDoor(to: string, epoch: number) {
+  function passDoor(to: string) {
+    const v = view;
     const path = sendPath(to);
-    if (path)
-      void route(path, { kind: "door-pass", to, epoch }).catch(() => {});
+    if (!v || !path) return;
+    void signDoorPass(v, signer, to)
+      .then((frame) => route(path, frame))
+      .catch(() => {});
   }
+  const seenPasses = new Set<string>();
   async function onDoorPass(from: string, f: DynamicFrame) {
     const v = view;
-    if (!v || typeof f.to !== "string" || typeof f.epoch !== "number") return;
+    if (!v) return;
     if (f.to === self) {
-      if (doorHolders(v).includes(from)) keeper?.takeOver(f.epoch);
+      const pass = await readDoorPass(v, f, seenPasses);
+      if (pass) keeper?.takeOver(pass.epoch);
       return;
     }
-    if (self === v.host && member(f.to) && online(f.to))
+    // Relayed only for an eligible holder, checked like the recipient does.
+    if (
+      self === v.host &&
+      from === f.holder &&
+      typeof f.to === "string" &&
+      member(f.to) &&
+      online(f.to) &&
+      (await readDoorPass(v, f, new Set()))
+    )
       await route(f.to, f).catch(() => {});
   }
   // Members this browser gave the door's words ("w") or key ("k") to.
@@ -1413,7 +1397,7 @@ export async function createDynamicGroup(
    * contacted that operator for this room. */
   function iceUrls() {
     if (doorContacted || !keeper) return lookupUrls;
-    const blocked = keeper.announcedHosts();
+    const blocked = doorOperatorHosts(keeper.holderOrigins(), doorDirectory);
     if (!blocked.size) return lookupUrls;
     return lookupUrls.filter((url) => {
       const host = /^(?:stuns?|turns?):\[?([^\]:?/]+)/iu.exec(url)?.[1];
@@ -1434,7 +1418,7 @@ export async function createDynamicGroup(
         connect: options.door.connect,
         admit: doorAdmit,
         announce: announceDoor,
-        pass: passDoor,
+        pass: (to) => passDoor(to),
         contacted: () => {
           doorContacted = true;
         },
@@ -1696,6 +1680,9 @@ export async function createDynamicGroup(
               head: view.head,
             });
           }
+          // A member that joins learns who holds the door.
+          if (lastHeld && keeper?.held && member(remote.identity))
+            void edge.send(lastHeld).catch(() => {});
           if (view && localMember()) {
             void announceOptions();
             if (

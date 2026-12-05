@@ -19,6 +19,7 @@ export * from "./room/connectionProblems";
 export * from "./room/connectionTimeline";
 export * from "./room/cryptoPolicy";
 export * from "./room/doorAdmission";
+export * from "./room/doorAnnouncements";
 export * from "./room/doorKeeper";
 export * from "./room/doorSession";
 export * from "./room/doorSignaling";

@@ -54,13 +54,12 @@ export type DoorSecrets = {
   /** Its seed, as the checkpoint keeps it. */
   seed?: string;
 };
-/** A holder's signed announcement, as members keep it. */
+/** A holder's signed announcement, as members keep it (doorAnnouncements.ts
+ * checks it). An empty origin: the holder stopped. */
 export type DoorHeld = {
   holder: string;
   epoch: number;
   origin: string;
-  /** Hosts of the door operator's signaling, lookup and relay. */
-  hosts: string[];
   at: number;
 };
 export type DoorNotice = "squatted" | "rotated" | "absent";
@@ -83,7 +82,7 @@ export type DoorKeeperHost = {
     signal: AbortSignal,
   ): Promise<void>;
   /** Tell the room this browser holds the door (null: it stopped). */
-  announce(held: Omit<DoorHeld, "holder" | "at"> | null): void;
+  announce(held: { epoch: number; origin: string } | null): void;
   /** Ask the first-ranked member to take the door over. */
   pass(to: string, epoch: number): void;
   /** This browser contacted the door's operator for this room (R1). */
@@ -168,19 +167,30 @@ export class DoorKeeper {
         latest = held;
     return latest;
   }
-  /** Door-operator hosts that members announced (for R1 filtering). */
-  announcedHosts(): Set<string> {
-    const hosts = new Set<string>();
+  /** Origins where eligible holders of this epoch hold the door (R1). */
+  holderOrigins(): Set<string> {
+    this.prune();
+    const origins = new Set<string>();
     for (const held of this.heard.values())
-      for (const host of held.hosts) hosts.add(host);
-    if (this.holding) for (const host of this.holding.hosts) hosts.add(host);
-    return hosts;
+      if (held.origin) origins.add(held.origin);
+    if (this.holding) origins.add(this.holding.origin);
+    return origins;
   }
-  /** A verified `door-held` from a member. */
+  /** Forget announcements of earlier epochs and of members no longer
+   * eligible. */
+  prune() {
+    const view = this.host.view();
+    const holders = new Set(view ? doorHolders(view) : []);
+    for (const [id, held] of this.heard)
+      if (held.epoch !== view?.door?.epoch || !holders.has(id))
+        this.heard.delete(id);
+  }
+  /** A verified `door-held` from an eligible holder of this epoch. */
   heardHolder(held: DoorHeld) {
     const known = this.heard.get(held.holder);
-    if (known && known.at >= held.at) return;
+    if (known && known.epoch === held.epoch && known.at >= held.at) return;
     this.heard.set(held.holder, held);
+    this.prune();
     this.schedule(50);
   }
   /** A holder asked this browser to take the door over. */
@@ -396,7 +406,7 @@ export class DoorKeeper {
       this.down.set(origin, Date.now() + 2000);
       this.schedule(1500);
     });
-    this.host.announce({ epoch: door.epoch, origin, hosts });
+    this.host.announce({ epoch: door.epoch, origin });
     this.host.changed();
   }
 

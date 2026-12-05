@@ -12,6 +12,7 @@
  * Browser only. The module imports nothing from React or from a ledger, and it
  * reaches the cryptography only through p2party/session.
  */
+export * from "./room/admissionLanes";
 export * from "./room/blindChatInvite";
 export * from "./room/blindChatRoute";
 export * from "./room/blindConnection";

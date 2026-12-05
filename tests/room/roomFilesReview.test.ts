@@ -389,3 +389,100 @@ describe("finding 13: receipt tokens", () => {
 });
 
 export type { GroupContentKey };
+
+describe("finding 13: a recipient that reloads resumes from its store", () => {
+  test("after a reload it asks only for the chunks it misses, and completes", async () => {
+    const [author, bob] = await Promise.all([member("Author"), member("Bob")]);
+    const bytes = random(ROOM_CHUNK_BYTES * 4 + 100);
+    const { manifest, levels } = await manifestOf(author, bytes);
+    // The room's reload store, in memory, shared across the "reload".
+    const store = new Map<string, unknown>();
+    const key = (path: (string | number)[]) => JSON.stringify(path);
+    const storage = {
+      put: async (path: (string | number)[], value: unknown) => {
+        store.set(key(path), structuredClone(value));
+      },
+      get: async <T>(path: (string | number)[]) =>
+        structuredClone(store.get(key(path))) as T | undefined,
+      list: async <T>(...path: string[]) =>
+        [...store]
+          .filter(([k]) => k.startsWith(key(path).slice(0, -1)))
+          .map(([, v]) => v as T),
+      drop: async (...path: (string | number)[]) => {
+        for (const k of [...store.keys()])
+          if (k.startsWith(key(path).slice(0, -1))) store.delete(k);
+      },
+    };
+    const sent: Sent[] = [];
+    const delivered: unknown[][] = [];
+    const open = () =>
+      new FileReceiver({
+        self: bob.card.identity,
+        anchor: () => anchor,
+        signer: bob.signer,
+        storage,
+        send: async (to, frame) => {
+          sent.push({ to, frame });
+        },
+        authorOf: async () => true,
+        deliver: (from, progress, id) => {
+          delivered.push([from, progress.file ? "file" : "progress", id]);
+        },
+      });
+    const seal = await pair();
+    const chunk = (i: number) =>
+      packChunk(
+        merkleProof(levels, i),
+        bytes.subarray(i * ROOM_CHUNK_BYTES, (i + 1) * ROOM_CHUNK_BYTES),
+      );
+    const deliverManifest = async (
+      receiver: FileReceiver,
+      one: Awaited<ReturnType<typeof seal>>,
+    ) =>
+      receiver.manifest(
+        author.card.identity,
+        one.envelope,
+        one.opener,
+        await one.opener.open(
+          0,
+          await one.sealer.seal(0, utf8.encode(JSON.stringify(manifest))),
+        ),
+      );
+    const first = await seal();
+    const before = open();
+    await deliverManifest(before, first);
+    for (const i of [0, 2])
+      await before.chunk(
+        author.card.identity,
+        first.envelope,
+        i,
+        await first.sealer.seal(i + 1, chunk(i)),
+      );
+    // The page reloads: a new receiver over the same store, a fresh key.
+    await before.flush();
+    sent.length = 0;
+    const second = await seal();
+    const after = open();
+    await deliverManifest(after, second);
+    const have = sent.find((s) => s.frame.kind === "group-file-have")!;
+    expect(have.frame.missing).toEqual([
+      [1, 2],
+      [3, 5],
+    ]);
+    for (const i of [1, 3, 4])
+      await after.chunk(
+        author.card.identity,
+        second.envelope,
+        i,
+        await second.sealer.seal(i + 1, chunk(i)),
+      );
+    expect(delivered.filter((d) => d[1] === "file")).toEqual([
+      [author.card.identity, "file", manifest.file],
+    ]);
+    // Handed over: the stored chunks are gone, a receipt record stays.
+    expect([...store.keys()].some((k) => k.includes("file-chunk"))).toBe(false);
+    expect(
+      sent.filter((s) => s.frame.kind === "group-file-receipt").length,
+    ).toBe(1);
+  });
+});

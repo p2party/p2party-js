@@ -84,27 +84,61 @@ describe("finding 9: every ICE configuration of a room passes R1", () => {
   });
 });
 
+/** A peer connection that only shows a certificate, enough to open a room
+ * in Bun; it never connects. */
+async function withFakePeers<T>(run: () => Promise<T>): Promise<T> {
+  await import("./support/environment");
+  const pin = Array.from({ length: 32 }, () => "AB").join(":");
+  const previous = globalThis.RTCPeerConnection;
+  globalThis.RTCPeerConnection = class {
+    static generateCertificate = async () => ({}) as RTCCertificate;
+    createDataChannel() {}
+    async createOffer() {
+      return {
+        type: "offer",
+        sdp: `v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 ${pin}\r\na=setup:actpass\r\n`,
+      };
+    }
+    close() {}
+  } as unknown as typeof RTCPeerConnection;
+  try {
+    return await run();
+  } finally {
+    globalThis.RTCPeerConnection = previous;
+  }
+}
+
+describe("finding 5: a coordinator that keeps its address from others", () => {
+  test("admits nobody new", async () => {
+    await withFakePeers(async () => {
+      const { createDynamicGroup, newDynamicGroupId } =
+        await import("../../src/room/dynamicGroupTransport");
+      const states: { canInvite: boolean }[] = [];
+      const room = await createDynamicGroup({
+        groupId: newDynamicGroupId(),
+        founder: true,
+        allowDirect: false,
+        onState: (state) => states.push(state),
+      });
+      try {
+        expect(states.at(-1)?.canInvite).toBe(false);
+        await expect(room.createInvite()).rejects.toThrow(
+          "keeps its address from other members",
+        );
+      } finally {
+        room.close();
+      }
+    });
+  });
+});
+
 describe("finding 14: a failed start of the envelope session is surfaced and retried", () => {
   test("the page hears of it, and the room tries again", async () => {
-    await import("./support/environment");
     const { createDynamicGroup, newDynamicGroupId } =
       await import("../../src/room/dynamicGroupTransport");
-    const pin = Array.from({ length: 32 }, () => "AB").join(":");
-    const previous = globalThis.RTCPeerConnection;
-    globalThis.RTCPeerConnection = class {
-      static generateCertificate = async () => ({}) as RTCCertificate;
-      createDataChannel() {}
-      async createOffer() {
-        return {
-          type: "offer",
-          sdp: `v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 ${pin}\r\na=setup:actpass\r\n`,
-        };
-      }
-      close() {}
-    } as unknown as typeof RTCPeerConnection;
     let attempts = 0;
     const errors: string[] = [];
-    try {
+    await withFakePeers(async () => {
       const room = await createDynamicGroup({
         groupId: newDynamicGroupId(),
         founder: true,
@@ -119,9 +153,7 @@ describe("finding 14: a failed start of the envelope session is surfaced and ret
       const deadline = Date.now() + 5000;
       while (attempts < 2 && Date.now() < deadline) await Bun.sleep(25);
       room.close();
-    } finally {
-      globalThis.RTCPeerConnection = previous;
-    }
+    });
     expect(attempts).toBeGreaterThanOrEqual(2);
     expect(errors[0]).toContain("could not start the room's encryption");
     expect(errors[0]).toContain("HQC-5 is unavailable");

@@ -2,6 +2,8 @@ import { messageKemWorkerBytes } from "./cryptography/messageKemWorkerBytes";
 export {
   loadDirectory,
   pick,
+  pickForRoom,
+  roomInstanceScore,
   readServerDescriptor,
   type DirectoryRoles,
   type ServerDescriptor,

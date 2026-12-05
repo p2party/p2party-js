@@ -1,4 +1,5 @@
 import { boundedWindowBytes } from "./blindRendezvous/prototype/windowRead";
+import { Sha512Stream } from "./db/sha512Stream";
 import {
   RELAY_GRANT_PATH,
   SIGNALING_PROTOCOL_VERSION,
@@ -326,4 +327,72 @@ export function pick(
     }
   }
   return { servers, sameOperator: keys.size === 1 };
+}
+
+const pickForRoomDomain = new TextEncoder().encode(
+  "p2party/pick-for-room/v1\0",
+);
+const utf8 = new TextEncoder();
+
+/**
+ * The rendezvous score of one signaling instance for one room:
+ * SHA-512("p2party/pick-for-room/v1\0" ‖ locator ‖ utf8(origin) ‖ "\0" ‖
+ * utf8(operator.key)), read as an unsigned big-endian number.
+ */
+export function roomInstanceScore(
+  locator: Uint8Array,
+  origin: string,
+  operatorKey: string,
+): Uint8Array {
+  return new Sha512Stream()
+    .update(pickForRoomDomain)
+    .update(locator)
+    .update(utf8.encode(origin))
+    .update(Uint8Array.of(0))
+    .update(utf8.encode(operatorKey))
+    .digest();
+}
+
+function compareScores(a: Uint8Array, b: Uint8Array) {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+
+/**
+ * Rank the signal-role instances of a signed directory for one room, best
+ * first (rendezvous hashing). Every member and arrival that knows the room's
+ * locator reaches the same instance with no traffic between instances. When
+ * an instance is removed, only the rooms that ranked it first move, to their
+ * next-ranked instance.
+ *
+ * Only descriptors with `roles.signal` take part, once per origin (the first
+ * entry wins), and origins in `down` are skipped. The highest score ranks
+ * first, as the server's reference (p2party-server tests/door/pickForRoom.ts)
+ * does. Pass verified descriptors only (`loadDirectory` returns those).
+ */
+export function pickForRoom<
+  T extends Pick<ServerDescriptor, "origin" | "operator" | "roles">,
+>(
+  directory: readonly T[],
+  role: "signal",
+  locator: Uint8Array,
+  down: ReadonlySet<string> = new Set(),
+): T[] {
+  if (role !== "signal") throw Error("pickForRoom ranks signal instances");
+  if (!(locator instanceof Uint8Array) || locator.length !== 64)
+    throw Error("A room locator is 64 bytes");
+  const seen = new Set<string>();
+  const scored: { entry: T; score: Uint8Array }[] = [];
+  for (const entry of directory) {
+    if (!entry.roles[role] || seen.has(entry.origin)) continue;
+    seen.add(entry.origin);
+    if (down.has(entry.origin)) continue;
+    scored.push({
+      entry,
+      score: roomInstanceScore(locator, entry.origin, entry.operator.key),
+    });
+  }
+  return scored
+    .sort((a, b) => compareScores(b.score, a.score))
+    .map(({ entry }) => entry);
 }

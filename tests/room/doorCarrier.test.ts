@@ -49,6 +49,37 @@ describe("the door as an introduction carrier", () => {
     const cause = await unanswered.catch((error: unknown) => error);
     expect(cause).toBeInstanceOf(DoorUnanswered);
     expect(admissionCharged(cause)).toBe(true);
+    // A well-formed answer the room does not accept is no valid answer.
+    const arrival = await room.arrival("Arrival");
+    const [host2, guest2] = memoryCarriers();
+    const knock2 = knockId();
+    const refusing = new Proxy(room.group, {
+      get: (target, name, receiver) =>
+        name === "acceptAnswer"
+          ? () => Promise.reject(Error("This reply does not match."))
+          : Reflect.get(target, name, receiver),
+    });
+    const [admitted, joined] = await Promise.allSettled([
+      admitThroughCarrier(
+        host2,
+        { t: "request", kind: "join" },
+        { ...coordinate(room, knock2), group: refusing },
+      ),
+      joinThroughCarrier(guest2, {
+        group: async () => arrival.group,
+        door: room.door(),
+        module: sdk,
+        room: { anchor: room.view.anchor },
+        knockId: knock2,
+        wasmBinary,
+        signal: signal(),
+      }),
+    ]);
+    expect(joined.status).toBe("rejected");
+    expect(admitted.status).toBe("rejected");
+    expect((admitted as PromiseRejectedResult).reason).toBeInstanceOf(
+      DoorUnanswered,
+    );
     // A door that cannot make an offer at all is the room's failure.
     const [closed] = memoryCarriers();
     const refused = await admitThroughCarrier(

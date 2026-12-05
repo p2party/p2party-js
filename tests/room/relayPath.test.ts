@@ -1,7 +1,7 @@
 import "./support/environment";
 import { describe, expect, test } from "bun:test";
 import { DynamicGroupLink } from "../../src/room/dynamicGroupLink";
-import { selectedRemoteAddress } from "../../src/utils/iceObservation";
+import { canonicalIp } from "../../src/session";
 
 /** A getStats() report whose selected pair joins these two candidates. */
 function report(
@@ -25,43 +25,83 @@ function report(
     ["R", { id: "R", candidateType: remote.type, address: remote.address }],
   ]) as unknown as RTCStatsReport;
 }
-const relayed = (stats: RTCStatsReport, hosts?: ReadonlySet<string>) =>
+/** relayed() of a link whose peer named these candidate addresses. */
+const relayed = (
+  stats: RTCStatsReport,
+  relayAddresses?: ReadonlySet<string>,
+  signalled: ReadonlySet<string> = new Set(),
+) =>
   DynamicGroupLink.prototype.relayed.call(
-    { link: { pc: { getStats: async () => stats } } } as never,
-    hosts,
+    { link: { pc: { getStats: async () => stats }, signalled } } as never,
+    relayAddresses,
   );
-const relayHosts = new Set(["203.0.113.9", "2001:db8::9"]);
+const host = { type: "host", address: "192.0.2.1" };
+const relays = new Set(["203.0.113.9", "2001:db8::9"]);
 
 describe("a link that may not use a relay (M3)", () => {
-  test("a peer-reflexive address that is an operator's relay counts as relayed", async () => {
-    const host = { type: "host", address: "192.0.2.1" };
-    // The peer reached this browser from the operator's relay, offering no
-    // relay candidate: the browser learned the relay's address.
-    const viaRelay = report(host, { type: "prflx", address: "203.0.113.9" });
-    expect(selectedRemoteAddress(viaRelay)).toBe("203.0.113.9");
-    expect(await relayed(viaRelay, relayHosts)).toBe(true);
+  test("addresses compare in one form, names are no addresses", () => {
+    expect(canonicalIp("203.0.113.9")).toBe("203.0.113.9");
+    expect(canonicalIp("::ffff:203.0.113.9")).toBe("203.0.113.9");
+    expect(canonicalIp("[::FFFF:CB00:7109]")).toBe("203.0.113.9");
+    expect(canonicalIp("2001:DB8:0:0:0:0:0:9")).toBe("2001:db8::9");
+    expect(canonicalIp("2001:db8::9")).toBe("2001:db8::9");
+    expect(canonicalIp("relay.example")).toBeUndefined();
+    expect(canonicalIp("4f1c.local")).toBeUndefined();
+    expect(canonicalIp("fe80::1%en0")).toBeUndefined();
+    expect(canonicalIp("256.1.1.1")).toBeUndefined();
+  });
+
+  test("a remote address that is a known relay counts, in any form", async () => {
+    for (const address of [
+      "203.0.113.9",
+      "::ffff:203.0.113.9",
+      "2001:DB8:0:0::9",
+    ])
+      expect(
+        await relayed(report(host, { type: "prflx", address }), relays),
+      ).toBe(true);
+    // Known relays, and the peer's own address: direct.
     expect(
       await relayed(
-        report(host, { type: "prflx", address: "2001:DB8::9" }),
-        relayHosts,
-      ),
-    ).toBe(true);
-    // Not known as a relay: a direct path.
-    expect(await relayed(viaRelay)).toBe(false);
-    expect(
-      await relayed(
-        report(host, { type: "srflx", address: "198.51.100.4" }),
-        relayHosts,
+        report(host, { type: "prflx", address: "198.51.100.4" }),
+        relays,
       ),
     ).toBe(false);
-    // A relayed candidate on either end.
+    // A relayed candidate at either end.
     expect(
       await relayed(
         report(
           { type: "relay", address: "203.0.113.9" },
           { type: "host", address: "198.51.100.4" },
         ),
+        new Set(),
       ),
     ).toBe(true);
+  });
+
+  test("when it cannot tell, a peer-reflexive remote nobody named fails closed", async () => {
+    const prflx = report(host, { type: "prflx", address: "203.0.113.50" });
+    // No relay address known (a directory that names its relays by name).
+    expect(await relayed(prflx, new Set())).toBe(true);
+    // The peer named that address: its own, learned before its candidate.
+    expect(await relayed(prflx, new Set(), new Set(["203.0.113.50"]))).toBe(
+      false,
+    );
+    // A remote address in no IP form.
+    expect(
+      await relayed(
+        report(host, { type: "prflx", address: "4f1c.local" }),
+        relays,
+      ),
+    ).toBe(true);
+    // A candidate the peer named is not peer-reflexive.
+    expect(
+      await relayed(
+        report(host, { type: "srflx", address: "198.51.100.4" }),
+        new Set(),
+      ),
+    ).toBe(false);
+    // The link a door's relay is allowed on looks at candidate types only.
+    expect(await relayed(prflx)).toBe(false);
   });
 });

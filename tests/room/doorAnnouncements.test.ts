@@ -20,6 +20,7 @@ import {
 import {
   DoorDirectory,
   DoorOperators,
+  PendingHeld,
   readDoorHeld,
   readDoorPass,
   signDoorHeld,
@@ -79,6 +80,39 @@ const directory = [
 ];
 
 describe("door announcements", () => {
+  test("announcements kept for later: only from a holder or the coordinator, for a holder, a few", async () => {
+    const r = await room();
+    const v = r.view;
+    const held = (holder: string) => ({
+      kind: "door-held" as const,
+      holder,
+      epoch: v.door!.epoch,
+      origin,
+      at: Date.now(),
+      signature: "x",
+    });
+    const pending = new PendingHeld<string>(2);
+    const host = r.host.card.identity,
+      entrant = r.entrant.card.identity,
+      other = r.private.card.identity;
+    // Not a holder; a holder's frame from a member that is neither it nor
+    // the coordinator.
+    expect(pending.keep(v, "e", other, held(other))).toBe(false);
+    expect(pending.keep(v, "e", other, held(entrant))).toBe(false);
+    expect(pending.size).toBe(0);
+    // From the holder itself, and from the coordinator: one per holder.
+    expect(pending.keep(v, "e", entrant, held(entrant))).toBe(true);
+    expect(pending.keep(v, "e", host, held(entrant))).toBe(true);
+    expect(pending.keep(v, "e", host, held(host))).toBe(true);
+    expect(pending.size).toBe(2);
+    // Over the cap the oldest goes.
+    const capped = new PendingHeld<string>(1);
+    capped.keep(v, "e", entrant, held(entrant));
+    capped.keep(v, "e", host, held(host));
+    expect(capped.take().map(({ f }) => f.holder)).toEqual([host]);
+    expect(capped.size).toBe(0);
+  });
+
   test("door-held counts only from an eligible holder of this epoch", async () => {
     const r = await room();
     const genuine = await signDoorHeld(r.view, r.entrant.signer, origin);

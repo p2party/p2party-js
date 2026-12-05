@@ -726,7 +726,8 @@ export async function admitThroughCarrier(
     throw Error("This door does not answer that request.");
   const prekey = await admissionPrekey(options.module, options);
   let sealed: IntroductionCarrier | undefined;
-  // Offered a link, the arrival owes the room a valid answer.
+  // Offered a link, the arrival owes the room an answer the room accepts:
+  // until the room admitted it, any failure is charged to the arrival.
   let offered = false,
     answered = false;
   try {
@@ -753,7 +754,9 @@ export async function admitThroughCarrier(
         offered = true;
         return invite;
       },
-      onAnswer: () => (answered = true),
+      afterAccept: async () => {
+        answered = true;
+      },
       ...(link && { verify: link.verify }),
       ...(knows &&
         knows.coordinator !== options.coordinator && {
@@ -1089,11 +1092,14 @@ export type DoorArrival = DoorAddress & {
    * Where the entry is: `finding` (deriving the keys, reaching the door),
    * `checking` (the PIN session), `confirming` (the room admits this
    * browser), `waiting` (nobody holds the door; it is asked again), and
-   * `retrying` (an attempt failed and another follows, with backoff).
+   * `retrying` (an attempt failed and another follows, with backoff),
+   * `direct` (the operator refused this attempt a relay, `relay_busy`
+   * included: it runs without one).
    * `detail` is plain wording to show.
    */
   onStep?(
-    step: "finding" | "checking" | "confirming" | "waiting" | "retrying",
+    step:
+      "finding" | "checking" | "confirming" | "waiting" | "retrying" | "direct",
     detail?: string,
   ): void;
   /** For tests: open a door socket another way. */
@@ -1332,7 +1338,14 @@ async function knockOnce(
   // A direct attempt through this door failed before: this one may run
   // over the operator's relay, if it has one for an accepted arrival.
   const relay = door.relay
-    ? await OperatorRelay.request(socket, origin, options.signal)
+    ? await OperatorRelay.request(socket, origin, options.signal, (code) =>
+        options.onStep?.(
+          "direct",
+          code === "relay_busy"
+            ? "The door's operator has no relay to spare now: this attempt stays direct."
+            : "The door's operator gave no relay: this attempt stays direct.",
+        ),
+      )
     : undefined;
   let carrier: IntroductionCarrier | undefined;
   // The room this attempt made, to close if the attempt fails: the next

@@ -65,16 +65,56 @@ export function selectedIcePair(stats: RTCStatsReport) {
 }
 
 /**
- * The remote address of the selected pair, lowercase, for the room's check
- * that a link which may not use a relay reaches no operator's relay. It is
- * compared on this device and never reported.
+ * An IP address in one form, or undefined for anything else (a host name,
+ * an mDNS name, a zone): IPv4 dotted decimal; IPv6 as the URL standard
+ * serializes it (lowercase, compressed); an IPv4-mapped IPv6 address as its
+ * IPv4 address.
  */
-export function selectedRemoteAddress(stats: RTCStatsReport) {
+export function canonicalIp(value: string): string | undefined {
+  const text = value
+    .trim()
+    .replace(/^\[|\]$/gu, "")
+    .toLowerCase();
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/u.test(text)) {
+    const parts = text.split(".").map(Number);
+    return parts.every((part) => part <= 255) ? parts.join(".") : undefined;
+  }
+  if (!text.includes(":") || !URL.canParse(`http://[${text}]`)) return;
+  const host = new URL(`http://[${text}]`).hostname.slice(1, -1);
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(host);
+  if (!mapped) return host;
+  const [high, low] = [parseInt(mapped[1]!, 16), parseInt(mapped[2]!, 16)];
+  return [high >> 8, high & 255, low >> 8, low & 255].join(".");
+}
+
+/**
+ * Whether a link that may not use a relay runs through one, from its
+ * selected pair: a relayed candidate at either end, or a remote address
+ * among the operators' relay addresses this browser knows (canonicalIp).
+ * When it cannot tell (no relay address known, or a remote address in no
+ * IP form), it fails closed: a peer-reflexive remote this browser was not
+ * told of (`signalled`) counts as relayed, since that is how a peer that
+ * reaches it from a relay without naming the relay shows. Addresses are
+ * compared here and never reported.
+ */
+export function throughRelay(
+  stats: RTCStatsReport,
+  relayAddresses: ReadonlySet<string>,
+  signalled: ReadonlySet<string>,
+): boolean | undefined {
   try {
     const selected = selectedPairRow(stats);
-    const row = selected && stats.get(selected.pair.remoteCandidateId);
-    const address: unknown = row?.address ?? row?.ip;
-    return typeof address === "string" ? address.toLowerCase() : undefined;
+    const local = selected && stats.get(selected.pair.localCandidateId);
+    const remote = selected && stats.get(selected.pair.remoteCandidateId);
+    if (!local || !remote) return undefined;
+    if (local.candidateType === "relay" || remote.candidateType === "relay")
+      return true;
+    const raw: unknown = remote.address ?? remote.ip;
+    const address = typeof raw === "string" ? canonicalIp(raw) : undefined;
+    if (address && relayAddresses.size) return relayAddresses.has(address);
+    return (
+      remote.candidateType === "prflx" && !(address && signalled.has(address))
+    );
   } catch {
     return undefined;
   }

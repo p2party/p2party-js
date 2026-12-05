@@ -54,8 +54,10 @@ export {
 } from "./utils/signalingRelayIssuer";
 export type { TurnCredentials } from "./utils/interfaces";
 export {
+  canonicalIp,
   observeIceConnection,
   selectedIcePair,
+  throughRelay,
   type IceObservation,
 } from "./utils/iceObservation";
 import { wasmLoader } from "./cryptography/wasmLoader";

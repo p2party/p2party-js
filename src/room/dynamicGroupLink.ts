@@ -36,8 +36,7 @@ import {
 } from "./volunteerChannels";
 import { GROUP_SESSION_POLICY } from "./groupMessagePolicy";
 import { ControlLane } from "./controlLane";
-import { selectedIcePair } from "../session";
-import { selectedRemoteAddress } from "../utils/iceObservation";
+import { selectedIcePair, throughRelay } from "../session";
 const encoder = new TextEncoder();
 /** How long a link that looks at its own candidates first waits for them. */
 const SCOUT_MS = 1500;
@@ -417,20 +416,21 @@ export class DynamicGroupLink {
   }
   /**
    * Whether the connection's selected path runs through a relay; undefined
-   * while the browser reports none. A peer can reach this browser from an
-   * operator's relay without offering a relay candidate: the browser then
-   * learns the relay's address as a peer-reflexive one. `relayHosts` are
-   * the operators' relay addresses this browser knows.
+   * while the browser reports none. Without `relayAddresses`, by candidate
+   * types only (the link a door's relay is allowed on). With them, the
+   * check for a link that may not use a relay (throughRelay): a peer can
+   * reach this browser from an operator's relay without offering a relay
+   * candidate, and the browser then learns the relay's address as a
+   * peer-reflexive one.
    */
   async relayed(
-    relayHosts: ReadonlySet<string> = new Set(),
+    relayAddresses?: ReadonlySet<string>,
   ): Promise<boolean | undefined> {
     const stats = await this.link.pc.getStats();
+    if (relayAddresses)
+      return throughRelay(stats, relayAddresses, this.link.signalled);
     const pair = selectedIcePair(stats);
-    if (!pair) return undefined;
-    if (pair.localType === "relay" || pair.remoteType === "relay") return true;
-    const remote = relayHosts.size ? selectedRemoteAddress(stats) : undefined;
-    return !!remote && relayHosts.has(remote.replace(/^\[|\]$/gu, ""));
+    return pair && (pair.localType === "relay" || pair.remoteType === "relay");
   }
   close(why = "The peer left.") {
     if (this.stopped.signal.aborted) return;

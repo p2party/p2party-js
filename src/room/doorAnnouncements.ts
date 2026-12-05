@@ -211,6 +211,48 @@ const isHosts = (value: unknown): value is string[] =>
  * - The set lives as long as the room session and travels in the room's
  *   checkpoint.
  */
+/**
+ * `door-held` frames kept until they can be checked: before the signed
+ * directory is here, or while this browser's own seat is on its way. Only
+ * from the holder itself or the coordinator, only for a holder the
+ * certified view names, one per holder and a few in all (the oldest goes).
+ */
+export class PendingHeld<Edge> {
+  private readonly frames = new Map<
+    string,
+    { edge: Edge; from: string; f: DynamicFrame }
+  >();
+  constructor(private readonly limit = 8) {}
+  keep(view: RollingView, edge: Edge, from: string, f: DynamicFrame) {
+    const holder = f.holder;
+    if (
+      typeof holder !== "string" ||
+      (from !== holder && from !== view.host) ||
+      !doorHolders(view).includes(holder)
+    )
+      return false;
+    this.frames.delete(holder);
+    this.frames.set(holder, { edge, from, f });
+    for (const oldest of this.frames.keys()) {
+      if (this.frames.size <= this.limit) break;
+      this.frames.delete(oldest);
+    }
+    return true;
+  }
+  /** Every kept frame, once: the store is empty after. */
+  take() {
+    const all = [...this.frames.values()];
+    this.frames.clear();
+    return all;
+  }
+  clear() {
+    this.frames.clear();
+  }
+  get size() {
+    return this.frames.size;
+  }
+}
+
 export class DoorOperators {
   private readonly served = new Map<string, readonly string[]>();
   private readonly pending = new Set<string>();

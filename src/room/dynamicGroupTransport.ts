@@ -2,7 +2,7 @@ import { AdmissionLanes } from "./admissionLanes";
 import { DoorRefusals } from "./doorSession";
 import { isRollingDigest } from "./rollingGroupProtocol";
 import { connectionAttempt } from "./connectionTimeline";
-import type { RoomFileProgress } from "../session";
+import { canonicalIp, type RoomFileProgress } from "../session";
 import { GroupTextQueue } from "./groupTextQueue";
 import {
   freshGroupIdentity,
@@ -125,6 +125,7 @@ import {
 import {
   DoorDirectory,
   DoorOperators,
+  PendingHeld,
   readDoorHeld,
   readDoorPass,
   signDoorHeld,
@@ -1440,16 +1441,12 @@ export async function createDynamicGroup(
         },
       )
     : undefined;
-  // door-held frames waiting for the signed directory, by holder.
-  const pendingHeld = new Map<
-    string,
-    { edge: DynamicGroupLink; from: string; f: DynamicFrame }
-  >();
+  // door-held frames waiting for the signed directory, or for this
+  // browser's own seat.
+  const pendingHeld = new PendingHeld<DynamicGroupLink>();
   /** Read again the announcements kept until they could be checked. */
   function replayHeld() {
-    const waiting = [...pendingHeld.values()];
-    pendingHeld.clear();
-    for (const { edge, from, f } of waiting)
+    for (const { edge, from, f } of pendingHeld.take())
       void onDoorHeld(edge, from, f).catch(() => {});
   }
   // The latest verified door-held of each holder at the current door epoch:
@@ -1491,10 +1488,7 @@ export async function createDynamicGroup(
     const directory = doorDirectory?.value;
     if (!directory) {
       // Checked once the signed directory is here.
-      if (typeof f.holder === "string" && doorHolders(v).includes(f.holder)) {
-        pendingHeld.delete(f.holder);
-        pendingHeld.set(f.holder, { edge, from, f });
-      }
+      pendingHeld.keep(v, edge, from, f);
       doorDirectory?.ensure();
       return;
     }
@@ -2185,22 +2179,23 @@ export async function createDynamicGroup(
     heldRelay = { relay, edge };
     for (const server of relay.servers)
       for (const url of [server.urls].flat()) {
-        const host = iceUrlHost(url);
-        if (host) grantRelayHosts.add(host);
+        const address = canonicalIp(iceUrlHost(url) ?? "");
+        if (address) grantRelayAddresses.add(address);
       }
   }
-  // The relay hosts of grants this browser was given (M3).
-  const grantRelayHosts = new Set<string>();
-  /** Operators' relay hosts this browser knows: the signed directory's and
-   * its grants'. */
-  function relayHosts() {
-    const hosts = new Set(grantRelayHosts);
+  // The relay addresses of grants this browser was given (M3).
+  const grantRelayAddresses = new Set<string>();
+  /** Operators' relay addresses this browser knows, in canonical form: its
+   * grants' and the signed directory's. A relay named by a host name gives
+   * none: a browser cannot resolve names. */
+  function relayAddresses() {
+    const addresses = new Set(grantRelayAddresses);
     for (const entry of doorDirectory?.value ?? [])
       for (const url of entry.roles.relay?.urls ?? []) {
-        const host = iceUrlHost(url);
-        if (host) hosts.add(host);
+        const address = canonicalIp(iceUrlHost(url) ?? "");
+        if (address) addresses.add(address);
       }
-    return hosts;
+    return addresses;
   }
   /**
    * A link that may not use a relay runs through none: no relay candidate
@@ -2214,7 +2209,9 @@ export async function createDynamicGroup(
     let wait = RELAY_CHECK_MS;
     const check = async () => {
       if (edge.ended || closed) return;
-      const relayed = await edge.relayed(relayHosts()).catch(() => undefined);
+      const relayed = await edge
+        .relayed(relayAddresses())
+        .catch(() => undefined);
       if (edge.ended) return;
       if (relayed) {
         edge.close("The link ran through an operator's relay.");
@@ -4008,14 +4005,8 @@ export async function createDynamicGroup(
     if (!localMember()) {
       // Told who holds the door before its own seat arrived: read once it
       // is seated (install).
-      if (
-        f.kind === "door-held" &&
-        arriving(self) &&
-        typeof f.holder === "string"
-      ) {
-        pendingHeld.delete(f.holder);
-        pendingHeld.set(f.holder, { edge, from, f });
-      }
+      if (f.kind === "door-held" && arriving(self))
+        pendingHeld.keep(view, edge, from, f);
       return;
     }
     if (

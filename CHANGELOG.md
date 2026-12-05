@@ -4,6 +4,11 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## 0.24.0-room.0 (pre-release)
+
+- New entry point `p2party/room`: the peer-hosted room, moved from the p2party.com website with its tests, unchanged in behaviour. It holds the certified rolling member list, seat pauses, per-recipient envelopes, recovery through members, the send window, invitation links, introductions through stores, operators and volunteers, address lookup and reload checkpoints. The application supplies the WASM bytes, the native ML-DSA and SLH-DSA signer, its algorithm policy, its invitation origin and its introduction service through `configureRoom`. [Room API](docs/room-api.md)
+- The room ships one ES module per source file under `lib/room/`, and `package.json` marks them free of side effects, so a bundler splits the room like application code. It reaches the store-free session through `p2party/session`, which now also exports `isSigningProofHex`.
+
 ## 0.23.0
 
 - **Wire break: update every member of a named room.** A named message's first cell, beside its prekey capsule, carries its own share of real bytes, and the cells after it carry the full share again: at 90% fill, 41,306 and 55,721 bytes instead of 45,895 in every cell. A 1 MiB file takes 20 cells instead of 23, and every cell, the first included, keeps a random start. Receivers learn the first and the uniform size from the transfer's chunks and place chunk i > 0 at first size + (i − 1) × uniform size. A 0.22 receiver refuses the second full cell of a 0.23 sender. Receive manifests move to version 2; an older one is rebuilt from its chunk records. [Wire format](docs/wire-format.md#named-per-message-prekeys)

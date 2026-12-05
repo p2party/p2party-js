@@ -17,7 +17,12 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 export const BINARY_GROUP_KINDS: ReadonlySet<string> = new Set([
   "group-text",
   "group-file",
+  "group-chunk",
   "group-advert",
+  "group-advert-request",
+  "group-reseal",
+  "group-envelope-key-request",
+  "group-envelope-key",
   "group-door",
   "door-admit",
   "door-reply",
@@ -65,15 +70,27 @@ export function decodeGroupFrame(data: Uint8Array<ArrayBuffer>): DynamicFrame {
   return frame;
 }
 
-// Each piece is one independently authenticated SDK envelope on the ordered
-// data channel. Only the current room member count can increase the budget for
-// records about that roster. Histories use certificate/vote pages separately.
-export const GROUP_PIECE_BYTES = 48 * 1024;
+// Each piece of a sealed content record is one SDK cell on the ordered data
+// channel, filled to the cell's plaintext capacity (SESSION_CELL_PLAINTEXT_BYTES
+// of p2party/session, 61,912 bytes). Every other record travels in the same
+// pieces as an unpadded control record under a key the hop session exports.
+// Only the current room member count can increase the budget for records
+// about that roster. Histories use certificate/vote pages separately.
+export const GROUP_PIECE_BYTES = 61_912;
 const HEADER = 9;
 const BODY = GROUP_PIECE_BYTES - HEADER;
 export const GROUP_WIRE_CREDIT = 6;
+/** An unpadded control record: tag, u32 sequence, AES-256-GCM piece. */
+export const GROUP_WIRE_CONTROL = 7;
 export const GROUP_VOTES_PER_PAGE = 48;
-export const GROUP_WINDOW = 4;
+export const GROUP_WINDOW = 8;
+/** Sealed content: each record fills whole cells, so its size is hidden. */
+export const CELL_GROUP_KINDS: ReadonlySet<string> = new Set([
+  "group-text",
+  "group-file",
+  "group-chunk",
+  "group-door",
+]);
 // A coordinator-bound record holds one envelope capsule per relayed member.
 export const groupFrameBudget = (members: number) =>
   2 * 1024 * 1024 +

@@ -9,6 +9,8 @@ import { generateContactSigningKey } from "../../src/session";
 import { nativeContactProvider } from "../../src/room/signing";
 import { createRollingSigner } from "../../src/room/rollingGroupKeys";
 import {
+  packControl,
+  readControl,
   envelopeControlBytes,
   envelopeKeyBytes,
   forwardedFrame,
@@ -69,9 +71,10 @@ async function network(direct = false) {
   const nodes = new Map<string, Node>();
   const send = (source: string, to: string, frame: DynamicFrame) => {
     const pair = `${frame.from}>${frame.to}`;
-    if (frame.certificate && drop.certificates.delete(pair)) {
-      frame = { ...frame };
-      delete frame.certificate;
+    if (frame.notAfter !== undefined && drop.certificates.delete(pair)) {
+      const { signature, body } = readControl(frame.bytes!)!;
+      frame = { ...frame, bytes: packControl(signature, undefined, body) };
+      delete frame.notAfter;
     }
     const wire = encodeGroupFrame(frame);
     nodes.get(source)!.sent.push({ to, frame, wire });
@@ -617,11 +620,14 @@ describe("signed envelope control records", () => {
     const signed = { ...control, key: key.signer.identity };
     return {
       ...signed,
-      signature: await key.signer.sign(
-        await envelopeControlBytes(anchor, policy, signed, body),
+      ...(certificate && { notAfter: certificate.notAfter }),
+      bytes: packControl(
+        await key.signer.sign(
+          await envelopeControlBytes(anchor, policy, signed, body),
+        ),
+        certificate?.signature,
+        body,
       ),
-      ...(certificate && { certificate }),
-      ...(body && { bytes: body }),
     };
   }
 
@@ -630,7 +636,12 @@ describe("signed envelope control records", () => {
     await net.stockAll();
     const { a, b, c, ids } = net;
     const genuine = frames(c, "group-advert", ids.A)[0];
-    expect(genuine.certificate).toBeDefined();
+    expect(genuine.notAfter).toBeDefined();
+    const parts = readControl(genuine.bytes!)!;
+    const other = readControl(frames(b, "group-advert", ids.A)[0].bytes!)!;
+    const otherBody = readControl(
+      frames(c, "group-advert", ids.B)[0].bytes!,
+    )!.body;
     const stock = await a.session.available(ids.C);
     const accepted = a.stats.accepted;
     const rewritten = [
@@ -638,10 +649,14 @@ describe("signed envelope control records", () => {
       { ...genuine, reset: true, peer: a.session.instance },
       { ...genuine, peer: "" },
       { ...genuine, seq: (genuine.seq as number) + 100 },
-      { ...genuine, bytes: frames(c, "group-advert", ids.B)[0].bytes },
       {
         ...genuine,
-        certificate: frames(b, "group-advert", ids.A)[0].certificate,
+        bytes: packControl(parts.signature, parts.certificate, otherBody),
+      },
+      {
+        ...genuine,
+        notAfter: frames(b, "group-advert", ids.A)[0].notAfter,
+        bytes: packControl(parts.signature, other.certificate, parts.body),
       },
       { ...genuine, key: frames(b, "group-advert", ids.A)[0].key },
     ];
@@ -905,7 +920,7 @@ describe("signed envelope control records", () => {
           seq: 6,
         },
         key.certificate,
-        advert.bytes,
+        readControl(advert.bytes!)!.body as Uint8Array<ArrayBuffer>,
       ),
       await record(anchor, policy, key, {
         kind: "group-reseal",
@@ -990,7 +1005,7 @@ describe("a certificate lost on the way", () => {
       await new Promise((r) => setTimeout(r, 5));
     await net.pump();
     expect(
-      decodeGroupFrame(Uint8Array.from(asked()!.wire)).certificate,
+      decodeGroupFrame(Uint8Array.from(asked()!.wire)).notAfter,
     ).toBeUndefined();
     expect(
       a.read

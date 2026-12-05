@@ -149,9 +149,9 @@ export class Inbox {
     private maxRecords = 8,
     private maxBytes = MAX_BUFFERED,
   ) {}
-  private readonly queue: Uint8Array[] = [];
+  private readonly queue: Uint8Array<ArrayBuffer>[] = [];
   private wake = deferred<void>();
-  push(record: Uint8Array) {
+  push(record: Uint8Array<ArrayBuffer>) {
     if (
       this.queue.length >= this.maxRecords ||
       this.queue.reduce(
@@ -162,6 +162,15 @@ export class Inbox {
       throw new Error("Peer exceeded the receive buffer.");
     this.queue.push(record);
     this.wake.resolve();
+  }
+  /** The next record, whatever its tag. */
+  async next(signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
+    signal.throwIfAborted();
+    if (!this.queue.length) await until(this.wake.promise, signal);
+    const record = this.queue.shift();
+    if (!this.queue.length) this.wake = deferred<void>();
+    if (!record) throw new Error("Unexpected introduction record.");
+    return record;
   }
   async read(tag: number, signal: AbortSignal) {
     signal.throwIfAborted();

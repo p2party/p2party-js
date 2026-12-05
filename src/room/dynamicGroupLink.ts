@@ -7,7 +7,9 @@ import {
 import type { RollingMember } from "./rollingGroupMembership";
 import { ROLLING_VERSION } from "./rollingGroupProtocol";
 import {
+  CELL_GROUP_KINDS,
   GROUP_WINDOW,
+  GROUP_WIRE_CONTROL,
   GROUP_WIRE_CREDIT,
   GroupAssembler,
   encodeGroupFrame,
@@ -24,7 +26,6 @@ import {
   ROOT,
   CHUNK,
   packet,
-  readSdkMessage,
   sendSdkMessage,
   until,
   deferred,
@@ -35,6 +36,83 @@ import {
 import { GROUP_SESSION_POLICY } from "./groupMessagePolicy";
 const encoder = new TextEncoder();
 export type { DynamicFrame } from "./dynamicGroupWire";
+
+/**
+ * The hop's control lane: every record that is not sealed content travels
+ * unpadded, under AES-256-GCM keys this hop's session exports, one per
+ * direction, with the record's sequence number as its nonce. The receiver
+ * accepts only the next number, so a record is never replayed or reordered.
+ */
+class HopControl {
+  private sent = 0;
+  private received = 0;
+  private constructor(
+    private readonly sendKey: CryptoKey,
+    private readonly receiveKey: CryptoKey,
+  ) {}
+  static async create(session: P2PartySession, offerer: boolean) {
+    const key = async (label: string, usage: KeyUsage) => {
+      const secret = await session.exportSecret(
+        "p2party/one-room/hop-control/v1/" + label,
+      );
+      try {
+        return await crypto.subtle.importKey(
+          "raw",
+          Uint8Array.from(secret.subarray(0, 32)),
+          "AES-GCM",
+          false,
+          [usage],
+        );
+      } finally {
+        secret.fill(0);
+      }
+    };
+    const [a, b] = offerer ? ["offerer", "answerer"] : ["answerer", "offerer"];
+    return new HopControl(await key(a, "encrypt"), await key(b, "decrypt"));
+  }
+  private static params(seq: number): AesGcmParams {
+    const iv = new Uint8Array(12);
+    new DataView(iv.buffer).setUint32(8, seq);
+    const aad = new Uint8Array(5);
+    aad[0] = GROUP_WIRE_CONTROL;
+    new DataView(aad.buffer).setUint32(1, seq);
+    return { name: "AES-GCM", iv, additionalData: aad };
+  }
+  async seal(piece: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+    const seq = this.sent++;
+    if (seq > 0xffff_ffff) throw Error("The hop used up its control records.");
+    const sealed = new Uint8Array(
+      await crypto.subtle.encrypt(
+        HopControl.params(seq),
+        this.sendKey,
+        Uint8Array.from(piece),
+      ),
+    );
+    const record = new Uint8Array(5 + sealed.length);
+    record[0] = GROUP_WIRE_CONTROL;
+    new DataView(record.buffer).setUint32(1, seq);
+    record.set(sealed, 5);
+    return record;
+  }
+  async open(record: Uint8Array): Promise<Uint8Array> {
+    if (record.length < 5 + 16) throw Error("Invalid control record.");
+    const seq = new DataView(
+      record.buffer,
+      record.byteOffset + 1,
+      4,
+    ).getUint32(0);
+    if (seq !== this.received) throw Error("A control record is out of order.");
+    const plain = new Uint8Array(
+      await crypto.subtle.decrypt(
+        HopControl.params(seq),
+        this.receiveKey,
+        Uint8Array.from(record.subarray(5)),
+      ),
+    );
+    this.received++;
+    return plain;
+  }
+}
 type Runtime = {
   sdk: typeof import("../session");
   identity: GroupIdentity;
@@ -65,6 +143,7 @@ export class DynamicGroupLink {
   private readonly stopped = new AbortController();
   private sampleAuthenticatedPair?: () => Promise<void>;
   private session?: P2PartySession;
+  private control?: HopControl;
   supportsRoomReturn = false;
   private acceptsFiles = false;
   private acceptsTransferableInvites = false;
@@ -129,7 +208,7 @@ export class DynamicGroupLink {
           credit.resolve();
           return;
         }
-        if (![HELLO, ROOT, CHUNK].includes(record[0]))
+        if (![HELLO, ROOT, CHUNK, GROUP_WIRE_CONTROL].includes(record[0]))
           throw new Error("Unrecognized private group record.");
         this.inbox.push(record);
       },
@@ -243,6 +322,7 @@ export class DynamicGroupLink {
         await session.destroy();
         signal.throwIfAborted();
       }
+      this.control = await HopControl.create(session, this.offerer);
       this.session = session;
       this.report.record("session-ready");
       void this.sampleAuthenticatedPair?.();
@@ -261,15 +341,30 @@ export class DynamicGroupLink {
       clearTimeout(timeout);
     }
   }
+  /** The next record in arrival order: a cell (root, then frame) or an
+   * unpadded control record. */
+  private async nextRecord(signal: AbortSignal): Promise<Uint8Array> {
+    const record = await this.inbox.next(signal);
+    if (record[0] === GROUP_WIRE_CONTROL)
+      return this.control!.open(record);
+    if (record[0] !== ROOT || record.length !== 65)
+      throw new Error("Unexpected group record.");
+    const frame = await this.inbox.next(signal);
+    if (
+      frame[0] !== CHUNK ||
+      frame.length !== 1 + this.runtime.sdk.WIRE_CHUNK_FRAME_LEN
+    )
+      throw new Error("Invalid encrypted frame.");
+    return this.session!.decrypt({
+      protocolVersion: 4,
+      root: record.subarray(1),
+      frames: [frame.subarray(1)],
+    });
+  }
   private async listen() {
     const signal = this.stopped.signal;
     while (!signal.aborted) {
-      const bytes = await readSdkMessage(
-        this.session!,
-        this.inbox,
-        signal,
-        this.runtime.sdk.WIRE_CHUNK_FRAME_LEN,
-      );
+      const bytes = await this.nextRecord(signal);
       const assembled = this.assembling.push(
         bytes,
         groupFrameBudget(this.callbacks.rosterSize()),
@@ -303,6 +398,7 @@ export class DynamicGroupLink {
       throw new Error("The member connection reached its send buffer.");
     this.pending++;
     this.queuedBytes += bytes.length;
+    const cells = CELL_GROUP_KINDS.has(frame.kind);
     const write = this.writes.then(async () => {
       for (const piece of groupPieces(bytes)) {
         const signal = this.stopped.signal;
@@ -320,9 +416,15 @@ export class DynamicGroupLink {
         const seq = this.txSequence;
         this.txSequence = (seq + 1) >>> 0;
         this.credits.set(seq, deferred<void>());
-        await sendSdkMessage(this.session!, this.link, piece, () =>
-          signal.throwIfAborted(),
-        );
+        if (cells)
+          await sendSdkMessage(this.session!, this.link, piece, () =>
+            signal.throwIfAborted(),
+          );
+        else {
+          const record = await this.control!.seal(piece);
+          signal.throwIfAborted();
+          this.link.send(record);
+        }
       }
     });
     this.writes = write.catch(() => {});

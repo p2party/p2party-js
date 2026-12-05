@@ -206,10 +206,62 @@ export async function envelopeControlBytes(
 }
 const delegatedKey = (value: unknown): value is string =>
   readSigningIdentityId(value)?.credential?.suite === DELEGATE_SUITE;
+/**
+ * A control record's binary part: its signature by the delegated key, the
+ * certificate's signature when it travels, then an advertisement's batch.
+ * Signatures travel as bytes, not hex, so a refill costs little beside its
+ * prekeys.
+ */
+export function packControl(
+  signature: string,
+  certificate: string | undefined,
+  body?: Uint8Array,
+): Uint8Array<ArrayBuffer> {
+  const sig = unhex(signature),
+    cert = certificate ? unhex(certificate) : new Uint8Array(0);
+  const out = new Uint8Array(
+    4 + sig.length + cert.length + (body?.length ?? 0),
+  );
+  const view = new DataView(out.buffer);
+  view.setUint16(0, sig.length);
+  out.set(sig, 2);
+  view.setUint16(2 + sig.length, cert.length);
+  out.set(cert, 4 + sig.length);
+  if (body) out.set(body, 4 + sig.length + cert.length);
+  return out;
+}
+export function readControl(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 4) return;
+  const sigLength = view.getUint16(0);
+  if (bytes.length < 4 + sigLength) return;
+  const certLength = view.getUint16(2 + sigLength);
+  const start = 4 + sigLength + certLength;
+  if (bytes.length < start) return;
+  return {
+    signature: hex(bytes.subarray(2, 2 + sigLength)),
+    certificate: certLength
+      ? hex(bytes.subarray(4 + sigLength, start))
+      : undefined,
+    body: start < bytes.length ? bytes.subarray(start) : undefined,
+  };
+}
 /** The checked control fields of a record, or undefined. */
-function controlFields(f: DynamicFrame): EnvelopeControl | undefined {
+function controlFields(
+  f: DynamicFrame,
+): (EnvelopeControl & { signature: string; body?: Uint8Array }) | undefined {
   const { kind, from, to, instance, peer, seq, key, reset, held, envelope } = f;
-  const certificate = f.certificate as Record<string, unknown> | undefined;
+  const binary =
+    f.bytes instanceof Uint8Array ? readControl(f.bytes) : undefined;
+  if (!binary) return;
+  const notAfter = f.notAfter;
+  const certificate =
+    notAfter === undefined
+      ? undefined
+      : ({ notAfter, signature: binary.certificate } as Record<
+          string,
+          unknown
+        >);
   if (
     typeof kind !== "string" ||
     !ENVELOPE_CONTROL_KINDS.has(kind) ||
@@ -233,13 +285,11 @@ function controlFields(f: DynamicFrame): EnvelopeControl | undefined {
     (kind === "group-reseal"
       ? !isRollingDigest(envelope)
       : envelope !== undefined) ||
-    (kind === "group-advert") !== f.bytes instanceof Uint8Array ||
-    !isSignature(f.signature) ||
+    (kind === "group-advert") !== !!binary.body ||
+    !isSignature(binary.signature) ||
+    (certificate === undefined) !== (binary.certificate === undefined) ||
     (certificate !== undefined &&
-      (!certificate ||
-        typeof certificate !== "object" ||
-        Object.keys(certificate).length !== 2 ||
-        typeof certificate.notAfter !== "number" ||
+      (typeof certificate.notAfter !== "number" ||
         !Number.isSafeInteger(certificate.notAfter) ||
         !isSignature(certificate.signature)))
   )
@@ -261,6 +311,8 @@ function controlFields(f: DynamicFrame): EnvelopeControl | undefined {
         signature: certificate.signature as string,
       },
     }),
+    signature: binary.signature,
+    ...(binary.body && { body: binary.body }),
   };
 }
 
@@ -353,7 +405,11 @@ export class GroupEnvelopeSession {
           groupAnchor: unhex(host.anchor),
           policyDigest,
           self: self.bytes,
-          sign: async (message) => unhex(await signer.sign(message)),
+          // The record that carries a batch is signed with this same
+          // delegated key over the batch's SHA-512, and nothing accepts a
+          // batch without that record: the batch's own slot holds one zero
+          // byte instead of a second 3,309-byte signature.
+          sign: async () => Uint8Array.of(0),
         },
         wasmBinary && { wasmBinary },
       );
@@ -517,11 +573,11 @@ export class GroupEnvelopeSession {
       await envelopeControlBytes(this.host.anchor, this.policy, control, body),
     );
     this.live();
+    const certificate = !p.certKnown ? this.delegate.certificate : undefined;
     await this.host.send(control.to, {
       ...control,
-      signature,
-      ...(!p.certKnown && { certificate: this.delegate.certificate }),
-      ...(body && { bytes: body }),
+      ...(certificate && { notAfter: certificate.notAfter }),
+      bytes: packControl(signature, certificate?.signature, body),
     });
     if (control.peer === "") p.blindSent = true;
   }
@@ -592,12 +648,12 @@ export class GroupEnvelopeSession {
         return false;
       }
     }
-    const body = f.bytes instanceof Uint8Array ? f.bytes : undefined;
+    const body = c.body;
     try {
       await verifyRollingSignature(
         c.key,
         await envelopeControlBytes(this.host.anchor, this.policy, c, body),
-        f.signature as string,
+        c.signature,
       );
     } catch {
       return false;
@@ -691,19 +747,10 @@ export class GroupEnvelopeSession {
         await this.envelopes.acceptAdvert(
           d.bytes,
           body,
-          async (message, signature) => {
-            try {
-              // The batch is signed by the same certified delegated key.
-              await verifyRollingSignature(
-                c.key,
-                Uint8Array.from(message),
-                hex(signature),
-              );
-              return true;
-            } catch {
-              return false;
-            }
-          },
+          // The record's signature, checked above with the same certified
+          // delegated key, covers this whole batch.
+          async (_message, signature) =>
+            signature.length === 1 && signature[0] === 0,
         );
       } catch {
         return true;

@@ -1,8 +1,12 @@
-import { signSignalingProof } from "../handlers/handleChallenge";
-import type { KeyPair } from "../reducers/keyPairSlice";
+/**
+ * Relay grants over a logged-in signaling socket: `relay-challenge`,
+ * `relay-grant` and `relay-return`, each answered by a frame of the same type
+ * that carries the request's id. One implementation for every socket that
+ * speaks them: the store's signaling socket and a room's door socket
+ * (room/doorSignaling.ts) describe themselves as a {@link RelaySignaling}.
+ */
 import { readAdmissionChallenge, solveAdmissionWork } from "./admissionWork";
 import { randomUuidV4 } from "./correlationId";
-import { SIGNALING_PROTOCOL_VERSION } from "./constants";
 import {
   RelayRefusal,
   readRelayGrant,
@@ -12,33 +16,48 @@ import {
 } from "./relayIssuer";
 
 type Frame = "relay-challenge" | "relay-grant" | "relay-return";
-type RelayReply = {
+export type RelayReply = {
   type: Frame;
-  protocolVersion: 7;
+  protocolVersion: number;
   requestId: string;
   result: unknown;
 };
+/** A logged-in signaling socket, as the relay exchange uses it. */
+export type RelaySignaling = {
+  /** What replies are routed by: the socket object itself. */
+  channel: object;
+  /** The authority the login bound: the socket URL's host, lowercase. */
+  host: string;
+  protocolVersion: number;
+  peerId: string;
+  /** The login generation the server named. */
+  challengeId: string;
+  send(frame: string): void;
+  /** Call `listener` when the socket closes; the result removes it. */
+  onClose(listener: () => void): () => void;
+  /** This socket and login are still the ones a grant is asked on. */
+  current(): boolean;
+  /** Sign with the key this socket logged in with, as hex. */
+  sign(message: Uint8Array<ArrayBuffer>): Promise<string>;
+};
 const requests = new WeakMap<
-  WebSocket,
+  object,
   Map<string, (reply: RelayReply) => void>
 >();
 
-export function handleRelayReply(socket: WebSocket, reply: RelayReply): void {
-  if (
-    reply.protocolVersion !== SIGNALING_PROTOCOL_VERSION ||
-    typeof reply.requestId !== "string"
-  )
-    return;
-  requests.get(socket)?.get(reply.requestId)?.(reply);
+/** A relay reply that arrived on the socket `channel`. */
+export function handleRelayReply(channel: object, reply: RelayReply): void {
+  if (typeof reply.requestId !== "string") return;
+  requests.get(channel)?.get(reply.requestId)?.(reply);
 }
 
+/** How long a relay request waits for its reply. */
+const REPLY_MS = 8_000;
+
 export function createSignalingRelayIssuer(
-  socket: WebSocket,
-  account: KeyPair,
-  current: () => boolean,
-  sign = signSignalingProof,
+  signaling: RelaySignaling,
 ): RelayIssuer {
-  const host = new URL(socket.url).host.toLowerCase();
+  const { channel, current } = signaling;
   function exchange(
     type: Frame,
     requestId: string,
@@ -52,42 +71,45 @@ export function createSignalingRelayIssuer(
         : new Error(message);
     if (!current()) throw transportFailure("Relay signaling socket changed");
     const pending =
-      requests.get(socket) ?? new Map<string, (reply: RelayReply) => void>();
-    requests.set(socket, pending);
+      requests.get(channel) ?? new Map<string, (reply: RelayReply) => void>();
+    requests.set(channel, pending);
     return new Promise((resolve, reject) => {
       function stop() {
         clearTimeout(timer);
         pending.delete(requestId);
         signal?.removeEventListener("abort", abort);
-        socket.removeEventListener("close", close);
+        unsubscribe();
       }
       function abort() {
         stop();
         reject(signal?.reason);
       }
-      function close() {
-        stop();
-        reject(transportFailure("Relay signaling socket closed"));
-      }
       const timer = setTimeout(() => {
         stop();
         reject(transportFailure("Relay signaling reply timed out"));
-      }, 8_000);
-      socket.addEventListener("close", close, { once: true });
+      }, REPLY_MS);
+      const unsubscribe = signaling.onClose(() => {
+        stop();
+        reject(transportFailure("Relay signaling socket closed"));
+      });
       signal?.addEventListener("abort", abort, { once: true });
       pending.set(requestId, (reply) => {
-        if (reply.type !== type) return;
+        if (
+          reply.type !== type ||
+          reply.protocolVersion !== signaling.protocolVersion
+        )
+          return;
         stop();
         if (current()) resolve(reply.result);
         else reject(transportFailure("Relay signaling socket changed"));
       });
       try {
-        socket.send(
+        signaling.send(
           JSON.stringify({
             type,
             requestId,
-            fromPeerId: account.peerId,
-            protocolVersion: SIGNALING_PROTOCOL_VERSION,
+            fromPeerId: signaling.peerId,
+            protocolVersion: signaling.protocolVersion,
             ...fields,
           }),
         );
@@ -107,14 +129,13 @@ export function createSignalingRelayIssuer(
       const work = await solveAdmissionWork(challenge, { signal });
       const requestId = randomUuidV4();
       if (!current()) throw new Error("Relay signaling socket changed");
-      const signature = await sign(
-        account,
+      const signature = await signaling.sign(
         new TextEncoder().encode(
           [
             "p2party/signaling/relay-grant/v1",
-            host,
-            account.challengeId,
-            account.peerId,
+            signaling.host,
+            signaling.challengeId,
+            signaling.peerId,
             requestId,
             work.challenge,
             work.nonce,

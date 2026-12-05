@@ -40,6 +40,7 @@ import { createSignalingReconnectController } from "../utils/signalingReconnectC
 import {
   SIGNALING_HEARTBEAT_CHECK_MS,
   SIGNALING_HEARTBEAT_TIMEOUT_MS,
+  SIGNALING_PROTOCOL_VERSION,
   SIGNALING_RECONNECT_DELAYS_MS,
 } from "../utils/constants";
 import {
@@ -140,7 +141,21 @@ export function currentSignalingRelayIssuer(
         (await loadDirectory([origin], signal))[0],
     });
   }
-  const active = createSignalingRelayIssuer(socket, keyPair, currentAccount);
+  // The store's socket, described for the one relay exchange.
+  const active = createSignalingRelayIssuer({
+    channel: socket,
+    host: signalingUrl.host.toLowerCase(),
+    protocolVersion: SIGNALING_PROTOCOL_VERSION,
+    peerId: keyPair.peerId,
+    challengeId: keyPair.challengeId,
+    send: (frame) => socket.send(frame),
+    onClose(listener) {
+      socket.addEventListener("close", listener, { once: true });
+      return () => socket.removeEventListener("close", listener);
+    },
+    current: currentAccount,
+    sign: (bytes) => signSignalingProof(keyPair, bytes),
+  });
   return {
     requestRelay: active.requestRelay,
     returnRelay(grant, options) {

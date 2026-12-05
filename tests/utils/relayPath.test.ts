@@ -454,16 +454,27 @@ test("the named issuer ties the signed grant to the proved socket, account and r
     challengeId: "verified-generation",
   } as KeyPair;
   let signatureInput = "";
-  const issuer = createSignalingRelayIssuer(
-    socket as unknown as WebSocket,
-    account,
-    () => true,
-    async (_, msg) => {
+  let closing: (() => void) | undefined;
+  const issuer = createSignalingRelayIssuer({
+    channel: socket,
+    host: new URL(socket.url).host,
+    protocolVersion: 7,
+    peerId: account.peerId,
+    challengeId: account.challengeId,
+    send: (frame) => socket.send(frame),
+    onClose(listener) {
+      closing = listener;
+      return () => (closing = undefined);
+    },
+    current: () => true,
+    sign: async (msg) => {
       signatureInput = new TextDecoder().decode(msg);
       return "signature";
     },
-  );
+  });
   await issuer.returnRelay(await issuer.requestRelay());
+  // Nothing stays subscribed to the socket once a request is answered.
+  expect(closing).toBeUndefined();
   expect(frames.map((f) => f.type)).toEqual([
     "relay-challenge",
     "relay-grant",

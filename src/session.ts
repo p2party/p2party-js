@@ -39,9 +39,17 @@ export {
 } from "./utils/admissionWork";
 export {
   createSeatRelayIssuer,
+  HOSTED_RELAY_LIFETIME_MS,
   RelayRefusal,
   type RelayIssuer,
 } from "./utils/relayIssuer";
+export {
+  createSignalingRelayIssuer,
+  handleRelayReply,
+  type RelayReply,
+  type RelaySignaling,
+} from "./utils/signalingRelayIssuer";
+export type { TurnCredentials } from "./utils/interfaces";
 export {
   observeIceConnection,
   type IceObservation,

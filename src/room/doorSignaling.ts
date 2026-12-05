@@ -12,7 +12,17 @@
  *
  * Every frame is JSON with `protocolVersion: 8`, except `pong`. Byte fields are
  * unpadded base64url, and the locator is 128 lowercase hex.
+ *
+ * A socket that holds a door, or whose knock the holder accepted, may also
+ * ask the server for a capped relay grant ({@link DoorSignaling.relay}),
+ * with the frames every signaling socket uses for that.
  */
+import {
+  createSignalingRelayIssuer,
+  handleRelayReply,
+  type RelayIssuer,
+  type RelayReply,
+} from "../session";
 
 export const DOOR_PROTOCOL_VERSION = 8;
 /** Bytes one doorFrame may carry, decoded. */
@@ -561,6 +571,11 @@ export class DoorSignaling {
           );
         return;
       }
+      case "relay-challenge":
+      case "relay-grant":
+      case "relay-return":
+        handleRelayReply(this, frame as unknown as RelayReply);
+        return;
       case "doorAbsent":
       case "doorBusy":
         this.knocks
@@ -652,6 +667,42 @@ export class DoorSignaling {
       locator,
     });
     return knock;
+  }
+  /**
+   * The operator's capped relay, asked for on this socket and signed with
+   * its login key. The server grants it only to a socket that holds a door
+   * or that a door's holder accepted.
+   */
+  relay(): RelayIssuer {
+    return createSignalingRelayIssuer({
+      channel: this,
+      host: this.host,
+      protocolVersion: DOOR_PROTOCOL_VERSION,
+      peerId: this.peerId,
+      challengeId: this.challengeId,
+      send: (frame) => {
+        if (this.closedError) throw this.closedError;
+        this.ws.send(frame);
+      },
+      onClose: (listener) => {
+        let listening = true;
+        void this.closedPromise.then(() => {
+          if (listening) listener();
+        });
+        return () => {
+          listening = false;
+        };
+      },
+      current: () => this.isOpen,
+      sign: async (message) =>
+        new Uint8Array(
+          await crypto.subtle.sign(
+            { name: "Ed25519" },
+            this.login.privateKey,
+            message,
+          ),
+        ).toHex(),
+    });
   }
   onKnock(handler: (knock: DoorKnock) => void) {
     this.knockHandler = handler;

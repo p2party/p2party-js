@@ -1,28 +1,24 @@
 /**
- * Another process that holds a room's member keys: it certifies one more
- * change on the chain it is given. A member's voting journal refuses a
- * second vote at one height within a process, so a second certified history
- * of a room can only come from keys used somewhere else, as here.
+ * Another process that holds a room's member keys: a newcomer joins the
+ * chain it is given, added and then seated. A member's voting journal
+ * refuses a second vote at one height within a process, so a second
+ * certified history of a room can only come from keys used somewhere else,
+ * as here.
  */
 import { wasmBinary } from "./environment";
 import { generateSessionIdentity } from "../../../src/session";
 import {
-  authorizeRollingJoin,
-  certifyRollingChange,
   createRollingSigner,
   createRollingVoter,
-  proveRollingJoin,
   verifyRollingChain,
   type RollingChain,
-  type RollingMember,
 } from "../../../src/room/rollingGroupMembership";
+import { register, type Device } from "./rollingGroup";
 
+type Keys = Parameters<typeof createRollingSigner>[0];
 export type ForkRequest = {
   chain: RollingChain;
-  members: {
-    card: RollingMember;
-    keys: { ed25519PublicKey: Uint8Array; ed25519SecretKey: Uint8Array };
-  }[];
+  members: { card: Device["card"]; keys: Keys }[];
 };
 
 declare const self: {
@@ -30,32 +26,33 @@ declare const self: {
   postMessage(value: unknown): void;
 };
 
-self.onmessage = ({ data }) => {
+async function device(keys: Keys, card?: Device["card"]): Promise<Device> {
+  const signer = await createRollingSigner(keys);
+  return {
+    signer,
+    voter: createRollingVoter(signer),
+    card: card ?? {
+      identity: signer.identity,
+      fingerprint: crypto.getRandomValues(new Uint8Array(32)).toHex(),
+      name: "In the fork",
+    },
+  };
+}
+
+self.onmessage = ({ data: { chain, members } }) => {
   void (async () => {
     const devices = await Promise.all(
-      data.members.map(async ({ card, keys }) => {
-        const signer = await createRollingSigner(keys);
-        return { card, signer, voter: createRollingVoter(signer) };
-      }),
+      members.map(({ card, keys }) => device(keys, card)),
     );
-    const view = await verifyRollingChain(data.chain);
-    const host = devices.find((d) => d.card.identity === view.host)!;
-    const keys = await generateSessionIdentity({ wasmBinary });
-    const guest = await createRollingSigner(keys);
-    const grant = await authorizeRollingJoin(
-      view,
-      {
-        identity: guest.identity,
-        fingerprint: crypto.getRandomValues(new Uint8Array(32)).toHex(),
-        name: "In the fork",
-      },
-      host.signer,
+    const shared = chain.certificates.length;
+    await register(
+      chain,
+      await verifyRollingChain(chain),
+      devices,
+      await device(await generateSessionIdentity({ wasmBinary })),
     );
-    const proposal = await proveRollingJoin(view, grant, guest);
-    const votes = await Promise.all(
-      devices.map((d) => d.voter.vote(view, proposal)),
-    );
-    self.postMessage(await certifyRollingChange(view, proposal, votes));
+    // What the fork holds past the shared chain: the add and the seat.
+    self.postMessage(chain.certificates.slice(shared));
   })().catch((error: unknown) =>
     self.postMessage({ error: error instanceof Error ? error.message : "" }),
   );

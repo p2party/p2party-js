@@ -257,6 +257,7 @@ the change makes:
 ```
 roomId, anchor, epoch, coordinator,
 members:  [[identity, fingerprint, name or ""], …]   in joining order
+arriving: [[identity, fingerprint, name or ""], …]   added, not yet seated
 paused:   [[identity, fingerprint, name or ""], …]
 retainSeats (boolean),
 invitation or null, invitationParent or null, reusableInvitation (boolean),
@@ -265,8 +266,17 @@ doorEntrants: [identity, …],
 doorStale (boolean),
 retired:     [identity, …]      identities that left for good, in order
 retiredPins: [fingerprint, …]   their connection certificates
-["message-policy", envelope suite, hop suite]
+["message-policy", envelope suite, hop suite],
+invitationGuest or null          the one-use link's added, unseated guest
 ```
+
+An `add` of a newcomer puts it in `arriving`, and only a `seat` change
+`{…, type: "seat", member, proof}` makes it a member: `proof` is the
+member's signature over purpose `take-seat` and the fields
+`[roomId, parent, epoch, member]`, so it is valid at one head only. An
+arriving seat votes on nothing and counts toward no quorum; a `remove` of
+one needs no disconnect evidence and retires its identity and certificate.
+A paused member's `add` returns it to `members` directly.
 
 A head is the digest, purpose `head`, of `[change, state]`, where `change`
 is the digest of the change's own fields (purpose `transition`). A vote
@@ -275,6 +285,26 @@ signs `[head, voter, at]` and the next change names the head as its
 it applies a certificate, and refuses a change that records another: a head
 therefore commits to the whole room, and a verifier that trusts a head can
 start there. The founding record's head is its anchor (purpose `genesis`).
+
+## The door of an invitation link
+
+A link's door uses the frames and the exchange below unchanged. Its values
+come from the link's secret `S` (the 32 bytes its unpadded base64url
+names) by `HKDF-SHA-512(S, salt = "p2party/link-door/v1", info, 32 bytes)`:
+info `capability` gives the 32 bytes the locator is made from, exactly as a
+typed door's capability (locator and commitment as in
+[the one-room specification](one-room.md#21-keys-from-the-words)); `pin`
+the door session's secret; `door-key` the seed of the Ed25519 door key. The
+holder's hello presents the record `["door", "on", 1, suite, locator
+commitment, door key, coordinator]`, which both ends derive and no head
+certifies. The arrival's request is `{t: "request", kind: "join", knows}`
+with the coordinator and head the link names; the coordinator's grant names
+no door.
+
+Known answer (`tests/room/linkDoor.test.ts`): for `S` = bytes `00…1f`, the
+PIN secret is `1e2441b1…81e65d5c`, the locator `2b9b5c92…5304ac16`, its
+commitment `a9047217…f402893f`, and the door key's public key
+`629142b7…5c85b6b7`.
 
 ## The words-and-PIN door
 

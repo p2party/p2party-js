@@ -1,10 +1,15 @@
 import "./support/environment";
 import { describe, expect, test } from "bun:test";
-import { group, member, randomHex, type Device } from "./support/rollingGroup";
 import {
-  applyRollingCertificate,
+  certify,
+  group,
+  member,
+  randomHex,
+  seat,
+  type Device,
+} from "./support/rollingGroup";
+import {
   authorizeRollingJoin,
-  certifyRollingChange,
   createRollingGenesis,
   doorHolders,
   DOOR_RECORD_SUITE,
@@ -24,22 +29,8 @@ import {
 const key = () =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 
-async function certify(
-  chain: RollingChain,
-  view: RollingView,
-  devices: Device[],
-  p: RollingProposal,
-) {
-  const voters = devices.filter((d) =>
-    view.members.some((m) => m.identity === d.card.identity),
-  );
-  const votes = await Promise.all(voters.map((d) => d.voter.vote(view, p)));
-  const cert = await certifyRollingChange(view, p, votes);
-  chain.certificates.push(cert);
-  return applyRollingCertificate(view, cert);
-}
-
-async function admitThroughDoor(
+/** The room adds a door entrant: it is arriving until it is seated. */
+async function addThroughDoor(
   chain: RollingChain,
   view: RollingView,
   devices: Device[],
@@ -55,6 +46,17 @@ async function admitThroughDoor(
   );
   const p = await proveRollingJoin(view, grant, guest.signer, holdDoor);
   return certify(chain, view, devices, p);
+}
+/** A door entrant joins: added through the door, then seated. */
+async function admitThroughDoor(
+  chain: RollingChain,
+  view: RollingView,
+  devices: Device[],
+  guest: Device,
+  holdDoor = true,
+) {
+  const added = await addThroughDoor(chain, view, devices, guest, holdDoor);
+  return seat(chain, added, devices, guest);
 }
 /** An open door that `opener` turns on, with its consent. */
 async function opened(
@@ -98,7 +100,14 @@ describe("the room's certified door record", () => {
     });
     expect(doorHolders(view)).toEqual([founder.card.identity]);
     const guest = await member("Arrival");
-    view = await admitThroughDoor(chain, view, [founder], guest);
+    // The add certifies the entrant's consent. Arriving, it holds nothing.
+    const added = await addThroughDoor(chain, view, [founder], guest);
+    expect(added.arriving).toEqual([guest.card]);
+    expect(added.doorEntrants).toEqual([guest.card.identity]);
+    expect(doorHolders(added)).toEqual([founder.card.identity]);
+    // Seated, it is an eligible holder.
+    view = await seat(chain, added, [founder], guest);
+    expect(view.members).toEqual([founder.card, guest.card]);
     expect(view.doorEntrants).toEqual([guest.card.identity]);
     expect(doorHolders(view)).toEqual([
       founder.card.identity,
@@ -231,6 +240,8 @@ describe("the room's certified door record", () => {
     const declining = await member("Declines");
     const voters = [...devices, consenting];
     view = await admitThroughDoor(chain, view, voters, declining, false);
+    // Seated like the other, and no holder: it never consented.
+    expect(view.members).toContainEqual(declining.card);
     expect(doorHolders(view)).not.toContain(declining.card.identity);
     // A consent the coordinator adds in the entrant's name is refused, and
     // one from an earlier admission is not replayed.
@@ -256,7 +267,7 @@ describe("the room's certified door record", () => {
     ])
       await expect(
         verifyRollingProposal(view, { ...p, holding }),
-      ).rejects.toThrow();
+      ).rejects.toThrow("signature");
     // Without a door grant there is nothing to consent to.
     const plain = await authorizeRollingJoin(view, third.card, host.signer);
     await expect(

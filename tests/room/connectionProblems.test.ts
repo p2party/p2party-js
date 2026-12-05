@@ -28,7 +28,7 @@ import {
 import { DoorRefusals } from "../../src/room/doorSession";
 import type { DoorSignaling } from "../../src/room/doorSignaling";
 import { knockPair } from "./support/doorFakes";
-import { Room } from "./support/doorRoom";
+import { noSeat, Room } from "./support/doorRoom";
 
 const dir = new URL("../../src/room/", import.meta.url);
 const sources = Object.fromEntries(
@@ -185,6 +185,7 @@ describe("no dead ends at the door", () => {
       pin: room.words.words,
       instances,
       group: async () => arrival.group,
+      seatFor: noSeat,
       connect: sockets(room, knocks),
       signal: AbortSignal.timeout(30_000),
       patienceMs: 20_000,

@@ -1,17 +1,20 @@
 import "./support/environment";
 import { describe, expect, test } from "bun:test";
-import { group, member, randomHex, type Device } from "./support/rollingGroup";
 import {
-  applyRollingCertificate,
+  certify,
+  group,
+  member,
+  randomHex,
+  seat,
+  type Device,
+} from "./support/rollingGroup";
+import {
   authorizeRollingJoin,
-  certifyRollingChange,
   doorHolders,
   nextDoor,
   proveRollingJoin,
   rollingDoor,
   signDoorConsent,
-  type RollingChain,
-  type RollingProposal,
   type RollingView,
 } from "../../src/room/rollingGroupMembership";
 import {
@@ -25,20 +28,6 @@ import {
 
 const key = () =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
-async function certify(
-  chain: RollingChain,
-  view: RollingView,
-  devices: Device[],
-  p: RollingProposal,
-) {
-  const voters = devices.filter((d) =>
-    view.members.some((m) => m.identity === d.card.identity),
-  );
-  const votes = await Promise.all(voters.map((d) => d.voter.vote(view, p)));
-  const cert = await certifyRollingChange(view, p, votes);
-  chain.certificates.push(cert);
-  return applyRollingCertificate(view, cert);
-}
 async function open(view: RollingView, opener: Device) {
   const fields = {
     state: "on" as const,
@@ -53,25 +42,28 @@ async function open(view: RollingView, opener: Device) {
   );
 }
 /** A room of three with the door on by member 0, and a PIN entrant that
- * consented to hold it. Member 1 is private. */
+ * consented to hold it. Member 1 is private. `added`: the head at which the
+ * entrant was added and had yet to take its seat. */
 async function room() {
   const { chain, view: start, devices, host } = await group(3);
-  let view = await certify(chain, start, devices, await open(start, host));
+  const opened = await certify(chain, start, devices, await open(start, host));
   const entrant = await member("Entrant");
   const grant = await authorizeRollingJoin(
-    view,
+    opened,
     entrant.card,
     host.signer,
-    view.door!.epoch,
+    opened.door!.epoch,
   );
-  const p = await proveRollingJoin(view, grant, entrant.signer, true);
-  view = await certify(chain, view, devices, p);
+  const p = await proveRollingJoin(opened, grant, entrant.signer, true);
+  const added = await certify(chain, opened, devices, p);
+  expect(doorHolders(added)).toEqual([host.card.identity]);
+  const view = await seat(chain, added, devices, entrant);
   const all = [...devices, entrant];
   expect(doorHolders(view)).toEqual([
     host.card.identity,
     entrant.card.identity,
   ]);
-  return { chain, view, host, private: devices[1], entrant, all };
+  return { chain, view, added, host, private: devices[1], entrant, all };
 }
 const origin = "https://door.example";
 const listed = new Set([origin]);
@@ -99,6 +91,14 @@ describe("door announcements", () => {
       await readDoorHeld(
         r.view,
         await signDoorHeld(r.view, r.private.signer, origin),
+        listed,
+      ),
+    ).toBeUndefined();
+    // Nor is the entrant before it took its seat, consent or not.
+    expect(
+      await readDoorHeld(
+        r.added,
+        await signDoorHeld(r.added, r.entrant.signer, origin),
         listed,
       ),
     ).toBeUndefined();
@@ -190,6 +190,9 @@ describe("door announcements", () => {
       r.private.card.identity,
     );
     expect(await readDoorPass(r.view, toPrivate, seen)).toBeUndefined();
+    // To the entrant before it took its seat.
+    const early = await signDoorPass(r.added, r.host.signer, to);
+    expect(await readDoorPass(r.added, early, seen)).toBeUndefined();
     // Stale.
     const old = await signDoorPass(
       r.view,

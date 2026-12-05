@@ -9,8 +9,10 @@ import {
   createRollingSigner,
   createRollingVoter,
   proveRollingJoin,
+  proveRollingSeat,
   verifyRollingChain,
   type RollingChain,
+  type RollingProposal,
   type RollingView,
 } from "../../../src/room/rollingGroupMembership";
 
@@ -42,18 +44,53 @@ export async function admission(
   if (p.type !== "add") throw Error();
   return p;
 }
-export async function register(
+/** Certify `p` with the votes of `devices`, each given `evidence`, and
+ * extend `chain` with it. */
+export async function certify(
+  chain: RollingChain,
+  view: RollingView,
+  devices: Device[],
+  p: RollingProposal,
+  evidence?: Parameters<Device["voter"]["vote"]>[2],
+) {
+  const votes = await Promise.all(
+    devices.map((d) => d.voter.vote(view, p, evidence)),
+  );
+  const cert = await certifyRollingChange(view, p, votes);
+  chain.certificates.push(cert);
+  return applyRollingCertificate(view, cert);
+}
+/** The room certifies the add of `guest`. A newcomer is then arriving, with
+ * no vote until its {@link seat}; a paused member is back in the seat it
+ * kept. */
+export async function admit(
   chain: RollingChain,
   view: RollingView,
   devices: Device[],
   guest: Device,
 ) {
   const host = devices.find((d) => d.card.identity === view.host)!;
-  const p = await admission(view, host, guest);
-  const votes = await Promise.all(devices.map((d) => d.voter.vote(view, p)));
-  const cert = await certifyRollingChange(view, p, votes);
-  chain.certificates.push(cert);
-  return applyRollingCertificate(view, cert);
+  return certify(chain, view, devices, await admission(view, host, guest));
+}
+/** A newcomer joins: the room adds it, then seats it. */
+export async function register(
+  chain: RollingChain,
+  view: RollingView,
+  devices: Device[],
+  guest: Device,
+) {
+  return seat(chain, await admit(chain, view, devices, guest), devices, guest);
+}
+/** An added member proves it learned of its admission, and the room seats
+ * it: only then is it a member. */
+export async function seat(
+  chain: RollingChain,
+  view: RollingView,
+  devices: Device[],
+  guest: Device,
+) {
+  const p = await proveRollingSeat(view, guest.signer);
+  return certify(chain, view, devices, p);
 }
 export async function group(count: number, retainSeats = false) {
   const devices = await Promise.all(

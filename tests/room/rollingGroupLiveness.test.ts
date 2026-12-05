@@ -1,6 +1,6 @@
 import "./support/environment";
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { group, member, randomHex, register } from "./support/rollingGroup";
+import { admit, group, member, randomHex } from "./support/rollingGroup";
 import {
   applyRollingCertificate,
   authorizeRollingJoin,
@@ -361,7 +361,10 @@ describe("pausing a disconnected member's seat", () => {
     const certificate = await certifyRollingChange(view, pause, votes);
     chain.certificates.push(certificate);
     const paused = await applyRollingCertificate(view, certificate);
-    const back = await register(chain, paused, [host, a, b, c], target);
+    // Its return is one add: a paused member has no seat to take.
+    const back = await admit(chain, paused, [host, a, b, c], target);
+    expect(back.members).toContainEqual(target.card);
+    expect(back.paused).toBeUndefined();
     await expect(verifyRollingDisconnect(back, observation)).rejects.toThrow(
       "room or epoch",
     );

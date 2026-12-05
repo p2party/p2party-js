@@ -60,7 +60,7 @@ The signer uses the SDK's `ContactSignatureProvider` interface and its suite reg
 
 - **The room:** `createDynamicGroup(options)` returns a `DynamicGroup` that sends texts and files, admits members, elects a new coordinator and reports `DynamicGroupState`. `GroupReload` and `takeGroupHandoff` restore a room after a reload.
 - **Invitations:** `rollingInviteLink`, `readRollingInvite`, `rollingReplyText` and `readRollingReply` for the link door; `peerInviteFragment` and `privateGroupInviteFragment` route a pasted link.
-- **Introductions:** `newGroupEntry`, `protectGroupEntry`, `groupEntryLink`, `readGroupEntry`, `listenForGuest` and `enterGroup` introduce a member through stores; `bookOperators` and `operatorAccess` through two chosen operators; `createVolunteerRelay` and `createVolunteerEndpoint` through a volunteer.
+- **Introductions:** `joinByLink` joins by an invitation link, with the link's door as its automatic fallback; `newGroupEntry`, `protectGroupEntry`, `groupEntryLink`, `readGroupEntry`, `listenForGuest` and `enterGroup` introduce a member through stores; `bookOperators` and `operatorAccess` through two chosen operators; `createVolunteerRelay` and `createVolunteerEndpoint` through a volunteer.
 - **Address lookup:** `selectRoomLookup`, `verifyLookupDirectory`, `signRoomLookup` and `verifyRoomLookup` choose and certify which STUN servers a room may use.
 - **Defaults:** `DEFAULT_SIGNALING_URL`, `DEFAULT_STUN_URLS` and `iceConfig(urls)`, the one home of the servers a browser uses until told otherwise, for named rooms too. The module is small and imports nothing else.
 - **Diagnostics:** `connectionAttempt`, `subscribeTimeline` and `timelineReport` record a copyable connection report that names no peer.
@@ -70,6 +70,44 @@ The membership, delivery, liveness and envelope records (`rollingGroup*`, `group
 ## Bundling
 
 Each source module is its own file under `lib/room/`, and the package marks them free of side effects. A bundler can therefore split the room the way it splits the application's code. For example, a page that only parses an invitation does not load the transport. The room imports the store-free session through `p2party/session`, so a page holds one copy of it and one WASM loader.
+
+## Join by link
+
+`joinByLink` is the one entry for a person who opened an invitation link. It needs nothing typed and asks nothing: the private introduction through the link's stores runs first, and the door of the same link at the operator of those stores is tried as well after a head start, or at once when the introduction fails. Whichever admits first wins; the other stops. [Design](one-room.md#the-door-of-an-invitation-link)
+
+```ts
+import { createDynamicGroup, joinByLink, readGroupEntry } from "p2party/room";
+import * as session from "p2party/session";
+
+const entry = readGroupEntry(location.hash);
+const joined = await joinByLink({
+  sdk: session,
+  module: session,
+  entry,
+  // Every attempt is the same identity: pass it on as `restored`.
+  room: (restored) =>
+    createDynamicGroup({ groupId: entry.groupId, restored, door, onState }),
+  seat: vault, // a GroupReload keeps the identity across a reload; optional
+  instances: signalEntries, // the signed directory's signal entries
+  lookup,
+  signal,
+  onStep, // "introducing", then "finding", "checking", "confirming", "waiting", "retrying"
+});
+// joined.group, joined.path: "introduction" | "link-door", joined.origin
+```
+
+- **Steps.** `introducing` carries the introduction's own wording as `detail`; the door's steps follow if it is tried; `retrying` is also a whole attempt that failed and is tried again (1 s doubling to 15 s, for `patienceMs`, ten minutes). `privateMs` is the introduction's head start (`LINK_PRIVATE_MS`, 6 s).
+- **One seat.** Both ways and every retry use the identity `seat` holds (`memorySeat()` when none is given), so the room can add this browser once at most. The door drops an introduction the room has not answered (`room.abandonInvite()`) and leaves one the room is already certifying to finish.
+- **Failures.** A rejected entry carries a `problem` code as below. `link-too-old`: the room no longer certifies this link, or its coordinator changed and cannot be proven from the link's head. `door-absent` after the patience: no member holds the link's door (the link was revoked, or nobody is online). `door-squatted`: a holder presented another record than the link's.
+- **The coordinator's side** needs nothing new: a room given `door` (at least `instances`) holds the door of its live invitation link while it coordinates, and lets it go with the link or the coordinator's seat. `state.linkDoor: { holding }` shows it; `onNotice("link-squatted")` says that someone else with the link holds that door (the introduction still works; a new link brings the fallback back).
+
+## Retry and return
+
+A room cannot know that a guest received its admission. A guest therefore keeps one identity for every attempt of one entry, and a room gives a returning identity the seat it already has.
+
+- `createDynamicGroup({ restored: { identity, certificate } })`, with no `state`, is that identity knowing nothing of the room. `JoinSeat` gives a fresh copy for each attempt (a room wipes its own when it closes): `memorySeat()` for the life of the page, or a `GroupReload` (`vault.own()`), which keeps it across a reload; save the join with `vault.handoff({ joining: { version: ROLLING_VERSION, link, until }, … })` and reopen it with `GroupReload.restore(takeGroupHandoff())`.
+- `enterThroughDoor` and `joinByLink` retry by themselves with that identity (`seatFor` and `seat`). For a "Try again" button after a final failure, call them again with the same seat.
+- A newcomer is added, then seated: `state.members` lists it only once it has proven it learned of its admission, which the room does by itself. A seat nobody took is retired after `seatWaitMs` (15 minutes); that identity cannot join again, and a fresh one must.
 
 ## The words-and-PIN door
 
@@ -103,10 +141,13 @@ const entry = await enterThroughDoor({
   instances: signalEntries,
   // Show the one-line disclosure first: holding the door lets the
   // signaling operator see this browser online.
-  // Pass the derived keys on: the room does not derive them again.
-  group: (invite, origin, keys) =>
+  // Pass the derived keys on: the room does not derive them again. Every
+  // attempt is the same identity (`restored`), so a retry returns to a seat
+  // the room already gave it.
+  group: (invite, origin, keys, restored) =>
     createDynamicGroup({
       groupId: invite.groupId,
+      restored,
       door: {
         ...door,
         entered: { origin, name, words: pin, keys, holdDoor: true },
@@ -131,7 +172,7 @@ Pass `door` (at least `instances`) to every room, also one entered by link: a me
 - **Limits.** The holder refuses after 30 unconfirmed attempts in five minutes and runs at most two PIN handshakes at once; the coordinator queues four door admissions, waits 20 s for a sealed answer and turns a stalling holder away for a minute; the server adds its own per-source and per-door limits.
 - **R1.** A member that did not enter through an operator keeps every operator that served the room's door, and the three that rank first for a locator it knows, out of its lookup servers for the life of the room, and uses none until the signed directory names their hosts. Every ICE configuration of the room and its introductions passes this filter (`filterLookup`).
 
-- **Membership records.** Version 6: every proposed change records the digest of the room state it makes, and a head commits to it, so `rollingStartAt(chain, head)` and `verifyRollingStart(start, anchor, head)` let a verifier begin at any head it trusts. The builders `rollingHandoff`, `rollingDeparture`, `rollingInvitation`, `rollingDoor` and `proveRollingJoin` are asynchronous. [Encoding](wire-format.md#room-membership-records)
+- **Membership records.** Version 6: a newcomer is added (`view.arriving`), then seated by a certified `seat` change (`proveRollingSeat`); every proposed change records the digest of the room state it makes, and a head commits to it, so `rollingStartAt(chain, head)` and `verifyRollingStart(start, anchor, head)` let a verifier begin at any head it trusts. The builders `rollingHandoff`, `rollingDeparture`, `rollingInvitation`, `rollingDoor` and `proveRollingJoin` are asynchronous. [Encoding](wire-format.md#room-membership-records)
 
 Lower layers are exported for tools and tests: `DoorSignaling`, `openDoorSession`, `holdDoorSession`, `DoorRefusals`, `offerLink`, `answerLink`, `admitThroughCarrier`, `joinThroughCarrier`, `LinkCarrier`, `forwardAdmission`, `memoryCarriers`, the `IntroductionCarrier` interface, `ControlLane`, `verifyAdmissionHead`, `packSuccessorProof`, `verifySuccessorProof`, `DoorKeeper`, `doorRank`, `DoorOperators`, `signDoorHeld`, `readDoorHeld`, `signDoorPass` and `readDoorPass`.
 
@@ -142,7 +183,7 @@ A page never shows an internal error's text. Everything the room tells a person 
 - **States** (`onState`, `DynamicGroupState`). `phase`: `waiting`, `joining`, `ready`, `electing`, `unavailable`, `closed`. `reconnecting: true` while this member has a room with others in it and no live path to any of them (after a reload, or while a lost link is retried): show "Reconnecting…"; texts queue meanwhile. `checkingReturnHead: true` while a restored member confirms its head. Lost links and a lost coordinator are retried with backoff by the room itself; `retryLinks()` and `reconnect()` start an attempt at once, for a "Try again" button.
 - **Steps of an entry through a door** (`enterThroughDoor({ onStep })`): `finding`, `checking`, `confirming`, `waiting` (nobody holds the door; it is asked again every 30 s for ten minutes) and `retrying` (an attempt failed and another follows, from 1 s doubling to 15 s). `detail` is wording to show.
 - **Problems.** `onError(text, problem)` and every rejected entry carry a code: `describeProblem(error)` gives `{ problem, message, retry }` for any error, mapping one the room did not word (a browser's, the introduction module's) to `introduction`, `slow` or `failed`. `retry: false` marks the final ones, which another attempt cannot fix: `door-pin`, `door-squatted`, `door-unproven`, `door-stale`, `door-suite`, `link-too-old`, `retired`, `expired`. For the others the entry has already been retried until its patience ran out: offer "Try again", which calls `enterThroughDoor` again.
-- **Door notices** (`door.onNotice`): `squatted`, `rotated`, `closed`, `absent`.
+- **Door notices** (`door.onNotice`): `squatted`, `rotated`, `closed`, `absent`, and `link-squatted` for the door of an invitation link. `state.door.stale` is set while a departed member's words admit nobody.
 - **Received files** (`onFile`): copy or store the file before the promise you return settles; the room deletes its stored copy then.
 
 ## One reader per ciphertext

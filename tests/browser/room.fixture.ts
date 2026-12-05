@@ -22,6 +22,13 @@ export {
   verifyRollingChain,
   GroupReload,
   takeGroupHandoff,
+  memorySeat,
+  joinByLink,
+  newGroupEntry,
+  protectGroupEntry,
+  introductionContact,
+  readGroupEntry,
+  groupEntryLink,
 } from "../../src/room";
 export { fakeGroupEnvelopeModule, newFakeStats } from "../../src/roomTesting";
 

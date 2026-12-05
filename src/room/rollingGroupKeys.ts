@@ -10,6 +10,7 @@ import { nativeContactProvider, requireSigningAlgorithm } from "./signing";
 import type { GeneratedSessionIdentity } from "../session";
 import { hex, unhex } from "./volunteerChannels";
 import { ROLLING_VERSION } from "./rollingGroupProtocol";
+import { ed25519PrivateKey } from "./ed25519Seed";
 
 export type RollingSigner = {
   readonly identity: string;
@@ -107,34 +108,20 @@ export function createRollingSigner(
   const existing = nativeSigners.get(secret);
   if (existing) return existing;
   const imported = (async () => {
-    // RFC 8410 §10.3: PKCS#8 Ed25519 PrivateKeyInfo containing the 32-byte seed.
-    const der = new Uint8Array(48);
-    der.set([48, 46, 2, 1, 0, 48, 5, 6, 3, 43, 101, 112, 4, 34, 4, 32]);
-    der.set(secret.subarray(0, 32), 16);
     const id = hex(pub);
-    try {
-      const key = await crypto.subtle.importKey(
-        "pkcs8",
-        der,
-        "Ed25519",
-        false,
-        ["sign"],
-      );
-      const signer: RollingSigner = Object.freeze({
-        identity: id,
-        sign: async (bytes: Uint8Array) =>
-          hex(
-            new Uint8Array(
-              await crypto.subtle.sign("Ed25519", key, Uint8Array.from(bytes)),
-            ),
+    const key = await ed25519PrivateKey(secret.subarray(0, 32));
+    const signer: RollingSigner = Object.freeze({
+      identity: id,
+      sign: async (bytes: Uint8Array) =>
+        hex(
+          new Uint8Array(
+            await crypto.subtle.sign("Ed25519", key, Uint8Array.from(bytes)),
           ),
-      });
-      const check = rollingBytes("sdk-key-binding", [id]);
-      await verifyRollingSignature(id, check, await signer.sign(check));
-      return signer;
-    } finally {
-      der.fill(0);
-    }
+        ),
+    });
+    const check = rollingBytes("sdk-key-binding", [id]);
+    await verifyRollingSignature(id, check, await signer.sign(check));
+    return signer;
   })();
   nativeSigners.set(secret, imported);
   return imported;

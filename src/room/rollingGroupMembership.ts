@@ -69,6 +69,7 @@ import {
   grantRecord,
   grantFields,
   proofFields,
+  seatFields,
   proposalRecord,
   rollingChangeId,
   rollingHead,
@@ -258,6 +259,11 @@ function eligible(view: RollingView, member: RollingMember) {
           seat.fingerprint !== member.fingerprint ||
           seat.name !== member.name),
     ) ||
+    view.arriving?.some(
+      (seat) =>
+        seat.identity === member.identity ||
+        seat.fingerprint === member.fingerprint,
+    ) ||
     h.active.has(member.identity) ||
     h.pins.has(member.fingerprint) ||
     h.retired.has(member.identity) ||
@@ -375,6 +381,33 @@ export async function proveRollingJoin(
     ...(holding && { holding }),
   });
 }
+/** The seat of a member the room has added and not yet heard from. */
+const arrivingSeat = (view: RollingView, id: string) =>
+  view.arriving?.find((m) => m.identity === id);
+/**
+ * An added member proves it learned of its admission: it signs the room's
+ * head, which names it. The room certifies that proof as the member's seat.
+ * Until then the member is only arriving: it votes on nothing and counts
+ * toward no quorum, so a member that never learns it was added blocks
+ * nothing, however small the room.
+ */
+export async function proveRollingSeat(
+  view: RollingView,
+  memberSigner: RollingSigner,
+): Promise<Extract<RollingProposal, { type: "seat" }>> {
+  if (!arrivingSeat(view, memberSigner.identity))
+    throw Error("Only a member the room has added can take its seat.");
+  currentJournal(memberSigner, view);
+  const seat = {
+    ...next(view),
+    type: "seat" as const,
+    member: memberSigner.identity,
+  };
+  return propose(view, {
+    ...seat,
+    proof: await memberSigner.sign(rollingBytes("take-seat", seatFields(seat))),
+  });
+}
 function departurePosition(view: RollingView) {
   const at = next(view);
   if (view.members.length < 2)
@@ -415,6 +448,11 @@ function departureChange(
   departed: string,
   retain = false,
 ): Extract<RollingChange, { type: "remove" }> {
+  if (arrivingSeat(view, departed)) {
+    // Nobody took this seat, so there is nothing to keep for a return.
+    if (retain) throw Error("A seat nobody took cannot be kept.");
+    return { ...next(view), type: "remove", departed };
+  }
   const at = departurePosition(view);
   if (departed === view.host || !history(view).active.has(departed))
     throw Error("Removal requires a current non-coordinator member.");
@@ -549,15 +587,25 @@ async function checkChange(view: RollingView, p: RollingChange) {
     return;
   }
   if (p.type === "handoff") {
-    handoffChange(view, p.successor);
+    handoffChange(view, p.successor, p.retain);
     return;
   }
   if (p.type === "remove") {
-    departureChange(view, p.departed);
+    departureChange(view, p.departed, p.retain);
     return;
   }
   if (p.type === "invitation") {
     invitationChange(view, p.ticket, p.reusable);
+    return;
+  }
+  if (p.type === "seat") {
+    if (!arrivingSeat(view, p.member))
+      throw Error("Only a member the room has added can take its seat.");
+    await verifyRollingSignature(
+      p.member,
+      rollingBytes("take-seat", seatFields(p)),
+      p.proof,
+    );
     return;
   }
   await checkGrant(view, p.grant);
@@ -799,7 +847,12 @@ export function createRollingVoter(signer: RollingSigner): RollingVoter {
       await checkProposal(view, p);
       canVote(view, signer.identity);
       const id = await rollingProposalId(p);
-      if (p.type === "handoff" || p.type === "remove") {
+      // Retiring a seat nobody took needs no observed disconnect: its
+      // member never proved it was here.
+      if (
+        (p.type === "handoff" || p.type === "remove") &&
+        !arrivingSeat(view, departing(view, p))
+      ) {
         const leaveId = departing(view, p);
         if (leaveId === signer.identity) {
           if (p.retain || options?.selfDeparture !== true)
@@ -901,16 +954,41 @@ type RoomState = {
 function after(view: RollingView, p: RollingChange): RoomState {
   const h = history(view);
   let paused = view.paused,
+    arriving = view.arriving,
     retired = h.retired,
     retiredPins = h.retiredPins,
     host = view.host,
     members: RollingMember[];
+  // A seat nobody took: its member was never given the room's secrets.
+  const untaken =
+    p.type === "remove" ? arrivingSeat(view, p.departed) : undefined;
+  // A one-use invitation admits one guest. It stays certified until that
+  // guest takes its seat, so a guest whose admission never reached it
+  // returns by the same link. It is spent when the seat is taken or
+  // retired, and by any other addition, as before.
+  const guest =
+    p.type === "add" &&
+    p.grant.door === undefined &&
+    !!view.invitation &&
+    !view.reusableInvitation &&
+    !view.invitationGuest &&
+    !paused?.some((m) => m.identity === p.grant.member.identity)
+      ? p.grant.member.identity
+      : undefined;
+  const spent =
+    view.invitationGuest !== undefined &&
+    ((p.type === "seat" && p.member === view.invitationGuest) ||
+      untaken?.identity === view.invitationGuest);
   const invitation =
     p.type === "invitation"
       ? p.ticket
-      : p.type === "add" && !view.reusableInvitation
+      : spent || (p.type === "add" && !view.reusableInvitation && !guest)
         ? undefined
         : view.invitation;
+  const invitationGuest =
+    p.type === "invitation" || !invitation
+      ? undefined
+      : (guest ?? view.invitationGuest);
   const reusableInvitation =
     p.type === "invitation" ? p.reusable : view.reusableInvitation;
   const invitationParent =
@@ -926,7 +1004,8 @@ function after(view: RollingView, p: RollingChange): RoomState {
       : !!view.doorStale ||
         (view.door?.state === "on" &&
           (p.type === "remove" || p.type === "handoff") &&
-          !p.retain);
+          !p.retain &&
+          !untaken);
   if (p.type === "invitation" || p.type === "door") members = [...view.members];
   else if (p.type === "add") {
     // Only an entrant that signed its consent can be made the holder.
@@ -936,8 +1015,24 @@ function after(view: RollingView, p: RollingChange): RoomState {
       p.grant.door === view.door?.epoch
     )
       doorEntrants.push(p.grant.member.identity);
-    members = [...view.members, p.grant.member];
+    // A paused member took its seat before it went, and returns to it. A
+    // newcomer is added and not yet seated: see proveRollingSeat.
+    const returning = paused?.some(
+      (m) => m.identity === p.grant.member.identity,
+    );
+    members = returning ? [...view.members, p.grant.member] : [...view.members];
+    if (!returning) arriving = [...(arriving ?? []), p.grant.member];
     paused = paused?.filter((m) => m.identity !== p.grant.member.identity);
+  } else if (p.type === "seat") {
+    const taken = arrivingSeat(view, p.member)!;
+    members = [...view.members, taken];
+    arriving = arriving!.filter((m) => m !== taken);
+  } else if (untaken) {
+    members = [...view.members];
+    arriving = arriving!.filter((m) => m !== untaken);
+    retired = new Set(retired).add(untaken.identity);
+    retiredPins = new Set(retiredPins).add(untaken.fingerprint);
+    doorEntrants = doorEntrants.filter((id) => id !== untaken.identity);
   } else {
     const leaving = departing(view, p),
       member = h.active.get(leaving)!;
@@ -957,6 +1052,7 @@ function after(view: RollingView, p: RollingChange): RoomState {
       anchor: view.anchor,
       host,
       members,
+      ...(arriving?.length && { arriving }),
       ...(paused?.length && { paused }),
       ...((view.retainSeats ||
         ((p.type === "handoff" || p.type === "remove") && p.retain)) && {
@@ -966,6 +1062,7 @@ function after(view: RollingView, p: RollingChange): RoomState {
         invitation,
         invitationParent,
         ...(reusableInvitation && { reusableInvitation }),
+        ...(invitationGuest && { invitationGuest }),
       }),
       ...(door && { door, doorEntrants: Object.freeze(doorEntrants) }),
       ...(doorStale && { doorStale: true as const }),
@@ -988,10 +1085,12 @@ function advance(view: RollingView, p: RollingProposal, head: string) {
  * The canonical encoding of a room's state: ordered fields only, as every
  * signed record here. It holds what a verifier needs to check the changes
  * that follow: the members with their connection certificates, in the order
- * they joined; the coordinator; paused seats; whether seats are retained;
+ * they joined; the coordinator; seats added and not yet taken; paused seats;
+ * whether seats are retained;
  * the certified invitation; the door record, its entrants and whether it is
- * stale; the identities and certificates that may never return; and the
- * message policy.
+ * stale; the identities and certificates that may never return; the
+ * message policy; and the guest a one-use invitation has added and not yet
+ * seated.
  */
 function stateFields({ room, retired, retiredPins }: RoomState) {
   return [
@@ -1000,6 +1099,7 @@ function stateFields({ room, retired, retiredPins }: RoomState) {
     room.epoch,
     room.host,
     room.members.map(memberFields),
+    (room.arriving ?? []).map(memberFields),
     (room.paused ?? []).map(memberFields),
     !!room.retainSeats,
     room.invitation ?? null,
@@ -1011,6 +1111,7 @@ function stateFields({ room, retired, retiredPins }: RoomState) {
     [...retired],
     [...retiredPins],
     messagePolicyFields(GROUP_MESSAGE_POLICY),
+    room.invitationGuest ?? null,
   ];
 }
 const stateDigest = (state: RoomState) =>
@@ -1039,65 +1140,81 @@ export const rollingStateDigest = (view: RollingView) =>
  * before it.
  */
 export type RollingStart = { change: string; state: unknown[] };
-const text = (value: unknown): string | undefined =>
-  value === null ? undefined : (value as string);
 /** Read an untrusted state, strictly: only its canonical encoding passes. */
 function stateRecord(value: unknown): RoomState {
-  if (!Array.isArray(value) || value.length !== 16)
+  if (!Array.isArray(value) || value.length !== 18)
     throw Error("Invalid room state.");
-  const fields = value as unknown[];
-  const list = (at: number): unknown[] => {
-    const items = fields[at];
+  const [
+    roomId,
+    anchor,
+    epoch,
+    host,
+    members,
+    arriving,
+    paused,
+    retainSeats,
+    invitation,
+    invitationParent,
+    reusableInvitation,
+    door,
+    doorEntrants,
+    doorStale,
+    retired,
+    retiredPins,
+    policy,
+    invitationGuest,
+  ] = value as unknown[];
+  const list = (items: unknown): unknown[] => {
     if (!Array.isArray(items)) throw Error("Invalid room state.");
     return items as unknown[];
   };
-  const seats = (at: number) =>
-    list(at).map((seat) => {
-      if (!Array.isArray(seat) || seat.length !== 3)
-        throw Error("Invalid room state.");
-      const [identity, fingerprint, name] = seat as unknown[];
+  const seats = (items: unknown) =>
+    list(items).map((seat) => {
+      const [identity, fingerprint, name] = list(seat);
       return rollingMember({ identity, fingerprint, name: name || undefined });
     });
-  const door = fields[10] === null ? undefined : (fields[10] as unknown[]);
-  if (door && (!Array.isArray(door) || door.length !== 7 || door[0] !== "door"))
-    throw Error("Invalid room state.");
-  const policy = list(15);
-  messagePolicyRecord({ envelope: policy[1], hop: policy[2] });
-  const paused = seats(5);
+  const [, state_, doorEpoch, suite, locatorCommitment, doorKey, by] =
+    door === null ? [] : list(door);
+  const [, envelope, hop] = list(policy);
+  messagePolicyRecord({ envelope, hop });
+  const waiting = seats(arriving),
+    away = seats(paused);
   const state: RoomState = {
     room: {
-      roomId: fields[0] as string,
-      anchor: fields[1] as string,
-      epoch: fields[2] as number,
-      host: fields[3] as string,
-      members: seats(4),
-      ...(paused.length && { paused }),
-      ...(fields[6] === true && { retainSeats: true as const }),
-      ...(fields[7] !== null && {
-        invitation: text(fields[7]),
-        invitationParent: text(fields[8]),
-        ...(fields[9] === true && { reusableInvitation: true as const }),
-      }),
-      ...(door && {
-        door: doorRecord({
-          state: door[1],
-          epoch: door[2],
-          suite: door[3],
-          ...(door[1] === "on" && {
-            locatorCommitment: door[4],
-            doorKey: door[5],
-            by: door[6],
-          }),
+      roomId: roomId as string,
+      anchor: anchor as string,
+      epoch: epoch as number,
+      host: host as string,
+      members: seats(members),
+      ...(waiting.length && { arriving: waiting }),
+      ...(away.length && { paused: away }),
+      ...(retainSeats === true && { retainSeats: true as const }),
+      ...(invitation !== null && {
+        invitation: invitation as string,
+        invitationParent: invitationParent as string,
+        ...(reusableInvitation === true && {
+          reusableInvitation: true as const,
         }),
-        doorEntrants: Object.freeze(list(11) as string[]),
+        ...(invitationGuest !== null && {
+          invitationGuest: invitationGuest as string,
+        }),
       }),
-      ...(fields[12] === true && { doorStale: true as const }),
+      ...(door !== null && {
+        door: doorRecord({
+          state: state_,
+          epoch: doorEpoch,
+          suite,
+          ...(state_ === "on" && { locatorCommitment, doorKey, by }),
+        }),
+        doorEntrants: Object.freeze(list(doorEntrants) as string[]),
+      }),
+      ...(doorStale === true && { doorStale: true as const }),
     },
-    retired: new Set(list(13) as string[]),
-    retiredPins: new Set(list(14) as string[]),
+    retired: new Set(list(retired) as string[]),
+    retiredPins: new Set(list(retiredPins) as string[]),
   };
   // Whatever was read, only the one encoding of it is this state.
-  if (JSON.stringify(stateFields(state)) !== JSON.stringify(fields))
+  if (JSON.stringify(stateFields(state)) !== JSON.stringify(value))
     throw Error("Invalid room state.");
   return state;
 }
@@ -1215,7 +1332,16 @@ export async function beginRollingCertificate(
       // A departing member's reserved vote counts only on the outgoing side.
       // Candidate acceptance counts only on the incoming side. A pair's host
       // delegation cannot replace the standby's exclusive vote on either side.
-      const departure = p.type === "handoff" || p.type === "remove";
+      // An arriving seat is on neither side: adding one and retiring one
+      // that nobody took leave the voting roster as it was, and a seat
+      // proof fills one place on the incoming side.
+      const departure =
+        (p.type === "handoff" || p.type === "remove") &&
+        !arrivingSeat(view, departing(view, p));
+      const arrival =
+        p.type === "seat" ||
+        (p.type === "add" &&
+          !!view.paused?.some((m) => m.identity === p.grant.member.identity));
       const departingVoted = departure && votes.has(departing(view, p));
       if (departure && view.retainSeats && !p.retain && !departingVoted)
         throw Error(
@@ -1223,12 +1349,12 @@ export async function beginRollingCertificate(
         );
       const outgoing = votes.size + (grant && !votes.has(view.host) ? 1 : 0);
       const incoming =
-        votes.size + (p.type === "add" ? 1 : 0) - (departingVoted ? 1 : 0);
+        votes.size + (arrival ? 1 : 0) - (departingVoted ? 1 : 0);
       if (
         outgoing < rollingMajority(view.members.length) ||
         incoming <
           rollingMajority(
-            view.members.length + (p.type === "add" ? 1 : departure ? -1 : 0),
+            view.members.length + (arrival ? 1 : departure ? -1 : 0),
           ) ||
         !votes.has(p.type === "handoff" ? p.successor : view.host)
       )

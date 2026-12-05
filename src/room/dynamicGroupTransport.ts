@@ -28,6 +28,7 @@ import { roomWasmBinary } from "./services";
 import { roomCryptoEnabled } from "./cryptoPolicy";
 import { certificatePin } from "./volunteerTransport";
 import { GROUP_SESSION_POLICY } from "./groupMessagePolicy";
+import { ROOM_RELOAD_MINUTES } from "./reloadWindow";
 import {
   deadline,
   deferred,
@@ -82,6 +83,8 @@ import {
   type DoorRequest,
 } from "./doorAdmission";
 import type { IntroductionCarrier } from "./linkExchange";
+import { deriveLinkDoor, linkDoorInstances } from "./linkDoor";
+import { newLinkCertificate } from "./joinSeat";
 import {
   exportDoorKey,
   importDoorKey,
@@ -147,6 +150,7 @@ import {
   createRollingSigner,
   createRollingVoter,
   proveRollingJoin,
+  proveRollingSeat,
   signRollingLeave,
   verifyRollingLeave,
   signRollingDisconnect,
@@ -249,7 +253,13 @@ export type DynamicGroupState = {
     holder?: string;
     /** A door change this browser asked for is waiting for votes. */
     pending?: true;
+    /** A member that knew the words left for good: they admit nobody, and
+     * the room is replacing them or closing the door. */
+    stale?: true;
   };
+  /** The door of the room's live invitation link, while this browser
+   * coordinates: whether it holds it at a signaling server now. */
+  linkDoor?: { holding: boolean };
 };
 /** The words-and-PIN door of a room (spec sections 2 to 6). */
 export type DynamicGroupDoorOptions = {
@@ -293,9 +303,15 @@ export type DynamicGroupOptions = {
   name?: string;
   useStun?: boolean | "auto";
   recovery?: boolean;
+  /** How long this browser, as coordinator, keeps a seat nobody took (the
+   * reload window, 15 minutes). */
+  seatWaitMs?: number;
   recoveryOperators?: import("./introductionOperators").OperatorPair;
+  /** The identity this browser already used for the room, with what it
+   * knew of the room. Without `state` it returns as that identity knowing
+   * nothing: a join it never saw through, tried again. */
   restored?: {
-    state: GroupCheckpoint;
+    state?: GroupCheckpoint;
     certificate: RTCCertificate;
     identity: GroupIdentity;
   };
@@ -400,8 +416,22 @@ export type DynamicGroup = {
     ticket?: string,
     handCarried?: boolean,
     roomReturn?: "member-link" | "members-only" | "door",
-    via?: { door: number },
+    /** The door the guest knocked at: the words-and-PIN door of this epoch,
+     * or the door of the link whose ticket this is. */
+    via?: { door?: number; link?: true },
   ): Promise<DynamicGroupInvite>;
+  /**
+   * Drop an invitation this browser answered and was not yet admitted by,
+   * so that it can answer another one as the same identity (a guest whose
+   * private introduction is slow moves to its link's door). False when
+   * there is nothing to drop it for: the room is already certifying this
+   * browser, admitted it, or this session's join failed.
+   */
+  abandonInvite(): boolean;
+  /** This browser contacted the operator at `origin` to enter the room (its
+   * introduction or its door): R1 keeps that operator's lookup role, and a
+   * member that entered through it may ask it for a relay. */
+  enteredThrough(origin: string): void;
   waitForAdmission(
     invite: DynamicGroupInvite,
     signal: AbortSignal,
@@ -474,6 +504,10 @@ type Sponsor = {
   target?: string;
   acceptsReturn?: boolean;
   returnOnly?: boolean;
+  /** The guest holds a seat and has lost what it knew of the room. */
+  reseat?: boolean;
+  /** The certified invitation this offer answers, when a link carried it. */
+  ticket?: string;
   id: string;
   expiresAt: number;
   edge: DynamicGroupLink;
@@ -513,14 +547,13 @@ export async function createDynamicGroup(
     );
   if (!roomCryptoEnabled(GROUP_SESSION_POLICY))
     throw new Error("This room's cryptographic suite was retired.");
-  if (options.restored && options.restored.state.version !== ROLLING_VERSION)
+  const saved = options.restored?.state;
+  if (saved && saved.version !== ROLLING_VERSION)
     throw new Error("This saved group uses a retired room format.");
-  const algorithm: EcKeyGenParams = { name: "ECDSA", namedCurve: "P-256" };
   const [sdk, wasmBinary, certificate, envelopeModule] = await Promise.all([
     import("../session"),
     roomWasmBinary(),
-    options.restored?.certificate ??
-      RTCPeerConnection.generateCertificate(algorithm),
+    options.restored?.certificate ?? newLinkCertificate(),
     typeof options.envelopes === "function"
       ? options.envelopes()
       : (options.envelopes ?? sdkGroupEnvelopes()),
@@ -532,7 +565,7 @@ export async function createDynamicGroup(
   const contact = rollingMember({
     identity: groupIdentityId(identity),
     fingerprint: pin,
-    name: options.restored?.state.contact.name ?? options.name,
+    name: saved?.contact.name ?? options.name,
   });
   const self = contact.identity,
     signer = await createRollingSigner(identity),
@@ -549,7 +582,6 @@ export async function createDynamicGroup(
   )
     .subarray(0, 32)
     .toHex();
-  const saved = options.restored?.state;
   // The door's words, and the door key's seed while this member may hold it.
   let doorWords:
     | {
@@ -638,6 +670,9 @@ export async function createDynamicGroup(
   const verifiedLinks = new WeakSet<DynamicGroupLink>(),
     lost = new Map<string, number>();
   const removalGrace = ROLLING_PROBE_GRACE_MS;
+  // How long a seat nobody took waits for its browser: as long as a reload
+  // may still return as that identity.
+  const seatWaitMs = options.seatWaitMs ?? ROOM_RELOAD_MINUTES * 60_000;
   let removalTimer: ReturnType<typeof setTimeout> | undefined,
     removalTries = 0;
   const signedLeaves = new Map<string, RollingLeave>();
@@ -802,8 +837,13 @@ export async function createDynamicGroup(
   >();
   // Candidates of add proposals this tab verified, with the head they extend.
   const pendingAdds = new Map<string, string>();
+  /** A member the room has added that has yet to prove it learned so. */
+  function arriving(id: string) {
+    return view?.arriving?.find((m) => m.identity === id);
+  }
   function admissionPending(id: string) {
     return (
+      !!arriving(id) ||
       sponsor?.edge.peer?.identity === id ||
       (poll?.proposal.type === "add" &&
         poll.proposal.grant.member.identity === id) ||
@@ -1194,15 +1234,58 @@ export async function createDynamicGroup(
       signer,
       knockId,
       door: v.door.epoch,
-      // For an arrival that names an earlier coordinator: the changes that
-      // made this one, with the members' signatures that its head is current.
-      proof: async (known) =>
-        view === v && chain
-          ? packSuccessorProof(chain, freshBook.attestation(v), {
-              ...known,
-              quorum: doorQuorum(v),
-            })
-          : undefined,
+      proof: successorProof(v),
+      wasmBinary,
+      signal,
+    });
+  }
+  /** For an arrival that names an earlier coordinator: the changes that
+   * made this one, with the members' signatures that its head is current. */
+  const successorProof =
+    (v: RollingView) => async (known: { head: string; stored: boolean }) =>
+      view === v && chain
+        ? packSuccessorProof(chain, freshBook.attestation(v), {
+            ...known,
+            quorum: doorQuorum(v),
+          })
+        : undefined;
+  /** The coordinator's side of one arrival at the door of the room's link:
+   * the same exchange, for a guest that proves it holds the link. */
+  async function admitAtLinkDoor(
+    ticket: string,
+    entry: GroupEntry,
+    carrier: IntroductionCarrier,
+    request: DoorRequest,
+    knockId: string,
+    signal: AbortSignal,
+  ) {
+    const v = view;
+    if (!v || v.host !== self || v.invitation !== ticket)
+      throw Error("The link is no longer this room's.");
+    await freshQuorum(signal);
+    if (view !== v) throw Error("The room changed during this admission.");
+    // An offer this link's introduction made and nobody answered: its guest
+    // came here instead. One that was answered runs to its end first.
+    if (sponsor?.ticket === ticket && !sponsor.accepting && !sponsor.voted) {
+      const unanswered = sponsor.edge;
+      finishInvite(false);
+      unanswered.close("The guest came through the link's door.");
+    }
+    const { reusableGroupEntry, verifyGuestReply } =
+      await import("./groupIntroduction");
+    await admitThroughCarrier(carrier, request, {
+      group: api,
+      module: envelopeModule,
+      anchor: v.anchor,
+      coordinator: self,
+      signer,
+      knockId,
+      link: {
+        ticket,
+        reusable: reusableGroupEntry(entry),
+        verify: (answer) => verifyGuestReply(entry, ticket, answer),
+      },
+      proof: successorProof(v),
       wasmBinary,
       signal,
     });
@@ -1645,12 +1728,26 @@ export async function createDynamicGroup(
   function iceUrls(urls: readonly string[] = lookupUrls) {
     // A room whose door is on has an operator to keep out; until the signed
     // directory names its hosts, use no lookup server at all.
-    if (view?.door?.state === "on" && !doorDirectory?.value) {
-      doorDirectory?.ensure();
+    if (
+      (view?.door?.state === "on" ||
+        (view?.invitation && contacts.has(view.invitation))) &&
+      doorDirectory &&
+      !doorDirectory.value
+    ) {
+      doorDirectory.ensure();
       return [];
     }
     rankDoorOperators();
     return doorOperators.lookup(urls);
+  }
+  /** This browser reached the door's operator at `origin` for this room.
+   * The keeper's instances come from the signed directory. */
+  function contactedOperator(origin: string) {
+    doorOperators.contactedAt(origin);
+    void options.door?.instances().then((directory) => {
+      doorOperators.servedAt(origin, directory);
+      changed();
+    });
   }
   const keeper = options.door
     ? new DoorKeeper({
@@ -1659,6 +1756,12 @@ export async function createDynamicGroup(
         module: envelopeModule,
         wasmBinary,
         view: () => view,
+        door: () =>
+          view?.door && {
+            record: view.door,
+            holders: doorHolders(view),
+            stale: view.doorStale,
+          },
         reachable: (id) =>
           online(id) || (!!view && online(view.host) && viaCoordinator.has(id)),
         secrets: doorSecrets,
@@ -1667,20 +1770,101 @@ export async function createDynamicGroup(
         admit: doorAdmit,
         announce: announceDoor,
         pass: (to) => passDoor(to),
-        // The keeper's instances come from the signed directory.
-        contacted: (origin) => {
-          doorOperators.contactedAt(origin);
-          void options.door!.instances().then((directory) => {
-            doorOperators.servedAt(origin, directory);
-            changed();
-          });
-        },
+        contacted: (origin) => contactedOperator(origin),
         notice: doorNotice,
         changed: () => changed(),
         admitting: coordinatorAdmits,
         probeMs: options.door.probeMs,
       })
     : undefined;
+  // --------------------------------------------- the door of the link
+  // While this browser coordinates and the room's invitation link is live,
+  // it holds that link's door (linkDoor.ts) at the operator that runs the
+  // link's introductions. A guest whose private introduction is slow or
+  // blocked knocks there and is admitted into the same room by the same
+  // exchange. One keeper for each link; it goes with the link.
+  let linkKeeper: { ticket: string; keeper: DoorKeeper } | undefined;
+  let linkDoorFor = "";
+  /** The signal instances a link's door may be held at. */
+  const linkInstances = async (entry: GroupEntry) =>
+    linkDoorInstances(entry, await options.door!.instances());
+  function syncLinkDoor() {
+    const v = view,
+      ticket = v?.invitation,
+      known = ticket ? contacts.get(ticket)?.entry : undefined;
+    // R1: the operator of the link's door served this room's door. A member
+    // that did not contact it keeps it out of its lookup servers.
+    const directory = doorDirectory?.value;
+    if (known && directory)
+      for (const instance of linkDoorInstances(known, directory))
+        doorOperators.servedAt(instance.origin, directory);
+    else if (known) doorDirectory?.ensure();
+    const wanted =
+      options.door &&
+      !closed &&
+      !leaveToken &&
+      v?.host === self &&
+      known?.authority &&
+      localMember()
+        ? ticket
+        : undefined;
+    if (linkKeeper && linkKeeper.ticket !== wanted) {
+      const { keeper: old } = linkKeeper;
+      linkKeeper = undefined;
+      void old.release(true).finally(() => old.close());
+    }
+    if (!wanted || !known || linkDoorFor === wanted) {
+      linkKeeper?.keeper.schedule();
+      return;
+    }
+    linkDoorFor = wanted;
+    void deriveLinkDoor(known.secret, known.coordinator)
+      .then((door) => {
+        if (closed || linkKeeper || view?.invitation !== wanted) return;
+        const keeper = new DoorKeeper({
+          self,
+          sdk,
+          module: envelopeModule,
+          wasmBinary,
+          view: () => view,
+          door: () =>
+            view?.invitation === wanted && view.host === self
+              ? { record: door.record, holders: [self] }
+              : undefined,
+          reachable: () => false,
+          secrets: () => ({
+            epoch: door.record.epoch,
+            keys: door.keys,
+            doorKey: door.doorKey,
+          }),
+          instances: () => linkInstances(known),
+          connect: options.door!.connect,
+          admit: (request, carrier, knockId, signal) =>
+            queueAdmission(() =>
+              admitAtLinkDoor(wanted, known, carrier, request, knockId, signal),
+            ),
+          // One eligible holder, the coordinator: nothing to tell the room.
+          announce: () => {},
+          pass: () => {},
+          contacted: (origin) => contactedOperator(origin),
+          // Whoever has the link can hold its door. That only denies the
+          // door: the link's introduction is untouched, and the page learns.
+          notice: (notice) => {
+            if (notice === "squatted")
+              options.door?.onNotice?.("link-squatted");
+          },
+          changed: () => changed(),
+          admitting: coordinatorAdmits,
+          probeMs: options.door!.probeMs,
+        });
+        linkKeeper = { ticket: wanted, keeper };
+        keeper.schedule(0);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (linkDoorFor === wanted && !linkKeeper) linkDoorFor = "";
+      });
+  }
   /**
    * A member left for good while the door was on (`doorStale`): it knew the
    * words, and perhaps the key. The first-ranked eligible holder online
@@ -1841,8 +2025,10 @@ export async function createDynamicGroup(
             holder: keeper.holder()!.holder,
           }),
           ...((pendingDoor || doorChanging) && { pending: true as const }),
+          ...(view.doorStale && { stale: true as const }),
         },
       }),
+      ...(linkKeeper && { linkDoor: { holding: !!linkKeeper.keeper.held } }),
       canInvite:
         !leaveToken &&
         !closed &&
@@ -1864,6 +2050,7 @@ export async function createDynamicGroup(
       if (outbox.size) scheduleTexts();
       scheduleAdverts();
       keeper?.schedule();
+      syncLinkDoor();
       scheduleDoorRotation();
       scheduleFreshness();
       if (view?.door?.state === "on" || doorOperators.unverified)
@@ -1923,6 +2110,7 @@ export async function createDynamicGroup(
     for (const [invitation, known] of inviteEdges)
       if (known === edge) inviteEdges.delete(invitation);
     if (sponsor?.edge === edge && !sponsor.voted) finishInvite(false);
+    releaseAbsentArrival();
     if (closed) return;
     if (
       guestInvite &&
@@ -1970,7 +2158,9 @@ export async function createDynamicGroup(
       offerer,
       {
         rosterSize: () =>
-          (view?.members.length ?? 1) + (view?.paused?.length ?? 0),
+          (view?.members.length ?? 1) +
+          (view?.arriving?.length ?? 0) +
+          (view?.paused?.length ?? 0),
         disconnectGraceMs: (edge) =>
           edge.peer?.identity && edge.peer.identity === view?.host
             ? ROLLING_PROBE_GRACE_MS
@@ -1995,22 +2185,30 @@ export async function createDynamicGroup(
           waitUntil.delete(remote.identity);
           clearAttempt(remote.identity);
           retryCounts.delete(remote.identity);
+          // A guest that holds the seat it asks for and lost what it knew
+          // of the room gets the certified history again, with nothing new
+          // to grant, whether the room named it or not. A member that knows
+          // the room is simply back.
           if (
             sponsor?.edge === edge &&
             sponsor.target === remote.identity &&
+            !sponsor.reseat &&
             member(remote.identity)
           )
             finishInvite(true);
-          if (sponsor?.edge === edge && !sponsor.target && view && chain) {
-            const grant = await authorizeRollingJoin(
-              view,
-              remote,
-              signer,
-              sponsor.door,
-            );
+          if (
+            sponsor?.edge === edge &&
+            (!sponsor.target || sponsor.reseat) &&
+            view &&
+            chain
+          ) {
+            const active = sponsor;
+            const grant = active.reseat
+              ? undefined
+              : await authorizeRollingJoin(view, remote, signer, active.door);
             // A door arrival is shown, with the chain, that this head is
             // the room's current one.
-            const fresh = sponsor.throughDoor
+            const fresh = active.throughDoor
               ? freshBook.attestation(view)
               : undefined;
             await edge.send({
@@ -2018,9 +2216,10 @@ export async function createDynamicGroup(
               genesis: chain.genesis,
               epoch: view.epoch,
               head: view.head,
-              grant,
+              ...(grant && { grant }),
               ...(fresh && { fresh }),
             });
+            if (active.reseat && sponsor === active) finishInvite(true);
           } else if (view && localMember() && member(remote.identity)) {
             await edge.send({
               kind: "tip",
@@ -2718,9 +2917,11 @@ export async function createDynamicGroup(
     )
       recoveryContact = undefined;
     syncRecoveryListener();
+    // Someone took a seat: this browser, or a member it has just learned of.
     if (
-      admission ||
-      (!previous.members.some((m) => m.identity === self) && localMember())
+      verified.members.some(
+        (m) => !previous.members.some((p) => p.identity === m.identity),
+      )
     )
       report.record("admitted");
     for (const ticket of contacts.keys())
@@ -2764,13 +2965,19 @@ export async function createDynamicGroup(
       !(admission && admission === sponsor.edge.peer?.identity)
     ) {
       const stale = sponsor,
-        authorized = !!stale.edge.peer && !!member(stale.edge.peer.identity);
-      finishInvite(authorized);
-      if (!authorized)
-        stale.edge.close(
-          "The roster changed before this invitation was accepted.",
-        );
+        guest = stale.edge.peer?.identity,
+        authorized = !!guest && !!member(guest);
+      // A guest the room has added is on its way to its seat. Another
+      // change moves the head it must sign, and ends nothing.
+      if (!guest || !arriving(guest)) {
+        finishInvite(authorized);
+        if (!authorized)
+          stale.edge.close(
+            "The roster changed before this invitation was accepted.",
+          );
+      }
     }
+    releaseAbsentArrival();
     // A restored seat gets a quiet period before it can be paused again.
     for (const seat of previous.paused ?? [])
       if (member(seat.identity)) pauseLimiter.restored(seat.identity);
@@ -2780,6 +2987,14 @@ export async function createDynamicGroup(
         void envelopeSession
           ?.then((session) => session.dropPeer(before.identity))
           .catch(() => {});
+    for (const before of previous.arriving ?? [])
+      if (!member(before.identity) && !arriving(before.identity)) {
+        arrivedAt.delete(before.identity);
+        if (!outgoingRetirement.has(before.identity))
+          edges
+            .get(before.identity)
+            ?.close("The room retired a seat nobody took.");
+      }
     for (const before of previous.members)
       if (!member(before.identity)) {
         recoveryLinks.delete(before.identity);
@@ -2843,13 +3058,15 @@ export async function createDynamicGroup(
     void prepareStandby();
     reconcile();
     scheduleRemoval();
+    void takeSeat().catch(() => {});
+    scheduleSeatExpiry();
     // Every member advertises a newly installed certificate. A recipient that
     // missed the coordinator's commit can recover through any surviving edge.
     clearTimeout(tipTimer);
     tipTimer = setTimeout(() => {
       if (closed || view !== verified) return;
       for (const [id, edge] of edges)
-        if (edge.ready && member(id)) {
+        if (edge.ready && (member(id) || arriving(id))) {
           void edge
             .send({ kind: "tip", epoch: verified.epoch, head: verified.head })
             .catch(() => {});
@@ -2864,15 +3081,80 @@ export async function createDynamicGroup(
     install(
       verified,
       [cert],
-      cert.proposal.type === "add"
-        ? cert.proposal.grant.member.identity
-        : undefined,
+      cert.proposal.type === "seat"
+        ? cert.proposal.member
+        : cert.proposal.type === "add"
+          ? cert.proposal.grant.member.identity
+          : undefined,
     );
     return true;
+  }
+  /** The room added this browser. Its signature over the head that says so
+   * is the proof that it learned of it, and the coordinator certifies that
+   * as its seat. A new head needs a new signature, so every install asks
+   * again. */
+  async function takeSeat() {
+    const v = view,
+      host = v && edges.get(v.host);
+    if (!v || closed || !arriving(self) || !host?.ready) return;
+    const proposal = await proveRollingSeat(v, signer);
+    if (view === v) await host.send({ kind: "seat", proposal });
+  }
+  /** The guest was added and its link is gone before it took its seat. Free
+   * the coordinator to invite again; the seat waits for the guest's
+   * return. */
+  function releaseAbsentArrival() {
+    const guest = sponsor?.edge.peer?.identity;
+    if (
+      sponsor &&
+      guest &&
+      arriving(guest) &&
+      edges.get(guest) !== sponsor.edge
+    )
+      finishInvite(false);
+  }
+  // A seat nobody took counts toward nothing, so it can wait as long as its
+  // browser could still return as that identity, and no longer.
+  const arrivedAt = new Map<string, number>();
+  let seatTimer: ReturnType<typeof setTimeout> | undefined;
+  function scheduleSeatExpiry() {
+    clearTimeout(seatTimer);
+    seatTimer = undefined;
+    const waiting = view?.arriving;
+    if (closed || leaveToken || !view || view.host !== self || !waiting?.length)
+      return;
+    for (const seat of waiting)
+      if (!arrivedAt.has(seat.identity))
+        arrivedAt.set(seat.identity, Date.now());
+    const due = (id: string) => arrivedAt.get(id)! + seatWaitMs;
+    seatTimer = setTimeout(
+      () => {
+        seatTimer = undefined;
+        const v = view,
+          late = v?.arriving?.find((seat) => due(seat.identity) <= Date.now());
+        if (!v || !late || closed || v.host !== self) return;
+        const work = serialized.then(async () => {
+          if (view === v) await begin(await rollingDeparture(v, late.identity));
+        });
+        serialized = work.catch(() => {});
+        // Another change in progress wins; ask again once it has settled.
+        void work.finally(() => {
+          if (view === v && !closed && !seatTimer)
+            seatTimer = setTimeout(scheduleSeatExpiry, retryDelay(450, 3));
+        });
+      },
+      Math.max(
+        0,
+        Math.min(...waiting.map((seat) => due(seat.identity))) - Date.now(),
+      ),
+    );
   }
   type Sync = {
     suffix: HistorySuffix;
     base?: RollingView;
+    /** The view the history starts from: this browser's, or the room's
+     * first. */
+    founding: RollingView;
     genesis: RollingGenesis;
     grant?: RollingGrant;
     /** Members' freshness signatures, as the coordinator's welcome had them. */
@@ -2892,7 +3174,7 @@ export async function createDynamicGroup(
     try {
       await step;
     } catch (cause) {
-      if (s.grant) admissionRefusal ??= cause;
+      if (s.grant || !s.base) admissionRefusal ??= cause;
       throw cause;
     }
   }
@@ -2909,7 +3191,7 @@ export async function createDynamicGroup(
       s.timeout = setTimeout(() => {
         if (syncing.get(edge) !== s) return;
         clearSync(edge);
-        if (s.grant) {
+        if (s.grant || !s.base) {
           edge.close("The room’s host stopped sending its history.");
           return;
         }
@@ -2921,9 +3203,12 @@ export async function createDynamicGroup(
       return;
     }
     clearSync(edge);
-    if (s.grant) {
-      const invite = s.base ? returnOffers.get(edge) : guestInvite,
-        verified = suffix.view;
+    const invite = s.base ? returnOffers.get(edge) : guestInvite;
+    // A first history with nothing granted: the coordinator says this
+    // identity already holds a seat, which this browser had lost sight of.
+    const reseat = !s.grant && !s.base && !view && !!invite;
+    if (s.grant || reseat) {
+      const verified = suffix.view;
       if (
         (s.base
           ? view !== s.base || !verified.paused?.some((m) => same(m, contact))
@@ -2943,9 +3228,19 @@ export async function createDynamicGroup(
         door: arrivalDoors.get(edge),
         returning: !!s.base,
         fresh: s.fresh,
+        ...(reseat && { seat: contact }),
       });
       if (closed || syncing.has(edge) || (s.base ? view !== s.base : !!view))
         return;
+      if (!s.grant) {
+        // The seat is this identity's already. Take the room's history as
+        // it stands; a seat not yet taken is proven by takeSeat.
+        view = s.founding;
+        chain = { genesis: s.genesis, certificates: [] };
+        install(verified, suffix.certificates);
+        changed();
+        return;
+      }
       observeRollingView(signer, verified);
       const proof = await proveRollingJoin(
         verified,
@@ -2983,6 +3278,7 @@ export async function createDynamicGroup(
       return;
     const s: Sync = {
       base: view,
+      founding: view,
       genesis: chain.genesis,
       suffix: new HistorySuffix(view, head, epoch),
     };
@@ -3037,7 +3333,11 @@ export async function createDynamicGroup(
     }
     if (p !== poll || closed) return;
     const candidate =
-      p.proposal.type === "add" ? p.proposal.grant.member.identity : undefined;
+      p.proposal.type === "add"
+        ? p.proposal.grant.member.identity
+        : p.proposal.type === "seat"
+          ? p.proposal.member
+          : undefined;
     const retiring =
       p.proposal.type === "handoff"
         ? old.host
@@ -3061,11 +3361,20 @@ export async function createDynamicGroup(
     // Send to the candidate before existing peers may introduce their links.
     if (candidate && edges.get(candidate)?.ready)
       await route(candidate, commit).catch(() => {});
-    if (candidate && candidate === sponsor?.edge.peer?.identity)
+    // The invitation is done once its guest is a member. A newcomer is
+    // only added by now, and its seat follows.
+    if (
+      candidate &&
+      candidate === sponsor?.edge.peer?.identity &&
+      member(candidate)
+    )
       finishInvite(true);
     void Promise.allSettled(
       [...edges]
-        .filter(([id, e]) => e.ready && id !== candidate && !!member(id))
+        .filter(
+          ([id, e]) =>
+            e.ready && id !== candidate && (!!member(id) || !!arriving(id)),
+        )
         .map(([, e]) => e.send(commit)),
     );
     changed();
@@ -3199,6 +3508,8 @@ export async function createDynamicGroup(
   }
   function localLoss(p: RollingProposal) {
     if (!view) return;
+    // Retiring a seat nobody took needs no observed disconnect.
+    if (p.type === "remove" && arriving(p.departed)) return {};
     const explicit =
       p.type === "handoff"
         ? signedLeaves.get(view.host)
@@ -3355,7 +3666,10 @@ export async function createDynamicGroup(
     if (
       f.kind === "history-request" &&
       chain &&
-      (member(from) || sponsor?.edge === edge || outgoingRetirement.has(from))
+      (member(from) ||
+        arriving(from) ||
+        sponsor?.edge === edge ||
+        outgoingRetirement.has(from))
     ) {
       const page = historyPage(chain, f);
       if (page) await edge.send(page);
@@ -3387,8 +3701,9 @@ export async function createDynamicGroup(
         view ?? (await verifyRollingGenesis(f.genesis, joining.anchor));
       const s: Sync = {
         base: view,
+        founding: base,
         genesis: chain?.genesis ?? (f.genesis as RollingGenesis),
-        grant: f.grant as RollingGrant,
+        grant: f.grant as RollingGrant | undefined,
         fresh: f.fresh,
         suffix: new HistorySuffix(base, joining.head, f.epoch),
       };
@@ -3405,6 +3720,17 @@ export async function createDynamicGroup(
       const p = await verifyRollingProposal(view, f.proposal);
       if (p.type !== "add" || !same(p.grant.member, edge.peer))
         throw new Error("Invalid candidate proof.");
+      await begin(p);
+      return;
+    }
+    if (f.kind === "seat" && view && self === view.host && arriving(from)) {
+      // A proof for an earlier head proves nothing now. The member signs
+      // again when it installs this one.
+      if ((f.proposal as RollingProposal | undefined)?.parent !== view.head)
+        return;
+      const p = await verifyRollingProposal(view, f.proposal);
+      if (p.type !== "seat" || p.member !== from)
+        throw new Error("Invalid seat proof.");
       await begin(p);
       return;
     }
@@ -4392,6 +4718,7 @@ export async function createDynamicGroup(
     clearTimeout(rotateTimer);
     clearTimeout(envelopeRetry);
     keeper?.close();
+    linkKeeper?.keeper.close();
     clearTimeout(rotationTimer);
     clearTimeout(freshTimer);
     doorDirectory?.close();
@@ -4749,6 +5076,19 @@ export async function createDynamicGroup(
         !poll
       );
       const canAdd = snapshot().canInvite;
+      // A room that cannot add anyone now still answers its own link and
+      // its door: a guest that already holds a seat returns to it (see
+      // acceptAnswer).
+      const acceptsReseat = !!(
+        view &&
+        view.host === self &&
+        (door !== undefined ||
+          (ticket !== undefined && ticket === view.invitation)) &&
+        localMember() &&
+        !leaveToken &&
+        !sponsor &&
+        !poll
+      );
       if (
         !view ||
         (!target &&
@@ -4761,7 +5101,7 @@ export async function createDynamicGroup(
             online(target) ||
             sponsor ||
             leaveToken
-          : !canAdd && !acceptsReturn)
+          : !canAdd && !acceptsReturn && !acceptsReseat)
       )
         throw new Error("Only the room’s current host can invite someone.");
       const id = newDynamicGroupId(),
@@ -4783,9 +5123,12 @@ export async function createDynamicGroup(
         done: deferred<boolean>(),
         voted: false,
         accepting: false,
+        ...(ticket !== undefined && { ticket }),
         // A returning seat's grant names no door: its seat is its authority.
         ...(door !== undefined && !target && roomReturn !== "door" && { door }),
-        ...(door !== undefined && { throughDoor: true as const }),
+        ...((door !== undefined || via?.link) && {
+          throughDoor: true as const,
+        }),
       };
       sponsor = active;
       admissionTimer = setTimeout(() => {
@@ -4904,12 +5247,16 @@ export async function createDynamicGroup(
             error("expired");
           }
         }, expiresAt - Date.now());
+      // A newcomer's invitation may be dropped while this waits (see
+      // abandonInvite): then nothing more is done for it.
+      const dropped = () => !returning && guestInvite?.id !== invite.id;
       try {
         await edge.accept(issuer, invite.description, "offer");
         const description = await edge.description(
           "answer",
           via?.handCarried === false ? undefined : GATHER_MS,
         );
+        if (dropped()) throw Error("This invitation was dropped.");
         inviteEdges.set(invite.id, edge);
         edge.start();
         return {
@@ -4920,18 +5267,54 @@ export async function createDynamicGroup(
           description,
         };
       } catch (e) {
-        clearTimeout(admissionTimer);
-        guestInvite = undefined;
+        if (!dropped()) {
+          clearTimeout(admissionTimer);
+          guestInvite = undefined;
+        }
         edge.close();
         changed();
         throw e;
       }
+    },
+    abandonInvite() {
+      if (closed || joinFailed || view) return false;
+      const pending = guestInvite;
+      if (pending) {
+        const id = pending.coordinator.identity,
+          edge = edges.get(id);
+        guestInvite = undefined;
+        guestTicket = undefined;
+        admissionRefusal = undefined;
+        clearTimeout(admissionTimer);
+        inviteEdges.delete(pending.id);
+        if (edge) {
+          edges.delete(id);
+          clearSync(edge);
+          edge.close("This browser took another way into the room.");
+        }
+        changed();
+      }
+      return true;
+    },
+    enteredThrough(origin) {
+      contactedOperator(origin);
+      changed();
     },
     async acceptAnswer(reply, trusted, returning = false) {
       live();
       const active = sponsor,
         m = rollingMember(trusted),
         paused = view?.paused?.find((seat) => same(seat, m));
+      // A guest that answers as a newcomer and already holds this seat has
+      // lost what it knew of the room: its first admission never reached it,
+      // or its browser forgot. It returns to the seat; nothing new is
+      // granted.
+      const reseat =
+        !returning &&
+        !online(m.identity) &&
+        [...(view?.members ?? []), ...(view?.arriving ?? [])].some((seat) =>
+          same(seat, m),
+        );
       if (
         !active ||
         active.accepting ||
@@ -4943,20 +5326,26 @@ export async function createDynamicGroup(
         active.head !== view.head ||
         !same(rollingMember(reply.member), m) ||
         (returning && !active.acceptsReturn) ||
-        (!returning && active.returnOnly) ||
+        (!returning && !reseat && active.returnOnly) ||
         (active.target || returning
           ? (active.target !== undefined && active.target !== m.identity) ||
             (!paused &&
               (!member(m.identity) || !same(member(m.identity)!, m))) ||
             online(m.identity)
-          : member(m.identity) ||
-            view.members.some((p) => p.fingerprint === m.fingerprint)) ||
+          : !reseat &&
+            // A one-use link that has added its guest admits nobody else.
+            ((active.ticket !== undefined && !!view.invitationGuest) ||
+              [...view.members, ...(view.arriving ?? [])].some(
+                (p) =>
+                  p.identity === m.identity || p.fingerprint === m.fingerprint,
+              ))) ||
         fingerprint(reply.description, "answer") !== m.fingerprint
       )
         throw new Error(
           "This reply does not match the outstanding invitation and trusted contact.",
         );
       active.accepting = true;
+      active.reseat = reseat;
       if (returning && !paused) active.target = m.identity;
       edges.set(m.identity, active.edge);
       try {
@@ -4965,7 +5354,9 @@ export async function createDynamicGroup(
         const timer = setTimeout(() => {
           if (active === sponsor) {
             active.done.resolve(false);
-            if (!active.voted) {
+            // Not voted on, or added and never seated: the guest is not
+            // coming through this invitation.
+            if (!active.voted || arriving(m.identity)) {
               finishInvite(false);
               active.edge.close("Admission timed out.");
             }

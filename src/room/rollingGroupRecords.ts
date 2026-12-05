@@ -136,6 +136,12 @@ export type RollingChange = Position &
         /** A door entrant's signed consent to hold the door. */
         holding?: string;
       }
+    | {
+        type: "seat";
+        member: string;
+        /** The added member's signature over the head that names it. */
+        proof: string;
+      }
     | { type: "invitation"; ticket: string | null; reusable?: true }
     | { type: "handoff"; successor: string; retain?: true }
     | { type: "remove"; departed: string; retain?: true }
@@ -186,11 +192,20 @@ export type RollingView = Readonly<{
   anchor: string;
   host: string;
   members: readonly RollingMember[];
+  /**
+   * Added, and yet to prove they learned it (a `seat` change). They vote on
+   * nothing, count toward no quorum and receive no messages until the room
+   * seats them; one that never takes its seat can be retired.
+   */
+  arriving?: readonly RollingMember[];
   paused?: readonly RollingMember[];
   retainSeats?: true;
   invitation?: string;
   invitationParent?: string;
   reusableInvitation?: true;
+  /** The guest a one-use invitation added: the invitation is spent once
+   * it takes its seat. */
+  invitationGuest?: string;
   /** The current door record, once a door was ever turned on. */
   door?: DoorRecord;
   /** Members admitted through the door at its current epoch. */
@@ -355,6 +370,10 @@ export function grantFields(g: Omit<RollingGrant, "signature">) {
 export function proofFields(g: RollingGrant) {
   return [...grantFields(g), g.signature];
 }
+/** What an added member signs to take its seat: the head that names it. */
+export function seatFields(p: Position & { member: string }) {
+  return [...positionFields(p), p.member];
+}
 export function proposalRecord(value: unknown): RollingProposal {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw Error("Invalid membership proposal.");
@@ -391,6 +410,17 @@ export function changeRecord(value: unknown): RollingChange {
       grant,
       proof: raw.proof,
       ...(raw.holding !== undefined && { holding: raw.holding as string }),
+    };
+  }
+  if (value.type === "seat") {
+    const raw = exact(value, [...positionKeys, "type", "member", "proof"]);
+    if (!isGroupIdentity(raw.member) || !isSignature(raw.proof))
+      throw Error("Invalid seat proof.");
+    return {
+      ...position(raw),
+      type: "seat",
+      member: raw.member,
+      proof: raw.proof,
     };
   }
   if (value.type === "door") {
@@ -481,13 +511,15 @@ export function rollingChangeId(value: RollingProposal) {
         ]
       : p.type === "door"
         ? [...doorFields(p.door), p.consent ?? ""]
-        : [
-            p.type === "invitation"
-              ? p.ticket
-              : p.type === "handoff"
-                ? p.successor
-                : p.departed,
-          ]),
+        : p.type === "seat"
+          ? [p.member, p.proof]
+          : [
+              p.type === "invitation"
+                ? p.ticket
+                : p.type === "handoff"
+                  ? p.successor
+                  : p.departed,
+            ]),
   ]);
 }
 /**

@@ -22,7 +22,7 @@
  * `from = SHA-512(knockId)`: the holder relays them but cannot read them
  * (R2).
  */
-import type { ServerDescriptor } from "../session";
+import type { OneRoomDoorKeys, ServerDescriptor } from "../session";
 import type { DynamicGroup, DynamicGroupInvite } from "./dynamicGroupTransport";
 import type { GroupEnvelopeModule } from "./groupEnvelopeApi";
 import { memberDigest } from "./groupEnvelopeSession";
@@ -58,6 +58,15 @@ import {
   type DoorChannel,
 } from "./doorSession";
 import { roomWasmBinary } from "./services";
+import { waitForService } from "./hostedBlindChat";
+import type { GroupEntry } from "./groupIntroduction";
+import { memorySeat, type JoinSeat } from "./joinSeat";
+import {
+  deriveLinkDoor,
+  linkDoorInstances,
+  sameDoorRecord,
+  type DoorKeys,
+} from "./linkDoor";
 import { ControlLane } from "./controlLane";
 import {
   describeProblem,
@@ -682,8 +691,16 @@ export async function admitThroughCarrier(
     coordinator: string;
     signer: RollingSigner;
     knockId: string;
-    /** The door epoch the grant names. */
-    door: number;
+    /** The door epoch the grant names, at the words-and-PIN door. */
+    door?: number;
+    /** At a link's door: the link's certified ticket, whether the link is
+     * reusable, and the check of the guest's proof that it holds the link
+     * (groupIntroduction.ts verifyGuestReply). */
+    link?: {
+      ticket: string;
+      reusable: boolean;
+      verify(answer: string): Promise<string>;
+    };
     /** The successor's proof, from the head the arrival holds: a link's,
      * or the one a returning member stored (linkAdmission.ts). */
     proof(known: {
@@ -697,6 +714,9 @@ export async function admitThroughCarrier(
   },
 ): Promise<void> {
   const returning = request.kind === "return";
+  const { link } = options;
+  if (link ? returning : options.door === undefined)
+    throw Error("This door does not answer that request.");
   const prekey = await admissionPrekey(options.module, options);
   let sealed: IntroductionCarrier | undefined;
   try {
@@ -705,13 +725,22 @@ export async function admitThroughCarrier(
     await offerLink(sealed, {
       group: options.group,
       invite: () =>
-        options.group.createInvite(
-          undefined,
-          undefined,
-          false,
-          returning ? "door" : undefined,
-          { door: options.door },
-        ),
+        link
+          ? options.group.createInvite(
+              undefined,
+              link.ticket,
+              false,
+              link.reusable ? "member-link" : undefined,
+              { link: true },
+            )
+          : options.group.createInvite(
+              undefined,
+              undefined,
+              false,
+              returning ? "door" : undefined,
+              { door: options.door },
+            ),
+      ...(link && { verify: link.verify }),
       ...(knows &&
         knows.coordinator !== options.coordinator && {
           proof: () => options.proof({ head: knows.head, stored: returning }),
@@ -742,6 +771,8 @@ export async function joinThroughCarrier(
     door: AdmissionDoor;
     /** The certified ticket of the link this browser opened. */
     ticket?: { ticket: string; parent: string };
+    /** Sign the reply, at a link's door: the proof of holding the link. */
+    prove?(reply: string): Promise<string>;
     wasmBinary?: ArrayBuffer | Uint8Array;
     signal: AbortSignal;
   },
@@ -990,25 +1021,45 @@ export async function serveKnock(
 
 // ------------------------------------------------------------ arrival
 
-export type DoorArrival = {
+/** Which door an arrival knocks at. */
+export type DoorAddress =
+  /** The two-word name and the PIN words, as typed. */
+  | { name: string; pin: string; link?: undefined }
+  /** The invitation link this browser opened: its door comes from the
+   * link's secret (linkDoor.ts), with no key stretching. */
+  | { link: LinkAddress; name?: undefined; pin?: undefined };
+/** A link that names its room: one with an authority. */
+export type LinkAddress = GroupEntry & {
+  authority: NonNullable<GroupEntry["authority"]>;
+};
+export type DoorArrival = DoorAddress & {
   sdk: typeof import("../session");
   module: GroupEnvelopeModule;
   wasmBinary?: ArrayBuffer | Uint8Array;
-  /** The two-word name and the PIN words, as typed. */
-  name: string;
-  pin: string;
-  /** Signal-role entries of the signed directory. */
+  /** Signal-role entries of the signed directory. A link's door is looked
+   * for only at the operator that runs the link's introductions. */
   instances: readonly DoorInstance[];
   /**
-   * The arrival's room, made once the invitation names it. Pass `keys` on
-   * as the room's `door.entered.keys`: the room then does not derive them
-   * from the words a second time (an Argon2id run of 64 MiB).
+   * The arrival's room, made once the invitation names it, as `restored`
+   * (see `seatFor`): every attempt of one entry is the same identity, so a
+   * room that had already added it gives it the same seat. At the typed
+   * door, pass `keys` on as the room's `door.entered.keys`: the room then
+   * does not derive them from the words a second time (an Argon2id run of
+   * 64 MiB). A link's door has no words to hold, and passes none.
    */
   group(
     invite: DynamicGroupInvite,
     origin: string,
-    keys: DoorEntry["keys"],
+    keys: OneRoomDoorKeys | undefined,
+    restored: Awaited<ReturnType<JoinSeat["own"]>>,
   ): Promise<JoiningGroup>;
+  /** Where this entry keeps its identity between attempts and reloads: a
+   * `GroupReload`, for one. Without it the identity lives as long as this
+   * call. */
+  seatFor?: JoinSeat;
+  /** The room made for an attempt is the caller's to close (a link
+   * arrival's, shared with its private introduction). */
+  keepsRoom?: boolean;
   signal: AbortSignal;
   /** Return to a seat instead of joining: the seat's identity and the
    * view this member stored (`DynamicGroup.view()`). */
@@ -1037,7 +1088,22 @@ export type DoorEntry = {
   invite: DynamicGroupInvite;
   origin: string;
   door: DoorRecord;
-  keys: Awaited<ReturnType<(typeof import("../session"))["deriveOneRoomDoor"]>>;
+  /** The typed door's keys; a link's door has none to pass on. */
+  keys?: OneRoomDoorKeys;
+};
+/** What one attempt needs of the door it knocks at. */
+type Knocking = {
+  keys: DoorKeys;
+  typed?: OneRoomDoorKeys;
+  /** A link's door: the record its holder must present, the link, its
+   * certified ticket and the proof that this browser holds it. */
+  link?: {
+    record: DoorRecord;
+    address: LinkAddress;
+    ticket: string;
+    prove(reply: string): Promise<string>;
+  };
+  seat: JoinSeat;
 };
 
 /** How long an instance's answer counts when another rank answers too. */
@@ -1046,10 +1112,11 @@ const ANSWERED_MS = 2 * 60_000;
 const BUSY_MAX_MS = 15_000;
 
 /**
- * Join a room by its words and PIN: derive the door's keys, rank instances
- * with pickForRoom, knock at the top three, run the PIN session, and let the
- * coordinator admit this browser. Once the certified chain shows the
- * admission through this door, the knock ends and the socket closes.
+ * Join a room through a door: by its words and PIN, or by the door of an
+ * invitation link. Derive the door's keys, rank instances with pickForRoom,
+ * knock at the top three, run the PIN session, and let the coordinator
+ * admit this browser. Once the certified chain shows the admission through
+ * this door, the knock ends and the socket closes.
  *
  * An arrival moves to the next rank only when a rank answers that nobody
  * holds the door there (`absent`) or its instance cannot be reached. A rank
@@ -1068,9 +1135,40 @@ export async function enterThroughDoor(
     ...options,
     wasmBinary: options.wasmBinary ?? (await roomWasmBinary()),
   };
-  const keys = await sdk.deriveOneRoomDoor(options.name, options.pin, {
-    wasmBinary: options.wasmBinary,
-  });
+  const { link } = options;
+  const typed = link
+    ? undefined
+    : await sdk.deriveOneRoomDoor(options.name, options.pin, {
+        wasmBinary: options.wasmBinary,
+      });
+  const ownSeat = options.seatFor ? undefined : memorySeat(options.wasmBinary);
+  const door: Knocking = {
+    keys: typed!,
+    typed,
+    seat: options.seatFor ?? ownSeat!,
+  };
+  if (link) {
+    const [
+      derived,
+      { introductionCommitment, introductionContact, signGuestReply },
+    ] = await Promise.all([
+      deriveLinkDoor(link.secret, link.coordinator),
+      import("./groupIntroduction"),
+    ]);
+    const ticket = await introductionCommitment(introductionContact(link));
+    door.keys = derived.keys;
+    door.link = {
+      record: derived.record,
+      address: link,
+      ticket,
+      prove: (reply) => signGuestReply(link, ticket, reply),
+    };
+  }
+  const { keys } = door;
+  // A link's door is held at its introductions' operator, nowhere else.
+  const instances = link
+    ? linkDoorInstances(link, options.instances)
+    : options.instances;
   const until = Date.now() + (options.patienceMs ?? 10 * 60_000);
   const down = new Set<string>();
   // Instances whose door answered, and when.
@@ -1082,100 +1180,99 @@ export async function enterThroughDoor(
     answered.set(origin, now);
     if (answered.size > 1) throw new DoorSquatted();
   };
-  const pause = (ms: number) =>
-    new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, ms);
-      signal.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timer);
-          reject(signal.reason);
-        },
-        { once: true },
-      );
-    });
-  for (;;) {
-    signal.throwIfAborted();
-    const ranked = sdk
-      .pickForRoom(
-        options.instances,
-        "signal",
-        Uint8Array.fromHex(keys.locator),
-        down,
-      )
-      .slice(0, 3);
-    for (const instance of ranked) {
-      let busy = 0;
-      // Why the last attempt at this rank failed, for the final error.
-      let failure: unknown;
-      for (;;) {
-        signal.throwIfAborted();
-        let socket: DoorSignaling;
-        try {
-          socket = options.connect
-            ? await options.connect(instance.roles.signal!.url, instance.origin)
-            : await DoorSignaling.connect(instance.roles.signal!.url, {
-                signal,
-              });
-        } catch {
-          // Unreachable: as after an instance's death, the next rank.
+  try {
+    return await knocking();
+  } finally {
+    // An identity this call made lives no longer than the call.
+    ownSeat?.wipe();
+  }
+  async function knocking(): Promise<DoorEntry> {
+    for (;;) {
+      signal.throwIfAborted();
+      const ranked = sdk
+        .pickForRoom(
+          instances,
+          "signal",
+          Uint8Array.fromHex(keys.locator),
+          down,
+        )
+        .slice(0, 3);
+      for (const instance of ranked) {
+        let busy = 0;
+        // Why the last attempt at this rank failed, for the final error.
+        let failure: unknown;
+        for (;;) {
           signal.throwIfAborted();
-          break;
-        }
-        let ended: DoorKnockEnded | undefined;
-        try {
-          const entry = await knockOnce(
-            socket,
-            instance.origin,
-            keys,
-            options,
-            () => answer(instance.origin),
+          let socket: DoorSignaling;
+          try {
+            socket = options.connect
+              ? await options.connect(
+                  instance.roles.signal!.url,
+                  instance.origin,
+                )
+              : await DoorSignaling.connect(instance.roles.signal!.url, {
+                  signal,
+                });
+          } catch {
+            // Unreachable: as after an instance's death, the next rank.
+            signal.throwIfAborted();
+            break;
+          }
+          let ended: DoorKnockEnded | undefined;
+          try {
+            const entry = await knockOnce(
+              socket,
+              instance.origin,
+              door,
+              options,
+              () => answer(instance.origin),
+            );
+            if (entry) return entry;
+          } catch (error) {
+            signal.throwIfAborted();
+            if (error instanceof DoorKnockEnded) ended = error;
+            // A failure another attempt cannot fix ends the entry. Anything
+            // else (a link that did not open, a room that was busy, a holder
+            // that went away) is tried again, like a busy door.
+            else if (!describeProblem(error).retry) throw error;
+            else ended = new DoorKnockEnded("gone");
+            failure = error;
+          } finally {
+            socket.disconnect();
+          }
+          if (!ended) break; // absent: nobody holds the door here
+          // Busy, or a knock that ended early: this rank answered. Ask it
+          // again, never the rank below.
+          answer(instance.origin);
+          const wait = Math.min(
+            BUSY_MAX_MS,
+            Math.max(
+              (ended.retryAfterSeconds ?? 0) * 1000,
+              (options.busyMs ?? 1000) * 2 ** busy++,
+            ),
           );
-          if (entry) return entry;
-        } catch (error) {
-          signal.throwIfAborted();
-          if (error instanceof DoorKnockEnded) ended = error;
-          // A failure another attempt cannot fix ends the entry. Anything
-          // else (a link that did not open, a room that was busy, a holder
-          // that went away) is tried again, like a busy door.
-          else if (!describeProblem(error).retry) throw error;
-          else ended = new DoorKnockEnded("gone");
-          failure = error;
-        } finally {
-          socket.disconnect();
+          if (Date.now() + wait > until) throw failure ?? ended;
+          options.onStep?.(
+            "retrying",
+            failure instanceof DoorKnockEnded || !failure
+              ? ended.message
+              : describeProblem(failure).message,
+          );
+          await waitForService(wait, signal);
         }
-        if (!ended) break; // absent: nobody holds the door here
-        // Busy, or a knock that ended early: this rank answered. Ask it
-        // again, never the rank below.
-        answer(instance.origin);
-        const wait = Math.min(
-          BUSY_MAX_MS,
-          Math.max(
-            (ended.retryAfterSeconds ?? 0) * 1000,
-            (options.busyMs ?? 1000) * 2 ** busy++,
-          ),
-        );
-        if (Date.now() + wait > until) throw failure ?? ended;
-        options.onStep?.(
-          "retrying",
-          failure instanceof DoorKnockEnded || !failure
-            ? ended.message
-            : describeProblem(failure).message,
-        );
-        await pause(wait);
       }
+      if (Date.now() + (options.retryMs ?? 30_000) > until)
+        throw new DoorAbsent();
+      options.onStep?.("waiting", new DoorAbsent().message);
+      await waitForService(options.retryMs ?? 30_000, signal);
     }
-    if (Date.now() + (options.retryMs ?? 30_000) > until)
-      throw new DoorAbsent();
-    options.onStep?.("waiting", new DoorAbsent().message);
-    await pause(options.retryMs ?? 30_000);
   }
 }
 
 async function knockOnce(
   socket: DoorSignaling,
   origin: string,
-  keys: DoorEntry["keys"],
+  { keys, typed, link, seat }: Knocking,
   options: DoorArrival,
   answered: () => void,
 ): Promise<DoorEntry | undefined> {
@@ -1220,20 +1317,34 @@ async function knockOnce(
           seat: options.seat!.identity,
           knows: { coordinator: stored.host, head: stored.head },
         }
-      : { t: "request", kind: "join" };
+      : {
+          t: "request",
+          kind: "join",
+          // A link names the coordinator and the head it was made at.
+          ...(link && {
+            knows: {
+              coordinator: link.address.coordinator,
+              head: link.address.authority.parent,
+            },
+          }),
+        };
     await channel.send(request);
     const record = await channel.receive();
     if (record.t === "short")
       throw Error("The room did not admit this arrival.");
     const hello = await readHello(channel, record, keys.locatorCommitment);
+    // Both ends derive a link's door record: only that one is the link's.
+    if (link && !sameDoorRecord(hello.door, link.record))
+      throw new DoorSquatted();
     carrier = channelCarrier(channel, hello.offer);
     options.onStep?.("confirming");
     // From here on a typed-PIN arrival is a link arrival that knows its
     // anchor: the room's one admission runs over its first link. A
-    // returning member also knows its coordinator and head.
+    // returning member also knows its coordinator and head, and so does
+    // an arrival at its link's door.
     const { group, invite } = await joinThroughCarrier(carrier, {
       group: async (invite) =>
-        (made = await options.group(invite, origin, keys)),
+        (made = await options.group(invite, origin, typed, await seat.own())),
       module: options.module,
       room: stored
         ? {
@@ -1243,21 +1354,37 @@ async function knockOnce(
             coordinator: stored.host,
             view: stored,
           }
-        : { anchor: hello.invite.anchor },
+        : link
+          ? {
+              anchor: link.address.authority.anchor,
+              groupId: link.address.groupId,
+              head: link.address.authority.parent,
+              coordinator: link.address.coordinator,
+            }
+          : { anchor: hello.invite.anchor },
       knockId: knock.knockId,
       returning: !!stored,
-      door: {
-        locatorCommitment: keys.locatorCommitment,
-        doorKey: hello.door.doorKey!,
-      },
+      door: link
+        ? { link: true }
+        : {
+            locatorCommitment: keys.locatorCommitment,
+            doorKey: hello.door.doorKey!,
+          },
+      ...(link && {
+        ticket: {
+          ticket: link.ticket,
+          parent: link.address.authority.parent,
+        },
+        prove: link.prove,
+      }),
       wasmBinary: options.wasmBinary,
       signal: options.signal,
     });
     knock.end("done");
     admitted = true;
-    return { group, invite, origin, door: hello.door, keys };
+    return { group, invite, origin, door: hello.door, keys: typed };
   } finally {
-    if (!admitted && !options.seat) made?.close?.();
+    if (!admitted && !options.seat && !options.keepsRoom) made?.close?.();
     if (knock.isOpen) knock.end("gone");
     if (carrier) carrier.close();
     else void channel.destroy().catch(() => {});

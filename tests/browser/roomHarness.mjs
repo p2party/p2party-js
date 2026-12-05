@@ -85,6 +85,9 @@ export async function openHarness() {
       const url = new URL(route.request().url());
       if (url.origin === origin) return route.continue();
       strays.push(name + ": " + url.href);
+      // `stall`: such a request is never answered, as by a store that is
+      // too slow, instead of failing at once as by a blocked one.
+      if (options.stall) return;
       return route.abort();
     });
     const page = await context.newPage();
@@ -124,6 +127,10 @@ export async function openHarness() {
       fakeEnvelopes: !!options.fakeEnvelopes,
       door: options.door,
       arrive: options.arrive,
+      link: options.link,
+      cut: options.cut,
+      vault: options.vault,
+      seatWaitMs: options.seatWaitMs,
       lookupUrls: options.lookupUrls,
       useStun: options.useStun,
     });
@@ -261,6 +268,30 @@ async function start(a) {
       window.local.push(this.localDescription?.sdp ?? "");
     }
   };
+  // The page's link to `target` closes instead of carrying one frame of
+  // `kind` whose proposal is a `proposal` (a commit's certificate, or a
+  // seat proof). `target: "candidate"` is the member the change adds or
+  // seats. Counted in `window.cuts`.
+  window.installCut = ({ target, kind, proposal }) => {
+    const send = api.DynamicGroupLink.prototype.send;
+    window.cuts = 0;
+    api.DynamicGroupLink.prototype.send = function (frame) {
+      const p = (frame.cert ?? frame).proposal;
+      const subject = p?.type === "add" ? p.grant.member.identity : p?.member;
+      if (
+        !window.cuts &&
+        frame.kind === kind &&
+        p?.type === proposal &&
+        this.peer?.identity === (target === "candidate" ? subject : target)
+      ) {
+        window.cuts++;
+        this.close("The test cut this link.");
+        return Promise.resolve();
+      }
+      return send.call(this, frame);
+    };
+  };
+  if (a.cut) window.installCut(a.cut);
   window.steps = [];
   window.chat = [];
   window.files = [];
@@ -271,8 +302,21 @@ async function start(a) {
     instances: async () => a.door.instances,
     onNotice: (notice) => window.notices.push(notice),
   };
-  const open = (groupId, entered) =>
-    api.createDynamicGroup(options(groupId, entered));
+  const open = (groupId, entered, restored) =>
+    api.createDynamicGroup(options(groupId, entered, restored));
+  // A guest joins as one identity for every attempt of its entry: the
+  // retries, a person's "try again" (`window.reopen`), a reload.
+  // `vault`: kept as a reload keeps it (GroupReload), in IndexedDB.
+  window.seat = api.memorySeat();
+  if (a.vault) {
+    const { identity, certificate } = await window.seat.own();
+    window.seat = await api.GroupReload.create(identity, certificate);
+  }
+  window.reopen = async () => {
+    window.room?.close();
+    window.room = await open(a.groupId, undefined, await window.seat.own());
+    return window.room.contact;
+  };
   if (a.arrive) {
     // An arrival: words and a PIN, then the room the door leads to.
     void api
@@ -282,14 +326,19 @@ async function start(a) {
         name: a.arrive.name,
         pin: a.arrive.words,
         instances: a.door.instances,
-        group: async (invite, origin, keys) =>
-          (window.room = await open(invite.groupId, {
-            origin,
-            name: a.arrive.name,
-            words: a.arrive.words,
-            keys,
-            holdDoor: true,
-          })),
+        seatFor: window.seat,
+        group: async (invite, origin, keys, restored) =>
+          (window.room = await open(
+            invite.groupId,
+            {
+              origin,
+              name: a.arrive.name,
+              words: a.arrive.words,
+              keys,
+              holdDoor: true,
+            },
+            restored,
+          )),
         signal: AbortSignal.timeout(60_000),
         patienceMs: a.arrive.patienceMs ?? 0,
         retryMs: 1,
@@ -304,11 +353,46 @@ async function start(a) {
       });
     return null;
   }
-  window.room = await open(a.groupId);
+  if (a.link) {
+    // An arrival by invitation link: its private introduction first, then
+    // the link's door (roomEntry.ts).
+    void api
+      .joinByLink({
+        sdk: api.session,
+        module: api.session,
+        entry: api.readGroupEntry(a.link.hash),
+        room: async (restored) =>
+          (window.room = await open(a.link.groupId, undefined, restored)),
+        seat: window.seat,
+        instances: a.door.instances,
+        lookup: false,
+        privateMs: a.link.privateMs,
+        patienceMs: a.link.patienceMs ?? 60_000,
+        signal: AbortSignal.timeout(120_000),
+        onStep: (step, detail) =>
+          window.steps.push([step, Math.round(performance.now()), detail]),
+      })
+      .then((joined) => {
+        window.path = joined.path;
+        window.entry = "admitted";
+      })
+      .catch((error) => {
+        window.entryDetail = String(error?.stack ?? error);
+        return (window.entryError = String(error?.name ?? error));
+      });
+    return null;
+  }
+  window.room = await open(
+    a.groupId,
+    undefined,
+    a.founder ? undefined : await window.seat.own(),
+  );
   return window.room.contact;
-  function options(groupId, entered) {
+  function options(groupId, entered, restored) {
     return {
       groupId,
+      ...(restored && { restored }),
+      ...(a.seatWaitMs && { seatWaitMs: a.seatWaitMs }),
       name: a.name,
       founder: a.founder,
       allowDirect: a.allowDirect,
@@ -351,6 +435,10 @@ async function start(a) {
     };
   }
 }
+
+/** Cut one link of an open page, once (see `window.installCut`). */
+export const cut = (peer, target, kind, proposal) =>
+  peer.p.evaluate((cut) => window.installCut(cut), { target, kind, proposal });
 
 /** Call a method of the page's room. */
 export const call = (who, method, ...args) =>

@@ -36,6 +36,7 @@ import {
   createRollingSigner,
   createRollingVoter,
   proveRollingJoin,
+  proveRollingSeat,
   rollingHandoff,
   rollingInvitation,
   rollingMajority,
@@ -128,9 +129,11 @@ async function measure(
     chain.certificates.push(certificate);
     view = await applyRollingCertificate(view, certificate);
   };
+  // Each newcomer is added, then takes its seat.
   for (const guest of devices.slice(1)) {
     const grant = await authorizeRollingJoin(view, guest.card, founder.signer);
     await certify(await proveRollingJoin(view, grant, guest.signer));
+    await certify(await proveRollingSeat(view, guest.signer));
   }
   // The link: its ticket is certified by an invitation change whose parent
   // is the head the link names.
@@ -199,7 +202,8 @@ async function measure(
     if (next <= SUCCESSOR_PROOF_BYTES) fits = chain.certificates.length;
   }
   // Changes after the link's own invitation change.
-  const linkChange = devices.length; // certificates before it: size - 1 joins
+  // Certificates before it: an add and a seat for each of size - 1 joins.
+  const linkChange = 2 * (devices.length - 1) + 1;
   return {
     suite,
     members: size,

@@ -1,5 +1,9 @@
 /**
- * Holding a room's words-and-PIN door (spec sections 4.2 and 5).
+ * Holding a room's door (spec sections 4.2 and 5): its words-and-PIN door,
+ * or the door of its live invitation link (linkDoor.ts). The host says
+ * which door this keeper is for ({@link DoorKeeperHost.door}); everything
+ * below is the same for both. A link's door has one eligible holder, the
+ * coordinator, so nothing is passed or announced for it.
  *
  * Eligible holders are the member that turned the door on and the PIN
  * entrants of this door epoch that consented to hold it; each signed for it
@@ -38,11 +42,7 @@
  */
 import type { OneRoomDoorKeys } from "../session";
 import type { GroupEnvelopeModule } from "./groupEnvelopeApi";
-import {
-  doorHolders,
-  type DoorRecord,
-  type RollingView,
-} from "./rollingGroupMembership";
+import type { DoorRecord, RollingView } from "./rollingGroupMembership";
 import {
   DoorSignaling,
   type DoorKnock,
@@ -82,9 +82,27 @@ export type DoorHeld = {
  *   key, after a squat or after a member left for good;
  * - `closed`: a member that knew the words left and no eligible holder
  *   remains, so the room closed its door;
- * - `absent`: nobody holds the door.
+ * - `absent`: nobody holds the door;
+ * - `link-squatted`: someone else that has the room's invitation link holds
+ *   that link's door. Guests still join by the link's introduction; make a
+ *   new link to have the automatic fallback back.
  */
-export type DoorNotice = "squatted" | "rotated" | "closed" | "absent";
+export type DoorNotice =
+  "squatted" | "rotated" | "closed" | "absent" | "link-squatted";
+
+/** What a holder needs of a door's secrets, typed or derived from a link. */
+export type HeldSecrets = Pick<DoorSecrets, "epoch" | "doorKey"> & {
+  keys: Pick<OneRoomDoorKeys, "pin" | "locator">;
+};
+/** The door a keeper is for, as every member that knows of it sees it. */
+export type KeptDoor = {
+  /** The certified record, or the one both ends derive from a link. */
+  record: DoorRecord;
+  /** The members that may hold it. */
+  holders: readonly string[];
+  /** Its words are stale: it admits nobody until it is turned on again. */
+  stale?: boolean;
+};
 
 export type DoorKeeperHost = {
   self: string;
@@ -92,9 +110,11 @@ export type DoorKeeperHost = {
   module: GroupEnvelopeModule;
   wasmBinary?: ArrayBuffer | Uint8Array;
   view(): RollingView | undefined;
+  /** The door this keeper is for, if the room has it now. */
+  door(): KeptDoor | undefined;
   /** A member this browser can reach now, directly or through the coordinator. */
   reachable(id: string): boolean;
-  secrets(): DoorSecrets | undefined;
+  secrets(): HeldSecrets | undefined;
   instances(): Promise<readonly DoorInstance[]>;
   connect?(url: string, origin: string): Promise<DoorSignaling>;
   admit(
@@ -171,6 +191,8 @@ export function operatorHosts(instance: DoorInstance): string[] {
 
 type Holding = {
   epoch: number;
+  /** The locator the door is open at, to close it there. */
+  locator: string;
   socket: DoorSignaling;
   origin: string;
   hosts: string[];
@@ -212,7 +234,7 @@ export class DoorKeeper {
   }
   /** The latest holder announced for the current epoch. */
   holder(): DoorHeld | undefined {
-    const epoch = this.host.view()?.door?.epoch;
+    const epoch = this.host.door()?.record.epoch;
     let latest: DoorHeld | undefined;
     for (const held of this.heard.values())
       if (held.epoch === epoch && (!latest || held.at > latest.at))
@@ -231,10 +253,10 @@ export class DoorKeeper {
   /** Forget announcements of earlier epochs and of members no longer
    * eligible. */
   prune() {
-    const view = this.host.view();
-    const holders = new Set(view ? doorHolders(view) : []);
+    const door = this.host.door();
+    const holders = new Set(door?.holders);
     for (const [id, held] of this.heard)
-      if (held.epoch !== view?.door?.epoch || !holders.has(id))
+      if (held.epoch !== door?.record.epoch || !holders.has(id))
         this.heard.delete(id);
   }
   /** A verified `door-held` from an eligible holder of this epoch. */
@@ -269,7 +291,7 @@ export class DoorKeeper {
   }
   /** A holder asked this browser to take the door over. */
   takeOver(epoch: number) {
-    if (this.host.view()?.door?.epoch !== epoch) return;
+    if (this.host.door()?.record.epoch !== epoch) return;
     this.replaceNext = true;
     this.schedule(0);
   }
@@ -295,9 +317,9 @@ export class DoorKeeper {
   }
 
   /** The online eligible members, best first. */
-  private async ranked(view: RollingView, door: DoorRecord) {
+  private async ranked(view: RollingView, { record: door, holders }: KeptDoor) {
     const paused = new Set((view.paused ?? []).map((m) => m.identity));
-    const online = doorHolders(view).filter(
+    const online = holders.filter(
       (id) =>
         !paused.has(id) && (id === this.host.self || this.host.reachable(id)),
     );
@@ -313,16 +335,18 @@ export class DoorKeeper {
   async evaluate() {
     if (this.closed) return;
     const view = this.host.view();
-    const door = view?.door;
+    const kept = view && this.host.door();
+    const door = kept?.record;
     const secrets = this.host.secrets();
     if (
       !view ||
+      !kept ||
       door?.state !== "on" ||
-      view.doorStale ||
+      kept.stale ||
       this.host.admitting?.() === false ||
       !secrets?.doorKey ||
       secrets.epoch !== door.epoch ||
-      !doorHolders(view).includes(this.host.self)
+      !kept.holders.includes(this.host.self)
     ) {
       await this.release(true);
       return;
@@ -333,7 +357,7 @@ export class DoorKeeper {
       await this.release();
       return;
     }
-    const ranked = await this.ranked(view, door);
+    const ranked = await this.ranked(view, kept);
     const first = ranked[0];
     if (first !== this.host.self) {
       // Another eligible member ranks first: hand the door to it once.
@@ -364,7 +388,7 @@ export class DoorKeeper {
   private async open(
     view: RollingView,
     door: DoorRecord,
-    secrets: DoorSecrets,
+    secrets: HeldSecrets,
   ) {
     const now = Date.now();
     for (const [origin, until] of this.down)
@@ -487,11 +511,17 @@ export class DoorKeeper {
   private hold(
     socket: DoorSignaling,
     door: DoorRecord,
-    secrets: DoorSecrets,
+    secrets: HeldSecrets,
     origin: string,
     hosts: string[],
   ) {
-    const holding: Holding = { epoch: door.epoch, socket, origin, hosts };
+    const holding: Holding = {
+      epoch: door.epoch,
+      locator: secrets.keys.locator,
+      socket,
+      origin,
+      hosts,
+    };
     this.holding = holding;
     this.heldTries = 0;
     const view = this.host.view()!;
@@ -558,7 +588,7 @@ export class DoorKeeper {
   private scheduleProbe(
     holding: Holding,
     door: DoorRecord,
-    secrets: DoorSecrets,
+    secrets: HeldSecrets,
     delay: number,
   ) {
     this.stopProbes();
@@ -587,7 +617,7 @@ export class DoorKeeper {
   async probe(
     holding: Holding,
     door: DoorRecord,
-    secrets: DoorSecrets,
+    secrets: HeldSecrets,
   ): Promise<void> {
     const instances = await this.host.instances();
     const ranked = this.host.sdk
@@ -640,11 +670,7 @@ export class DoorKeeper {
     if (!holding) return;
     this.holding = undefined;
     this.stopProbes();
-    if (forget) {
-      const secrets = this.host.secrets();
-      if (secrets)
-        await holding.socket.close(secrets.keys.locator).catch(() => {});
-    }
+    if (forget) await holding.socket.close(holding.locator).catch(() => {});
     holding.socket.disconnect();
     this.host.announce(null);
     this.host.changed();
@@ -653,15 +679,15 @@ export class DoorKeeper {
   /** Before this member leaves: pass the door to the next-ranked member. */
   async leave() {
     const view = this.host.view();
-    const door = view?.door;
-    if (this.holding && view && door?.state === "on") {
-      const next = (await this.ranked(view, door)).find(
+    const kept = this.host.door();
+    if (this.holding && view && kept?.record.state === "on") {
+      const next = (await this.ranked(view, kept)).find(
         (id) => id !== this.host.self,
       );
       if (next) {
         this.passedTo = next;
         this.passedAt = Date.now();
-        this.host.pass(next, door.epoch);
+        this.host.pass(next, kept.record.epoch);
       }
     }
   }

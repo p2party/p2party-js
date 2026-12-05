@@ -258,6 +258,8 @@ try {
     (hId) =>
       window.current?.coordinator !== hId &&
       !window.current?.door?.pending &&
+      // H knew the words: they are stale until the room replaces them.
+      !window.current?.door?.stale &&
       (window.current?.door?.state === "off" ||
         (window.current?.door?.holding === true &&
           !!window.current?.door?.words)),

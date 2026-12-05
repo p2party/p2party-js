@@ -98,13 +98,14 @@ async function keyed(name: string) {
   };
   return { device, keys: copy };
 }
-/** One more certified change on `chain`, voted in another process that
- * holds the members' keys (tests/room/support/forkWorker.ts). */
-function elsewhere(request: ForkRequest): Promise<RollingCertificate> {
+/** One more member on `chain`, added and seated: both changes voted in
+ * another process that holds the members' keys
+ * (tests/room/support/forkWorker.ts). */
+function elsewhere(request: ForkRequest): Promise<RollingCertificate[]> {
   const worker = new Worker(
     new URL("./support/forkWorker.ts", import.meta.url).href,
   );
-  return new Promise<RollingCertificate>((resolve, reject) => {
+  return new Promise<RollingCertificate[]>((resolve, reject) => {
     worker.onmessage = ({ data }: MessageEvent) =>
       "error" in data ? reject(Error(String(data.error))) : resolve(data);
     worker.onerror = (event) => reject(Error(event.message));
@@ -456,19 +457,22 @@ describe("what the link refuses", () => {
     const fork: RollingChain = structuredClone(room.chain);
     const shared = room.view;
     fork.certificates.push(
-      await elsewhere({
+      ...(await elsewhere({
         chain: fork,
         members: [founder, second].map(({ device, keys }) => ({
           card: device.card,
           keys,
         })),
-      }),
+      })),
     );
     // The room moves on one way; the member's stored chain went another.
+    // Each added a member and seated it: two changes past the shared head.
     await room.join("In the room");
     const stored = await verifyRollingChain(fork);
+    expect(stored.epoch).toBe(shared.epoch + 2);
     expect(stored.epoch).toBe(room.view.epoch);
     expect(stored.head).not.toBe(room.view.head);
+    expect(stored.members).toHaveLength(room.view.members.length);
     // Same height, another head: refused before a page is asked for.
     expect(
       () => new HistorySuffix(stored, room.view.head, room.view.epoch),

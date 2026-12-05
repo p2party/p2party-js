@@ -37,7 +37,7 @@ import {
 import { doorRank, iceUrlHost, operatorHosts } from "../../src/room/doorKeeper";
 import { DoorNotCurrent } from "../../src/room/connectionProblems";
 import { FakeDoorServers } from "./support/doorFakes";
-import { Room } from "./support/doorRoom";
+import { noSeat, Room } from "./support/doorRoom";
 import { member, randomHex } from "./support/rollingGroup";
 
 const instance = (origin: string): DoorInstance => ({
@@ -211,6 +211,7 @@ describe("finding 2: squatters at lower ranks", () => {
       pin: room.words.words,
       instances: origins.map(instance),
       group: async () => arrival.group,
+      seatFor: noSeat,
       connect: (_url, origin) => servers.connect(_url, origin),
       signal: AbortSignal.timeout(30_000),
       patienceMs: 400,
@@ -244,6 +245,7 @@ describe("finding 2: squatters at lower ranks", () => {
         pin: room.words.words,
         instances: origins.map(instance),
         group: async () => arrival.group,
+        seatFor: noSeat,
         connect: (_url, origin) => servers.connect(_url, origin),
         signal: AbortSignal.timeout(30_000),
         patienceMs: 5000,
@@ -266,6 +268,7 @@ describe("finding 2: squatters at lower ranks", () => {
         pin: room.words.words,
         instances: origins.map(instance),
         group: async () => arrival.group,
+        seatFor: noSeat,
         connect: (_url, origin) => servers.connect(_url, origin),
         signal: AbortSignal.timeout(30_000),
         patienceMs: 0,

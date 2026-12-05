@@ -1,6 +1,12 @@
 import "./support/environment";
 import { describe, expect, test } from "bun:test";
-import { group, member, randomHex, register } from "./support/rollingGroup";
+import {
+  admit,
+  group,
+  member,
+  randomHex,
+  register,
+} from "./support/rollingGroup";
 import {
   ROLLING_TEXT_BYTES,
   resignRollingText,
@@ -74,10 +80,14 @@ describe("signed texts and recipient receipts for a certified roster", () => {
     ).rejects.toThrow();
     const c = await member("new admission");
     const expanded = await register(chain, paused, [b], c);
+    expect(expanded.members).toContainEqual(c.card);
     await expect(
       verifyRollingText(paused, signed, c.card.identity),
     ).rejects.toThrow();
-    const current = await register(chain, expanded, [b, c], a);
+    // The paused seat's return is one add: it has no seat to take.
+    const current = await admit(chain, expanded, [b, c], a);
+    expect(current.members).toContainEqual(a.card);
+    expect(current.paused).toBeUndefined();
     const receipt = await signRollingReceipt(
       paused,
       a.signer,

@@ -131,6 +131,7 @@ export function verified(
   previous?: Head,
 ) {
   Object.freeze(view.members);
+  if (view.arriving) Object.freeze(view.arriving);
   if (view.paused) Object.freeze(view.paused);
   Object.freeze(view);
   const active = new Map<string, RollingMember>();

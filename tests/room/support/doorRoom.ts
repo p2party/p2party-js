@@ -13,8 +13,10 @@ import {
   certifyRollingChange,
   applyRollingCertificate,
   createRollingGenesis,
+  doorHolders,
   foundingDoor,
   proveRollingJoin,
+  proveRollingSeat,
   verifyRollingChain,
   verifyRollingGenesis,
   type RollingCertificate,
@@ -65,10 +67,17 @@ import type {
   DynamicGroupInvite,
 } from "../../../src/room/dynamicGroupTransport";
 import { member, randomHex, type Device } from "./rollingGroup";
+import type { JoinSeat } from "../../../src/room/joinSeat";
 import {
   signDoorFreshness,
   type DoorFreshness,
 } from "../../../src/room/doorFreshness";
+
+/** For entries whose fake room is its own identity already: nothing here
+ * makes a browser certificate, and the fake never reads what it is given. */
+export const noSeat: JoinSeat = {
+  own: () => Promise.resolve({} as Awaited<ReturnType<JoinSeat["own"]>>),
+};
 
 /** What a coordinator sends when a newcomer's link opens. */
 export type Welcome = {
@@ -227,8 +236,22 @@ export class Room {
     const cert = await certifyRollingChange(view, p, votes);
     this.chain.certificates.push(cert);
     this.view = await applyRollingCertificate(view, cert);
-    this.wake();
+    // A newcomer the room added learns it and takes its seat, as the
+    // transport does on the commit: only then is it a member.
+    const added =
+      p.type === "add" &&
+      this.view.arriving?.find((m) => m.identity === p.grant.member.identity);
+    if (added && !this.unseated.has(added.identity))
+      await this.certify(
+        await proveRollingSeat(
+          this.view,
+          this.devices.get(added.identity)!.signer,
+        ),
+      );
+    else this.wake();
   }
+  /** Arrivals that never learn they were added: their seats stay untaken. */
+  readonly unseated = new Set<string>();
   // Arrivals waiting for their admission or its refusal.
   private readonly waiting = new Set<() => void>();
   private wake() {
@@ -570,6 +593,12 @@ export class Room {
       module: sdk,
       wasmBinary,
       view: () => this.view,
+      door: () =>
+        this.view.door && {
+          record: this.view.door,
+          holders: doorHolders(this.view),
+          stale: this.view.doorStale,
+        },
       reachable: options.reachable ?? (() => true),
       secrets: options.secrets ?? (() => this.secrets()),
       instances: async () => instances,
@@ -609,6 +638,8 @@ export class Room {
       pin,
       instances,
       group: async () => arrival.group,
+      // The fake arrival is its own identity already.
+      seatFor: noSeat,
       connect: (url) => this.connect(url, authority),
       signal: AbortSignal.timeout(60_000),
       patienceMs: 0,

@@ -12,7 +12,11 @@ import { BASE64URL } from "../../../src/room/doorSignaling";
  * one way, `doorEnd` to both, `doorAccept` noted. The arrival's frames reach
  * the holder only once the holder's end exists, like a real knock.
  */
-export function knockPair(locator = "ab".repeat(64)) {
+export function knockPair(
+  locator = "ab".repeat(64),
+  /** Sees every frame either end hands the server, as the operator does. */
+  tap?: (frame: Record<string, unknown>) => void,
+) {
   const knockId = crypto
     .getRandomValues(new Uint8Array(16))
     .toBase64(BASE64URL);
@@ -21,6 +25,7 @@ export function knockPair(locator = "ab".repeat(64)) {
   const socket = (other: () => DoorKnock): DoorSignaling =>
     ({
       send(frame: Record<string, unknown>) {
+        tap?.(frame);
         queueMicrotask(() => {
           const peer = other();
           if (frame.type === "doorFrame") peer.deliver(frame.seq, frame.data);

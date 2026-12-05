@@ -20,6 +20,11 @@
  *   not stale; and a recent quorum of that head's members signed that it is
  *   current (doorFreshness.ts). A returning member needs no current door:
  *   its seat is its authority.
+ * - A link's door (linkDoor.ts) is derived from the link's secret and no
+ *   head records it. What ties it to the head is the link's ticket, which
+ *   the head certifies; the same quorum shows that the head is current.
+ * - A browser the room had already added, and that lost sight of it, is
+ *   granted nothing: the head must hold its seat, taken or not.
  *
  * What each check proves: the secret the newcomer holds (words and PIN, or a
  * link's secret) is what it trusts; the chain proves the members descend
@@ -29,6 +34,7 @@ import {
   DoorCoordinatorUnproven,
   DoorNotCurrent,
   DoorSquatted,
+  LinkTooOld,
 } from "./connectionProblems";
 import {
   doorCurrent,
@@ -54,7 +60,10 @@ import {
 
 /** What a completed door session established for an arrival: the commitment
  * of the locator it knocked at and the door key that signed the hello. */
-export type AdmissionDoor = { locatorCommitment: string; doorKey: string };
+export type AdmissionDoor =
+  | { locatorCommitment: string; doorKey: string }
+  /** The door of the link this browser opened: see linkDoor.ts. */
+  | { link: true };
 
 export type AdmissionHead = {
   /** The head of the chain this browser verified from the room's anchor. */
@@ -67,8 +76,10 @@ export type AdmissionHead = {
   peer: RollingMember;
   /** The certified ticket of the link this browser opened, if it has one. */
   ticket?: { ticket: string; parent: string };
-  /** The coordinator's grant for this browser. */
-  grant: Pick<RollingGrant, "door">;
+  /** The coordinator's grant for this browser. None when the room had
+   * already added it: then `seat` is the card the head must hold. */
+  grant?: Pick<RollingGrant, "door">;
+  seat?: RollingMember;
   /** Set when this browser came through a door. */
   door?: AdmissionDoor;
   /** This browser returns to a seat it holds. */
@@ -85,24 +96,46 @@ export type AdmissionHead = {
  * door that is `DoorSquatted`, since the door's holder vouched for that
  * coordinator and head, as it is when the door the arrival knocked at is
  * not the head's. Throws `DoorNotCurrent` when that door is stale or too
- * few members signed that the head is current.
+ * few members signed that the head is current, and `LinkTooOld` when the
+ * head no longer certifies the link whose door the arrival came through.
  */
 export async function verifyAdmissionHead(a: AdmissionHead): Promise<void> {
   const { verified } = a;
   const coordinator = verified.members.find(
     (m) => m.identity === verified.host,
   );
+  const link = !!a.door && "link" in a.door;
+  const ticketed =
+    !a.ticket ||
+    (verified.invitation === a.ticket.ticket &&
+      verified.invitationParent === a.ticket.parent);
   if (
     a.head !== verified.head ||
     verified.roomId !== a.roomId ||
     !coordinator ||
     !sameMember(coordinator, a.peer) ||
-    (a.ticket &&
-      (verified.invitation !== a.ticket.ticket ||
-        verified.invitationParent !== a.ticket.parent))
+    (!ticketed && !link)
   )
     throw a.door ? new DoorSquatted() : new DoorCoordinatorUnproven();
+  if (
+    !a.grant &&
+    ![...verified.members, ...(verified.arriving ?? [])].some(
+      (m) => !!a.seat && sameMember(m, a.seat),
+    )
+  )
+    throw new DoorCoordinatorUnproven(
+      Error("The room holds no seat for this identity."),
+    );
   if (!a.door) return;
+  if ("link" in a.door) {
+    // Whoever holds the link can hold its door, so the door proves nothing
+    // of the room. The head does: it descends from the link's anchor, it
+    // certifies the link's ticket, and its members say it is current.
+    if (!a.ticket || !ticketed) throw new LinkTooOld();
+    if (a.grant?.door !== undefined) throw new DoorNotCurrent();
+    await verifyHeadFreshness(verified, a.fresh, a.now);
+    return;
+  }
   const record = verified.door;
   if (a.returning) {
     // A seat's return does not depend on the door's words being current,
@@ -117,7 +150,7 @@ export async function verifyAdmissionHead(a: AdmissionHead): Promise<void> {
     record.doorKey !== a.door.doorKey
   )
     throw new DoorSquatted();
-  if (a.grant.door !== record.epoch) throw new DoorNotCurrent();
+  if (a.grant && a.grant.door !== record.epoch) throw new DoorNotCurrent();
   await verifyDoorFreshness(verified, a.fresh, a.now);
 }
 

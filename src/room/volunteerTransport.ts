@@ -1,3 +1,4 @@
+import { newLinkCertificate } from "./joinSeat";
 import { readSigningIdentityId } from "../session";
 import type { SigningAlgorithm } from "./signing";
 import {
@@ -281,14 +282,10 @@ export async function createVolunteerEndpoint(
   const expires = deadline(options.expiresAt);
   if (!roomCryptoEnabled(PRIVATE_SESSION_POLICY))
     throw new Error("This introduction's cryptographic suite was retired.");
-  const certificateAlgorithm: EcKeyGenParams = {
-    name: "ECDSA",
-    namedCurve: "P-256",
-  };
   const [sdk, wasmBinary, certificate] = await Promise.all([
     import("../session"),
     roomWasmBinary(),
-    RTCPeerConnection.generateCertificate(certificateAlgorithm),
+    newLinkCertificate(),
   ]);
   const [ownPin, identity] = await Promise.all([
     certificatePin(certificate),

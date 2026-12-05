@@ -189,6 +189,7 @@ export {
   contactProofBytes,
   isContactPqSuite,
   isContactProofHex,
+  isSigningProofHex,
 } from "./contactIdentity";
 export {
   generateContactSigningKey,

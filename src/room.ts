@@ -45,6 +45,7 @@ export * from "./room/groupTextQueue";
 export * from "./room/hostedBlindChat";
 export * from "./room/introductionLookup";
 export * from "./room/introductionOperators";
+export * from "./room/linkAdmission";
 export * from "./room/operatorBooking";
 export * from "./room/privateGroupChatHistory";
 export * from "./room/privateGroupDelivery";

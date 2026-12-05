@@ -258,31 +258,42 @@ introduction (`signaling key(32) ‖ session identity(32)`), 2 a handshake
 flight, 3 a session message (`root(64) ‖ frames`). `more` is 1 when the record
 continues in the next frame. A session message is JSON, in this order:
 
-1. arrival: `{t: "request", kind: "join"}` or `{kind: "return", seat}`;
-2. holder: `{t: "hello", anchor, door, statement, sig, m}`: an Ed25519
-   door-key signature over the session binding, then the JSON
-   `["p2party/door-hello/v2", anchor, door epoch, locator commitment, door
-key, opener, statement]`, where `statement` is the hex SHA-512 of the
-   JSON of the head statement the coordinator's first message carries. That
-   message is in `m` (a JSON object; other bytes go in `d` as base64url).
-   The record is sent only if one more cell still fits the knock's budget;
+1. arrival: `{t: "request", kind: "join", knows?}` or `{kind: "return",
+seat}`. `knows` is the coordinator's identity as the arrival's invitation
+   names it, when a link gave it one;
+2. holder: `{t: "hello", anchor, door, sig, m}`: an Ed25519 door-key
+   signature over the session binding, then the JSON
+   `["p2party/door-hello/v3", anchor, door epoch, locator commitment, door
+key, opener]`. The coordinator's first message is in `m` (a JSON object;
+   other bytes go in `d` as base64url). The record is sent only if one more
+   cell still fits the knock's budget;
 3. arrival: `{t: "carry", m}` with the sealed answer;
 4. holder: `{t: "carry", m}` with the outcome, or `{t: "refuse"}`.
 
-The coordinator's first message is `{invite, prekey, statement}`: the
-invitation link, the one-time admission prekey and the head statement
-`{roomId, anchor, head, epoch, door, members, coordinator, signatures:
-[{member, at, signature}, …]}`. Each signature is a listed member's, with
-its certified group identity, over `["door-head", roomId, anchor, head,
-epoch, door fields, members, coordinator fields, member, at]`; members send
-theirs to the coordinator as `door-fresh {head, member, at, signature}` when
-their head changes and every minute while the door is on. The arrival needs
-the digest the hello covers, a door record committing to its own locator,
-the room's anchor when it knows it, and signatures from at least half the
-listed members, rounded up, each at most three minutes old with five minutes
-of clock difference allowed. Between a holder and the coordinator the same
-exchange travels as `door-admit` and `door-reply` records (`{knock, seq}`
-and bytes, at most 64 records and 1 MiB each way) and `door-cancel`.
+The coordinator's first message is `{invite, prekey, proof?}`: the
+invitation link (room id, anchor, head, the coordinator's card and its
+offer), the one-time admission prekey and, when the arrival's `knows` names
+an earlier coordinator, `proof`: the certified chain from the founding
+record to the invitation's head as raw DEFLATE of its JSON, at most 96 KiB,
+left out when it is larger or does not fit the knock. Between a holder and
+the coordinator the same exchange travels as `door-admit` and `door-reply`
+records (`{knock, seq}` and bytes, at most 64 records and 1 MiB each way)
+and `door-cancel`.
+
+The door carries nothing else. The arrival's admission runs over the link
+the offer and answer open, as for an invitation link: `welcome {genesis,
+epoch, head, grant, fresh?}`, then `history-request {head, epoch, offset,
+goal}` and `history-page` from the founding record (a returning member:
+from the head it stored) to the invitation's head, then the arrival's
+`proof`. For an arrival through a door, `fresh` is
+`[{member, at, signature}, …]`: each a member's signature, with its
+certified group identity, over `["door-fresh", anchor, head, epoch, door
+epoch, door current, member, at]`. Members send theirs to the coordinator
+as `door-fresh {head, member, at, signature}` when their head changes and
+every minute while the door is current. The arrival counts only signatures
+of members of the head its verified chain reached, and needs at least half
+of them, rounded up, each at most three minutes old with five minutes of
+clock difference allowed.
 
 An invitation link names, after its lookup field (or `null`), the origins of
 the signed directory where the room's door was served (or `null`): a newcomer

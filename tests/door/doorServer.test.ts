@@ -18,7 +18,8 @@ import { wasmBinary } from "../room/support/environment";
 import { afterAll, describe, expect, test } from "bun:test";
 import * as sdk from "../../src/session";
 import { doorHolders } from "../../src/room/rollingGroupMembership";
-import { DoorAbsent, type DoorInstance } from "../../src/room/doorAdmission";
+import type { DoorInstance } from "../../src/room/doorAdmission";
+import { DoorAbsent } from "../../src/room/connectionProblems";
 import { DoorKeeper, doorRank } from "../../src/room/doorKeeper";
 import {
   DoorKnockEnded,

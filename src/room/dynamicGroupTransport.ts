@@ -93,9 +93,12 @@ import {
 import { rollingBytes, verifyRollingSignature } from "./rollingGroupKeys";
 import {
   DOOR_FRESH_EVERY_MS,
+  doorCurrent,
   DoorFreshnessBook,
   signDoorFreshness,
 } from "./doorFreshness";
+import { verifyAdmissionHead, type AdmissionDoor } from "./linkAdmission";
+import { sameMember as same } from "./rollingGroupRecords";
 import {
   DoorDirectory,
   DoorOperators,
@@ -377,7 +380,7 @@ export type DynamicGroup = {
     returningMember?: string,
     ticket?: string,
     handCarried?: boolean,
-    roomReturn?: "member-link" | "members-only",
+    roomReturn?: "member-link" | "members-only" | "door",
     via?: { door: number },
   ): Promise<DynamicGroupInvite>;
   waitForAdmission(
@@ -396,6 +399,9 @@ export type DynamicGroup = {
     trustedCoordinator: RollingMember,
     ticket?: { ticket: string; parent: string },
     returning?: boolean,
+    /** The door this browser came through: checked against the certified
+     * head over the link, before it signs its admission. */
+    door?: AdmissionDoor,
   ): Promise<DynamicGroupAnswer>;
   acceptAnswer(
     reply: DynamicGroupAnswer,
@@ -420,10 +426,6 @@ export type DynamicGroup = {
 };
 export const newDynamicGroupId = () =>
   crypto.getRandomValues(new Uint8Array(16)).toHex();
-const same = (a: RollingMember, b: RollingMember) =>
-  a.identity === b.identity &&
-  a.fingerprint === b.fingerprint &&
-  (a.name ?? "") === (b.name ?? "");
 const encoder = new TextEncoder();
 const retryDelay = (initial: number, attempts: number) =>
   Math.min(30_000, initial * 2 ** Math.min(attempts, 7));
@@ -440,6 +442,9 @@ type Sponsor = {
   accepting: boolean;
   /** An admission through the door of this epoch. */
   door?: number;
+  /** The newcomer or returning member came through the door: it is shown
+   * that the head is current. */
+  throughDoor?: true;
 };
 type Poll = {
   proposal: RollingProposal;
@@ -1053,8 +1058,7 @@ export async function createDynamicGroup(
    * every minute while the door is on. */
   function scheduleFreshness() {
     const v = view;
-    if (closed || !v || v.door?.state !== "on" || v.doorStale || !localMember())
-      return;
+    if (closed || !v || !doorCurrent(v) || !localMember()) return;
     const due = freshSigned !== v.head;
     if (!due && freshTimer !== undefined) return;
     clearTimeout(freshTimer);
@@ -1062,13 +1066,7 @@ export async function createDynamicGroup(
       () => {
         freshTimer = undefined;
         const current = view;
-        if (
-          closed ||
-          !current ||
-          current.door?.state !== "on" ||
-          current.doorStale
-        )
-          return;
+        if (closed || !current || !doorCurrent(current)) return;
         freshSigned = current.head;
         void signDoorFreshness(current, signer)
           .then(async (signed) => {
@@ -1089,13 +1087,14 @@ export async function createDynamicGroup(
       due ? 0 : DOOR_FRESH_EVERY_MS,
     );
   }
-  /** The coordinator's statement of `head`, once enough members signed it. */
-  function currentStatement(head: string, signal: AbortSignal) {
+  /** Wait until enough members signed that this coordinator's head is
+   * current: a door admission starts only then, so the newcomer's first link
+   * can carry the signatures with the chain. */
+  async function freshQuorum(signal: AbortSignal) {
     const v = view;
-    if (!v || v.head !== head)
-      return Promise.reject(Error("The room changed during this admission."));
+    if (!v) throw Error("The room is not open.");
     scheduleFreshness();
-    return freshBook.ready(
+    await freshBook.ready(
       v,
       AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     );
@@ -1106,8 +1105,7 @@ export async function createDynamicGroup(
     if (
       !v ||
       v.host !== self ||
-      v.door?.state !== "on" ||
-      v.doorStale ||
+      !doorCurrent(v) ||
       f.member !== from ||
       f.head !== v.head
     )
@@ -1133,6 +1131,34 @@ export async function createDynamicGroup(
   const stalledHolders = new Map<string, number>();
   // Door sessions this browser forwards (holder) or answers (coordinator).
   const doorLinks = new Map<string, LinkCarrier>();
+  /** The coordinator's side of one door arrival. A newcomer is offered a
+   * link only once a quorum signed that this head is current; a returning
+   * member needs no current door. */
+  async function admitAtDoor(
+    carrier: IntroductionCarrier,
+    request: DoorRequest,
+    knockId: string,
+    signal: AbortSignal,
+  ) {
+    const v = view;
+    if (!v || v.host !== self || v.door?.state !== "on")
+      throw Error("The door is closed.");
+    if (request.kind === "join" && !doorCurrent(v))
+      throw Error("The door's words are stale.");
+    if (doorCurrent(v)) await freshQuorum(signal);
+    if (view !== v) throw Error("The room changed during this admission.");
+    await admitThroughCarrier(carrier, request, {
+      group: api,
+      module: envelopeModule,
+      anchor: v.anchor,
+      coordinator: self,
+      signer,
+      knockId,
+      door: v.door.epoch,
+      wasmBinary,
+      signal,
+    });
+  }
   /** Run a door arrival's exchange: here when this browser coordinates,
    * otherwise in-band through its link to the coordinator, unread. */
   async function doorAdmit(
@@ -1145,20 +1171,8 @@ export async function createDynamicGroup(
     if (!v || v.door?.state !== "on" || !localMember())
       throw Error("The door is closed.");
     if (v.host === self) {
-      const door = v.door.epoch;
       await queueAdmission(() =>
-        admitThroughCarrier(carrier, request, {
-          group: api,
-          module: envelopeModule,
-          anchor: v.anchor,
-          coordinator: self,
-          signer,
-          knockId,
-          door,
-          statement: currentStatement,
-          wasmBinary,
-          signal,
-        }),
+        admitAtDoor(carrier, request, knockId, signal),
       );
       return;
     }
@@ -1241,25 +1255,11 @@ export async function createDynamicGroup(
     );
     doorLinks.set(knock, link);
     forwarders.set(knock, from);
-    const door = v.door.epoch;
     const signal = AbortSignal.any([
       lifetime.signal,
       AbortSignal.timeout(58_000),
     ]);
-    void queueAdmission(() =>
-      admitThroughCarrier(link, request, {
-        group: api,
-        module: envelopeModule,
-        anchor: v.anchor,
-        coordinator: self,
-        signer,
-        knockId: knock,
-        door,
-        statement: currentStatement,
-        wasmBinary,
-        signal,
-      }),
-    )
+    void queueAdmission(() => admitAtDoor(link, request, knock, signal))
       .catch((cause: unknown) => {
         // The sealed answer never came: the holder, or the arrival behind
         // it, held the room's admissions up. Its next ones wait a minute.
@@ -1958,12 +1958,18 @@ export async function createDynamicGroup(
               signer,
               sponsor.door,
             );
+            // A door arrival is shown, with the chain, that this head is
+            // the room's current one.
+            const fresh = sponsor.throughDoor
+              ? freshBook.attestation(view)
+              : undefined;
             await edge.send({
               kind: "welcome",
               genesis: chain.genesis,
               epoch: view.epoch,
               head: view.head,
               grant,
+              ...(fresh && { fresh }),
             });
           } else if (view && localMember() && member(remote.identity)) {
             await edge.send({
@@ -2767,9 +2773,25 @@ export async function createDynamicGroup(
     base?: RollingView;
     genesis: RollingGenesis;
     grant?: RollingGrant;
+    /** Members' freshness signatures, as the coordinator's welcome had them. */
+    fresh?: unknown;
     timeout?: ReturnType<typeof setTimeout>;
   };
   const syncing = new Map<DynamicGroupLink, Sync>();
+  // The door each arriving link came through, for the check at its head.
+  const arrivalDoors = new WeakMap<DynamicGroupLink, AdmissionDoor>();
+  /** Why this browser's own admission was refused, for waitForAdmission. */
+  let admissionRefusal: unknown;
+  /** A step of this browser's own admission over `edge`: a refusal is kept
+   * for the page before the link closes. */
+  async function admissionStep(s: Sync, step: Promise<void>) {
+    try {
+      await step;
+    } catch (cause) {
+      if (s.grant) admissionRefusal ??= cause;
+      throw cause;
+    }
+  }
   function clearSync(edge: DynamicGroupLink) {
     const s = syncing.get(edge);
     if (s) clearTimeout(s.timeout);
@@ -2803,18 +2825,23 @@ export async function createDynamicGroup(
           ? view !== s.base || !verified.paused?.some((m) => same(m, contact))
           : !!view) ||
         !invite ||
-        invite.head !== verified.head ||
-        (guestTicket &&
-          (verified.invitation !== guestTicket.ticket ||
-            verified.invitationParent !== guestTicket.parent)) ||
-        verified.host !== edge.peer?.identity ||
-        verified.roomId !== groupId ||
-        !same(
-          verified.members.find((m) => m.identity === verified.host)!,
-          edge.peer,
-        )
+        !edge.peer
       )
         throw Error("This invitation belongs to another host.");
+      // The one admission check, whatever door carried this link here.
+      await verifyAdmissionHead({
+        verified,
+        roomId: groupId,
+        head: invite.head,
+        peer: edge.peer,
+        ticket: guestTicket,
+        grant: s.grant,
+        door: arrivalDoors.get(edge),
+        returning: !!s.base,
+        fresh: s.fresh,
+      });
+      if (closed || syncing.has(edge) || (s.base ? view !== s.base : !!view))
+        return;
       observeRollingView(signer, verified);
       const proof = await proveRollingJoin(
         verified,
@@ -3237,8 +3264,10 @@ export async function createDynamicGroup(
         clearSync(edge);
         return;
       }
-      await s.suffix.accept(f);
-      await endPage(edge, s);
+      await admissionStep(
+        s,
+        s.suffix.accept(f).then(() => endPage(edge, s)),
+      );
       return;
     }
     const joining = view ? returnOffers.get(edge) : guestInvite;
@@ -3256,10 +3285,11 @@ export async function createDynamicGroup(
         base: view,
         genesis: chain?.genesis ?? (f.genesis as RollingGenesis),
         grant: f.grant as RollingGrant,
+        fresh: f.fresh,
         suffix: new HistorySuffix(base, joining.head, f.epoch),
       };
       syncing.set(edge, s);
-      await endPage(edge, s);
+      await admissionStep(s, endPage(edge, s));
       return;
     }
     if (
@@ -4363,13 +4393,17 @@ export async function createDynamicGroup(
     async waitForAdmission(invite, signal) {
       const active = AbortSignal.any([signal, lifetime.signal]);
       for (;;) {
-        active.throwIfAborted();
         if (
           invite.groupId !== groupId ||
           (view && view.anchor !== invite.anchor)
         )
           throw Error("The admission belongs to another group.");
         if (admittedInviteId === invite.id && localMember()) return;
+        // This browser's own refusal of the room is the reason to report,
+        // ahead of whatever ended the wait.
+        if (admissionRefusal) throw admissionRefusal;
+        active.throwIfAborted();
+        if (joinFailed) throw Error("The room did not admit this browser.");
         if (
           guestInvite?.id !== invite.id ||
           guestInvite.anchor !== invite.anchor
@@ -4597,16 +4631,18 @@ export async function createDynamicGroup(
       const acceptsReturn = !!(
         roomReturn &&
         !checkingReturnHead &&
-        options.recovery &&
+        (options.recovery || roomReturn === "door") &&
         view &&
         view.host === self &&
         (roomReturn === "members-only"
           ? recoveryContact?.coordinator === self &&
             recoveryContact.route === "members" &&
             !view.reusableInvitation
-          : view.reusableInvitation &&
-            view.invitation &&
-            ticket === view.invitation) &&
+          : roomReturn === "door"
+            ? door !== undefined
+            : view.reusableInvitation &&
+              view.invitation &&
+              ticket === view.invitation) &&
         localMember() &&
         !leaveToken &&
         !sponsor &&
@@ -4636,7 +4672,10 @@ export async function createDynamicGroup(
       const active: Sponsor = {
         target,
         acceptsReturn,
-        returnOnly: roomReturn === "members-only" || (!canAdd && !target),
+        returnOnly:
+          roomReturn === "members-only" ||
+          roomReturn === "door" ||
+          (!canAdd && !target),
         id,
         expiresAt,
         edge,
@@ -4644,7 +4683,9 @@ export async function createDynamicGroup(
         done: deferred<boolean>(),
         voted: false,
         accepting: false,
-        ...(door !== undefined && !target && { door }),
+        // A returning seat's grant names no door: its seat is its authority.
+        ...(door !== undefined && !target && roomReturn !== "door" && { door }),
+        ...(door !== undefined && { throughDoor: true as const }),
       };
       sponsor = active;
       admissionTimer = setTimeout(() => {
@@ -4692,7 +4733,7 @@ export async function createDynamicGroup(
         throw e;
       }
     },
-    async answerInvite(invite, trusted, ticket, returning = false) {
+    async answerInvite(invite, trusted, ticket, returning = false, door) {
       live();
       const issuer = rollingMember(trusted);
       if (
@@ -4727,6 +4768,8 @@ export async function createDynamicGroup(
             doorDirectory?.ensure();
       const expiresAt = deadline(invite.expiresAt),
         edge = make(false, invite.anchor);
+      if (door) arrivalDoors.set(edge, door);
+      admissionRefusal = undefined;
       if (returning) {
         recoveryEdges.add(edge);
         returnOffers.set(edge, invite);

@@ -44,6 +44,16 @@ export function historyPage(
     last: end === cert.votes.length,
   };
 }
+/** The most certificates one sync reads: a bound on the work a peer can
+ * ask of this browser, far above any room's history. */
+export const GROUP_HISTORY_MAX = 65_536;
+/**
+ * The certified changes from a view this browser already verified (the
+ * founding record for a newcomer, its stored head for a returning member)
+ * to a head a peer named. Each page must extend the head reached so far, so
+ * a history that forks from the base is never read; a head that precedes
+ * the base, or differs from it at the same height, is refused at once.
+ */
 export class HistorySuffix {
   readonly certificates: RollingCertificate[] = [];
   private reader?: Awaited<ReturnType<typeof beginRollingCertificate>>;
@@ -57,6 +67,8 @@ export class HistorySuffix {
     if (
       !Number.isSafeInteger(targetEpoch) ||
       targetEpoch < base.epoch ||
+      targetEpoch - base.epoch > GROUP_HISTORY_MAX ||
+      (targetEpoch === base.epoch && target !== base.head) ||
       !isRollingDigest(target)
     )
       throw Error("Invalid room history cursor.");

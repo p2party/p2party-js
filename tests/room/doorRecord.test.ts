@@ -14,7 +14,6 @@ import {
   proveRollingJoin,
   rollingDoor,
   signDoorConsent,
-  verifyDoorAdmission,
   verifyRollingChain,
   verifyRollingProposal,
   type RollingChain,
@@ -105,14 +104,6 @@ describe("the room's certified door record", () => {
       founder.card.identity,
       guest.card.identity,
     ]);
-    // The arrival's own check of its admission.
-    await verifyDoorAdmission(chain, guest.card, commitment, doorKey);
-    await expect(
-      verifyDoorAdmission(chain, guest.card, randomHex(64), doorKey),
-    ).rejects.toThrow();
-    await expect(
-      verifyDoorAdmission(chain, guest.card, commitment, key()),
-    ).rejects.toThrow();
     // The whole chain verifies again from its bytes.
     const copy = JSON.parse(JSON.stringify(chain)) as RollingChain;
     expect((await verifyRollingChain(copy)).doorEntrants).toEqual([

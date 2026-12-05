@@ -9,6 +9,14 @@ export const connectionProblemWords = {
   "relay-unreachable":
     "This network blocks the connection entirely. Try another network.",
   full: "Private introductions are full right now.",
+  "door-absent": "Nobody holding this door is online. This page keeps trying.",
+  "door-pin": "The PIN did not match. Check the room's words and PIN.",
+  "door-squatted":
+    "Another browser answers at this room's door. It may not be the room you expect.",
+  "door-unproven":
+    "The room behind this door could not prove who admits its members. You were not added to it.",
+  "door-stale":
+    "The room did not confirm that this door is current. Ask for its new words.",
 } as const;
 
 export type ConnectionProblem = keyof typeof connectionProblemWords;
@@ -19,6 +27,45 @@ export class IntroductionError extends Error {
     cause?: unknown,
   ) {
     super(connectionProblemWords[problem], { cause });
+  }
+}
+
+/** Nobody holds the door at any instance that ranks for it. */
+export class DoorAbsent extends IntroductionError {
+  constructor() {
+    super("door-absent");
+    this.name = "DoorAbsent";
+  }
+}
+/** The door's holder did not confirm the PIN. */
+export class DoorPinRefused extends IntroductionError {
+  constructor() {
+    super("door-pin");
+    this.name = "DoorPinRefused";
+  }
+}
+/** Two browsers answer at the door, or the one that answers does not hold
+ * the room's certified door key. */
+export class DoorSquatted extends IntroductionError {
+  constructor(cause?: unknown) {
+    super("door-squatted", cause);
+    this.name = "DoorSquatted";
+  }
+}
+/** The certified chain did not show the coordinator this browser was sent
+ * to as the room's: someone substituted it. */
+export class DoorCoordinatorUnproven extends IntroductionError {
+  constructor(cause?: unknown) {
+    super("door-unproven", cause);
+    this.name = "DoorCoordinatorUnproven";
+  }
+}
+/** The head a newcomer was shown has a stale door, or too few of its
+ * members signed recently that it is the room's current head. */
+export class DoorNotCurrent extends IntroductionError {
+  constructor(cause?: unknown) {
+    super("door-stale", cause);
+    this.name = "DoorNotCurrent";
   }
 }
 

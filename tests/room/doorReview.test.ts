@@ -7,47 +7,34 @@ import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
 import * as sdk from "../../src/session";
 import {
-  applyRollingCertificate,
   authorizeRollingJoin,
-  certifyRollingChange,
   doorHolders,
   nextDoor,
-  proveRollingJoin,
   rollingDeparture,
   rollingDoor,
   signDoorConsent,
-  type RollingProposal,
 } from "../../src/room/rollingGroupMembership";
 import {
-  admitThroughCarrier,
-  DoorCoordinatorUnproven,
-  DoorSquatted,
   enterThroughDoor,
-  joinThroughCarrier,
   LinkCarrier,
   LINK_CARRIER_RECORDS,
-  memoryCarriers,
-  readHello,
-  signHello,
-  verifyInvitationStatement,
   type DoorInstance,
 } from "../../src/room/doorAdmission";
+import { DoorSquatted } from "../../src/room/connectionProblems";
 import {
   DoorFreshnessBook,
-  doorQuorum,
-  headOf,
-  readClaimedHead,
   signDoorFreshness,
-  statementDigest,
+  verifyDoorFreshness,
 } from "../../src/room/doorFreshness";
+import { verifyAdmissionHead } from "../../src/room/linkAdmission";
 import {
   BASE64URL,
   DoorKnockEnded,
   fromBase64Url,
 } from "../../src/room/doorSignaling";
 import { doorRank, iceUrlHost, operatorHosts } from "../../src/room/doorKeeper";
+import { DoorNotCurrent } from "../../src/room/connectionProblems";
 import { FakeDoorServers } from "./support/doorFakes";
-import type { DoorChannel } from "../../src/room/doorSession";
 import { Room } from "./support/doorRoom";
 import { member, randomHex } from "./support/rollingGroup";
 
@@ -164,38 +151,7 @@ describe("finding 3: an unasked replacement under the certified key", () => {
     room.connect = (url) => servers.connect(url, origins[0]);
     // An entrant that consented to hold the door.
     const arrival = await room.arrival("Entrant");
-    const [host, guest] = memoryCarriers();
-    const knock = crypto
-      .getRandomValues(new Uint8Array(16))
-      .toBase64(BASE64URL);
-    const session = await room.sessionProof();
-    await Promise.all([
-      admitThroughCarrier(
-        host,
-        { t: "request", kind: "join" },
-        {
-          group: room.group,
-          module: sdk,
-          anchor: room.view.anchor,
-          coordinator: room.founder.card.identity,
-          signer: room.founder.signer,
-          knockId: knock,
-          door: room.view.door!.epoch,
-          statement: async () => session.statement,
-          wasmBinary,
-          signal: AbortSignal.timeout(30_000),
-        },
-      ),
-      joinThroughCarrier(guest, {
-        group: async () => arrival.group,
-        module: sdk,
-        anchor: room.view.anchor,
-        knockId: knock,
-        door: session.proof,
-        wasmBinary,
-        signal: AbortSignal.timeout(30_000),
-      }),
-    ]);
+    await room.admit(arrival);
     const entrant = arrival.guest.card.identity;
     expect(doorHolders(room.view)).toContain(entrant);
     const passes: string[] = [];
@@ -349,33 +305,9 @@ describe("finding 2: squatters at lower ranks", () => {
 describe("finding 3: a member that leaves for good makes the door stale", () => {
   async function departed() {
     const room = await Room.create();
-    const certify = async (
-      p: RollingProposal,
-      evidence?: (id: string) => Record<string, unknown> | undefined,
-    ) => {
-      const voters = [...room.devices.values()].filter((d) =>
-        room.view.members.some((m) => m.identity === d.card.identity),
-      );
-      const votes = await Promise.all(
-        voters.map((d) =>
-          d.voter.vote(room.view, p, evidence?.(d.card.identity) as never),
-        ),
-      );
-      const cert = await certifyRollingChange(room.view, p, votes);
-      room.chain.certificates.push(cert);
-      room.view = await applyRollingCertificate(room.view, cert);
-    };
+    const certify = room.certify.bind(room);
     // Two members admitted by link (no door), one of whom leaves.
-    const extras = [await member("Extra 1"), await member("Extra 2")];
-    for (const extra of extras) {
-      room.devices.set(extra.card.identity, extra);
-      const grant = await authorizeRollingJoin(
-        room.view,
-        extra.card,
-        room.founder.signer,
-      );
-      await certify(await proveRollingJoin(room.view, grant, extra.signer));
-    }
+    const extras = [await room.join("Extra 1"), await room.join("Extra 2")];
     const extra = extras[1];
     const leaving = extra.card.identity;
     const evidence = (id: string) =>
@@ -396,26 +328,25 @@ describe("finding 3: a member that leaves for good makes the door stale", () => 
     );
     expect(room.view.doorStale).toBeUndefined();
     const fresh = await departed();
-    const oldView = fresh.room.view;
+    const before = await fresh.room.fresh();
     await fresh.certify(
       rollingDeparture(fresh.room.view, fresh.extra.card.identity),
       fresh.evidence,
     );
     expect(fresh.room.view.doorStale).toBe(true);
-    // Nobody signs the stale door's statement, and none is accepted for it.
+    // Nobody signs a head whose door is stale, the coordinator keeps no
+    // signature for it, and a newcomer accepts none, not even the ones
+    // members made for the head before it.
     const stale = fresh.room.view;
     await expect(
       signDoorFreshness(stale, fresh.room.founder.signer),
-    ).rejects.toThrow("no current door");
+    ).rejects.toBeInstanceOf(DoorNotCurrent);
     const book = new DoorFreshnessBook();
-    expect(await book.add(stale, {})).toBe(false);
-    expect(book.statement(stale)).toBeUndefined();
-    await expect(
-      readClaimedHead(
-        { ...headOf(oldView), doorCurrent: false, signatures: [] },
-        { locatorCommitment: fresh.room.words.locatorCommitment },
-      ),
-    ).rejects.toThrow("malformed");
+    expect(await book.add(stale, before![0])).toBe(false);
+    expect(book.attestation(stale)).toBeUndefined();
+    await expect(verifyDoorFreshness(stale, before)).rejects.toBeInstanceOf(
+      DoorNotCurrent,
+    );
     // No admission through the stale door: the grant itself is refused.
     const late = await member("Late");
     await expect(
@@ -454,132 +385,30 @@ describe("finding 3: a member that leaves for good makes the door stale", () => 
       ),
     );
     expect(fresh.room.view.doorStale).toBeUndefined();
-    // The new door's statement is signed; the old door's is refused.
+    // The new door's head is signed again; an arrival that knocked with the
+    // old words finds another door at that head.
     const rotated = fresh.room.view;
-    const statement = {
-      ...headOf(rotated),
-      signatures: await Promise.all(
-        [...fresh.room.devices.values()]
-          .filter((d) =>
-            rotated.members.some((m) => m.identity === d.card.identity),
-          )
-          .map((d) => signDoorFreshness(rotated, d.signer)),
-      ),
+    const signatures = await fresh.room.fresh();
+    await verifyDoorFreshness(rotated, signatures);
+    const at = {
+      verified: rotated,
+      roomId: rotated.roomId,
+      head: rotated.head,
+      peer: fresh.room.host(),
+      grant: { door: rotated.door!.epoch },
+      returning: false,
+      fresh: signatures,
     };
-    await readClaimedHead(statement, {
-      locatorCommitment: rotated.door!.locatorCommitment!,
-    });
-    await expect(
-      readClaimedHead(statement, {
-        locatorCommitment: fresh.room.words.locatorCommitment,
-      }),
-    ).rejects.toThrow("not of this door's room");
-  });
-});
-
-describe("finding 6: the arrival checks who admits it before it seals anything", () => {
-  test("a holder that names another coordinator is caught before any description", async () => {
-    const room = await Room.create();
-    const arrival = await room.arrival("Arrival");
-    // A malicious holder substitutes itself: the invitation names a member
-    // that is not the room's coordinator at its head.
-    const holder = await member("Holder");
-    const real = room.group.createInvite;
-    room.group.createInvite = async (...args) => ({
-      ...(await real(...args)),
-      coordinator: holder.card,
-      description: {
-        type: "offer",
-        sdp: (await real(...args)).description.sdp.replace(
-          /a=fingerprint:sha-256 [0-9A-F:]+/u,
-          `a=fingerprint:sha-256 ${holder.card.fingerprint.toUpperCase().match(/../g)!.join(":")}`,
-        ),
+    await verifyAdmissionHead({
+      ...at,
+      door: {
+        locatorCommitment: rotated.door!.locatorCommitment!,
+        doorKey: rotated.door!.doorKey!,
       },
     });
-    const [host, guest] = memoryCarriers();
-    const knock = crypto
-      .getRandomValues(new Uint8Array(16))
-      .toBase64(BASE64URL);
-    const session = await room.sessionProof();
-    let created = false;
-    const results = await Promise.allSettled([
-      admitThroughCarrier(
-        host,
-        { t: "request", kind: "join" },
-        {
-          group: room.group,
-          module: sdk,
-          anchor: room.view.anchor,
-          coordinator: room.founder.card.identity,
-          signer: room.founder.signer,
-          knockId: knock,
-          door: room.view.door!.epoch,
-          statement: async () => session.statement,
-          wasmBinary,
-          signal: AbortSignal.timeout(5000),
-          answerMs: 2000,
-        },
-      ),
-      joinThroughCarrier(guest, {
-        group: async () => {
-          created = true;
-          return arrival.group;
-        },
-        module: sdk,
-        anchor: room.view.anchor,
-        knockId: knock,
-        door: session.proof,
-        wasmBinary,
-        signal: AbortSignal.timeout(5000),
-      }),
-    ]);
-    expect(results[1].status).toBe("rejected");
-    expect((results[1] as PromiseRejectedResult).reason).toBeInstanceOf(
-      DoorCoordinatorUnproven,
-    );
-    // The arrival made no group, so no description and no candidate.
-    expect(created).toBe(false);
-  });
-
-  test("a proof of another door's room is refused", async () => {
-    const room = await Room.create();
-    const arrival = await room.arrival("Arrival");
-    const [host, guest] = memoryCarriers();
-    const knock = crypto
-      .getRandomValues(new Uint8Array(16))
-      .toBase64(BASE64URL);
-    const session = await room.sessionProof();
-    const results = await Promise.allSettled([
-      admitThroughCarrier(
-        host,
-        { t: "request", kind: "join" },
-        {
-          group: room.group,
-          module: sdk,
-          anchor: room.view.anchor,
-          coordinator: room.founder.card.identity,
-          signer: room.founder.signer,
-          knockId: knock,
-          door: room.view.door!.epoch,
-          statement: async () => session.statement,
-          wasmBinary,
-          signal: AbortSignal.timeout(5000),
-          answerMs: 2000,
-        },
-      ),
-      joinThroughCarrier(guest, {
-        group: async () => arrival.group,
-        module: sdk,
-        anchor: room.view.anchor,
-        knockId: knock,
-        door: { ...session.proof, locatorCommitment: "0".repeat(128) },
-        wasmBinary,
-        signal: AbortSignal.timeout(5000),
-      }),
-    ]);
-    expect((results[1] as PromiseRejectedResult).reason).toBeInstanceOf(
-      DoorCoordinatorUnproven,
-    );
+    await expect(
+      verifyAdmissionHead({ ...at, door: fresh.room.door() }),
+    ).rejects.toBeInstanceOf(DoorSquatted);
   });
 });
 
@@ -623,193 +452,6 @@ describe("finding 9: ICE hosts", () => {
         },
       }).sort(),
     ).toEqual(["2001:db8::7", "door.test", "signal.door.test"]);
-  });
-});
-
-describe("the head statement: a recent quorum of the head's members", () => {
-  /** A room of `size` members with the door on. */
-  async function sized(size: number) {
-    const room = await Room.create();
-    for (let i = 1; i < size; i++) {
-      const extra = await member("Member " + String(i));
-      room.devices.set(extra.card.identity, extra);
-      const grant = await authorizeRollingJoin(
-        room.view,
-        extra.card,
-        room.founder.signer,
-      );
-      const p = await proveRollingJoin(room.view, grant, extra.signer);
-      const voters = [...room.devices.values()].filter((d) =>
-        room.view.members.some((m) => m.identity === d.card.identity),
-      );
-      const votes = await Promise.all(
-        voters.map((d) => d.voter.vote(room.view, p)),
-      );
-      const cert = await certifyRollingChange(room.view, p, votes);
-      room.chain.certificates.push(cert);
-      room.view = await applyRollingCertificate(room.view, cert);
-    }
-    return room;
-  }
-  /** An arrival's check of `statement`, which its completed session's
-   * hello covered (or `covered`, when the hello covered another). */
-  const check = async (room: Room, statement: unknown, covered = statement) =>
-    verifyInvitationStatement(
-      await room.group.createInvite(undefined, undefined, false, undefined, {
-        door: room.view.door!.epoch,
-      }),
-      statement,
-      {
-        locatorCommitment: room.words.locatorCommitment,
-        doorKey: room.view.door!.doorKey!,
-        epoch: room.view.door!.epoch,
-        statement: await statementDigest(covered),
-      },
-    );
-  const signedBy = async (room: Room, count: number, at = Date.now()) => {
-    const full = await room.attest(at);
-    return { ...full, signatures: full.signatures.slice(0, count) };
-  };
-
-  test("an honest statement passes; none, or a stale one, is refused", async () => {
-    const room = await sized(3);
-    expect(doorQuorum(room.view.members.length)).toBe(2);
-    await check(room, await room.attest());
-    await expect(check(room, undefined)).rejects.toBeInstanceOf(
-      DoorCoordinatorUnproven,
-    );
-    // Replayed: signed nine minutes ago, past three minutes and the skew.
-    await expect(
-      check(room, await room.attest(Date.now() - 9 * 60_000)),
-    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
-  });
-
-  test("a removed member cannot gather a current quorum for its old head", async () => {
-    const room = await sized(3);
-    const removed = [...room.devices.values()].find(
-      (d) => d.card.identity !== room.founder.card.identity,
-    )!;
-    // It signs the old head itself today; the others moved on and sign only
-    // their new head, so one signature of three is all it has.
-    const statement = {
-      ...headOf(room.view),
-      signatures: [await signDoorFreshness(room.view, removed.signer)],
-    };
-    await expect(check(room, statement)).rejects.toBeInstanceOf(
-      DoorCoordinatorUnproven,
-    );
-  });
-
-  test("one member offline closes no door, in a room of two or of five", async () => {
-    const two = await sized(2);
-    expect(doorQuorum(2)).toBe(1);
-    await check(two, await signedBy(two, 1));
-    const five = await sized(5);
-    expect(doorQuorum(5)).toBe(3);
-    await check(five, await signedBy(five, 4));
-    await check(five, await signedBy(five, 3));
-    await expect(check(five, await signedBy(five, 2))).rejects.toBeInstanceOf(
-      DoorCoordinatorUnproven,
-    );
-  });
-
-  test("an altered statement, or a coordinator outside it, is refused", async () => {
-    const room = await sized(3);
-    const honest = await room.attest();
-    // Members listed differently: their signatures no longer verify.
-    await expect(
-      check(room, { ...honest, members: [...honest.members].reverse() }),
-    ).rejects.toBeInstanceOf(DoorCoordinatorUnproven);
-    const outsider = await member("Outsider");
-    await expect(
-      readClaimedHead(
-        { ...honest, coordinator: outsider.card },
-        { locatorCommitment: room.words.locatorCommitment },
-      ),
-    ).rejects.toThrow("not one of its members");
-  });
-
-  test("a self-made statement with invented members is refused at another locator", async () => {
-    const room = await sized(1);
-    // Anyone can found a room and sign its statement with members of its
-    // own: it passes only for a door whose locator it commits to.
-    const forged = await room.attest();
-    await expect(
-      readClaimedHead(forged, { locatorCommitment: "0".repeat(128) }),
-    ).rejects.toThrow("not of this door's room");
-  });
-
-  test("a statement the session's hello does not cover is refused", async () => {
-    const room = await sized(3);
-    const honest = await room.attest();
-    const other = await room.attest(Date.now() - 1000);
-    await expect(check(room, honest, other)).rejects.toBeInstanceOf(
-      DoorCoordinatorUnproven,
-    );
-    // Delivered outside a completed session: nothing covers it.
-    await expect(check(room, honest, null)).rejects.toBeInstanceOf(
-      DoorCoordinatorUnproven,
-    );
-  });
-
-  test("a hello signed over one statement does not cover another", async () => {
-    const room = await sized(2);
-    const channel = {
-      binding: crypto.getRandomValues(new Uint8Array(64)),
-    } as DoorChannel;
-    const covered = await statementDigest(await room.attest());
-    const hello = await signHello(
-      channel,
-      room.view.anchor,
-      room.view.door!,
-      room.doorKey,
-      covered,
-    );
-    expect(
-      (await readHello(channel, hello, room.words.locatorCommitment)).statement,
-    ).toBe(covered);
-    const swapped = { ...hello, statement: "0".repeat(128) };
-    await expect(
-      readHello(channel, swapped, room.words.locatorCommitment),
-    ).rejects.toBeInstanceOf(DoorSquatted);
-  });
-
-  test("a link arrival refuses a statement for another anchor", async () => {
-    const room = await sized(2);
-    const honest = await room.attest();
-    const knowledge = { locatorCommitment: room.words.locatorCommitment };
-    await readClaimedHead(honest, { ...knowledge, anchor: room.view.anchor });
-    await expect(
-      readClaimedHead(honest, { ...knowledge, anchor: "a".repeat(128) }),
-    ).rejects.toThrow("not of this door's room");
-  });
-
-  test("the coordinator's book keeps the newest signature of each member of its head", async () => {
-    const room = await sized(3);
-    const book = new DoorFreshnessBook();
-    const devices = [...room.devices.values()];
-    expect(book.statement(room.view)).toBeUndefined();
-    await book.add(
-      room.view,
-      await signDoorFreshness(room.view, devices[0].signer),
-    );
-    expect(book.statement(room.view)).toBeUndefined();
-    // One by a non-member counts for nothing.
-    const outsider = await member("Outsider");
-    expect(
-      await book.add(
-        room.view,
-        await signDoorFreshness(room.view, outsider.signer),
-      ),
-    ).toBe(false);
-    const ready = book.ready(room.view, AbortSignal.timeout(2000));
-    await book.add(
-      room.view,
-      await signDoorFreshness(room.view, devices[1].signer),
-    );
-    const statement = await ready;
-    expect(statement.signatures.length).toBe(2);
-    await check(room, statement);
   });
 });
 

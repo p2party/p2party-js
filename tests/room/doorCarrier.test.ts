@@ -11,16 +11,11 @@ import {
 } from "../../src/room/doorAdmission";
 import { doorHolders } from "../../src/room/rollingGroupMembership";
 import { Room } from "./support/doorRoom";
-import type { DoorHeadStatement } from "../../src/room/doorFreshness";
 
 const knockId = () =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url");
 const signal = () => AbortSignal.timeout(30_000);
-const coordinate = (
-  room: Room,
-  knock: string,
-  statement: DoorHeadStatement,
-) => ({
+const coordinate = (room: Room, knock: string) => ({
   group: room.group,
   module: sdk,
   anchor: room.view.anchor,
@@ -28,7 +23,6 @@ const coordinate = (
   signer: room.founder.signer,
   knockId: knock,
   door: room.view.door!.epoch,
-  statement: async () => statement,
   wasmBinary,
   signal: signal(),
 });
@@ -39,18 +33,17 @@ describe("the door as an introduction carrier", () => {
     const arrival = await room.arrival("Arrival");
     const [host, guest] = memoryCarriers();
     const knock = knockId();
-    const session = await room.sessionProof();
     const [, joined] = await Promise.all([
       admitThroughCarrier(
         host,
         { t: "request", kind: "join" },
-        coordinate(room, knock, session.statement),
+        coordinate(room, knock),
       ),
       joinThroughCarrier(guest, {
         group: async () => arrival.group,
-        door: session.proof,
+        door: room.door(),
         module: sdk,
-        anchor: room.view.anchor,
+        room: { anchor: room.view.anchor },
         knockId: knock,
         wasmBinary,
         signal: signal(),
@@ -64,7 +57,6 @@ describe("the door as an introduction carrier", () => {
     const room = await Room.create();
     const arrival = await room.arrival("Arrival");
     const knock = knockId();
-    const session = await room.sessionProof();
     // Arrival <-> holder: the PIN session, here a plain carrier.
     const [holderEnd, arrivalEnd] = memoryCarriers();
     // Holder <-> coordinator: door-admit and door-reply records on their link.
@@ -97,7 +89,7 @@ describe("the door as an introduction carrier", () => {
         admitted = admitThroughCarrier(
           coordinatorLink,
           request,
-          coordinate(room, frame.knock, session.statement),
+          coordinate(room, frame.knock),
         );
         return;
       }
@@ -118,9 +110,9 @@ describe("the door as an introduction carrier", () => {
       ),
       joinThroughCarrier(arrivalEnd, {
         group: async () => arrival.group,
-        door: session.proof,
+        door: room.door(),
         module: sdk,
-        anchor: room.view.anchor,
+        room: { anchor: room.view.anchor },
         knockId: knock,
         wasmBinary,
         signal: signal(),
@@ -153,19 +145,18 @@ describe("the door as an introduction carrier", () => {
     const arrival = await room.arrival("Refused");
     const [host, guest] = memoryCarriers();
     const knock = knockId();
-    const session = await room.sessionProof();
     room.group.acceptAnswer = () => Promise.reject(Error("no quorum"));
     const results = await Promise.allSettled([
       admitThroughCarrier(
         host,
         { t: "request", kind: "join" },
-        coordinate(room, knock, session.statement),
+        coordinate(room, knock),
       ),
       joinThroughCarrier(guest, {
         group: async () => arrival.group,
-        door: session.proof,
+        door: room.door(),
         module: sdk,
-        anchor: room.view.anchor,
+        room: { anchor: room.view.anchor },
         knockId: knock,
         wasmBinary,
         signal: signal(),

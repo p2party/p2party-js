@@ -1120,38 +1120,3 @@ export function doorHolders(view: RollingView): string[] {
     seated.has(id),
   );
 }
-
-/**
- * What an arrival checks once admitted (spec section 3.1, step 8): the
- * certified chain holds an `add` for its card through the door, at a head
- * whose door record is open with its locator's commitment and the door key
- * that signed the holder's hello.
- */
-export async function verifyDoorAdmission(
-  chain: RollingChain,
-  member: RollingMember,
-  locatorCommitment: string,
-  doorKey: string,
-  anchor?: string,
-): Promise<RollingView> {
-  let view = await verifyRollingGenesis(chain.genesis, anchor);
-  let admitted = false;
-  for (const certificate of chain.certificates) {
-    const p = certificate.proposal;
-    if (
-      p.type === "add" &&
-      p.grant.member.identity === member.identity &&
-      p.grant.member.fingerprint === member.fingerprint
-    )
-      admitted =
-        p.grant.door !== undefined &&
-        view.door?.state === "on" &&
-        view.door.epoch === p.grant.door &&
-        view.door.locatorCommitment === locatorCommitment &&
-        view.door.doorKey === doorKey;
-    view = await applyRollingCertificate(view, certificate);
-  }
-  if (!admitted)
-    throw Error("The room did not certify this admission through its door.");
-  return view;
-}

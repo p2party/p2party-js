@@ -1,12 +1,16 @@
 /**
- * The words-and-PIN door as an introduction carrier (spec sections 3 and 8).
+ * A door as an introduction carrier (spec sections 3 and 8).
  *
- * Every door into a room runs the same invite, answer and "joined" exchange
- * between the coordinator and the newcomer over an {@link IntroductionCarrier}.
- * At the PIN door the carrier is the PIN session between the arrival and the
- * member holding the door; when that holder is not the coordinator, it
- * forwards the exchange in-band over its own link to the coordinator
- * (`door-admit`, `door-reply` and `door-cancel` records).
+ * A door only carries: it proves that both ends know a secret, hands a
+ * typed-PIN arrival the room's invitation, and takes the signalling of one
+ * WebRTC link between the arrival and the coordinator across an
+ * {@link IntroductionCarrier}. The room's admission runs over that link
+ * (linkAdmission.ts), as it does for an invitation link.
+ *
+ * At the words-and-PIN door the carrier is the PIN session between the
+ * arrival and the member holding the door; when that holder is not the
+ * coordinator, it forwards the exchange in-band over its own link to the
+ * coordinator (`door-admit`, `door-reply` and `door-cancel` records).
  *
  * The coordinator's first message carries a one-time admission prekey in the
  * envelope advertisement format (X25519, ML-KEM-1024 and HQC-5). The arrival
@@ -24,12 +28,12 @@ import {
   rollingInviteLink,
   rollingReplyText,
 } from "./rollingGroupInvite";
-import { verifyRollingSignature, type RollingSigner } from "./rollingGroupKeys";
 import {
-  doorRecord,
-  verifyDoorAdmission,
-  type DoorRecord,
-} from "./rollingGroupMembership";
+  isGroupIdentity,
+  verifyRollingSignature,
+  type RollingSigner,
+} from "./rollingGroupKeys";
+import { doorRecord, type DoorRecord } from "./rollingGroupMembership";
 import {
   DoorKnockEnded,
   DoorSignaling,
@@ -41,6 +45,7 @@ import {
   type DoorSigningKey,
 } from "./doorSignaling";
 import {
+  DoorBudgetExceeded,
   DoorHandshakeFailed,
   DoorRefusals,
   holdDoorSession,
@@ -49,12 +54,16 @@ import {
 } from "./doorSession";
 import { roomWasmBinary } from "./services";
 import {
-  readClaimedHead,
-  statementDigest,
-  type ClaimedHead,
-  type DoorHeadStatement,
-  type DoorKnowledge,
-} from "./doorFreshness";
+  DoorAbsent,
+  DoorCoordinatorUnproven,
+  DoorPinRefused,
+  DoorSquatted,
+} from "./connectionProblems";
+import {
+  packSuccessorProof,
+  verifySuccessorProof,
+  type AdmissionDoor,
+} from "./linkAdmission";
 
 /** One door of a room, as every carrier presents it (spec section 8). */
 export interface IntroductionCarrier {
@@ -76,9 +85,29 @@ export type DoorInstance = {
   roles: Pick<ServerDescriptor["roles"], "signal" | "lookup" | "relay">;
 };
 
+/** What an arrival asks of the room behind a door. `knows`: the coordinator
+ * its invitation names, when a link gave it one; a room whose coordinator
+ * has changed since answers with the proof of its successor. */
 export type DoorRequest =
-  | { t: "request"; kind: "join" }
+  | { t: "request"; kind: "join"; knows?: string }
   | { t: "request"; kind: "return"; seat: string };
+/** Read an untrusted door request, strictly. */
+export function doorRequest(value: unknown): DoorRequest {
+  const r = value as Partial<DoorRequest> & { knows?: unknown; seat?: unknown };
+  if (r?.t === "request" && r.kind === "return" && isGroupIdentity(r.seat))
+    return { t: "request", kind: "return", seat: r.seat };
+  if (
+    r?.t === "request" &&
+    r.kind === "join" &&
+    (r.knows === undefined || isGroupIdentity(r.knows))
+  )
+    return {
+      t: "request",
+      kind: "join",
+      ...(r.knows !== undefined && { knows: r.knows }),
+    };
+  throw Error("Invalid door request.");
+}
 
 const utf8 = new TextEncoder();
 const text = new TextDecoder("utf-8", { fatal: true });
@@ -196,26 +225,24 @@ export function channelCarrier(
 
 // --------------------------------------------------------------- hello
 
-/** What a holder's `hello` signs with the door key. */
-/** What a holder's hello signs with the door key: the session's binding,
- * the room and door it presents, and the digest of the statement it
- * delivers with the coordinator's invitation. */
+/** What a holder's hello signs with the door key: this session's binding
+ * and the room and door it presents. A browser that knows the door's words
+ * but not its certified key cannot make one, so it cannot sit between an
+ * arrival and the room's own door. */
 const helloBytes = (
   binding: Uint8Array<ArrayBuffer>,
   anchor: string,
   door: DoorRecord,
-  statement: string,
 ) =>
   new Blob([
     binding,
     json([
-      "p2party/door-hello/v2",
+      "p2party/door-hello/v3",
       anchor,
       door.epoch,
       door.locatorCommitment,
       door.doorKey,
       door.by,
-      statement,
     ]),
   ]).bytes();
 export async function signHello(
@@ -223,56 +250,32 @@ export async function signHello(
   anchor: string,
   door: DoorRecord,
   doorKey: DoorSigningKey,
-  statement: string,
 ) {
   return {
     t: "hello",
     anchor,
     door,
-    statement,
     sig: (
-      await signDoor(
-        doorKey,
-        await helloBytes(channel.binding, anchor, door, statement),
-      )
+      await signDoor(doorKey, await helloBytes(channel.binding, anchor, door))
     ).toBase64(BASE64URL),
   };
 }
-export class DoorSquatted extends Error {
-  constructor() {
-    super(
-      "Another browser answers at this room's door. It may not be the room you expect.",
-    );
-    this.name = "DoorSquatted";
-  }
-}
-/** The coordinator's proof did not show the invitation's coordinator as
- * the room's certified coordinator at its door: the holder substituted it. */
-export class DoorCoordinatorUnproven extends Error {
-  constructor(cause?: unknown) {
-    super(
-      "The door's room could not prove who admits members. Nothing was sent to it.",
-      { cause },
-    );
-    this.name = "DoorCoordinatorUnproven";
-  }
-}
 /**
- * Check a holder's hello against the words this arrival typed: signed with
- * the door key of a door record that commits to this locator, inside this
- * completed PIN session, over the digest of the statement it delivered.
+ * Check a holder's hello against the locator this arrival knocked at: signed
+ * with the door key of a door record that commits to it, inside this
+ * completed session. The hello only says which room and door the holder
+ * presents; that the room certifies this door record is checked against the
+ * chain, over the arrival's first link (linkAdmission.ts).
  */
 export async function readHello(
   channel: DoorChannel,
   message: Record<string, unknown>,
   locatorCommitment: string,
-): Promise<{ anchor: string; door: DoorRecord; statement: string }> {
+): Promise<{ anchor: string; door: DoorRecord }> {
   if (
     message.t !== "hello" ||
     typeof message.anchor !== "string" ||
     !/^[0-9a-f]{128}$/u.test(message.anchor) ||
-    typeof message.statement !== "string" ||
-    !/^[0-9a-f]{128}$/u.test(message.statement) ||
     typeof message.sig !== "string"
   )
     throw Error("The door did not introduce its room.");
@@ -282,17 +285,12 @@ export async function readHello(
     door.locatorCommitment !== locatorCommitment ||
     !(await verifyDoor(
       door.doorKey!,
-      await helloBytes(
-        channel.binding,
-        message.anchor,
-        door,
-        message.statement,
-      ),
+      await helloBytes(channel.binding, message.anchor, door),
       fromBase64Url(message.sig),
     ))
   )
     throw new DoorSquatted();
-  return { anchor: message.anchor, door, statement: message.statement };
+  return { anchor: message.anchor, door };
 }
 
 // --------------------------------------------------- admission prekey
@@ -423,70 +421,25 @@ export async function sealAdmission(
   }
 }
 
-// --------------------------------------------------- head statement
-
-/**
- * What an arrival holds from the door session it completed: its own
- * locator's commitment, the door key and epoch the holder's hello was signed
- * under, the digest of the statement that hello covers, and the room's
- * anchor when a link named it.
- */
-export type DoorSessionProof = DoorKnowledge & {
-  doorKey: string;
-  epoch: number;
-  statement: string;
-};
-/**
- * Check a coordinator's invitation against the head statement it came with,
- * before any description or candidate of this browser exists. The statement
- * must be the one the holder's hello covers inside the completed session,
- * a claimed head of this door's room (doorFreshness.ts readClaimedHead), and
- * name this invitation's room, head and coordinator (identity, connection
- * certificate and name) and the door the hello was signed under.
- */
-export async function verifyInvitationStatement(
-  invite: DynamicGroupInvite,
-  statement: unknown,
-  proof: DoorSessionProof,
-): Promise<ClaimedHead> {
-  try {
-    if ((await statementDigest(statement)) !== proof.statement)
-      throw Error("The statement is not the one the door's hello covers.");
-    const s = await readClaimedHead(statement, proof);
-    if (
-      invite.anchor !== s.anchor ||
-      s.roomId !== invite.groupId ||
-      s.head !== invite.head ||
-      s.coordinator.identity !== invite.coordinator.identity ||
-      s.coordinator.fingerprint !== invite.coordinator.fingerprint ||
-      (s.coordinator.name ?? "") !== (invite.coordinator.name ?? "") ||
-      s.door.doorKey !== proof.doorKey ||
-      s.door.epoch !== proof.epoch
-    )
-      throw Error("The invitation names another room, door or coordinator.");
-    return s;
-  } catch (error) {
-    throw new DoorCoordinatorUnproven(error);
-  }
-}
-
 // ------------------------------------------------ the shared exchange
 
 /** The part of a room the exchange uses. */
 export type AdmittingGroup = Pick<
   DynamicGroup,
-  "createInvite" | "acceptAnswer" | "cancelInvite"
+  "createInvite" | "acceptAnswer" | "cancelInvite" | "checkpoint"
 >;
 export type JoiningGroup = Pick<
   DynamicGroup,
-  "answerInvite" | "waitForAdmission" | "checkpoint" | "contact"
+  "answerInvite" | "waitForAdmission" | "contact"
 >;
 const RETURN_PREFIX = "p2party-room-return/v1\n";
 
 /**
- * The coordinator's side of an admission over any carrier: an invitation
- * with a one-time admission prekey, the sealed answer, then "joined" once
- * the room certified the newcomer.
+ * The coordinator's side of a door session. The door is only a carrier: it
+ * takes the coordinator's offer of one WebRTC link to the arrival, with a
+ * one-time prekey, and brings back the arrival's answer sealed to that
+ * prekey. Who the arrival is, and whether the room admits it, is decided
+ * over that link by the room's one admission (linkAdmission.ts).
  */
 export async function admitThroughCarrier(
   carrier: IntroductionCarrier,
@@ -500,11 +453,6 @@ export async function admitThroughCarrier(
     knockId: string;
     /** The door epoch the grant names. */
     door: number;
-    /** The head statement members signed recently, for this head. */
-    statement: (
-      head: string,
-      signal: AbortSignal,
-    ) => Promise<DoorHeadStatement>;
     wasmBinary?: ArrayBuffer | Uint8Array;
     signal: AbortSignal;
     /** How long the newcomer has to answer the invitation. */
@@ -513,24 +461,32 @@ export async function admitThroughCarrier(
 ): Promise<void> {
   const returning = request.kind === "return";
   const invite = await options.group.createInvite(
-    returning ? request.seat : undefined,
+    undefined,
     undefined,
     false,
-    undefined,
+    returning ? "door" : undefined,
     { door: options.door },
   );
   let prekey: AdmissionPrekey | undefined;
   try {
-    const [made, statement] = await Promise.all([
+    // An arrival whose invitation names an earlier coordinator is shown,
+    // before it answers, the chain that certifies this one, when it fits.
+    const successor =
+      request.kind === "join" &&
+      request.knows !== undefined &&
+      request.knows !== options.coordinator;
+    const [made, proof] = await Promise.all([
       admissionPrekey(options.module, options),
-      options.statement(invite.head, options.signal),
+      successor
+        ? packSuccessorProof(options.group.checkpoint()?.chain)
+        : undefined,
     ]);
     prekey = made;
     await carrier.send(
       json({
         invite: rollingInviteLink(invite),
         prekey: prekey.advert.toBase64(BASE64URL),
-        statement,
+        ...(proof && { proof: proof.toBase64(BASE64URL) }),
       }),
     );
     // A holder or newcomer that stalls holds up every other admission:
@@ -563,6 +519,8 @@ export async function admitThroughCarrier(
       back ? reply.slice(RETURN_PREFIX.length) : reply,
       invite,
     );
+    if (returning && answer.member.identity !== request.seat)
+      throw Error("The answer is for another seat.");
     await options.group.acceptAnswer(answer, answer.member, back);
     await carrier.send(json({ joined: true }));
   } catch (error) {
@@ -580,21 +538,45 @@ export async function admitThroughCarrier(
   }
 }
 
-/** The newcomer's side of the exchange. Resolves once it is a member. */
+/**
+ * What an arrival holds of the room before any link: its anchor always (a
+ * link names it; at the typed door the holder's hello does, inside the
+ * completed session), and the room id, the head and the coordinator when a
+ * link named them.
+ */
+export type KnownRoom = {
+  anchor: string;
+  groupId?: string;
+  head?: string;
+  coordinator?: string;
+};
+
+/**
+ * The newcomer's side. It answers the coordinator its invitation names; a
+ * successor is answered once the chain it sent with its offer certifies it,
+ * or, when that chain did not fit the door session, unproven (`onUnproven`)
+ * and checked over the link like everything else. Resolves once the room
+ * certified this browser.
+ */
 export async function joinThroughCarrier(
   carrier: IntroductionCarrier,
   options: {
     group: (invite: DynamicGroupInvite) => Promise<JoiningGroup>;
     module: GroupEnvelopeModule;
-    anchor: string;
+    room: KnownRoom;
     knockId: string;
     returning?: boolean;
     /** What the completed door session established. */
-    door: DoorSessionProof;
+    door: AdmissionDoor;
+    /** The certified ticket of the link this browser opened. */
+    ticket?: { ticket: string; parent: string };
     wasmBinary?: ArrayBuffer | Uint8Array;
     signal: AbortSignal;
+    /** The offering coordinator is not the invitation's and sent no proof. */
+    onUnproven?(): void;
   },
 ): Promise<{ group: JoiningGroup; invite: DynamicGroupInvite }> {
+  const { room } = options;
   const first = parse(await nextMessage(carrier, options.signal));
   if (typeof first.invite !== "string" || typeof first.prekey !== "string") {
     throw Error(
@@ -604,17 +586,32 @@ export async function joinThroughCarrier(
     );
   }
   const invite = readRollingInvite(first.invite);
-  if (invite.anchor !== options.anchor)
-    throw Error("The invitation belongs to another room than the door's.");
-  // Before this browser makes a description or gathers a candidate: the
-  // invitation's coordinator is the room's, at a head whose door is this one.
-  await verifyInvitationStatement(invite, first.statement, options.door);
+  if (
+    invite.anchor !== room.anchor ||
+    (room.groupId !== undefined && invite.groupId !== room.groupId)
+  )
+    throw new DoorCoordinatorUnproven();
+  // Before this browser makes a description: it goes only to the coordinator
+  // its invitation names, or to one the chain certifies as its successor.
+  if (
+    room.coordinator !== undefined &&
+    invite.coordinator.identity !== room.coordinator
+  ) {
+    if (typeof first.proof === "string" && room.head !== undefined)
+      await verifySuccessorProof(
+        fromBase64Url(first.proof),
+        { anchor: room.anchor, head: room.head, coordinator: room.coordinator },
+        invite,
+      );
+    else options.onUnproven?.();
+  }
   const group = await options.group(invite);
   const answer = await group.answerInvite(
     invite,
     invite.coordinator,
-    undefined,
+    options.ticket,
     options.returning,
+    options.door,
   );
   const reply =
     (options.returning ? RETURN_PREFIX : "") + rollingReplyText(answer, invite);
@@ -635,10 +632,16 @@ export async function joinThroughCarrier(
   );
   const outcome = parse(await nextMessage(carrier, options.signal));
   if (outcome.joined !== true)
-    throw Error(
-      typeof outcome.refused === "string"
-        ? outcome.refused
-        : "The room did not admit this arrival.",
+    // When this browser refused the room over its link, that is the reason.
+    await group.waitForAdmission(
+      invite,
+      AbortSignal.abort(
+        Error(
+          typeof outcome.refused === "string"
+            ? outcome.refused
+            : "The room did not admit this arrival.",
+        ),
+      ),
     );
   if (!options.returning) await group.waitForAdmission(invite, options.signal);
   return { group, invite };
@@ -788,32 +791,36 @@ export type DoorHolding = {
 };
 
 /**
- * A carrier whose first message goes out inside the holder's signed hello,
- * so the hello covers the statement the coordinator's invitation carries,
- * and both share the knock's first record.
+ * A carrier whose first message goes out with the holder's signed hello, in
+ * one record. A successor's proof that does not fit what is left of the
+ * knock is left out: the arrival then checks the successor over its link.
  */
 function helloCarrier(
   channel: DoorChannel,
-  hello: (statement: string) => Promise<Record<string, unknown>>,
-): IntroductionCarrier & { introduced: boolean } {
+  hello: () => Promise<Record<string, unknown>>,
+): IntroductionCarrier {
   const inner = channelCarrier(channel);
-  const carrier = {
-    introduced: false,
+  let introduced = false;
+  return {
     async send(message: Uint8Array) {
-      if (carrier.introduced) return inner.send(message);
+      if (introduced) return inner.send(message);
       const fields = carryFields(message);
-      const statement = await statementDigest(
-        (fields.m as Record<string, unknown> | undefined)?.statement,
-      );
-      const record = { ...(await hello(statement)), ...fields };
-      // The outcome still needs a cell after this record.
-      await channel.send(record, 1);
-      carrier.introduced = true;
+      const record = { ...(await hello()), ...fields };
+      try {
+        // The outcome still needs a cell after this record.
+        await channel.send(record, 1);
+      } catch (error) {
+        const offer = fields.m as Record<string, unknown> | undefined;
+        if (!(error instanceof DoorBudgetExceeded) || !offer?.proof)
+          throw error;
+        const { proof: _, ...rest } = offer;
+        await channel.send({ ...record, m: rest }, 1);
+      }
+      introduced = true;
     },
     receive: (signal: AbortSignal) => inner.receive(signal),
     close: () => inner.close(),
   };
-  return carrier;
 }
 
 /** Answer one knock as the door's holder. Never throws. */
@@ -837,25 +844,13 @@ export async function serveKnock(
     holding.onStep?.(busy ? "busy" : "refused");
     return;
   }
-  const carrier = helloCarrier(channel, (statement) =>
-    signHello(
-      channel,
-      holding.anchor,
-      holding.door,
-      holding.doorKey,
-      statement,
-    ),
+  const carrier = helloCarrier(channel, () =>
+    signHello(channel, holding.anchor, holding.door, holding.doorKey),
   );
   try {
     // The arrival asks first; the hello comes with the room's answer.
-    const request = await channel.receive();
-    if (
-      request.t !== "request" ||
-      (request.kind !== "join" &&
-        (request.kind !== "return" || typeof request.seat !== "string"))
-    )
-      throw Error("Invalid door request.");
-    await holding.admit(request as DoorRequest, carrier, knock.knockId, signal);
+    const request = doorRequest(await channel.receive());
+    await holding.admit(request, carrier, knock.knockId, signal);
     holding.onStep?.("admitted");
     // The arrival ends the knock once it checked its admission.
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -873,19 +868,6 @@ export async function serveKnock(
 }
 
 // ------------------------------------------------------------ arrival
-
-export class DoorAbsent extends Error {
-  constructor() {
-    super("Nobody holding this door is online. This page keeps trying.");
-    this.name = "DoorAbsent";
-  }
-}
-export class DoorPinRefused extends Error {
-  constructor() {
-    super("The PIN did not match. Check the room's words and PIN.");
-    this.name = "DoorPinRefused";
-  }
-}
 
 export type DoorArrival = {
   sdk: typeof import("../session");
@@ -1090,32 +1072,21 @@ async function knockOnce(
     if (!first) throw Error("The door sent no invitation.");
     carrier = channelCarrier(channel, first);
     options.onStep?.("confirming");
+    // From here on a typed-PIN arrival is a link arrival that knows its
+    // anchor: the room's one admission runs over its first link.
     const { group, invite } = await joinThroughCarrier(carrier, {
       group: (invite) => options.group(invite, origin),
       module: options.module,
-      anchor: hello.anchor,
+      room: { anchor: hello.anchor },
       knockId: knock.knockId,
       returning: !!options.seat,
       door: {
         locatorCommitment: keys.locatorCommitment,
         doorKey: hello.door.doorKey!,
-        epoch: hello.door.epoch,
-        statement: hello.statement,
       },
       wasmBinary: options.wasmBinary,
       signal: options.signal,
     });
-    const chain = group.checkpoint()?.chain;
-    if (!options.seat) {
-      if (!chain) throw Error("The room's chain is not available yet.");
-      await verifyDoorAdmission(
-        chain,
-        group.contact,
-        keys.locatorCommitment,
-        hello.door.doorKey!,
-        hello.anchor,
-      );
-    }
     knock.end("done");
     return { group, invite, origin, door: hello.door, keys };
   } finally {

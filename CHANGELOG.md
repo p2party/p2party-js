@@ -4,9 +4,18 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased (fix/door-review)
+## 0.24.0-room.3 (pre-release)
 
-- **Wire break at the door.** The coordinator's invitation carries a head statement instead of the certified chain: room id, anchor, head, epoch, door record, members and coordinator, signed by at least half of the head's members in the last three minutes. The holder's hello (`p2party/door-hello/v2`) covers its digest. An arrival accepts it only from the session it completed, with a door record committing to its own locator and, when known, the room's anchor (`readClaimedHead`). It fits one cell whatever the members sign with, so rooms with post-quantum identities no longer fail at the door; `DoorHistoryTooLong` and the chain proof are gone. [Who admits the arrival](docs/one-room.md#who-admits-the-arrival)
+**Wire and API breaks** against 0.24.0-room.2: the door exchange, the room's `welcome` record and the door errors changed. Needs p2party-server with signaling protocol 8 on `/ws` (its cutover release).
+
+- **One admission, several carriers.** The door no longer authenticates the room with a statement that lists its own members. It is a carrier: it proves knowledge of the secret, hands a typed-PIN arrival the room's invitation and carries the signalling of one link to the coordinator, the arrival's half sealed to the coordinator's prekey. The admission runs over that link with the code an invitation link uses (`verifyAdmissionHead`): the certified chain from the anchor, the coordinator, the door record at the head and its freshness. The chain travels over the link, so rooms with post-quantum identities and long histories admit through the door. [What each check proves](docs/one-room.md#who-admits-the-arrival)
+  - Freshness (`door-fresh`) is a member's signature over `[anchor, head, epoch, door epoch, door current, member, at]`. An arrival counts it only from members of the head its verified chain reached. Members do not sign a head whose door is stale.
+  - The holder's hello is `p2party/door-hello/v3` and covers the session binding, the anchor and the door record.
+  - An arrival whose link names a coordinator that has since been replaced is shown the certified chain inside the door session, compressed and capped at 96 KiB, and verifies the successor before it answers; when the chain does not fit it answers unproven (`onUnproven`) and the link decides.
+  - A paused seat returns through the door (`createInvite(…, "door")`): its grant names no door and a stale door does not keep it out.
+  - Removed: `readClaimedHead`, `verifyInvitationStatement`, `statementDigest`, `headOf`, `DoorHeadStatement`, `DoorSessionProof` and `verifyDoorAdmission`. New: `verifyAdmissionHead`, `verifyDoorFreshness`, `packSuccessorProof`, `verifySuccessorProof`, `doorRequest`, `sameMember`.
+- **Door errors have stable codes.** `DoorAbsent`, `DoorPinRefused`, `DoorSquatted`, `DoorCoordinatorUnproven` and the new `DoorNotCurrent` are `IntroductionError`s with a `problem` code and the wording of `connectionProblemWords`.
+- **Door sockets use `/ws`.** The server speaks protocol 8 on every socket; the `?protocol=8` query is gone.
 
 ## 0.24.0-room.2 (pre-release)
 

@@ -1,7 +1,10 @@
 /**
  * A room in memory for door tests: a real certified chain with the door on,
  * a coordinator that admits through the door, and arrivals whose groups
- * join it. No WebRTC: descriptions are fixed SDP with the members' pins.
+ * join it. No WebRTC: descriptions are fixed SDP with the members' pins, and
+ * an arrival's first link is {@link admitOverLink}, the steps the transport
+ * runs over it with the same functions: the chain in pages from the anchor,
+ * the one check at its head, then the arrival's own proof.
  */
 import { wasmBinary } from "./environment";
 import * as sdk from "../../../src/session";
@@ -13,15 +16,32 @@ import {
   foundingDoor,
   proveRollingJoin,
   verifyRollingChain,
+  verifyRollingGenesis,
   type RollingChain,
+  type RollingGrant,
   type RollingMember,
+  type RollingProposal,
   type RollingView,
 } from "../../../src/room/rollingGroupMembership";
+import {
+  HistorySuffix,
+  historyPage,
+} from "../../../src/room/dynamicGroupHistory";
+import type { DynamicFrame } from "../../../src/room/dynamicGroupWire";
+import {
+  verifyAdmissionHead,
+  type AdmissionDoor,
+} from "../../../src/room/linkAdmission";
+import { DoorNotCurrent } from "../../../src/room/connectionProblems";
 import { ROLLING_VERSION } from "../../../src/room/rollingGroupProtocol";
 import {
   admitThroughCarrier,
   enterThroughDoor,
+  joinThroughCarrier,
+  memoryCarriers,
   type DoorInstance,
+  type DoorRequest,
+  type KnownRoom,
 } from "../../../src/room/doorAdmission";
 import {
   DoorKeeper,
@@ -41,11 +61,75 @@ import type {
 } from "../../../src/room/dynamicGroupTransport";
 import { member, randomHex, type Device } from "./rollingGroup";
 import {
-  headOf,
   signDoorFreshness,
-  statementDigest,
-  type DoorHeadStatement,
+  type DoorFreshness,
 } from "../../../src/room/doorFreshness";
+
+/** What a coordinator sends when a newcomer's link opens. */
+export type Welcome = {
+  genesis: unknown;
+  epoch: number;
+  head: string;
+  grant: RollingGrant;
+  fresh?: unknown;
+};
+/**
+ * A newcomer's end of its first link, as the transport runs it
+ * (dynamicGroupTransport.ts, `welcome` and `endPage`): the chain in pages
+ * from the room's anchor, or from the view a returning member stored; the
+ * one check at the head it reached; then its own proof.
+ */
+export async function admitOverLink(link: {
+  guest: Device;
+  invite: Pick<
+    DynamicGroupInvite,
+    "anchor" | "head" | "groupId" | "coordinator"
+  >;
+  welcome: Welcome;
+  /** The coordinator's answer to a history request. */
+  page(request: DynamicFrame): DynamicFrame | undefined;
+  door?: AdmissionDoor;
+  /** A returning member's stored view. */
+  base?: RollingView;
+  ticket?: { ticket: string; parent: string };
+  holdDoor?: boolean;
+  now?: number;
+}): Promise<{ view: RollingView; proof: RollingProposal }> {
+  const { welcome, invite } = link;
+  if (welcome.head !== invite.head)
+    throw Error("The private invitation head changed.");
+  const suffix = new HistorySuffix(
+    link.base ?? (await verifyRollingGenesis(welcome.genesis, invite.anchor)),
+    invite.head,
+    welcome.epoch,
+  );
+  while (!suffix.complete) {
+    const page = link.page(suffix.request());
+    if (!page) throw Error("The room’s host stopped sending its history.");
+    await suffix.accept(page);
+  }
+  await verifyAdmissionHead({
+    verified: suffix.view,
+    roomId: invite.groupId,
+    head: invite.head,
+    peer: invite.coordinator,
+    ticket: link.ticket,
+    grant: welcome.grant,
+    door: link.door,
+    returning: !!link.base,
+    fresh: welcome.fresh,
+    now: link.now,
+  });
+  return {
+    view: suffix.view,
+    proof: await proveRollingJoin(
+      suffix.view,
+      welcome.grant,
+      link.guest.signer,
+      link.holdDoor === true && welcome.grant.door !== undefined,
+    ),
+  };
+}
 
 export type Connect = (
   url: string,
@@ -78,10 +162,25 @@ export class Room {
   doorKey!: DoorSigningKey;
   seed!: string;
   readonly devices = new Map<string, Device>();
-  private sponsor?: { invite: DynamicGroupInvite; door?: number };
-  static async create() {
+  private sponsor?: {
+    invite: DynamicGroupInvite;
+    door?: number;
+    throughDoor: boolean;
+  };
+  /** Arrivals' ends of their first links, by identity. */
+  readonly links = new Map<
+    string,
+    (
+      welcome: Welcome,
+      page: (request: DynamicFrame) => DynamicFrame | undefined,
+    ) => Promise<RollingProposal>
+  >();
+  /** The coordinator this room's invitations name; a test replaces it to
+   * play a holder that substitutes the coordinator. */
+  coordinator?: RollingMember;
+  static async create(founder?: Device) {
     const room = new Room();
-    room.founder = await member("Founder");
+    room.founder = founder ?? (await member("Founder"));
     room.words = await sdk.createOneRoomDoor();
     room.doorKey = await newDoorSigningKey();
     room.seed = await exportDoorKey(room.doorKey);
@@ -100,31 +199,149 @@ export class Room {
     room.devices.set(room.founder.card.identity, room.founder);
     return room;
   }
-  /** The current head's statement, signed by every member at `at`. */
-  async attest(at = Date.now()): Promise<DoorHeadStatement> {
+  /** Certify a change with the votes of every member this room holds. */
+  async certify(
+    p: RollingProposal,
+    evidence?: (id: string) => Record<string, unknown> | undefined,
+    abstaining: string[] = [],
+  ) {
+    const view = this.view;
+    const voters = [...this.devices.values()].filter(
+      (d) =>
+        !abstaining.includes(d.card.identity) &&
+        view.members.some((m) => m.identity === d.card.identity),
+    );
+    const votes = await Promise.all(
+      voters.map((d) =>
+        d.voter.vote(view, p, evidence?.(d.card.identity) as never),
+      ),
+    );
+    const cert = await certifyRollingChange(view, p, votes);
+    this.chain.certificates.push(cert);
+    this.view = await applyRollingCertificate(view, cert);
+  }
+  /** Admit a member by link, with no door. */
+  async join(name: string, guest?: Device) {
+    const extra = guest ?? (await member(name));
+    this.devices.set(extra.card.identity, extra);
+    const coordinator = this.devices.get(this.view.host)!;
+    const grant = await authorizeRollingJoin(
+      this.view,
+      extra.card,
+      coordinator.signer,
+    );
+    await this.certify(await proveRollingJoin(this.view, grant, extra.signer));
+    return extra;
+  }
+  /** A room of `size` members with the door on. */
+  static async sized(size: number) {
+    const room = await Room.create();
+    for (let i = 1; i < size; i++) await room.join("Extra " + i);
+    return room;
+  }
+  /**
+   * One door session over carriers in memory: the coordinator's exchange
+   * and the arrival's, as the holder and the PIN session would carry them.
+   */
+  async admit(
+    arrival: Awaited<ReturnType<Room["arrival"]>>,
+    options: {
+      request?: DoorRequest;
+      room?: KnownRoom;
+      door?: AdmissionDoor;
+      onUnproven?: () => void;
+      /** Someone that plays the coordinator without being it. */
+      impostor?: Device;
+      /** Change what the coordinator's first message carries. */
+      tamper?: (offer: Record<string, unknown>) => Record<string, unknown>;
+    } = {},
+  ) {
+    const coordinator = options.impostor ?? this.devices.get(this.view.host)!;
+    if (options.impostor) this.coordinator = options.impostor.card;
+    const [host, plain] = memoryCarriers();
+    const tamper = options.tamper;
+    let first = true;
+    const guest: typeof plain = !tamper
+      ? plain
+      : {
+          ...plain,
+          async *receive(signal) {
+            for await (const message of plain.receive(signal)) {
+              if (!first) yield message;
+              else {
+                first = false;
+                yield new TextEncoder().encode(
+                  JSON.stringify(
+                    tamper(
+                      JSON.parse(new TextDecoder().decode(message)) as Record<
+                        string,
+                        unknown
+                      >,
+                    ),
+                  ),
+                );
+              }
+            }
+          },
+        };
+    const knockId = crypto
+      .getRandomValues(new Uint8Array(16))
+      .toBase64(BASE64URL);
+    const request = options.request ?? { t: "request", kind: "join" };
+    const [admitted, joined] = await Promise.allSettled([
+      admitThroughCarrier(host, request, {
+        group: this.group,
+        module: sdk,
+        anchor: this.view.anchor,
+        coordinator: coordinator.card.identity,
+        signer: coordinator.signer,
+        knockId,
+        door: this.view.door!.epoch,
+        wasmBinary,
+        signal: AbortSignal.timeout(30_000),
+      }),
+      joinThroughCarrier(guest, {
+        group: async () => arrival.group,
+        module: sdk,
+        room: options.room ?? { anchor: this.view.anchor },
+        knockId,
+        returning: request.kind === "return",
+        door: options.door ?? this.door(),
+        wasmBinary,
+        signal: AbortSignal.timeout(30_000),
+        onUnproven: options.onUnproven,
+        // An arrival that stops closes its end, as its knock would.
+      }).finally(() => guest.close()),
+    ]);
+    if (joined.status === "rejected") throw joined.reason;
+    if (admitted.status === "rejected") throw admitted.reason;
+    return joined.value;
+  }
+  /** Every member's signature that the head is current, at `at`: none for
+   * a head whose door is stale, which members do not sign. */
+  async fresh(at = Date.now()): Promise<DoorFreshness[] | undefined> {
     const view = this.view;
     const signers = [...this.devices.values()].filter((d) =>
       view.members.some((m) => m.identity === d.card.identity),
     );
-    return {
-      ...headOf(view),
-      signatures: await Promise.all(
+    try {
+      return await Promise.all(
         signers.map((d) => signDoorFreshness(view, d.signer, at)),
-      ),
-    };
+      );
+    } catch (error) {
+      if (error instanceof DoorNotCurrent) return undefined;
+      throw error;
+    }
   }
-  /** A statement the coordinator will deliver, and what the arrival's
-   * completed door session establishes about it. */
-  async sessionProof() {
-    const statement = await this.attest();
+  /** The room's certified coordinator. */
+  host() {
+    return this.view.members.find((m) => m.identity === this.view.host)!;
+  }
+  /** What an arrival's completed door session established. */
+  door(): AdmissionDoor {
     return {
-      statement,
-      proof: {
-        locatorCommitment: this.words.locatorCommitment,
-        doorKey: this.view.door!.doorKey!,
-        epoch: this.view.door!.epoch,
-        statement: await statementDigest(statement),
-      },
+      locatorCommitment: this.words.locatorCommitment,
+      doorKey: this.view.door!.doorKey!,
     };
   }
   secrets(): DoorSecrets {
@@ -139,11 +356,12 @@ export class Room {
   }
   // The coordinator's side, as the transport offers it.
   readonly group = {
+    checkpoint: () => ({ chain: this.chain }) as never,
     createInvite: async (
       _target?: string,
       _ticket?: string,
       _hand?: boolean,
-      _back?: unknown,
+      back?: unknown,
       via?: { door: number },
     ): Promise<DynamicGroupInvite> => {
       const invite: DynamicGroupInvite = {
@@ -153,65 +371,106 @@ export class Room {
         expiresAt: Date.now() + 60_000,
         anchor: this.view.anchor,
         head: this.view.head,
-        coordinator: this.founder.card,
+        coordinator: this.coordinator ?? this.host(),
         description: {
           type: "offer",
-          sdp: fakeSdp(this.founder.card.fingerprint, "actpass"),
+          sdp: fakeSdp(
+            (this.coordinator ?? this.host()).fingerprint,
+            "actpass",
+          ),
         },
       };
-      this.sponsor = { invite, door: via?.door };
+      this.sponsor = {
+        invite,
+        // A returning seat's grant names no door.
+        door: back === "door" ? undefined : via?.door,
+        throughDoor: via !== undefined,
+      };
       return invite;
     },
     acceptAnswer: async (answer: DynamicGroupAnswer, m: RollingMember) => {
-      if (answer.id !== this.sponsor?.invite.id) throw Error("No invitation.");
-      const guest = this.devices.get(m.identity)!;
+      const sponsor = this.sponsor;
+      if (answer.id !== sponsor?.invite.id) throw Error("No invitation.");
+      const link = this.links.get(m.identity);
+      if (!link) throw Error("The arrival's link never opened.");
+      // The link opened: welcome, the chain in pages, the arrival's proof.
       const grant = await authorizeRollingJoin(
         this.view,
         m,
-        this.founder.signer,
-        this.sponsor.door,
+        this.devices.get(this.view.host)!.signer,
+        sponsor.door,
       );
-      // The candidate's own proof, with its consent to hold the door.
-      const p = await proveRollingJoin(this.view, grant, guest.signer, true);
-      const voters = [...this.devices.values()].filter((d) =>
-        this.view.members.some((x) => x.identity === d.card.identity),
+      const chain = this.chain;
+      const p = await link(
+        {
+          genesis: chain.genesis,
+          epoch: this.view.epoch,
+          head: this.view.head,
+          grant,
+          ...(sponsor.throughDoor && { fresh: await this.fresh() }),
+        },
+        (request) => historyPage(chain, request),
       );
-      const votes = await Promise.all(
-        voters.map((d) => d.voter.vote(this.view, p)),
-      );
-      const cert = await certifyRollingChange(this.view, p, votes);
-      this.chain.certificates.push(cert);
-      this.view = await applyRollingCertificate(this.view, cert);
+      await this.certify(p);
     },
     cancelInvite: () => {},
   };
-  /** An arrival's group: it answers the invitation and joins this room. */
-  async arrival(name: string) {
-    const guest = await member(name);
+  /** An arrival's group: it answers the invitation, runs its end of the
+   * first link and joins this room. `stored`: a returning member's view. */
+  async arrival(name: string, known?: { guest: Device; stored: RollingView }) {
+    const guest = known?.guest ?? (await member(name));
     this.devices.set(guest.card.identity, guest);
     const admitted = () =>
       this.view.members.some((m) => m.identity === guest.card.identity);
-    const chain = () => this.chain;
+    const seen = { answered: 0, refusal: undefined as unknown };
     return {
       guest,
+      seen,
       group: {
         contact: guest.card,
         answerInvite: async (
           invite: DynamicGroupInvite,
-        ): Promise<DynamicGroupAnswer> => ({
-          version: ROLLING_VERSION,
-          groupId: invite.groupId,
-          id: invite.id,
-          member: guest.card,
-          description: {
-            type: "answer",
-            sdp: fakeSdp(guest.card.fingerprint, "active"),
-          },
-        }),
-        waitForAdmission: async () => {
+          _coordinator?: RollingMember,
+          ticket?: { ticket: string; parent: string },
+          _returning?: boolean,
+          door?: AdmissionDoor,
+        ): Promise<DynamicGroupAnswer> => {
+          seen.answered++;
+          this.links.set(guest.card.identity, async (welcome, page) => {
+            try {
+              return (
+                await admitOverLink({
+                  guest,
+                  invite,
+                  welcome,
+                  page,
+                  door,
+                  ticket,
+                  base: known?.stored,
+                  holdDoor: true,
+                })
+              ).proof;
+            } catch (error) {
+              seen.refusal = error;
+              throw error;
+            }
+          });
+          return {
+            version: ROLLING_VERSION,
+            groupId: invite.groupId,
+            id: invite.id,
+            member: guest.card,
+            description: {
+              type: "answer",
+              sdp: fakeSdp(guest.card.fingerprint, "active"),
+            },
+          };
+        },
+        waitForAdmission: async (_invite: unknown, signal?: AbortSignal) => {
+          if (seen.refusal) throw seen.refusal;
+          signal?.throwIfAborted();
           if (!admitted()) throw Error("Not admitted.");
         },
-        checkpoint: () => ({ chain: chain() }) as never,
       },
     };
   }
@@ -246,7 +505,6 @@ export class Room {
           signer: this.founder.signer,
           knockId,
           door: this.view.door!.epoch,
-          statement: () => this.attest(),
           wasmBinary,
           signal,
         }),

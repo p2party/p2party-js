@@ -237,6 +237,11 @@ export function rollingMember(value: unknown): RollingMember {
 export function memberFields(m: RollingMember) {
   return [m.identity, m.fingerprint, m.name ?? ""];
 }
+/** The same seat: identity, connection certificate and name. */
+export const sameMember = (a: RollingMember, b: RollingMember) =>
+  a.identity === b.identity &&
+  a.fingerprint === b.fingerprint &&
+  (a.name ?? "") === (b.name ?? "");
 export function genesisRecord(value: unknown): RollingGenesis {
   const { roomId, founder, signature, retainSeats, messagePolicy, door } =
     exact(value, [

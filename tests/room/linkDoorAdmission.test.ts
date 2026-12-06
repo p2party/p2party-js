@@ -672,7 +672,7 @@ describe("join by link: one entry, two ways in", () => {
     const stores = "https://stores.one.test";
     const link = await linked(1, false, {
       kind: "custom",
-      origins: [stores],
+      origins: [stores, "https://stores.two.test"],
       windowMs: 60_000,
     });
     const { arrival, group, calls } = await guestRoom(link);

@@ -683,7 +683,12 @@ async function start(a) {
       })
       .then(() => (window.entry = "admitted"))
       .catch((error) => {
-        window.entryDetail = String(error?.stack ?? error);
+        window.entryDetail =
+          String(error?.stack ?? error) +
+          [error?.cause, error?.cause?.cause, error?.cause?.cause?.cause]
+            .filter(Boolean)
+            .map((cause) => "\ncause: " + String(cause?.stack ?? cause))
+            .join("");
         return (window.entryError = String(error?.name ?? error));
       });
     return null;
@@ -712,7 +717,12 @@ async function start(a) {
         window.entry = "admitted";
       })
       .catch((error) => {
-        window.entryDetail = String(error?.stack ?? error);
+        window.entryDetail =
+          String(error?.stack ?? error) +
+          [error?.cause, error?.cause?.cause, error?.cause?.cause?.cause]
+            .filter(Boolean)
+            .map((cause) => "\ncause: " + String(cause?.stack ?? cause))
+            .join("");
         return (window.entryError = String(error?.name ?? error));
       });
     return null;

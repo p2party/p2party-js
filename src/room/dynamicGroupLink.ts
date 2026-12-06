@@ -243,8 +243,8 @@ export class DynamicGroupLink {
   start() {
     if (this.authenticating || !this.peer) return;
     this.authenticating = true;
-    void this.authenticate(this.peer).catch(() =>
-      this.close("Could not verify or reach the peer."),
+    void this.authenticate(this.peer).catch((error: unknown) =>
+      this.close("Could not verify or reach the peer.", error),
     );
   }
   private async authenticate(remote: RollingMember) {
@@ -302,8 +302,8 @@ export class DynamicGroupLink {
       this.callbacks.proven?.(this);
       this.report.record("session-ready");
       void this.sampleAuthenticatedPair?.();
-      void this.listen().catch(() =>
-        this.close("The peer's group message could not be verified."),
+      void this.listen().catch((error: unknown) =>
+        this.close("The peer's group message could not be verified.", error),
       );
       // Announce optional transfers after authenticating the current room session.
       await this.send({
@@ -438,9 +438,11 @@ export class DynamicGroupLink {
     const pair = selectedIcePair(stats);
     return pair && (pair.localType === "relay" || pair.remoteType === "relay");
   }
-  close(why = "The peer left.") {
+  /** Close the link; `cause`, when given, is what made it close, kept on
+   * the reason (endReason). */
+  close(why = "The peer left.", cause?: unknown) {
     if (this.stopped.signal.aborted) return;
-    this.stopped.abort(new Error(why));
+    this.stopped.abort(new Error(why, cause === undefined ? {} : { cause }));
     this.link.close();
     this.inbox.clear();
     this.credits.clear();

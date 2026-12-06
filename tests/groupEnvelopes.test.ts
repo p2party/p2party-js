@@ -685,6 +685,38 @@ describe("group envelopes", () => {
     expect(a.env.available(b.self)).toBe(2);
   }, 120_000);
 
+  test("a reset the peer answers with a newer generation keeps the batch made after the drop", async () => {
+    const a = await member("a");
+    const b = await member("b");
+    await stock(a, b, 2);
+    await stock(b, a, 2);
+    // "a" counts prekeys at "b" that "b" no longer has, and starts the pair
+    // again: it drops "b" and sends a fresh batch (a reset).
+    a.env.dropPeer(b.self);
+    const fresh = (await a.env.advertise(b.self, 7))!;
+    // "b" answers as a room does: it drops "a" too, takes the batch, and
+    // sends a batch of its own, of a newer generation.
+    b.env.dropPeer(a.self);
+    await b.env.acceptAdvert(a.self, fresh, a.verify);
+    expect(b.env.available(a.self)).toBe(7);
+    await stock(b, a, 2);
+    // "b" holds the batch "a" made after the drop: "a" still opens it.
+    const sealed = await b.env.sealKey(messageId(1), [a.self]);
+    const opened = await a.env.openKey(
+      b.self,
+      messageId(1),
+      sealed.capsules.get(hex(a.self))!,
+    );
+    const body = Uint8Array.of(1, 2, 3);
+    expect(await opened.open(0, await sealed.key.seal(0, body))).toEqual(body);
+    // A newer generation that answers no drop of this side's still means
+    // the peer lost what it held: "a" forgets that batch and makes another.
+    expect(await a.env.advertise(b.self, 2)).toBeNull();
+    b.env.dropPeer(a.self);
+    await stock(b, a, 2);
+    expect(await a.env.advertise(b.self, 2)).not.toBeNull();
+  }, 120_000);
+
   test("capsules are keyed by the recipients' lowercase hex digests, and indices are safe integers", async () => {
     const a = await member("a");
     const b = await member("b");

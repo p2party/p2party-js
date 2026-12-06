@@ -61,7 +61,9 @@ export interface PrekeyKem {
  * bytes, compared as time first. A member accepts from a peer only the newest
  * generation it has seen from that peer, and after `dropPeer` only a strictly
  * newer one. That floor and the replay high-water mark last for the life of
- * the instance. Dropping a peer also starts a new generation toward it.
+ * the instance. Dropping a peer also starts a new generation toward it. A
+ * newer generation from a peer wipes this member's prekeys toward it, except
+ * the first one after this member dropped it, which answers the drop.
  */
 export const GROUP_ENVELOPE_SUITE = "x25519-mlkem1024-hqc5-v510-envelope-v1";
 
@@ -826,8 +828,12 @@ export async function openGroupEnvelopes(
         const state = stateFor(name);
         // A newer generation means the peer reloaded or reset this pair and
         // lost every prekey it held from this member: forget ours toward it,
-        // so the next advertise() makes a fresh batch.
-        if (newer) {
+        // so the next advertise() makes a fresh batch. Unless this member
+        // dropped the peer since its last batch: the peer's newer generation
+        // then answers that drop, and what this member made after it is
+        // what the peer holds. (A peer that reloaded since is a new instance,
+        // which the room drops again first: groupEnvelopeSession.ts.)
+        if (newer && !records.get(name)?.dropped) {
           for (const prekey of state.mine.values()) wipeOwn(prekey);
           state.mine.clear();
         }

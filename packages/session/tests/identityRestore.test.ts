@@ -246,12 +246,20 @@ describe("the public identity backup surface", () => {
     expect(p2party.createRecoverableIdentity).toBeFunction();
     expect(p2party.getIdentityBackupStatus).toBeFunction();
     expect(p2party.validateMnemonicWords).toBeFunction();
-    expect(p2party.purgeStorage).toBeFunction();
     expect(p2party.purgeIdentity).toBeFunction();
 
     expect(p2party.validateMnemonicWords(KAT_MNEMONIC).ok).toBe(true);
     expect(p2party.validateMnemonicWords("adapt notaword eternal").ok).toBe(
       false,
     );
+  });
+
+  test("leaves purgeStorage to the internal entry, for @p2party/rooms", async () => {
+    const identity = await import("../src/identity");
+    expect("purgeStorage" in identity).toBe(false);
+    expect("purgeStorage" in identity.p2party).toBe(false);
+    expect(Object.keys(await import("../src/internal"))).toEqual([
+      "purgeStorage",
+    ]);
   });
 });

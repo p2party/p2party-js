@@ -44,6 +44,11 @@
       "types": "./lib/contactVerifier.d.mts",
       "default": "./lib/contact-verifier.mjs"
     },
+    "./internal": {
+      "p2party-source": "./src/internal.ts",
+      "types": "./lib/internal.d.mts",
+      "default": "./lib/internal.mjs"
+    },
     "./package.json": "./package.json"
   },
   "dependencies": {
@@ -54,6 +59,14 @@
     "idb": "^8.0.4"
   },
   "p2party": {
+    "internal": {
+      "./internal": {
+        "for": [
+          "@p2party/rooms"
+        ],
+        "reason": "purgeStorage deletes the identity with exactly the stores its caller names, so purge() of @p2party/rooms can delete everything the rooms keep. An application calls purge() of @p2party/rooms, or purgeIdentity of ./identity."
+      }
+    },
     "inlines": {
       "idb": "The identity database's worker starts from a blob URL, so it can import nothing: the build inlines idb into lib/db.worker.js, whose text lib/identity.mjs carries."
     }

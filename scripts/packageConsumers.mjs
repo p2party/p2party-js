@@ -85,11 +85,11 @@ import {
   createRecoverableIdentity,
   p2party,
   purgeIdentity,
-  purgeStorage,
   type IdentityBackupStatus,
-  type PurgeTargets,
 } from "@p2party/session/identity";
 import { readSigningIdentityId } from "@p2party/session/contact-verifier";
+// What @p2party/rooms imports from the session's internal entry.
+import { purgeStorage, type PurgeTargets } from "@p2party/session/internal";
 
 export const values = [
   createSession,
@@ -238,9 +238,9 @@ export const publicNames = {
       "createRecoverableIdentity",
       "getIdentityBackupStatus",
       "purgeIdentity",
-      "purgeStorage",
     ],
     "./contact-verifier": ["readSigningIdentityId"],
+    "./internal": ["purgeStorage"],
   },
   net: {
     ".": [

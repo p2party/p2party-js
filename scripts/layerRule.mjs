@@ -9,7 +9,9 @@
 // - a package imports another only through an entry that package exports
 //   ("@p2party/session/identity", not "@p2party/session/src/db/api"), and
 //   only one that its own package.json lists as a dependency, so a bundle
-//   holds one copy of each package and one WASM loader;
+//   holds one copy of each package and one WASM loader; an entry that
+//   package marks internal ("p2party"."internal") only if it names the
+//   importing package;
 // - a package never imports itself by name, and its relative imports stay
 //   inside its own src/, except its own package.json; so the store server
 //   in server/ and the tests stay out of every bundle;
@@ -192,6 +194,11 @@ const rule = {
           if (!entries(target).has(entry))
             return report(
               `'${specifier}' is not an entry that ${name} exports: ${[...entries(target)].join(", ")}`,
+            );
+          const internal = manifest(target).p2party?.internal?.[entry];
+          if (internal && !internal.for?.includes(`${SCOPE}${home}`))
+            return report(
+              `'${specifier}' is internal to ${name}, for ${internal.for?.join(", ") || "no other package"} only`,
             );
           return;
         }

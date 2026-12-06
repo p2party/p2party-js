@@ -1,4 +1,4 @@
-import { purgeStorage } from "@p2party/session/identity";
+import { purgeStorage } from "@p2party/session/internal";
 import { forgetStoredRows, ROOM_PURGE_TARGETS } from "./browserStorage";
 
 /**

@@ -68,7 +68,7 @@ Each release is also on the CDN under `https://cdn.p2party.com/rooms@0.1.0/`, by
       "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.0/crypto.mjs",
       "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.0/protocol.mjs",
       "@p2party/session": "https://cdn.p2party.com/session@0.1.0/session.mjs",
-      "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.0/identity.mjs"
+      "@p2party/session/internal": "https://cdn.p2party.com/session@0.1.0/internal.mjs"
     }
   }
 </script>

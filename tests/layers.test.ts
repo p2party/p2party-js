@@ -97,6 +97,12 @@ describe("package rule", () => {
     ["packages/rooms/src/x.ts", 'import "@p2party/session/db.worker";'],
     ["packages/rooms/src/x.ts", 'import "@p2party/crypto/wasmLoader";'],
     ["packages/session/src/x.ts", 'import "@p2party/net";'],
+    // An internal entry, by a package its manifest does not name.
+    ["packages/net/src/x.ts", 'import "@p2party/session/internal";'],
+    [
+      "packages/rendezvous/src/x.ts",
+      'export { purgeStorage } from "@p2party/session/internal";',
+    ],
     // The word list is crypto's ENGLISH_WORDLIST, not a file of its own.
     [
       "packages/rooms/src/x.ts",
@@ -159,7 +165,7 @@ describe("package rule", () => {
     ["packages/wallet/src/x.mjs", 'import "@p2party/ledger-client/crypto";'],
     [
       "packages/rooms/src/x.ts",
-      'import { purgeStorage } from "@p2party/session/identity";',
+      'import { purgeStorage } from "@p2party/session/internal";',
     ],
     [
       "packages/rooms/src/x.ts",

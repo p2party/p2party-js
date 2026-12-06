@@ -4,7 +4,7 @@
  * every one. The account identity's database is `dbName` of
  * `packages/session/src/db/getDB.ts`; the session's database worker deletes
  * it, and the rooms' databases and directories that `purge()` passes to
- * `purgeStorage` of `@p2party/session/identity`.
+ * `purgeStorage` of `@p2party/session/internal`.
  */
 
 /** IndexedDB: the rooms a page keeps across a reload (GroupReload). */

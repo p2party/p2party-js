@@ -52,10 +52,15 @@ write(
       ".": { default: "./lib/b.mjs" },
       "./sub": { default: "./lib/sub.mjs" },
       "./list.json": { default: "./lib/list.json" },
+      "./internal": { default: "./lib/internal.mjs" },
+    },
+    p2party: {
+      internal: { "./internal": { for: ["@p2party/a"], reason: "a test" } },
     },
   }),
 );
 write("b/lib/b.mjs", "export const b=1;");
+write("b/lib/internal.mjs", "export const internal=1;");
 write(
   "b/lib/sub.mjs",
   'import list from"./list.json"with{type:"json"};export{list};',
@@ -94,7 +99,7 @@ const check = (imports: Record<string, string>) =>
   );
 
 describe("the import maps of the READMEs", () => {
-  test("a package's entries are its modules, not its worker or manifest", () => {
+  test("a package's entries are its modules, not its worker, manifest or internal entry", () => {
     expect(moduleEntries("a", roots)).toEqual(["@p2party/a"]);
     expect(moduleEntries("b", roots)).toEqual([
       "@p2party/b",

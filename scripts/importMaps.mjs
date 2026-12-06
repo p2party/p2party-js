@@ -160,14 +160,18 @@ export function reachableMap(entries, packageRoots) {
 
 /**
  * The entries a page may import from a package: each export that is a
- * module or a JSON module (not its WASM, worker or package.json).
+ * module or a JSON module (not its WASM, worker or package.json), and not
+ * one the package marks internal ("p2party"."internal"), which a page
+ * reaches only through the package that uses it.
  */
 export const moduleEntries = (short, packageRoots) => {
   const manifest = JSON.parse(
     readFileSync(path.join(packageRoots[short], "package.json"), "utf8"),
   );
+  const internal = manifest.p2party?.internal ?? {};
   return Object.keys(manifest.exports ?? {})
     .filter((subpath) => subpath !== "./package.json")
+    .filter((subpath) => !Object.hasOwn(internal, subpath))
     .filter((subpath) =>
       /\.(?:mjs|json)$/u.test(exportTarget(manifest, subpath) ?? ""),
     )

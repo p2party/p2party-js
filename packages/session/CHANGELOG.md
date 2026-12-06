@@ -13,7 +13,7 @@ The first release as a package of its own. Nothing on the wire or in storage cha
   - `@p2party/rooms`: the group envelopes (`createGroupEnvelopes`, `GroupEnvelopeUnknownKey`, `GROUP_ENVELOPE_SUITE`) and the words-and-PIN door keys (`createOneRoomDoor`, `deriveOneRoomDoor`, `oneRoomLocator`, `oneRoomLocatorCommitment`, `ONE_ROOM_KEY_DOMAIN`);
   - `@p2party/crypto`: `setWasmSourceUrl`, which `./identity` also exports.
 - The type `RoomPqMode` is now `PqMode`. A session given an unknown post-quantum mode or ratchet root suite throws `pqMode: unsupported PQ mode` or `pqMode: unsupported ratchet root suite`, no longer `roomPolicy: …`.
-- `purge` moves to `@p2party/rooms`, which knows what the rooms store. `./identity` keeps `purgeIdentity` and adds `purgeStorage(targets)`, which deletes the identity and the stores a package names.
+- `purge` moves to `@p2party/rooms`, which knows what the rooms store. `./identity` keeps `purgeIdentity`, which deletes the identity alone, and adds `purgeStorage(targets, forget)` for a package with stores of its own: it deletes the identity and exactly the databases, directories and rows the caller names. Both arguments are required, and it deletes nothing when one is missing or malformed (a `TypeError`).
 - The identity database worker starts on the first database call. Importing `./identity` in Node threw `Worker is not defined`; it now loads, and each database call there rejects with `DatabaseWorkerError`, which takes an optional `{ cause }`. A page that never touches the identity starts no worker.
 - `p2party.VERSION` of `./identity` is this package's version.
 - ES modules only: the CommonJS builds of 0.24.1's `p2party` and `p2party/session`, and its script-tag bundle `p2party.min.js`, have no successor.

@@ -37,12 +37,19 @@ const descriptors = Object.fromEntries(
   ]),
 );
 
+// What a purge does to the page's storage, in order, while a test records:
+// the requests to the database worker, the worker's OPFS and IndexedDB
+// deletions, and the rows removed from localStorage and sessionStorage.
+let trace: string[] | undefined;
+
 // The worker in this process: a port that hands each request to its
 // onmessage, and its replies (postMessage) back to the database client.
 await import("../../session/src/db/db.worker");
 const worker = globals.onmessage;
 const port: DatabaseWorkerPort = {
   postMessage: (message: unknown) => {
+    const { method, args } = message as { method: string; args: unknown[] };
+    trace?.push(`worker ${method} ${JSON.stringify(args)}`);
     void worker!({ data: structuredClone(message) } as MessageEvent);
   },
   onmessage: null,
@@ -54,24 +61,59 @@ globals.postMessage = (reply: unknown) => {
 };
 const db = await import("../../session/src/db/api");
 const restoreClient = db.useDatabaseWorkerForTests(port);
-const { default: p2party, StorageFailedError } =
-  await import("../../session/src/identity");
+const {
+  default: p2party,
+  StorageFailedError,
+  purgeStorage,
+} = await import("../../session/src/identity");
 const { purge } = await import("../src/purge");
 
 const installOpfs = (
   files: Map<string, Uint8Array>,
   hooks: FakeOpfsHooks = {},
 ) => {
-  const { storage, stats } = fakeOpfs(files, {}, hooks);
+  const { storage, stats } = fakeOpfs(
+    files,
+    {},
+    {
+      ...hooks,
+      onRemove: (name, options) => {
+        trace?.push(`opfs dir.removeEntry ${name} ${JSON.stringify(options)}`);
+        hooks.onRemove?.(name, options);
+      },
+    },
+  );
+  type Root = Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const getDirectory = storage.getDirectory as () => Promise<Root>;
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
-    value: { storage },
+    value: {
+      storage: {
+        ...storage,
+        getDirectory: async (): Promise<Root> => {
+          const root = await getDirectory();
+          return {
+            ...root,
+            removeEntry: (name, options) => {
+              trace?.push(
+                `opfs root.removeEntry ${String(name)} ${JSON.stringify(options)}`,
+              );
+              return root.removeEntry(name, options);
+            },
+            getDirectoryHandle: (name, options) => {
+              trace?.push(`opfs root.getDirectoryHandle ${String(name)}`);
+              return root.getDirectoryHandle(name, options);
+            },
+          };
+        },
+      },
+    },
   });
   return stats;
 };
 
 // A page's localStorage or sessionStorage, over a Map.
-const pageStorage = (rows: Map<string, string>): Storage =>
+const pageStorage = (rows: Map<string, string>, name = "storage"): Storage =>
   ({
     get length() {
       return rows.size;
@@ -79,8 +121,14 @@ const pageStorage = (rows: Map<string, string>): Storage =>
     key: (index: number) => [...rows.keys()][index] ?? null,
     getItem: (key: string) => rows.get(key) ?? null,
     setItem: (key: string, value: string) => void rows.set(key, value),
-    removeItem: (key: string) => void rows.delete(key),
-    clear: () => rows.clear(),
+    removeItem: (key: string) => {
+      trace?.push(`${name}.removeItem ${key}`);
+      rows.delete(key);
+    },
+    clear: () => {
+      trace?.push(`${name}.clear`);
+      rows.clear();
+    },
   }) as Storage;
 let local = new Map<string, string>();
 let session = new Map<string, string>();
@@ -96,7 +144,14 @@ const releaseRows = {
 };
 
 beforeEach(() => {
-  globals.indexedDB = new IDBFactory();
+  trace = undefined;
+  const factory = new IDBFactory();
+  const deleteDatabase = factory.deleteDatabase.bind(factory);
+  factory.deleteDatabase = (name: string) => {
+    trace?.push(`indexedDB.deleteDatabase ${name}`);
+    return deleteDatabase(name);
+  };
+  globals.indexedDB = factory;
   installOpfs(new Map());
   local = new Map();
   session = new Map();
@@ -106,7 +161,7 @@ beforeEach(() => {
   ] as const)
     Object.defineProperty(globalThis, name, {
       configurable: true,
-      value: pageStorage(rows),
+      value: pageStorage(rows, name),
     });
 });
 
@@ -313,6 +368,89 @@ describe("the account identity, kept and purged locally", () => {
       () => pageStorage(new Map()),
     );
     expect([...rows.entries()]).toEqual([[key, value]]);
+  });
+
+  // What purge() of the main entry did before the packages were split
+  // (master 2a2684f), traced by this harness from that tree: the same
+  // deletions, in the same order.
+  const BEFORE_THE_SPLIT = [
+    "worker deleteIdentityEd25519 []",
+    "worker deleteIdentityDerivation []",
+    'worker deleteDB [{"databases":["p2party-private-group-reload"],"fileDirectories":["p2party-room-files","p2party-reassembled-v26","p2party-reassembled-v25","p2party-reassembled"]}]',
+    'opfs root.removeEntry p2party-room-files {"recursive":true}',
+    'opfs dir.removeEntry p2party-room-files {"recursive":true}',
+    'opfs root.removeEntry p2party-reassembled-v26 {"recursive":true}',
+    'opfs root.removeEntry p2party-reassembled-v25 {"recursive":true}',
+    'opfs root.removeEntry p2party-reassembled {"recursive":true}',
+    "indexedDB.deleteDatabase p2party",
+    "indexedDB.deleteDatabase p2party-private-group-reload",
+    `localStorage.removeItem ${"ab".repeat(32)}-onlyConnectWithKnownPeers`,
+    "localStorage.removeItem p2party.lookup-directory.v1",
+    "localStorage.removeItem p2party.introduction-operators.v1",
+    "localStorage.removeItem publicKey",
+    "localStorage.removeItem secretKey",
+    "localStorage.removeItem peerId",
+    "localStorage.removeItem challengeId",
+    "localStorage.removeItem challenge",
+    "localStorage.removeItem signature",
+    "sessionStorage.removeItem p2party.groupReload.v4",
+    "sessionStorage.removeItem p2party.groupReload.v1",
+    "sessionStorage.removeItem p2party.groupReload.v2",
+    "sessionStorage.removeItem p2party.groupReload.v3",
+    "sessionStorage.removeItem p2party.roomReload.v1",
+  ];
+
+  test("purge deletes what the purge before the split deleted, in the same order", async () => {
+    installOpfs(new Map([["a-room", Uint8Array.of(1, 2, 3)]]));
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open(ROOM_RELOAD_DATABASE, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("vault");
+      req.onsuccess = () => {
+        req.result.close();
+        resolve();
+      };
+      req.onerror = () => reject(req.error);
+    });
+    for (const key of [
+      LOOKUP_DIRECTORY_KEY,
+      INTRODUCTION_OPERATORS_KEY,
+      `${"ab".repeat(32)}-onlyConnectWithKnownPeers`,
+      "the-page's-own",
+    ])
+      local.set(key, "1");
+    for (const [key, value] of Object.entries(releaseRows))
+      local.set(key, value);
+    for (const key of [
+      GROUP_HANDOFF_KEY,
+      "p2party.groupReload.v3",
+      "p2party.roomReload.v1",
+      "the-page's-own",
+    ])
+      session.set(key, "1");
+    trace = [];
+    await purge();
+    expect(trace).toEqual(BEFORE_THE_SPLIT);
+  });
+
+  test("purgeStorage deletes nothing unless it is told what to delete", async () => {
+    const refused = async (call: () => Promise<void>) => {
+      trace = [];
+      const error = await call().then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+      expect(error).toBeInstanceOf(TypeError);
+      expect(trace).toEqual([]);
+    };
+    const purgeWith = purgeStorage as (...args: unknown[]) => Promise<void>;
+    const targets = { databases: [], fileDirectories: [] };
+    await refused(() => purgeWith());
+    await refused(() => purgeWith({ databases: [] }, () => {}));
+    await refused(() =>
+      purgeWith({ databases: [1], fileDirectories: [] }, () => {}),
+    );
+    await refused(() => purgeWith(targets));
+    await refused(() => purgeWith(targets, "forget"));
   });
 
   test("a received file the browser will not remove rejects with StorageFailedError", async () => {

@@ -40,7 +40,8 @@ generated randomly cannot be exported to a phrase. The full contract is in the
 ## Purge
 
 `purgeIdentity()`, from `@p2party/session/identity`, deletes the stored
-identity: its signing key and the record of how it was made. `purge()`, from
+identity alone: its signing key and the record of how it was made; whatever
+else p2party stores stays. `purge()`, from
 `@p2party/rooms`, deletes everything the packages store on the origin: the identity and its database, the rooms kept for a reload, the
 received files in the origin's private file system (the rooms' and those of
 older releases), the room rows in localStorage, and this tab's reload

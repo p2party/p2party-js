@@ -1,9 +1,10 @@
 /**
- * Where this library keeps things in a browser, by name. The modules that
- * write them take their names from here, and the main entry's `purge()`
- * removes every one. The account identity's database is `dbName` of
- * `src/session/db/getDB.ts`; the session's database worker deletes the rooms'
- * databases and directories that `purge()` passes it.
+ * Where the rooms keep things in a browser, by name. The modules that write
+ * them take their names from here, and `purge()` (src/purge.ts) removes
+ * every one. The account identity's database is `dbName` of
+ * `packages/session/src/db/getDB.ts`; the session's database worker deletes
+ * it, and the rooms' databases and directories that `purge()` passes to
+ * `purgeStorage` of `@p2party/session/identity`.
  */
 
 /** IndexedDB: the rooms a page keeps across a reload (GroupReload). */
@@ -20,8 +21,9 @@ export const RETIRED_FILE_DIRECTORIES = [
   "p2party-reassembled",
 ] as const;
 
-/** What the main entry's `purge()` has the database worker delete for the
- * rooms: their reload database and every directory of received files. */
+/** What `purge()` (src/purge.ts) has the session's database worker delete
+ * for the rooms: their reload database and every directory of received
+ * files. */
 export const ROOM_PURGE_TARGETS = {
   databases: [ROOM_RELOAD_DATABASE],
   fileDirectories: [ROOM_FILES_DIRECTORY, ...RETIRED_FILE_DIRECTORIES],

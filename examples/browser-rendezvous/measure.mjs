@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 
 const [bundle, wasmPath, ...flags] = process.argv.slice(2);
 if (!bundle || !wasmPath)
-  throw Error("Supply the browser bundle and its release WASM");
+  throw Error("Supply localTrial.mjs from build.sh and its release WASM");
 const option = (name) =>
   flags.find((flag) => flag.startsWith("--" + name + "="))?.split("=")[1];
 const windowList = option("windows")?.split(",").map(Number);

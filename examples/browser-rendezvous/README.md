@@ -36,10 +36,10 @@ bun run store:prototype
 
 The example origin and private directory are operator settings. Each store binds to loopback and signs its HTTPS origin. Give fresh compact stores distinct keys and databases. An existing database remains tied to its key, origin and signed profile. Public chat uses `experimental-compact-v1`. Operators share only their HTTPS origins. The older schedules remain available in the research harness to reproduce published measurements. Compact scans cost about **17 MB per connected minute at 1,000 ms**, 34 MB at 500 ms, 85 MB at 200 ms, or 117 MB at 145 ms per browser across both stores. HTTP, checkpoints, uploads and retries add traffic. The original profile costs 166 MB per minute at 1,000 ms. [Timing study and failure cases](compact-profile.md) · [Store installation and retention](../../docs/blind-rendezvous-two-store-prototype.md)
 
-Build the browser module with the repository’s pinned Bun. Supply the matching SDK WASM to `runBrowserTrial(wasm, signal, progress)`. Its `trialRoomPolicy` export describes the same immutable policy the pair driver uses.
+Build the browser modules with the repository’s pinned Bun. The command writes two files. `trial.mjs` holds what a participant's page needs to reach real stores. `localTrial.mjs` beside it runs both stores inside the page and is the only module that contains store server code. Supply the matching SDK WASM to its `runBrowserTrial(wasm, signal, progress)`. Both modules export `trialRoomPolicy`, the same immutable policy the pair driver uses.
 
 ```sh
-bash examples/browser-rendezvous/build.sh /tmp/p2party-discovery.mjs
+bash examples/browser-rendezvous/build.sh /tmp/p2party-discovery/trial.mjs
 ```
 
 ## Which algorithms protect the introduction?
@@ -92,7 +92,7 @@ The same amount of data moved in about half the time. Over the duration of the t
 To reproduce with the SDK’s pinned Bun, a local Chromium installation and Playwright, build the browser module as above and run:
 
 ```sh
-node examples/browser-rendezvous/measure.mjs /tmp/p2party-discovery.mjs src/crypto/libcrypto.wasm
+node examples/browser-rendezvous/measure.mjs /tmp/p2party-discovery/localTrial.mjs src/crypto/libcrypto.wasm
 ```
 
 If Playwright is installed in the website checkout, set `P2PARTY_PLAYWRIGHT` to the absolute path of its `node_modules/playwright/index.mjs`. The runner prints one JSON record per verified handoff. [Raw trial records](timing-2026-11-30.jsonl)

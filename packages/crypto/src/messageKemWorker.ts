@@ -39,11 +39,7 @@ function fingerprint(wasm: ArrayBuffer) {
   if (!known) {
     known = crypto.subtle
       .digest("SHA-512", wasm)
-      .then((bytes) =>
-        Array.from(new Uint8Array(bytes), (n) =>
-          n.toString(16).padStart(2, "0"),
-        ).join(""),
-      );
+      .then((bytes) => new Uint8Array(bytes).toHex());
     fingerprints.set(wasm, known);
   }
   return known;

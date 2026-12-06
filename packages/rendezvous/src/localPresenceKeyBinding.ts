@@ -9,8 +9,7 @@
  * package barrel.
  */
 
-import { snapshotByteInput } from "@p2party/crypto";
-import { bytesEqual } from "./canonicalSchema";
+import { snapshotByteInput, bytesEqual } from "@p2party/crypto";
 import { snapshotHistoricalPairPresenceEvidence } from "./coreReduce";
 import {
   captureConsistentEd25519KeyMaterial,

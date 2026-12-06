@@ -15,11 +15,10 @@
 import {
   CanonicalSchemaError,
   MAX_CANONICAL_ENCODING_BYTES,
-  bytesEqual,
   decodeCanonicalStrict,
   encodeCanonical,
 } from "./canonicalSchema";
-import { snapshotByteInput } from "@p2party/crypto";
+import { snapshotByteInput, bytesEqual } from "@p2party/crypto";
 import {
   AdmissionPolicySemanticError,
   decodeFrontendRoomControlsV1,

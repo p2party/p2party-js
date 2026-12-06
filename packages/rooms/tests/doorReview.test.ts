@@ -28,10 +28,8 @@ import {
 } from "../src/doorFreshness";
 import { verifyAdmissionHead } from "../src/linkAdmission";
 import {
-  BASE64URL,
   DoorKnockEnded,
   DoorSignaling,
-  fromBase64Url,
   newDoorSigningKey,
 } from "../src/doorSignaling";
 import { doorRank, iceUrlHost, operatorHosts } from "../src/doorKeeper";
@@ -39,6 +37,7 @@ import { DoorNotCurrent } from "../src/connectionProblems";
 import { FakeDoorServers } from "./support/doorFakes";
 import { noSeat, Room } from "./support/doorRoom";
 import { member, randomHex } from "./support/rollingGroup";
+import { BASE64URL, fromBase64Url } from "@p2party/protocol";
 
 const instance = (origin: string): DoorInstance => ({
   origin,

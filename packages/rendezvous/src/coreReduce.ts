@@ -17,11 +17,7 @@
  * room-wide state.
  */
 
-import {
-  bytesEqual,
-  decodeCanonicalStrict,
-  encodeCanonical,
-} from "./canonicalSchema";
+import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
 import {
   coreOperationSetDigest,
   presenceSemanticSlot,
@@ -62,6 +58,7 @@ import type {
 import type { PairStepEnvelopeV1 } from "./pairStepEnvelope";
 import type { RoomPolicyV4 } from "./roomPolicyV4";
 import type { StoreDescriptorV1, StoreRouteV1 } from "./storeDescriptor";
+import { bytesEqual } from "@p2party/crypto";
 
 /*
  * Compile-time nominal marker. It is deliberately private: consumers may
@@ -413,7 +410,7 @@ export const captureActivePairOperationCandidate = async (
       "coreReduce: pair candidate belongs to another reduced room or policy",
     );
   const active = roomStateSnapshot.activePairOperations.get(
-    hex(candidateSnapshot.operationId),
+    candidateSnapshot.operationId.toHex(),
   );
   if (
     active === undefined ||
@@ -530,7 +527,7 @@ export const captureHistoricalPairPresenceEvidence = async (
       "coreReduce: historical presence belongs to another reduced room or policy",
     );
   const observed = roomStateSnapshot.observedPresenceOperations.get(
-    hex(candidateSnapshot.operationId),
+    candidateSnapshot.operationId.toHex(),
   );
   if (
     observed === undefined ||
@@ -681,12 +678,6 @@ const compareBytes = (left: Uint8Array, right: Uint8Array): number => {
   return left.length - right.length;
 };
 
-const hex = (bytes: Uint8Array): string => {
-  let output = "";
-  for (const byte of bytes) output += byte.toString(16).padStart(2, "0");
-  return output;
-};
-
 const sortBytes = (values: readonly Uint8Array[]): Uint8Array[] =>
   [...values].sort(compareBytes);
 
@@ -799,7 +790,7 @@ const mergeReducerSnapshots = (
   const byId = new Map<string, ReducerOperationSnapshot>();
   for (const value of [...left, ...right]) {
     const entry = reducerSnapshotFor(value);
-    const key = hex(entry.operationId);
+    const key = entry.operationId.toHex();
     const existing = byId.get(key);
     if (existing === undefined) {
       byId.set(key, entry);
@@ -824,7 +815,7 @@ export const mergeOperationCandidateSets = (
   mergeReducerSnapshots(left, right).map((entry) => entry.source);
 
 const authorWindowKey = (operation: AuthenticatedRoomOperationV1): string =>
-  `${hex(operation.authorEpochEd25519Key)}:${operation.logicalWindow.toString()}`;
+  `${operation.authorEpochEd25519Key.toHex()}:${operation.logicalWindow.toString()}`;
 
 interface AuthorWindowClassification {
   readonly faults: CoreFaultV1[];
@@ -1002,7 +993,7 @@ const proveAuthorChains = (
         !bytesEqual(declared, expectedPredecessor)
       )
         break;
-      provenChainMembers.add(hex(entry.operationId));
+      provenChainMembers.add(entry.operationId.toHex());
       expectedPredecessor = entry.operationId;
     }
   }
@@ -1045,7 +1036,7 @@ const exactAuthorChainPrefixThrough = (
   for (const entry of ordered) {
     if (
       entry.operation.authorSequence !== expectedSequence ||
-      !provenChainMembers.has(hex(entry.operationId))
+      !provenChainMembers.has(entry.operationId.toHex())
     )
       throw new Error(
         "coreReduce: active pair candidate has an incomplete author prefix",
@@ -1100,7 +1091,7 @@ const activePayloadCandidatesAt = (
 ): PayloadValidatedReducerSnapshot[] =>
   entries.filter(
     (entry) =>
-      provenChainMembers.has(hex(entry.operationId)) &&
+      provenChainMembers.has(entry.operationId.toHex()) &&
       outerActiveAt(entry.operation, referenceWindow, skew),
   );
 
@@ -1273,14 +1264,14 @@ export const coreReduce = async (
    * LEAVE chain; ordinary cases complete in one pass.
    */
   const sortedByOperationId = new Map(
-    sorted.map((entry) => [hex(entry.operationId), entry] as const),
+    sorted.map((entry) => [entry.operationId.toHex(), entry] as const),
   );
   const requestedPresenceSlots = new Set<string>();
   const canonicalHistoricalPresenceCandidates = new Map<string, boolean>();
   const isCanonicalHistoricalPresenceCandidate = async (
     entry: ReducerOperationSnapshot,
   ): Promise<boolean> => {
-    const id = hex(entry.operationId);
+    const id = entry.operationId.toHex();
     const cached = canonicalHistoricalPresenceCandidates.get(id);
     if (cached !== undefined) return cached;
 
@@ -1319,7 +1310,7 @@ export const coreReduce = async (
     for (const entry of candidateActive) {
       if (entry.payload.kind !== "LEAVE") continue;
       const referenced = sortedByOperationId.get(
-        hex(entry.payload.value.presenceOperationId),
+        entry.payload.value.presenceOperationId.toHex(),
       );
       if (
         referenced === undefined ||
@@ -1361,7 +1352,7 @@ export const coreReduce = async (
         )
       )
         continue;
-      const slot = hex(referenced.operation.semanticSlot);
+      const slot = referenced.operation.semanticSlot.toHex();
       if (!requestedPresenceSlots.has(slot)) {
         requestedPresenceSlots.add(slot);
         learnedSlot = true;
@@ -1374,7 +1365,7 @@ export const coreReduce = async (
       for (const entry of group) {
         if (
           entry.operation.kind === "PRESENCE" &&
-          requestedPresenceSlots.has(hex(entry.operation.semanticSlot)) &&
+          requestedPresenceSlots.has(entry.operation.semanticSlot.toHex()) &&
           (await isCanonicalHistoricalPresenceCandidate(entry))
         )
           direct.push(entry);
@@ -1386,15 +1377,15 @@ export const coreReduce = async (
         if (entry.operation.authorSequence > maximumDirectSequence)
           maximumDirectSequence = entry.operation.authorSequence;
       const directOperationIds = new Set(
-        direct.map((entry) => hex(entry.operationId)),
+        direct.map((entry) => entry.operationId.toHex()),
       );
 
       const existing = byAuthorWindow.get(key) ?? [];
       const byId = new Map(
-        existing.map((entry) => [hex(entry.operationId), entry] as const),
+        existing.map((entry) => [entry.operationId.toHex(), entry] as const),
       );
       for (const entry of group) {
-        const id = hex(entry.operationId);
+        const id = entry.operationId.toHex();
         const isDirect = directOperationIds.has(id);
         const isRequiredPrefix =
           entry.operation.authorSequence <= maximumDirectSequence;
@@ -1452,7 +1443,7 @@ export const coreReduce = async (
       if (group.length < 2) continue;
       const operationIds = sortBytes(group.map((entry) => entry.operationId));
       for (const operationId of operationIds)
-        semanticForkedOperationIds.add(hex(operationId));
+        semanticForkedOperationIds.add(operationId.toHex());
       faults.push({
         kind: "presence-or-leave-fork",
         semanticSlot: Uint8Array.from(group[0].operation.semanticSlot),
@@ -1469,10 +1460,12 @@ export const coreReduce = async (
    * expired prefix evidence cannot manufacture a current semantic fault.
    */
   const candidateActiveIds = new Set(
-    candidateActive.map((entry) => hex(entry.operationId)),
+    candidateActive.map((entry) => entry.operationId.toHex()),
   );
   const byOperationId = new Map(
-    payloadValidated.map((entry) => [hex(entry.operationId), entry] as const),
+    payloadValidated.map(
+      (entry) => [entry.operationId.toHex(), entry] as const,
+    ),
   );
   /*
    * Prequalify exact LEAVE dependencies before they can make an otherwise
@@ -1488,12 +1481,12 @@ export const coreReduce = async (
   for (const entry of candidateActive) {
     if (entry.payload.kind !== "LEAVE") continue;
     const referenced = byOperationId.get(
-      hex(entry.payload.value.presenceOperationId),
+      entry.payload.value.presenceOperationId.toHex(),
     );
     if (
       referenced === undefined ||
       referenced.payload.kind !== "PRESENCE" ||
-      !provenChainMembers.has(hex(referenced.operationId)) ||
+      !provenChainMembers.has(referenced.operationId.toHex()) ||
       !bytesEqual(
         entry.operation.authorEpochEd25519Key,
         referenced.operation.authorEpochEd25519Key,
@@ -1506,20 +1499,20 @@ export const coreReduce = async (
         referenced.payload.value.core.validThroughLogicalWindow
     )
       continue;
-    prequalifiedLeaveDependencies.set(hex(entry.operationId), referenced);
-    referencedPresenceSlots.add(hex(referenced.operation.semanticSlot));
+    prequalifiedLeaveDependencies.set(entry.operationId.toHex(), referenced);
+    referencedPresenceSlots.add(referenced.operation.semanticSlot.toHex());
   }
 
   const byPresenceSlot = new Map<string, PayloadValidatedReducerSnapshot[]>();
   for (const entry of payloadValidated) {
     if (
       entry.payload.kind !== "PRESENCE" ||
-      !provenChainMembers.has(hex(entry.operationId)) ||
-      (!candidateActiveIds.has(hex(entry.operationId)) &&
-        !referencedPresenceSlots.has(hex(entry.operation.semanticSlot)))
+      !provenChainMembers.has(entry.operationId.toHex()) ||
+      (!candidateActiveIds.has(entry.operationId.toHex()) &&
+        !referencedPresenceSlots.has(entry.operation.semanticSlot.toHex()))
     )
       continue;
-    const key = hex(entry.operation.semanticSlot);
+    const key = entry.operation.semanticSlot.toHex();
     const group = byPresenceSlot.get(key);
     if (group === undefined) byPresenceSlot.set(key, [entry]);
     else group.push(entry);
@@ -1536,15 +1529,15 @@ export const coreReduce = async (
   for (const entry of candidateActive) {
     if (entry.payload.kind !== "LEAVE") continue;
     const referenced = prequalifiedLeaveDependencies.get(
-      hex(entry.operationId),
+      entry.operationId.toHex(),
     );
     if (
       referenced === undefined ||
-      semanticForkedOperationIds.has(hex(referenced.operationId))
+      semanticForkedOperationIds.has(referenced.operationId.toHex())
     )
       continue;
-    validLeaveIds.add(hex(entry.operationId));
-    const slot = hex(entry.operation.semanticSlot);
+    validLeaveIds.add(entry.operationId.toHex());
+    const slot = entry.operation.semanticSlot.toHex();
     const group = byLeaveSlot.get(slot);
     if (group === undefined) byLeaveSlot.set(slot, [entry]);
     else group.push(entry);
@@ -1566,7 +1559,7 @@ export const coreReduce = async (
           : 0,
     );
     for (const entry of ordered) {
-      const id = hex(entry.operationId);
+      const id = entry.operationId.toHex();
       if (semanticForkedOperationIds.has(id)) forkedPrefixSeen = true;
       else if (forkedPrefixSeen) semanticForkedOperationIds.add(id);
     }
@@ -1574,16 +1567,16 @@ export const coreReduce = async (
 
   const active: PayloadValidatedReducerSnapshot[] = candidateActive
     .filter((entry) => {
-      const id = hex(entry.operationId);
+      const id = entry.operationId.toHex();
       if (semanticForkedOperationIds.has(id)) return false;
       if (entry.payload.kind !== "LEAVE") return true;
       const referenced = byOperationId.get(
-        hex(entry.payload.value.presenceOperationId),
+        entry.payload.value.presenceOperationId.toHex(),
       );
       return (
         validLeaveIds.has(id) &&
         referenced !== undefined &&
-        !semanticForkedOperationIds.has(hex(referenced.operationId))
+        !semanticForkedOperationIds.has(referenced.operationId.toHex())
       );
     })
     .sort((left, right) => compareBytes(left.operationId, right.operationId));
@@ -1606,7 +1599,7 @@ export const coreReduce = async (
     effectiveLeaveEntries.map((entry) => {
       if (entry.payload.kind !== "LEAVE")
         throw new Error("coreReduce: impossible LEAVE narrowing failure");
-      return hex(entry.payload.value.presenceOperationId);
+      return entry.payload.value.presenceOperationId.toHex();
     }),
   );
 
@@ -1615,7 +1608,7 @@ export const coreReduce = async (
     if (entry.payload.kind !== "PRESENCE") continue;
     if (
       referenceWindow > entry.payload.value.core.validThroughLogicalWindow ||
-      leftPresenceOperationIds.has(hex(entry.operationId))
+      leftPresenceOperationIds.has(entry.operationId.toHex())
     )
       continue;
     observedPresences.push({
@@ -1665,7 +1658,7 @@ export const coreReduce = async (
    */
   const storeFactsById = new Map<string, CoreStoreFactV1[]>();
   for (const fact of storeCatalogFacts) {
-    const key = hex(fact.storeId);
+    const key = fact.storeId.toHex();
     const group = storeFactsById.get(key);
     if (group === undefined) storeFactsById.set(key, [fact]);
     else group.push(fact);
@@ -1678,7 +1671,7 @@ export const coreReduce = async (
     const hashesByHex = new Map<string, Uint8Array>();
     for (const fact of group) {
       if (fact.descriptorGeneration !== maximumGeneration) continue;
-      hashesByHex.set(hex(fact.descriptorHash), fact.descriptorHash);
+      hashesByHex.set(fact.descriptorHash.toHex(), fact.descriptorHash);
     }
     if (hashesByHex.size < 2) continue;
     const hashes = sortBytes([...hashesByHex.values()]);
@@ -1802,7 +1795,7 @@ export const coreReduce = async (
   const stateBytes = await encodeCoreRoomStateV1(state);
   const reducedState = decodeCoreRoomStateCanonical(stateBytes);
   const observedPresenceIds = new Set(
-    observedPresences.map((fact) => hex(fact.presenceOperationId)),
+    observedPresences.map((fact) => fact.presenceOperationId.toHex()),
   );
   reducedRoomStates.set(reducedState, {
     stateBytes: Uint8Array.from(stateBytes),
@@ -1814,7 +1807,7 @@ export const coreReduce = async (
         .map(
           (entry) =>
             [
-              hex(entry.operationId),
+              entry.operationId.toHex(),
               {
                 operationId: Uint8Array.from(entry.operationId),
                 operationBytes: Uint8Array.from(entry.operationBytes),
@@ -1840,12 +1833,12 @@ export const coreReduce = async (
             };
           } =>
             entry.payload.kind === "PRESENCE" &&
-            observedPresenceIds.has(hex(entry.operationId)),
+            observedPresenceIds.has(entry.operationId.toHex()),
         )
         .map(
           (entry) =>
             [
-              hex(entry.operationId),
+              entry.operationId.toHex(),
               {
                 operationId: Uint8Array.from(entry.operationId),
                 operationBytes: Uint8Array.from(entry.operationBytes),

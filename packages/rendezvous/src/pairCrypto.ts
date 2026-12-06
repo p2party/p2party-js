@@ -8,11 +8,7 @@
  * output and must commit their state before exposing it to WebRTC.
  */
 
-import {
-  bytesEqual,
-  decodeCanonicalStrict,
-  encodeCanonical,
-} from "./canonicalSchema";
+import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
 import {
   bindPairOuter,
   identityAcceptPskId,
@@ -49,12 +45,13 @@ import {
   pairOuterPrebindingV1Schema,
   pairPlaintextV1Schema,
 } from "./schemas";
-import { setupHpkePskRecipient, setupHpkePskSender } from "@p2party/crypto";
-import { snapshotByteInput } from "@p2party/crypto";
 import {
-  xchacha20Poly1305Open,
-  xchacha20Poly1305Seal,
+  setupHpkePskRecipient,
+  setupHpkePskSender,
+  bytesEqual,
 } from "@p2party/crypto";
+import { snapshotByteInput } from "@p2party/crypto";
+import { xchacha20Poly1305Open, xchacha20Poly1305Seal } from "@p2party/crypto";
 import { HybridKemInvalidCiphertextError } from "@p2party/crypto";
 
 import type { LibCrypto } from "@p2party/crypto";
@@ -111,16 +108,8 @@ const snapshotExactBytes = (
     exactLength: length,
   });
 
-const fixedTimeEqual = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.length !== right.length) return false;
-  let difference = 0;
-  for (let index = 0; index < left.length; index++)
-    difference |= left[index] ^ right[index];
-  return difference === 0;
-};
-
 const isZero32 = (value: Uint8Array): boolean =>
-  value.length === ZERO32.length && fixedTimeEqual(value, ZERO32);
+  value.length === ZERO32.length && bytesEqual(value, ZERO32);
 
 const snapshotPrebinding = (
   value: PairOuterPrebindingV1,
@@ -508,7 +497,7 @@ export const openPairBootstrapV1 = async (
     expectedHeaderHash = await pairBootstrapHeaderHash(
       envelope.bootstrapHeader,
     );
-    if (!fixedTimeEqual(expectedHeaderHash, prebinding.bootstrapHeaderHash))
+    if (!bytesEqual(expectedHeaderHash, prebinding.bootstrapHeaderHash))
       return null;
 
     pskId = await deriveBootstrapPskId(info.value);
@@ -535,7 +524,7 @@ export const openPairBootstrapV1 = async (
       tagContext,
       BOOTSTRAP_TAG_EXPORTER_BYTES,
     );
-    if (!fixedTimeEqual(expectedTag, envelope.pairRoutingTag)) return null;
+    if (!bytesEqual(expectedTag, envelope.pairRoutingTag)) return null;
 
     const binding = snapshotBinding(
       await bindPairOuter(prebinding, expectedTag),
@@ -706,7 +695,7 @@ export const openPairStepV1 = async (
   );
   if (envelope.bootstrapHeader !== null || envelope.nonce === null)
     return fail("established pair open requires null header and a nonce");
-  if (!fixedTimeEqual(nonce, envelope.nonce))
+  if (!bytesEqual(nonce, envelope.nonce))
     return fail(
       "established envelope nonce does not match its outer prebinding",
     );
@@ -728,7 +717,7 @@ export const openPairStepV1 = async (
     flightRoot = await pairFlightRoot(baseSecret, slot);
     flightSecret = await pairFlightSecret(flightRoot, slot.kind, prebinding);
     expectedTag = await pairFlightRoutingTag(flightSecret);
-    if (!fixedTimeEqual(expectedTag, envelope.pairRoutingTag)) return null;
+    if (!bytesEqual(expectedTag, envelope.pairRoutingTag)) return null;
 
     const binding = snapshotBinding(
       await bindPairOuter(prebinding, expectedTag),

@@ -1,6 +1,6 @@
 /** Parse and encode blind room invitations (`v4.`). */
 
-import { base64urlNoPad, base64urlNoPadDecode } from "./derivations";
+import { base64urlNoPadDecode } from "./derivations";
 import {
   copyBlindDefaultPolicy,
   decodeRoomPolicyV4,
@@ -8,6 +8,7 @@ import {
 } from "./roomPolicyV4";
 
 import type { RoomPolicyV4 } from "./roomPolicyV4";
+import { BASE64URL } from "@p2party/protocol";
 
 export const BLIND_ROOM_INVITE_VERSION = 4;
 export const BLIND_ROOM_INVITE_PREFIX = "v4.";
@@ -29,7 +30,6 @@ export type BlindRoomInviteV4 =
       capability: Uint8Array;
       roomPolicy: RoomPolicyV4;
     };
-
 
 export class RoomInviteParseError extends Error {
   override readonly name = "RoomInviteParseError";
@@ -96,7 +96,7 @@ const parseBlindRoomInviteV4 = (value: string): BlindRoomInviteV4 => {
   // Alternate encodings of the same 32 bytes are refused.
   if (
     capability.length !== CAPABILITY_BYTES ||
-    base64urlNoPad(capability) !== capabilityComponent
+    capability.toBase64(BASE64URL) !== capabilityComponent
   )
     fail("v4 capability is not canonically encoded");
 
@@ -111,7 +111,7 @@ const parseBlindRoomInviteV4 = (value: string): BlindRoomInviteV4 => {
   const policyBytes = base64urlNoPadDecode(policyComponent);
   if (policyBytes.length > MAX_INVITE_POLICY_BYTES)
     fail("v4 policy component exceeds the invitation policy bound");
-  if (base64urlNoPad(policyBytes) !== policyComponent)
+  if (policyBytes.toBase64(BASE64URL) !== policyComponent)
     fail("v4 policy component is not canonically encoded");
 
   // decodeRoomPolicyV4 proves the bytes are the unique canonical encoding and
@@ -128,7 +128,7 @@ export const encodeBlindRoomInviteV4Default = (
     fail("capability must be a Uint8Array");
   if (capability.length !== CAPABILITY_BYTES)
     fail(`capability must be ${String(CAPABILITY_BYTES)} bytes`);
-  return `${BLIND_ROOM_INVITE_PREFIX}${base64urlNoPad(capability)}`;
+  return `${BLIND_ROOM_INVITE_PREFIX}${capability.toBase64(BASE64URL)}`;
 };
 
 /**
@@ -142,7 +142,7 @@ export const encodeBlindRoomInviteV4WithPolicy = (
   const policyBytes = encodeRoomPolicyV4(roomPolicy);
   if (policyBytes.length > MAX_INVITE_POLICY_BYTES)
     fail("canonical room policy exceeds the invitation policy bound");
-  return `${encodeBlindRoomInviteV4Default(capability)}.${base64urlNoPad(policyBytes)}`;
+  return `${encodeBlindRoomInviteV4Default(capability)}.${policyBytes.toBase64(BASE64URL)}`;
 };
 
 /**

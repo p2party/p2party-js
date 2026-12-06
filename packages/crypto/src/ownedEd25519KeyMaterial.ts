@@ -16,6 +16,7 @@ import {
 
 import type { SignKeyPair } from "./interfaces";
 import type { LibCrypto } from "./libcrypto";
+import { bytesEqual } from "./uint8array";
 
 export interface OwnedEd25519KeyMaterial {
   readonly secretKey: Uint8Array;
@@ -51,7 +52,7 @@ export const captureConsistentEd25519KeyMaterial = async (
       ownedSecretKey.subarray(0, crypto_sign_ed25519_SEEDBYTES),
       options.module,
     );
-    if (!equalBytes(derivedKeyPair.secretKey, ownedSecretKey))
+    if (!bytesEqual(derivedKeyPair.secretKey, ownedSecretKey))
       return options.rejectInconsistentSecretKey();
 
     const material = {
@@ -70,12 +71,4 @@ export const wipeOwnedEd25519KeyMaterial = (
   material: OwnedEd25519KeyMaterial,
 ): void => {
   material.secretKey.fill(0);
-};
-
-const equalBytes = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.byteLength !== right.byteLength) return false;
-  let difference = 0;
-  for (let index = 0; index < left.byteLength; index++)
-    difference |= left[index] ^ right[index];
-  return difference === 0;
 };

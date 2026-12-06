@@ -1,21 +1,16 @@
-import { snapshotByteInput } from "@p2party/crypto";
+import { snapshotByteInput, bytesEqual, joinBytes } from "@p2party/crypto";
 import { sign, verify } from "@p2party/crypto";
 import { sha512 } from "@p2party/crypto";
 import {
   bytes32,
   bytes64,
-  bytesEqual,
   decodeCanonicalStrict,
   encodeCanonical,
   record,
   u8,
   u64,
 } from "./canonicalSchema";
-import {
-  concatBytes,
-  domain,
-  prototypeStoreCompatibilityHash,
-} from "./derivations";
+import { domain, prototypeStoreCompatibilityHash } from "./derivations";
 import {
   publicStoreCheckpointV1Schema,
   storeDescriptorV1Schema,
@@ -110,7 +105,7 @@ async function transitionBody(
   return {
     key,
     body,
-    message: concatBytes(signingDomain, encodeCanonical(bodySchema, body)),
+    message: joinBytes(signingDomain, encodeCanonical(bodySchema, body)),
   };
 }
 

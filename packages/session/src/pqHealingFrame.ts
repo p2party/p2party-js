@@ -1,4 +1,4 @@
-import { hkdfExpand, hkdfExtract } from "@p2party/crypto";
+import { hkdfExpand, hkdfExtract, bytesEqual } from "@p2party/crypto";
 import {
   decodePqHealingAck,
   inspectPqHealingRecord,
@@ -111,14 +111,6 @@ export interface OpenPqControlFrameOptions<
 
 const fail = (code: PqControlFrameErrorCode, message: string): never => {
   throw new PqControlFrameError(code, message);
-};
-
-const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.length !== right.length) return false;
-  let difference = 0;
-  for (let index = 0; index < left.length; index += 1)
-    difference |= left[index] ^ right[index];
-  return difference === 0;
 };
 
 const requireBytes = (

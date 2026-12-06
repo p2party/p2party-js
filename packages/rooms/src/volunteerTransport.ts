@@ -32,7 +32,6 @@ import {
   deferred,
   fingerprint,
   GATHER_MS,
-  unhex,
   packet,
   until,
   type VolunteerOptions,
@@ -380,13 +379,13 @@ export async function createVolunteerEndpoint(
         ...(await groupPeerAuthentication(identity, contactPin.identity)),
         channel: {
           // Both 32-byte pins in role order; the SDK binds each suite in its transcript.
-          channelId: unhex(
+          channelId: Uint8Array.fromHex(
             orderedKeys
               .map((id) => readSigningIdentityId(id)!.publicKey)
               .join(""),
           ),
-          localFingerprint: unhex(ownPin),
-          remoteFingerprint: unhex(contactPin.fingerprint),
+          localFingerprint: Uint8Array.fromHex(ownPin),
+          remoteFingerprint: Uint8Array.fromHex(contactPin.fingerprint),
         },
         transport: {
           send: (bytes) => {

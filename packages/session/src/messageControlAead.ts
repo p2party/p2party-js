@@ -1,5 +1,5 @@
 import { fillRandomBytesInto } from "@p2party/crypto";
-import { concatBytes } from "@p2party/crypto";
+import { joinBytes } from "@p2party/crypto";
 
 export const importAes = async (raw: Uint8Array) =>
   crypto.subtle.importKey("raw", Uint8Array.from(raw), "AES-GCM", false, [
@@ -26,7 +26,7 @@ export const aesSeal = async (
     key,
     Uint8Array.from(body),
   );
-  return concatBytes(iv, new Uint8Array(bytes));
+  return joinBytes(iv, new Uint8Array(bytes));
 };
 export const aesOpen = async (
   key: CryptoKey,

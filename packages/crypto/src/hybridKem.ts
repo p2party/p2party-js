@@ -28,6 +28,7 @@ import type {
   MlKemEncapsulation,
   MlKemKeyPair,
 } from "./mlkem";
+import { joinBytes } from "./uint8array";
 
 export {
   MLKEM768_X25519_CIPHERTEXT_BYTES,
@@ -132,18 +133,6 @@ export interface MlKem768X25519Backend {
     secretKey: Uint8Array,
   ): Promise<MlKem768X25519Decapsulation>;
 }
-
-const concatenate = (...parts: readonly Uint8Array[]): Uint8Array => {
-  const output = new Uint8Array(
-    parts.reduce((length, part) => length + part.length, 0),
-  );
-  let offset = 0;
-  for (const part of parts) {
-    output.set(part, offset);
-    offset += part.length;
-  }
-  return output;
-};
 
 const makeKeyPair = (
   publicKey: Uint8Array,
@@ -300,7 +289,7 @@ class WasmMlKem768X25519Backend implements MlKem768X25519Backend {
         expandedSeed.subarray(ML_KEM_KEYPAIR_RANDOM_BYTES),
         this.#module,
       );
-      const publicKey = concatenate(mlKemKeyPair.publicKey, x25519PublicKey);
+      const publicKey = joinBytes(mlKemKeyPair.publicKey, x25519PublicKey);
       returnedSecretKey = Uint8Array.from(seed);
       const result = makeKeyPair(publicKey, returnedSecretKey);
       transferred = true;
@@ -346,7 +335,7 @@ class WasmMlKem768X25519Backend implements MlKem768X25519Backend {
         x25519PublicKey,
         this.#module,
       );
-      combinerInput = concatenate(
+      combinerInput = joinBytes(
         mlKemEncapsulation.sharedSecret,
         x25519SharedSecret,
         x25519Ciphertext,
@@ -355,7 +344,7 @@ class WasmMlKem768X25519Backend implements MlKem768X25519Backend {
       );
       hybridSharedSecret = sha3_256(combinerInput, this.#module);
       const result = makeEncapsulation(
-        concatenate(mlKemEncapsulation.ciphertext, x25519Ciphertext),
+        joinBytes(mlKemEncapsulation.ciphertext, x25519Ciphertext),
         hybridSharedSecret,
       );
       transferred = true;
@@ -420,7 +409,7 @@ class WasmMlKem768X25519Backend implements MlKem768X25519Backend {
           throw new HybridKemInvalidCiphertextError();
         throw error;
       }
-      combinerInput = concatenate(
+      combinerInput = joinBytes(
         mlKemDecapsulation.sharedSecret,
         x25519SharedSecret,
         x25519Ciphertext,

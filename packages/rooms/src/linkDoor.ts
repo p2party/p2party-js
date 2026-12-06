@@ -24,13 +24,14 @@ import {
 } from "./oneRoomKeys";
 import { blindSecretBytes } from "./blindChatInvite";
 import { ed25519PrivateKey } from "./ed25519Seed";
-import { fromBase64Url, type DoorSigningKey } from "./doorSignaling";
+import { type DoorSigningKey } from "./doorSignaling";
 import { hostedStores } from "./hostedBlindChat";
 import {
   DOOR_RECORD_SUITE,
   doorRecord,
   type DoorRecord,
 } from "./rollingGroupRecords";
+import { fromBase64Url } from "@p2party/protocol";
 
 /** What a door session needs of a door, wherever it comes from: typed
  * words (Argon2id, then HKDF) or a link's secret (HKDF alone). */

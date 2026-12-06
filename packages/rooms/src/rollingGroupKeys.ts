@@ -8,7 +8,6 @@ import {
 } from "@p2party/session";
 import { nativeContactProvider, requireSigningAlgorithm } from "./signing";
 import type { GeneratedSessionIdentity } from "@p2party/session";
-import { hex, unhex } from "./volunteerChannels";
 import { ROLLING_VERSION } from "./rollingGroupProtocol";
 import { ed25519PrivateKey } from "./ed25519Seed";
 
@@ -29,11 +28,9 @@ export function rollingBytes(purpose: string, fields: unknown[]) {
   return text.encode(JSON.stringify([domain, purpose, ...fields]));
 }
 export async function rollingHash(purpose: string, fields: unknown[]) {
-  return hex(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-512", rollingBytes(purpose, fields)),
-    ),
-  );
+  return new Uint8Array(
+    await crypto.subtle.digest("SHA-512", rollingBytes(purpose, fields)),
+  ).toHex();
 }
 
 export async function verifyRollingSignature(
@@ -48,7 +45,7 @@ export async function verifyRollingSignature(
   if (credential.credential) {
     await verifyContactDigest(
       "group",
-      unhex(signature),
+      Uint8Array.fromHex(signature),
       credential.credential,
       new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)),
       await nativeContactProvider(),
@@ -59,12 +56,19 @@ export async function verifyRollingSignature(
     throw new Error("Invalid Ed25519 membership signature length.");
   const key = await crypto.subtle.importKey(
     "raw",
-    unhex(identity),
+    Uint8Array.fromHex(identity),
     "Ed25519",
     false,
     ["verify"],
   );
-  if (!(await crypto.subtle.verify("Ed25519", key, unhex(signature), bytes)))
+  if (
+    !(await crypto.subtle.verify(
+      "Ed25519",
+      key,
+      Uint8Array.fromHex(signature),
+      bytes,
+    ))
+  )
     throw Error("Invalid membership signature.");
 }
 
@@ -86,7 +90,7 @@ export function createRollingSigner(
     return Promise.resolve({
       identity: signingIdentityId(key),
       sign: async (bytes: Uint8Array) =>
-        hex(
+        (
           await signContactDigest(
             "group",
             key,
@@ -94,8 +98,8 @@ export function createRollingSigner(
               await crypto.subtle.digest("SHA-512", Uint8Array.from(bytes)),
             ),
             await nativeContactProvider(),
-          ),
-        ),
+          )
+        ).toHex(),
     });
   }
   const { ed25519SecretKey: secret, ed25519PublicKey: pub } = identity;
@@ -108,16 +112,14 @@ export function createRollingSigner(
   const existing = nativeSigners.get(secret);
   if (existing) return existing;
   const imported = (async () => {
-    const id = hex(pub);
+    const id = pub.toHex();
     const key = await ed25519PrivateKey(secret.subarray(0, 32));
     const signer: RollingSigner = Object.freeze({
       identity: id,
       sign: async (bytes: Uint8Array) =>
-        hex(
-          new Uint8Array(
-            await crypto.subtle.sign("Ed25519", key, Uint8Array.from(bytes)),
-          ),
-        ),
+        new Uint8Array(
+          await crypto.subtle.sign("Ed25519", key, Uint8Array.from(bytes)),
+        ).toHex(),
     });
     const check = rollingBytes("sdk-key-binding", [id]);
     await verifyRollingSignature(id, check, await signer.sign(check));

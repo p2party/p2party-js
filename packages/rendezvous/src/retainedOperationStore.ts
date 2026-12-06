@@ -14,13 +14,12 @@
  * layout without changing this source-internal contract.
  */
 
-import { snapshotByteInput } from "@p2party/crypto";
+import { snapshotByteInput, bytesEqual } from "@p2party/crypto";
 import {
   MAX_CANONICAL_ENCODING_BYTES,
   MAX_U16_COLLECTION_ENTRIES,
   array,
   bytes32,
-  bytesEqual,
   decodeCanonicalStrict,
   encodeCanonical,
   enumOf,

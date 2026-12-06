@@ -23,12 +23,9 @@
 import {
   xchacha20poly1305Open,
   xchacha20poly1305Seal,
-} from "@p2party/crypto";
-import {
   bytesEqual,
-  decodeCanonicalStrict,
-  encodeCanonical,
-} from "./canonicalSchema";
+} from "@p2party/crypto";
+import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
 import { carrierAad, carrierKey, carrierObjectId } from "./derivations";
 import { carrierEnvelopeV1Schema, carrierPlaintextV1Schema } from "./schemas";
 

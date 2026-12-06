@@ -12,11 +12,7 @@
  */
 
 import { decodeRoomPolicyV1, encodeRoomPolicyV1 } from "./roomPolicy";
-import {
-  bytesEqual,
-  decodeCanonicalStrict,
-  encodeCanonical,
-} from "./canonicalSchema";
+import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
 import {
   MAX_OPERATIONS_PER_AUTHOR_WINDOW_V1,
   roomPolicyV4Schema,
@@ -24,6 +20,7 @@ import {
 import { PAIR_BOOTSTRAP_SUITE_ID_V2 } from "./pairBootstrapSuite";
 
 import type { RoomPolicyV1 } from "./roomPolicy";
+import { bytesEqual } from "@p2party/crypto";
 
 export type AdmissionFloorV4 =
   | { mode: "capability" }

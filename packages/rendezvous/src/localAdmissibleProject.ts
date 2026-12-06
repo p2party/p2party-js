@@ -12,12 +12,8 @@
  * address-book or open eligibility.
  */
 
-import { snapshotByteInput } from "@p2party/crypto";
-import {
-  bytesEqual,
-  decodeCanonicalStrict,
-  encodeCanonical,
-} from "./canonicalSchema";
+import { snapshotByteInput, bytesEqual } from "@p2party/crypto";
+import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
 import { validateAndCopyFrontendRoomControlsV1 } from "./admissionPolicy";
 import {
   coreOperationSetDigest,
@@ -151,12 +147,6 @@ const compareBytes = (left: Uint8Array, right: Uint8Array): number => {
     if (difference !== 0) return difference;
   }
   return left.length - right.length;
-};
-
-const hex = (value: Uint8Array): string => {
-  let result = "";
-  for (const byte of value) result += byte.toString(16).padStart(2, "0");
-  return result;
 };
 
 const hasExactOwnDataFields = (
@@ -347,9 +337,11 @@ const validateCoreProjection = async (
   )
     return fail("Core operations digest is inconsistent");
 
-  const activeOperationIds = new Set(core.activeOperationIds.map(hex));
+  const activeOperationIds = new Set(
+    core.activeOperationIds.map((value) => value.toHex()),
+  );
   for (const fact of core.observedPresences) {
-    if (!activeOperationIds.has(hex(fact.presenceOperationId)))
+    if (!activeOperationIds.has(fact.presenceOperationId.toHex()))
       return fail("Core presence is absent from activeOperationIds");
     if (
       fact.logicalWindow > referenceWindow ||
@@ -422,11 +414,13 @@ const deriveFrontendCommitmentIndexes = async (
   localStableIdentityKeys: readonly Uint8Array[],
 ): Promise<FrontendCommitmentIndexes> => {
   const deniedCommitments = new Set(
-    frontendControls.deniedRoomIdentityCommitments.map(hex),
+    frontendControls.deniedRoomIdentityCommitments.map((value) =>
+      value.toHex(),
+    ),
   );
   const commitmentByStableKey = new Map<string, Uint8Array>();
   const deriveOnce = async (stableKey: Uint8Array): Promise<Uint8Array> => {
-    const key = hex(stableKey);
+    const key = stableKey.toHex();
     const existing = commitmentByStableKey.get(key);
     if (existing !== undefined) return existing;
     const commitment = await stableIdentityCommitment(roomContextId, stableKey);
@@ -437,11 +431,11 @@ const deriveFrontendCommitmentIndexes = async (
   // Deliberately sequential: the canonical set can contain 65,535 entries.
   // Project must not enqueue one promise per frontend row.
   for (const stableKey of frontendControls.deniedStableIdentityKeys)
-    deniedCommitments.add(hex(await deriveOnce(stableKey)));
+    deniedCommitments.add((await deriveOnce(stableKey)).toHex());
 
   const eligibleStableKeyByCommitment = new Map<string, Uint8Array | null>();
   const addEligibleStableKey = async (stableKey: Uint8Array): Promise<void> => {
-    const commitmentKey = hex(await deriveOnce(stableKey));
+    const commitmentKey = (await deriveOnce(stableKey)).toHex();
     const existing = eligibleStableKeyByCommitment.get(commitmentKey);
     if (existing === null) return;
     if (existing === undefined) {
@@ -488,7 +482,7 @@ const selectCapabilityCandidates = async (
     >;
   }[] = [];
   for (const fact of core.observedPresences) {
-    const commitmentKey = hex(fact.presence.core.stableIdentityCommitment);
+    const commitmentKey = fact.presence.core.stableIdentityCommitment.toHex();
     if (indexes.deniedCommitments.has(commitmentKey)) continue;
     if (!strict) {
       eligibleFacts.push({ fact, eligibility: "open" });
@@ -571,10 +565,12 @@ const desiredPresenceIds = (
       const successor = (localIndex + distance) % vertices.length;
       if (predecessor !== localIndex)
         plannerSelected.add(
-          hex(vertices[predecessor].fact.presenceOperationId),
+          vertices[predecessor].fact.presenceOperationId.toHex(),
         );
       if (successor !== localIndex)
-        plannerSelected.add(hex(vertices[successor].fact.presenceOperationId));
+        plannerSelected.add(
+          vertices[successor].fact.presenceOperationId.toHex(),
+        );
     }
   }
 
@@ -584,7 +580,7 @@ const desiredPresenceIds = (
   if (policy.mode === "full-mesh-small-room" && !fullMeshOvercapacity) {
     for (const vertex of vertices) {
       if (vertex !== localVertex)
-        plannerSelected.add(hex(vertex.fact.presenceOperationId));
+        plannerSelected.add(vertex.fact.presenceOperationId.toHex());
     }
   }
 
@@ -597,7 +593,7 @@ const desiredPresenceIds = (
         requested.has(vertex.localPeerId) &&
         !resolvedRequestedPeerIds.has(vertex.localPeerId)
       ) {
-        locallyRequestedExplicit.add(hex(vertex.fact.presenceOperationId));
+        locallyRequestedExplicit.add(vertex.fact.presenceOperationId.toHex());
         resolvedRequestedPeerIds.add(vertex.localPeerId);
       }
     }
@@ -683,9 +679,13 @@ export const evaluateLocalAdmissibleProjectionSemanticsV1 = async (
     controls,
     module,
   );
-  const ownedPresenceIds = new Set(input.localPresenceOperationIds.map(hex));
+  const ownedPresenceIds = new Set(
+    input.localPresenceOperationIds.map((value) => value.toHex()),
+  );
   const selectedOwnedIndices = vertices.flatMap((vertex, index) =>
-    ownedPresenceIds.has(hex(vertex.fact.presenceOperationId)) ? [index] : [],
+    ownedPresenceIds.has(vertex.fact.presenceOperationId.toHex())
+      ? [index]
+      : [],
   );
   const localIndex =
     selectedOwnedIndices.length === 1 ? selectedOwnedIndices[0] : -1;
@@ -705,7 +705,7 @@ export const evaluateLocalAdmissibleProjectionSemanticsV1 = async (
 
   const selectedOwnedIds = new Set(
     selectedOwnedIndices.map((index) =>
-      hex(vertices[index].fact.presenceOperationId),
+      vertices[index].fact.presenceOperationId.toHex(),
     ),
   );
   const topologySelections: LocalTopologySelectionFactV1[] = [];
@@ -720,7 +720,7 @@ export const evaluateLocalAdmissibleProjectionSemanticsV1 = async (
     localPresenceRank:
       localVertex === null ? null : Uint8Array.from(localVertex.rank),
     peers: vertices.flatMap((vertex) => {
-      const operationIdKey = hex(vertex.fact.presenceOperationId);
+      const operationIdKey = vertex.fact.presenceOperationId.toHex();
       if (selectedOwnedIds.has(operationIdKey)) return [];
       const plannerSelected =
         localVertex !== null && selection.plannerSelected.has(operationIdKey);

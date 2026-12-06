@@ -6,9 +6,9 @@ Version 0.1.0. [Changelog](CHANGELOG.md) · [Wire format](../../docs/wire-format
 
 ## Entries
 
-| Import              | What it holds                                                                                                 |
-| ------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `@p2party/protocol` | `PROTOCOL_VERSION`, the frame lengths, `readServerDescriptor`, `canonicalIp`, the metadata and message types. |
+| Import              | What it holds                                                                                                                                                                                                                        |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@p2party/protocol` | `PROTOCOL_VERSION`, the frame lengths, `readServerDescriptor`, `canonicalIp`, the metadata and message types; `fromBase64Url`, which reads base64url only in its one canonical spelling, and `BASE64URL`, the options that write it. |
 
 It uses no other `@p2party` package.
 

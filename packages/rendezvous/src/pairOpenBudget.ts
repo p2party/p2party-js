@@ -8,13 +8,9 @@
  * crypto work by itself.
  */
 
-import {
-  bytesEqual,
-  decodeCanonicalStrict,
-  encodeCanonical,
-} from "./canonicalSchema";
-import { snapshotByteInput } from "@p2party/crypto";
-import { base64urlNoPad, base64urlNoPadDecode } from "./derivations";
+import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
+import { snapshotByteInput, bytesEqual } from "@p2party/crypto";
+import { base64urlNoPadDecode } from "./derivations";
 import {
   OPERATION_PAYLOAD_CLASS_BYTES,
   pairOpenBudgetChargeV1Schema,
@@ -22,6 +18,7 @@ import {
 } from "./schemas";
 
 import type { TypeDescriptor } from "./canonicalSchema";
+import { BASE64URL } from "@p2party/protocol";
 
 const U64_MAX = 0xffffffffffffffffn;
 const U32_MAX = 0xffffffff;
@@ -122,7 +119,7 @@ const validateLocalRoomId = (value: string): void => {
       "localRoomId must be the canonical base64url digest of 32 bytes",
     );
   }
-  if (decoded.length !== 32 || base64urlNoPad(decoded) !== value)
+  if (decoded.length !== 32 || decoded.toBase64(BASE64URL) !== value)
     fail("localRoomId must be the canonical base64url digest of 32 bytes");
 };
 

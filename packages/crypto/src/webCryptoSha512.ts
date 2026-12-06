@@ -5,6 +5,7 @@
  * therefore mutate or transfer their buffers as soon as the function returns
  * its promise without changing the in-flight operation.
  */
+import { joinBytes } from "./uint8array";
 
 const HASH_BYTES = 64;
 const MAX_HKDF_EXPAND_BYTES = 255 * HASH_BYTES;
@@ -27,19 +28,6 @@ const requireHkdfExpandLength = (length: number): void => {
     length > MAX_HKDF_EXPAND_BYTES
   )
     throw new RangeError("HKDF-Expand output length is out of range");
-};
-
-export const concatBytes = (
-  ...parts: readonly Uint8Array[]
-): Uint8Array<ArrayBuffer> => {
-  const length = parts.reduce((total, part) => total + part.length, 0);
-  const output = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    output.set(part, offset);
-    offset += part.length;
-  }
-  return output;
 };
 
 /** SHA-512 over a synchronous snapshot of `input`. */
@@ -133,7 +121,7 @@ export const hkdfSha512Expand = async (
   let complete = false;
   try {
     for (let counter = 1; offset < length; counter++) {
-      const blockInput = concatBytes(
+      const blockInput = joinBytes(
         previousBlock,
         privateInfo,
         Uint8Array.of(counter),

@@ -23,7 +23,7 @@ import {
 import { pqModeToParameterSet, pqModeToRootSuite } from "./pqMode";
 import { zeroFree } from "@p2party/crypto";
 import { PQ_TAG } from "@p2party/protocol";
-import { concatUint8Arrays, uint8ArraysAreEqual } from "@p2party/crypto";
+import { bytesEqual, joinBytes } from "@p2party/crypto";
 import {
   HANDSHAKE_STEP,
   handshakePayloadLengthForStep,
@@ -67,12 +67,6 @@ const pqTranscriptTag = (mode: PqMode): Uint8Array => {
  * byte-identical CI because they agree on the initiator role (Task 4). Binding
  * both identity keys + both DTLS fingerprints is what makes a swapped-cert
  * MITM fail the key-confirmation MAC.
- *
- * Deliberately synchronous (unlike the project's async concatUint8Arrays
- * helper in utils/uint8array.ts, which yields to the microtask queue for
- * parity with other WASM-backed helpers): CI construction is pure
- * byte-copying with no WASM/IndexedDB involved, and callers build it inline
- * while assembling the CPace transcript.
  */
 export const buildChannelInput = (p: ChannelInputParams): Uint8Array => {
   const pqTag = pqTranscriptTag(p.pqMode ?? "hybrid-mlkem768");
@@ -649,13 +643,13 @@ export const performHandshakeCore = async (
     // Separate mode/version domains prevent the variable-length IKM layouts
     // from ever being interpreted as one another.
     const hybridDomain = hybridKdfDomain(mode, layout.suite.parameterSet);
-    hybridIkm = await concatUint8Arrays(
-      mode === "pin"
+    hybridIkm = joinBytes(
+      ...(mode === "pin"
         ? [pakeSecret!, identitySecret, mlKemShared.sharedSecret]
-        : [identitySecret, mlKemShared.sharedSecret],
+        : [identitySecret, mlKemShared.sharedSecret]),
     );
     hybridPrk = hkdfExtract(HS_HYBRID_KDF_SALT, hybridIkm, module);
-    const hybridInfo = await concatUint8Arrays([
+    const hybridInfo = joinBytes(
       hybridDomain,
       channelInput,
       x25519IdentityPubI,
@@ -664,7 +658,7 @@ export const performHandshakeCore = async (
       x25519IdentityCrossSigR,
       mlKemPublicKeyI,
       mlKemCiphertextR,
-    ]);
+    );
     secret = hkdfExpand(hybridPrk, hybridInfo, 32, module);
 
     // Protocol v4 derives a separate sparse-healing root and a public,
@@ -672,7 +666,7 @@ export const performHandshakeCore = async (
     // room/channel input plus both ordered HELLO flights; it is not a secret.
     // The root is domain-separated from the Double-Ratchet seed even though
     // both ultimately rely on the same hybrid handshake master.
-    const pqBindingInput = await concatUint8Arrays([
+    const pqBindingInput = joinBytes(
       PQ_HEALING_BINDING_DOMAIN,
       channelInput,
       sidI,
@@ -685,7 +679,7 @@ export const performHandshakeCore = async (
       x25519IdentityCrossSigR,
       mlKemPublicKeyI,
       mlKemCiphertextR,
-    ]);
+    );
     try {
       // The fixed-width recovery record reserves 32 bytes for the edge binding.
       const digest = await crypto.subtle.digest(
@@ -697,10 +691,7 @@ export const performHandshakeCore = async (
       pqBindingInput.fill(0);
     }
     pqHealingPrk = hkdfExtract(PQ_HEALING_ROOT_SALT, secret, module);
-    const pqRootInfo = await concatUint8Arrays([
-      PQ_HEALING_ROOT_INFO,
-      pqHealingBinding,
-    ]);
+    const pqRootInfo = joinBytes(PQ_HEALING_ROOT_INFO, pqHealingBinding);
     try {
       pqHealingRoot = hkdfExpand(pqHealingPrk, pqRootInfo, 32, module);
     } finally {
@@ -721,8 +712,8 @@ export const performHandshakeCore = async (
       dhPubR: Uint8Array,
       dhPubI?: Uint8Array,
       priorProofs: Uint8Array[] = [],
-    ): Promise<Uint8Array> =>
-      concatUint8Arrays([
+    ): Uint8Array =>
+      joinBytes(
         HS_KC_DOMAIN,
         roleDomain,
         sidI,
@@ -743,7 +734,7 @@ export const performHandshakeCore = async (
         ...(dhPubI ? [dhPubI] : []),
         ...priorProofs,
         channelInput,
-      ]);
+      );
 
     // R2/R3 — DH-ratchet exchange + chained triple confirmation:
     //   mac_R
@@ -755,7 +746,7 @@ export const performHandshakeCore = async (
       // Responder: seed the ratchet, publish its DH pub, MAC the transcript.
       ratchetState = initRatchet(secret, false, null, module, rootSuite);
       const dhPubR = ratchetState.dhSelfPub;
-      const confirmationInputR = await buildConfirmationInput(
+      const confirmationInputR = buildConfirmationInput(
         HS_KC_RESPONDER_DOMAIN,
         dhPubR,
       );
@@ -774,20 +765,20 @@ export const performHandshakeCore = async (
           throw new Error("Malformed handshake CONFIRM");
         const dhPubI = Uint8Array.from(peerConfirm.subarray(1, 1 + DH_LEN));
         const macI = peerConfirm.subarray(1 + DH_LEN, 1 + DH_LEN + MAC_LEN);
-        const confirmationInputI = await buildConfirmationInput(
+        const confirmationInputI = buildConfirmationInput(
           HS_KC_INITIATOR_DOMAIN,
           dhPubR,
           dhPubI,
           [macR],
         );
         const expectI = hmacSha512(secret, confirmationInputI, module);
-        const initiatorConfirmed = await uint8ArraysAreEqual(macI, expectI);
+        const initiatorConfirmed = bytesEqual(macI, expectI);
         expectI.fill(0);
         if (!initiatorConfirmed)
           throw new Error("Handshake key-confirmation failed");
         primeResponderRatchet(ratchetState, dhPubI, module);
 
-        const finishInput = await buildConfirmationInput(
+        const finishInput = buildConfirmationInput(
           HS_KC_RESPONDER_FINISH_DOMAIN,
           dhPubR,
           dhPubI,
@@ -821,7 +812,7 @@ export const performHandshakeCore = async (
       const macR = peerConfirm.subarray(1 + DH_LEN, 1 + DH_LEN + MAC_LEN);
       ratchetState = initRatchet(secret, true, dhPubR, module, rootSuite);
       const dhPubI = ratchetState.dhSelfPub;
-      const confirmationInputI = await buildConfirmationInput(
+      const confirmationInputI = buildConfirmationInput(
         HS_KC_INITIATOR_DOMAIN,
         dhPubR,
         dhPubI,
@@ -830,12 +821,12 @@ export const performHandshakeCore = async (
       const macI = hmacSha512(secret, confirmationInputI, module);
       try {
         await transport.send(packConfirm(tagBase, dhPubI, macI));
-        const confirmationInputR = await buildConfirmationInput(
+        const confirmationInputR = buildConfirmationInput(
           HS_KC_RESPONDER_DOMAIN,
           dhPubR,
         );
         const expectR = hmacSha512(secret, confirmationInputR, module);
-        const responderConfirmed = await uint8ArraysAreEqual(macR, expectR);
+        const responderConfirmed = bytesEqual(macR, expectR);
         expectR.fill(0);
         if (!responderConfirmed)
           throw new Error("Handshake key-confirmation failed");
@@ -851,17 +842,14 @@ export const performHandshakeCore = async (
         )
           throw new Error("Malformed handshake FINISH");
         const finish = peerFinish.subarray(1, 1 + MAC_LEN);
-        const finishInput = await buildConfirmationInput(
+        const finishInput = buildConfirmationInput(
           HS_KC_RESPONDER_FINISH_DOMAIN,
           dhPubR,
           dhPubI,
           [macR, macI],
         );
         const expectFinish = hmacSha512(secret, finishInput, module);
-        const responderFinished = await uint8ArraysAreEqual(
-          finish,
-          expectFinish,
-        );
+        const responderFinished = bytesEqual(finish, expectFinish);
         expectFinish.fill(0);
         if (!responderFinished)
           throw new Error("Handshake final confirmation failed");

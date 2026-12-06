@@ -1,4 +1,3 @@
-import { hex } from "./volunteerChannels";
 import {
   isSignature,
   rollingBytes,
@@ -88,7 +87,7 @@ export async function signRollingProbe(
   view: RollingView,
   signer: RollingSigner,
   target: string,
-  nonce = hex(crypto.getRandomValues(new Uint8Array(16))),
+  nonce = crypto.getRandomValues(new Uint8Array(16)).toHex(),
 ): Promise<RollingProbe> {
   const pair = targetFor(view, signer.identity, target);
   if (!validRollingRoomId(nonce)) throw Error("Invalid liveness nonce.");

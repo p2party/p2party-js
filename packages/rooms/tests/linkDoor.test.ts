@@ -13,9 +13,10 @@ import {
   linkDoorOrigin,
   sameDoorRecord,
 } from "../src/linkDoor";
-import { BASE64URL, signDoor, verifyDoor } from "../src/doorSignaling";
+import { signDoor, verifyDoor } from "../src/doorSignaling";
 import { DOOR_RECORD_SUITE } from "../src/rollingGroupRecords";
 import { hostedStores } from "../src/hostedBlindChat";
+import { BASE64URL } from "@p2party/protocol";
 
 const issuer = "12".repeat(32);
 /** The link secret 00 01 … 1f, as a link carries it. */

@@ -3,7 +3,7 @@ import { AdmissionLanes } from "./admissionLanes";
 import { DoorRefusals } from "./doorSession";
 import { isRollingDigest } from "./rollingGroupProtocol";
 import { connectionAttempt } from "./connectionTimeline";
-import { canonicalIp } from "@p2party/protocol";
+import { canonicalIp, BASE64URL } from "@p2party/protocol";
 import type { FileProgress } from "@p2party/session";
 import {
   createOneRoomDoor,
@@ -105,7 +105,6 @@ import {
   importDoorKey,
   newDoorSigningKey,
   signDoor,
-  BASE64URL,
   verifyDoor,
   type DoorSignaling,
   type DoorSigningKey,

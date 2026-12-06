@@ -14,7 +14,7 @@ import {
   type Metadata,
 } from "@p2party/protocol";
 import { planRoomPayload, prepareRoomPayload } from "./filePayload";
-import { uint8ArraysAreEqual } from "@p2party/crypto";
+import { bytesEqual } from "@p2party/crypto";
 
 const cellBytes = METADATA_LEN + CHUNK_LEN;
 // Several standard SDK cells can share one authenticated carrier write and receipt.
@@ -92,7 +92,7 @@ export function fileCodec(module: LibCrypto) {
               meta.messageType !== info.messageType ||
               meta.name !== info.name ||
               meta.date.getTime() !== info.date.getTime() ||
-              !(await uint8ArraysAreEqual(meta.hash, info.hash)))
+              !bytesEqual(meta.hash, info.hash))
           )
             throw Error("The file changed during delivery.");
           info ??= meta;
@@ -121,12 +121,7 @@ export function fileCodec(module: LibCrypto) {
             type: "application/octet-stream",
             lastModified: date.getTime(),
           });
-          if (
-            !(await uint8ArraysAreEqual(
-              hash,
-              await hashFileStreaming(file, module, signal),
-            ))
-          )
+          if (!bytesEqual(hash, await hashFileStreaming(file, module, signal)))
             throw Error("Received file failed SHA-512 verification.");
           signal.throwIfAborted();
           finished = true;

@@ -6,7 +6,7 @@ import {
   type ContactSignatureProvider,
 } from "./contactIdentity";
 import { snapshotByteInput } from "@p2party/crypto";
-import { joinBytes, uint8ArrayToHex } from "@p2party/crypto";
+import { joinBytes } from "@p2party/crypto";
 
 export {
   contactSuites,
@@ -40,9 +40,7 @@ export async function fingerprint(suite: ContactPqSuite, pub: Uint8Array) {
     Uint8Array.of(contactSuites[suite].id),
     pub,
   );
-  return uint8ArrayToHex(
-    new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)),
-  );
+  return new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)).toHex();
 }
 
 type NativeVerify = (

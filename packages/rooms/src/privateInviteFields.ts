@@ -1,17 +1,14 @@
-function base64url(ascii: string): string {
-  return btoa(ascii)
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/u, "");
-}
+import { BASE64URL, fromBase64Url } from "@p2party/protocol";
+
+const ascii = new TextEncoder();
 
 export function encodePrivateFields(prefix: string, fields: unknown[]): string {
   // Keep the existing ASCII wire format, including for Unicode operator names.
-  const ascii = JSON.stringify(fields).replace(
+  const text = JSON.stringify(fields).replace(
     /[\u0080-\uffff]/g,
     (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
   );
-  return prefix + base64url(ascii);
+  return prefix + ascii.encode(text).toBase64(BASE64URL);
 }
 
 export function decodePrivateFields(
@@ -28,8 +25,11 @@ export function decodePrivateFields(
   const encoded = input.slice(prefix.length);
   try {
     if (!/^[A-Za-z0-9_-]+$/u.test(encoded)) throw Error();
-    const raw = atob(encoded.replaceAll("-", "+").replaceAll("_", "/"));
-    if (base64url(raw) !== encoded) throw Error();
+    // One character per byte, as the code was written: a byte above 127,
+    // which no code this page writes holds, reads as its Latin-1 character.
+    const raw = Array.from(fromBase64Url(encoded), (byte) =>
+      String.fromCharCode(byte),
+    ).join("");
     const fields: unknown = JSON.parse(raw);
     if (!Array.isArray(fields)) throw Error();
     return fields;

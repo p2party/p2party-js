@@ -16,18 +16,14 @@
  * v0.4 release artifact yet.
  */
 
-import {
-  bytesEqual,
-  decodeCanonicalStrict,
-  encodeCanonical,
-} from "./canonicalSchema";
+import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
 import {
   hmacSha512Prefix32,
   deriveRoomKey,
   extractRoomKey,
   sha512Prefix32,
 } from "./wireCrypto";
-import { snapshotByteInput } from "@p2party/crypto";
+import { snapshotByteInput, bytesEqual, joinBytes } from "@p2party/crypto";
 import {
   admissionGrantUnsignedV1Schema,
   admissionGrantV1Schema,
@@ -70,6 +66,7 @@ import {
 } from "./schemas";
 
 import type { TypeDescriptor } from "./canonicalSchema";
+import { BASE64URL, fromBase64Url } from "@p2party/protocol";
 
 export {
   hmacSha512Prefix32,
@@ -79,9 +76,6 @@ export {
 } from "./wireCrypto";
 
 const textEncoder = new TextEncoder();
-
-const BASE64URL_ALPHABET =
-  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 export class DerivationError extends Error {
   override readonly name = "DerivationError";
@@ -144,63 +138,19 @@ export const u64be = (value: bigint): Uint8Array => {
   return output;
 };
 
-export const concatBytes = (
-  ...parts: readonly Uint8Array[]
-): Uint8Array<ArrayBuffer> => {
-  let total = 0;
-  for (const part of parts) {
-    if (!(part instanceof Uint8Array))
-      fail("concatenation input must be a Uint8Array");
-    total += part.length;
-  }
-  const output = new Uint8Array(total);
-  let offset = 0;
-  for (const part of parts) {
-    output.set(part, offset);
-    offset += part.length;
-  }
-  return output;
-};
-
-/** RFC 4648 URL-safe base64 with no padding. No lowercase variant exists. */
-export const base64urlNoPad = (bytes: Uint8Array): string => {
-  let output = "";
-  for (let offset = 0; offset < bytes.length; offset += 3) {
-    const remaining = bytes.length - offset;
-    const chunk =
-      (bytes[offset] << 16) |
-      ((remaining > 1 ? bytes[offset + 1] : 0) << 8) |
-      (remaining > 2 ? bytes[offset + 2] : 0);
-    output += BASE64URL_ALPHABET[(chunk >>> 18) & 0x3f];
-    output += BASE64URL_ALPHABET[(chunk >>> 12) & 0x3f];
-    if (remaining > 1) output += BASE64URL_ALPHABET[(chunk >>> 6) & 0x3f];
-    if (remaining > 2) output += BASE64URL_ALPHABET[chunk & 0x3f];
-  }
-  return output;
-};
-
 export const base64urlNoPadDecode = (encoded: string): Uint8Array => {
-  if (typeof encoded !== "string" || !/^[A-Za-z0-9_-]*$/u.test(encoded))
+  if (
+    typeof encoded !== "string" ||
+    !/^[A-Za-z0-9_-]*$/u.test(encoded) ||
+    encoded.length % 4 === 1
+  )
     fail("value is not unpadded base64url");
-  if (encoded.length % 4 === 1) fail("value is not unpadded base64url");
-
-  const output = new Uint8Array(Math.floor((encoded.length * 6) / 8));
-  let accumulator = 0;
-  let availableBits = 0;
-  let offset = 0;
-  for (const character of encoded) {
-    accumulator = (accumulator << 6) | BASE64URL_ALPHABET.indexOf(character);
-    availableBits += 6;
-    if (availableBits >= 8) {
-      availableBits -= 8;
-      output[offset] = (accumulator >>> availableBits) & 0xff;
-      offset += 1;
-      accumulator &= (1 << availableBits) - 1;
-    }
+  try {
+    return fromBase64Url(encoded);
+  } catch {
+    // Reject alternate encodings: leftover bits of a canonical value are zero.
+    return fail("base64url encoding is not canonical");
   }
-  // Reject alternate encodings: leftover bits of a canonical value are zero.
-  if (accumulator !== 0) fail("base64url encoding is not canonical");
-  return output;
 };
 
 /* ------------------------------------------------------------------ *
@@ -211,7 +161,7 @@ const hashWithDomain = async (
   domainString: string,
   ...parts: readonly Uint8Array[]
 ): Promise<Uint8Array> =>
-  sha512Prefix32(concatBytes(domain(domainString), ...parts));
+  sha512Prefix32(joinBytes(domain(domainString), ...parts));
 
 const canonical = (descriptor: TypeDescriptor, value: unknown): Uint8Array =>
   encodeCanonical(descriptor, value);
@@ -326,12 +276,12 @@ export const deliveryProfileHash = async (
 export const localRoomId = async (
   roomContextIdBytes: Uint8Array,
 ): Promise<string> =>
-  base64urlNoPad(
+  (
     await hashWithDomain(
       "p2party/local-room-id/v1",
       requireBytes("RoomContextId", roomContextIdBytes, 32),
-    ),
-  );
+    )
+  ).toBase64(BASE64URL);
 
 /**
  * `StableIdentityCommitment =
@@ -372,9 +322,7 @@ export const localPeerId = async (
   roomContextIdBytes: Uint8Array,
   stableIdentityCommitmentBytes: Uint8Array,
 ): Promise<string> =>
-  `peer.v2.${base64urlNoPad(
-    await localPeerIdDigest(roomContextIdBytes, stableIdentityCommitmentBytes),
-  )}`;
+  `peer.v2.${(await localPeerIdDigest(roomContextIdBytes, stableIdentityCommitmentBytes)).toBase64(BASE64URL)}`;
 
 /**
  * `EligiblePresenceRank =
@@ -459,7 +407,7 @@ export const operationId = async (operation: unknown): Promise<Uint8Array> =>
 export const operationSignatureMessage = (
   unsignedOperation: unknown,
 ): Uint8Array =>
-  concatBytes(
+  joinBytes(
     domain("p2party/room-operation-signature/v1"),
     canonical(authenticatedRoomOperationUnsignedV1Schema, unsignedOperation),
   );
@@ -730,7 +678,7 @@ export const bindPairOuter = async (
 export const pairAad = async (binding: unknown): Promise<Uint8Array> => {
   const snapshot = snapshotPairOuterBinding(binding);
   await validatePairOuterBindingSemanticSlot(snapshot);
-  return concatBytes(
+  return joinBytes(
     domain("p2party/pair-aad/v1"),
     canonical(pairOuterBindingV1Schema, snapshot),
   );
@@ -807,7 +755,7 @@ export const pairIdentitySignedMessage = async (
 ): Promise<Uint8Array> => {
   const inputs = pairIdentityTranscriptInputs(binding, unsignedProjection);
   await validatePairOuterBindingSemanticSlot(inputs.binding);
-  return concatBytes(
+  return joinBytes(
     domain("p2party/pair-identity-signature/v1"),
     pairStepKindByte(inputs.kind),
     await pairIdentitySignatureHashFromInputs(inputs),
@@ -849,7 +797,7 @@ export const identityHelloPskId = async (
       responderPresenceOperationId,
       32,
     );
-    preimage = concatBytes(
+    preimage = joinBytes(
       domain("p2party/identity-hello-psk-id/v1"),
       privatePolicyHash,
       privatePresenceOperationId,
@@ -884,7 +832,7 @@ export const identityAcceptPskId = async (
       helloOperationId,
       32,
     );
-    preimage = concatBytes(
+    preimage = joinBytes(
       domain("p2party/identity-accept-psk-id/v1"),
       privatePolicyHash,
       privateHelloOperationId,
@@ -920,7 +868,7 @@ export const pairBootstrapTagExporterContext = (
   try {
     prebindingBytes = snapshotPairOuterPrebinding(prebinding).bytes;
     domainBytes = domain("p2party/bootstrap-tag/v1");
-    return concatBytes(domainBytes, prebindingBytes);
+    return joinBytes(domainBytes, prebindingBytes);
   } finally {
     wipeBytes(domainBytes, prebindingBytes);
   }
@@ -949,7 +897,7 @@ export const validatedPairRootExporterContext = async (
   try {
     plaintextHash = await sha512Prefix32(privatePlaintext);
     domainBytes = domain(domainString);
-    return concatBytes(domainBytes, plaintextHash);
+    return joinBytes(domainBytes, plaintextHash);
   } finally {
     wipeBytes(privatePlaintext, plaintextHash, domainBytes);
   }
@@ -988,7 +936,7 @@ export const establishedPairRoot = async (
       privateHelloOperationId,
       privateAcceptOperationId,
     );
-    inputKeyMaterial = concatBytes(privateAcceptRoot, transcriptId);
+    inputKeyMaterial = joinBytes(privateAcceptRoot, transcriptId);
     return await extractRoomKey(privateHelloRoot, inputKeyMaterial);
   } finally {
     wipeBytes(
@@ -1022,7 +970,7 @@ export const pairFlightRoot = (
       baseSecret,
       32,
     );
-    info = concatBytes(
+    info = joinBytes(
       domain("p2party/pair-flight-root/v1"),
       pairStepKindByte(slot.kind),
       byteOf(slot.direction),
@@ -1058,7 +1006,7 @@ export const pairFlightSecret = (
     );
     const privatePrebinding = snapshotPairOuterPrebinding(prebinding);
     prebindingBytes = privatePrebinding.bytes;
-    info = concatBytes(
+    info = joinBytes(
       domain("p2party/pair-flight/v1"),
       pairStepKindByte(kind),
       prebindingBytes,
@@ -1116,7 +1064,7 @@ export const pairFlightAeadKey = async (
     );
     const privateBinding = snapshotPairOuterBinding(binding);
     bindingBytes = canonical(pairOuterBindingV1Schema, privateBinding);
-    info = concatBytes(domain("p2party/pair-flight-key/v1"), bindingBytes);
+    info = joinBytes(domain("p2party/pair-flight-key/v1"), bindingBytes);
     await validatePairOuterBindingSemanticSlot(privateBinding);
     return await deriveRoomKey(privateFlightSecret, info, 32);
   } finally {
@@ -1133,7 +1081,7 @@ export const pairFlightAeadKey = async (
 export const stableEdgeAttemptClaimSignedMessage = async (
   unsignedClaim: unknown,
 ): Promise<Uint8Array> =>
-  concatBytes(
+  joinBytes(
     domain("p2party/stable-edge-attempt-claim-signature/v1"),
     await sha512Prefix32(
       canonical(stableEdgeAttemptClaimUnsignedV1Schema, unsignedClaim),
@@ -1239,7 +1187,7 @@ export const presenceProofTranscriptHash = async (
 export const presenceOwnershipSignedMessage = (
   transcriptHash: Uint8Array,
 ): Uint8Array =>
-  concatBytes(
+  joinBytes(
     domain("p2party/presence-ownership-signature/v1"),
     requireBytes("PresenceProofTranscriptHash", transcriptHash, 32),
   );
@@ -1252,7 +1200,7 @@ export const presenceOwnershipSignedMessage = (
 export const presencePermitSignedMessage = async (
   unsignedPermit: unknown,
 ): Promise<Uint8Array> =>
-  concatBytes(
+  joinBytes(
     domain("p2party/presence-permit-signature/v1"),
     await sha512Prefix32(
       canonical(presencePermitUnsignedV1Schema, unsignedPermit),
@@ -1277,7 +1225,7 @@ export const admissionGrantId = async (grant: unknown): Promise<Uint8Array> =>
 export const admissionGrantSignedMessage = async (
   unsignedGrant: unknown,
 ): Promise<Uint8Array> =>
-  concatBytes(
+  joinBytes(
     domain("p2party/admission-grant-signature/v1"),
     await sha512Prefix32(
       canonical(admissionGrantUnsignedV1Schema, unsignedGrant),
@@ -1292,7 +1240,7 @@ export const admissionGrantSignedMessage = async (
 export const admissionRevokeSignedMessage = async (
   unsignedRevoke: unknown,
 ): Promise<Uint8Array> =>
-  concatBytes(
+  joinBytes(
     domain("p2party/admission-revoke-signature/v1"),
     await sha512Prefix32(
       canonical(admissionRevokeUnsignedV1Schema, unsignedRevoke),
@@ -1334,7 +1282,7 @@ export const carrierKey = async (
 ): Promise<Uint8Array> =>
   deriveRoomKey(
     requireBytes("RoomRoot", roomRootBytes, 32),
-    concatBytes(
+    joinBytes(
       domain("p2party/carrier-envelope-key/v1"),
       requireBytes("DeliveryProfileHash", coordinates.deliveryProfileHash, 32),
       requireBytes("carrierContextId", coordinates.carrierContextId, 32),
@@ -1357,7 +1305,7 @@ export const carrierAad = (
   version: number,
   coordinates: CarrierEnvelopeCoordinates,
 ): Uint8Array =>
-  concatBytes(
+  joinBytes(
     domain("p2party/carrier-envelope-aad/v1"),
     byteOf(version),
     requireBytes("DeliveryProfileHash", coordinates.deliveryProfileHash, 32),
@@ -1602,7 +1550,7 @@ export const publicAppendRequestHash = async (
 export const publicAppendResultSignedMessage = async (
   body: unknown,
 ): Promise<Uint8Array> =>
-  concatBytes(
+  joinBytes(
     domain("p2party/public-append-result/v1"),
     await sha512Prefix32(canonical(publicAppendResultBodyV1Schema, body)),
   );
@@ -1630,7 +1578,7 @@ export const publicAllocationRequestHash = async (
 export const publicAllocationLeaseSignedMessage = async (
   body: unknown,
 ): Promise<Uint8Array> =>
-  concatBytes(
+  joinBytes(
     domain("p2party/public-allocation-lease-signature/v1"),
     await sha512Prefix32(canonical(publicAllocationLeaseBodyV1Schema, body)),
   );
@@ -1646,7 +1594,7 @@ export const publicAllocationLeaseSignedMessage = async (
 export const publicAllocationStatusSignedMessage = async (
   body: unknown,
 ): Promise<Uint8Array> =>
-  concatBytes(
+  joinBytes(
     domain("p2party/public-allocation-status-signature/v1"),
     await sha512Prefix32(canonical(publicAllocationStatusBodyV1Schema, body)),
   );
@@ -1674,7 +1622,7 @@ export const allocationTokenIssueRequestHash = async (
 export const allocationTokenIssueResultSignedMessage = async (
   body: unknown,
 ): Promise<Uint8Array> =>
-  concatBytes(
+  joinBytes(
     domain("p2party/allocation-token-issue-result-signature/v1"),
     await sha512Prefix32(
       canonical(allocationTokenIssueResultBodyV1Schema, body),
@@ -1699,7 +1647,7 @@ export const allocationAppendSignedMessage = async (
 ): Promise<Uint8Array> => {
   if (!(exactFixedObject instanceof Uint8Array))
     fail("exactFixedObject must be a Uint8Array");
-  return concatBytes(
+  return joinBytes(
     domain("p2party/allocation-append-signature/v1"),
     await sha512Prefix32(
       canonical(publicAllocationLeaseBodyV1Schema, leaseBody),

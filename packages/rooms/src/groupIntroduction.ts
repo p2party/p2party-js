@@ -21,7 +21,6 @@ import {
 } from "./blindChatInvite";
 import {
   checkoutKey,
-  encodePass,
   finishGroupOpening,
   hostedStores,
   passPattern,
@@ -46,7 +45,6 @@ import {
   rollingHash,
   verifyRollingSignature,
 } from "./rollingGroupKeys";
-import { hex, unhex } from "./volunteerChannels";
 import { linkDoorOrigin } from "./linkDoor";
 import { validRollingRoomId } from "./rollingGroupRecords";
 import { VOLUNTEER_INTRO_MS } from "./volunteerLimits";
@@ -74,6 +72,7 @@ import {
   operatorAccess,
   operatorSeats,
 } from "./operatorBooking";
+import { BASE64URL } from "@p2party/protocol";
 
 export function privateGroupServers(options: PrivateOptions): string[] {
   const servers = new Set<string>();
@@ -345,7 +344,7 @@ export async function protectGroupEntry(
     );
     try {
       verifier = signingIdentityId(key);
-      seed = encodePass(key.seed);
+      seed = key.seed.toBase64(BASE64URL);
     } finally {
       key.seed.fill(0);
     }
@@ -359,7 +358,7 @@ export async function protectGroupEntry(
       crypto.subtle.exportKey("raw", keys.publicKey),
     ]);
     if (!jwk.d) throw Error("Could not create an invitation credential.");
-    verifier = hex(new Uint8Array(raw));
+    verifier = new Uint8Array(raw).toHex();
     seed = jwk.d;
   }
   return {
@@ -463,7 +462,7 @@ export async function signGuestReply(
     if (credential) {
       signer = await createRollingSigner({ contact: { ...credential, seed } });
     } else {
-      const pub = unhex(parsed.publicKey);
+      const pub = Uint8Array.fromHex(parsed.publicKey);
       const secret = new Uint8Array(64);
       try {
         secret.set(seed);

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 
-import { bytesEqual } from "../src/canonicalSchema";
+import { bytesEqual } from "@p2party/crypto";
 import {
   captureActivePairOperationCandidate,
   captureHistoricalPairPresenceEvidence,

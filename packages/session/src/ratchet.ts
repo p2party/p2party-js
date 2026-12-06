@@ -1,4 +1,4 @@
-import { x25519Keypair, x25519Dh } from "@p2party/crypto";
+import { x25519Keypair, x25519Dh, bytesEqual } from "@p2party/crypto";
 import { hkdfExtract, hkdfExpand } from "@p2party/crypto";
 import { RATCHET_ROOT_SUITE, RATCHET_DHPUB_LEN } from "@p2party/protocol";
 
@@ -101,23 +101,7 @@ export interface RatchetSessionSecrets {
   }>;
 }
 
-const toHex = (u8: Uint8Array): string =>
-  Array.from(u8, (b) => b.toString(16).padStart(2, "0")).join("");
-
-const fromHex = (hex: string): Uint8Array => {
-  const u = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < u.length; i++)
-    u[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return u;
-};
-
 // Constant-time equality for the (public) DH-pub comparison that triggers a step.
-const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean => {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-  return diff === 0;
-};
 
 // KDF_RK: (rootKey, dhOut) -> (newRootKey, chainKey). HKDF-Extract salted with
 // the current root over the DH output, then Expand to 64 bytes split 32/32.
@@ -235,7 +219,7 @@ const trySkipped = (
   state: RatchetState,
   header: RatchetHeader,
 ): Uint8Array | null => {
-  const key = `${toHex(header.dhPub)}:${header.N}`;
+  const key = `${header.dhPub.toHex()}:${header.N}`;
   const mk = state.skipped.get(key);
   if (mk) {
     state.skipped.delete(key);
@@ -259,7 +243,7 @@ const skipMessageKeys = (
     const { chainKey, messageKey } = kdfCk(state.receivingChainKey, module);
     state.receivingChainKey.fill(0);
     state.receivingChainKey = chainKey;
-    state.skipped.set(`${toHex(state.dhRemotePub!)}:${state.Nr}`, messageKey);
+    state.skipped.set(`${state.dhRemotePub!.toHex()}:${state.Nr}`, messageKey);
     state.Nr += 1;
   }
 
@@ -444,7 +428,7 @@ export const serializeRatchet = (
   skippedMessageKeys: Array.from(state.skipped.entries()).map(([k, mk]) => {
     const idx = k.lastIndexOf(":");
     return {
-      dhPub: fromHex(k.slice(0, idx)).slice().buffer,
+      dhPub: Uint8Array.fromHex(k.slice(0, idx)).slice().buffer,
       n: Number(k.slice(idx + 1)),
       messageKey: mk.slice().buffer,
     };
@@ -456,7 +440,7 @@ export const deserializeRatchet = (s: RatchetSessionSecrets): RatchetState => {
   const skipped = new Map<string, Uint8Array>();
   for (const e of s.skippedMessageKeys) {
     const dh = new Uint8Array(e.dhPub);
-    skipped.set(`${toHex(dh)}:${e.n}`, new Uint8Array(e.messageKey));
+    skipped.set(`${dh.toHex()}:${e.n}`, new Uint8Array(e.messageKey));
   }
   return {
     rootSuite: s.rootSuite,

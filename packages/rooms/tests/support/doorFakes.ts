@@ -5,7 +5,7 @@ import {
   type DoorEndReason,
   type DoorSignaling,
 } from "../../src/doorSignaling";
-import { BASE64URL } from "../../src/doorSignaling";
+import { BASE64URL } from "@p2party/protocol";
 
 /**
  * Two ends of one knock joined in memory, as the server relays them: frames

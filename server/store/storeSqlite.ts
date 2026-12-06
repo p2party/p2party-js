@@ -31,10 +31,7 @@
 import { Database } from "bun:sqlite";
 
 import { PROTOTYPE_STORE_SQLITE_SCHEMA_VERSION } from "./constants";
-import {
-  decodeCanonicalStrict,
-  encodeCanonical,
-} from "@p2party/rendezvous";
+import { decodeCanonicalStrict, encodeCanonical } from "@p2party/rendezvous";
 import {
   publicChunkV1Schema,
   publicStoreCheckpointV1Schema,
@@ -88,9 +85,6 @@ const fail: (message: string) => never = (message) => {
  * read yields `undefined`, and `undefined << 4` is `0` — the exact silent
  * mapping this refuses to have.
  * ------------------------------------------------------------------ */
-
-const hexOf = (value: Uint8Array): string =>
-  Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("hex");
 
 const NIBBLE_OF_CHAR_CODE = ((): Int8Array => {
   const table = new Int8Array(256).fill(-1);
@@ -146,7 +140,7 @@ const quotaKeyBytes = (value: Uint8Array): Uint8Array => {
   return Uint8Array.from(value);
 };
 
-const quotaKeyHex = (value: Uint8Array): string => hexOf(quotaKeyBytes(value));
+const quotaKeyHex = (value: Uint8Array): string => quotaKeyBytes(value).toHex();
 
 interface StoredSlotV1 {
   key: string;
@@ -171,7 +165,7 @@ interface StoredWindowDocumentV1 {
 }
 
 const encodeChunk = (chunk: PublicChunkV1): string =>
-  hexOf(encodeCanonical(publicChunkV1Schema, chunk));
+  encodeCanonical(publicChunkV1Schema, chunk).toHex();
 
 const decodeChunk = (value: string): PublicChunkV1 =>
   decodeCanonicalStrict(
@@ -180,7 +174,7 @@ const decodeChunk = (value: string): PublicChunkV1 =>
   ) as PublicChunkV1;
 
 const encodeCheckpoint = (checkpoint: PublicStoreCheckpointV1): string =>
-  hexOf(encodeCanonical(publicStoreCheckpointV1Schema, checkpoint));
+  encodeCanonical(publicStoreCheckpointV1Schema, checkpoint).toHex();
 
 const decodeCheckpoint = (value: string): PublicStoreCheckpointV1 =>
   decodeCanonicalStrict(
@@ -193,17 +187,17 @@ const toDocument = (state: StoreWindowState): StoredWindowDocumentV1 => ({
   window: String(state.window),
   allocations: [...state.allocations].map(([ordinal, record]) => ({
     ordinal,
-    leaseBody: hexOf(encodePublicAllocationLeaseBodyV1(record.leaseBody)),
-    lease: hexOf(encodePublicAllocationLeaseV1(record.lease)),
-    requestHash: hexOf(record.requestHash),
+    leaseBody: encodePublicAllocationLeaseBodyV1(record.leaseBody).toHex(),
+    lease: encodePublicAllocationLeaseV1(record.lease).toHex(),
+    requestHash: record.requestHash.toHex(),
     ...(record.admissionQuotaKey32 === undefined
       ? {}
       : { admissionQuotaKey32: quotaKeyHex(record.admissionQuotaKey32) }),
   })),
   slots: [...state.slots].map(([key, slot]) => ({
     key,
-    objectHash: hexOf(slot.objectHash),
-    object: hexOf(slot.object),
+    objectHash: slot.objectHash.toHex(),
+    object: slot.object.toHex(),
   })),
   finalized:
     state.finalized === null

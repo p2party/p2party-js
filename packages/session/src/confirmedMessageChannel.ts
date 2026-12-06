@@ -1,5 +1,5 @@
 import { aesSeal, aesOpen, importAes, importMac } from "./messageControlAead";
-import { selectMessageMlKem } from "@p2party/crypto";
+import { selectMessageMlKem, bytesEqual, joinBytes } from "@p2party/crypto";
 import { acquireMessageHqc } from "@p2party/crypto";
 import { MAX_FILE_WRITE } from "./fileCodec";
 import { AsyncMutex } from "@p2party/crypto";
@@ -7,12 +7,7 @@ import { snapshotByteInput } from "@p2party/crypto";
 import type { LibCrypto } from "@p2party/crypto";
 import type { MlKemKeyPair } from "@p2party/crypto";
 import { fillRandomBytesInto } from "@p2party/crypto";
-import {
-  concatBytes,
-  sha512,
-  hkdfSha512Extract,
-  hkdfSha512Expand,
-} from "@p2party/crypto";
+import { sha512, hkdfSha512Extract, hkdfSha512Expand } from "@p2party/crypto";
 
 export type ConfirmedMessageSuite = "mlkem1024-hqc5-v510-v1";
 
@@ -82,15 +77,13 @@ const u64 = (value: bigint) => {
   new DataView(bytes.buffer).setBigUint64(0, value);
   return bytes;
 };
-const equal = (a: Uint8Array, b: Uint8Array) =>
-  a.length === b.length && a.every((byte, i) => byte === b[i]);
 interface ExchangeKeys {
   payload: CryptoKey;
   confirmation: CryptoKey;
   transcript: Uint8Array;
 }
 const tagMessage = (transcript: Uint8Array, party: number) =>
-  concatBytes(transcript, Uint8Array.of(party));
+  joinBytes(transcript, Uint8Array.of(party));
 
 // SP 800-227 §4.6.2 two-step key derivation (RFC 5869). Bind both public
 // keys, both ciphertexts and all selected suite/session context as fixed info.
@@ -101,15 +94,15 @@ const deriveExchange = async (
   cts: Uint8Array,
   secrets: Uint8Array[],
 ) => {
-  const transcript = await sha512(concatBytes(context, publicKeys, cts));
-  const ikm = concatBytes(...secrets);
+  const transcript = await sha512(joinBytes(context, publicKeys, cts));
+  const ikm = joinBytes(...secrets);
   let prk: Uint8Array | undefined;
   let output: Uint8Array | undefined;
   try {
     prk = await hkdfSha512Extract(new Uint8Array(64), ikm);
     output = await hkdfSha512Expand(
       prk,
-      concatBytes(VERSION, text("/traffic-and-confirmation"), transcript),
+      joinBytes(VERSION, text("/traffic-and-confirmation"), transcript),
       96,
     );
     return {
@@ -182,7 +175,7 @@ class MessageChannel implements ConfirmedMessageChannel {
       throw new Error("message channel closed; authenticate the pair again");
   }
   #context(direction: Uint8Array, counter: bigint) {
-    return concatBytes(direction, u64(counter));
+    return joinBytes(direction, u64(counter));
   }
   #notify() {
     this.#wake.resolve();
@@ -202,7 +195,7 @@ class MessageChannel implements ConfirmedMessageChannel {
     return this.#mutex.runExclusive(async () => {
       this.requireOpen();
       const seq = this.#roomControlCounter + 1n;
-      const body = concatBytes(Uint8Array.of(type), u64(seq), payload);
+      const body = joinBytes(Uint8Array.of(type), u64(seq), payload);
       try {
         const packet = await aesSeal(
           this.#roomControlOut,
@@ -253,7 +246,7 @@ class MessageChannel implements ConfirmedMessageChannel {
       const pairs: MlKemKeyPair[] = [];
       try {
         for (const kem of this.#kems) pairs.push(await kem.generateKeyPair());
-        const publicKeys = concatBytes(...pairs.map((pair) => pair.publicKey));
+        const publicKeys = joinBytes(...pairs.map((pair) => pair.publicKey));
         const reply = await this.#control(OFFER, this.#nextReceive, publicKeys);
         this.requireOpen();
         this.#receive = { pairs, publicKeys, reply };
@@ -319,7 +312,7 @@ class MessageChannel implements ConfirmedMessageChannel {
   }
   async #acceptOffer(counter: bigint, offer: Uint8Array) {
     if (this.#send) {
-      if (!equal(this.#send.offer, offer))
+      if (!bytesEqual(this.#send.offer, offer))
         throw new Error("conflicting message exchange offer");
       return this.#send.reply.slice();
     }
@@ -331,7 +324,7 @@ class MessageChannel implements ConfirmedMessageChannel {
         offset += pk.length;
         results.push(await kem.encapsulate(pk));
       }
-      const cts = concatBytes(...results.map((r) => r.ciphertext));
+      const cts = joinBytes(...results.map((r) => r.ciphertext));
       const keys = await deriveExchange(
         this.#context(this.#outgoing, counter),
         offer,
@@ -345,11 +338,7 @@ class MessageChannel implements ConfirmedMessageChannel {
           tagMessage(keys.transcript, ADVANCE),
         ),
       );
-      const reply = await this.#control(
-        ADVANCE,
-        counter,
-        concatBytes(cts, mac),
-      );
+      const reply = await this.#control(ADVANCE, counter, joinBytes(cts, mac));
       this.requireOpen();
       this.#send = { keys, reply, offer: offer.slice(), ready: false };
       return reply.slice();
@@ -361,7 +350,7 @@ class MessageChannel implements ConfirmedMessageChannel {
     const slot = this.#receive;
     if (!slot) throw new Error("message exchange offer missing");
     if (slot.accepted) {
-      if (!equal(slot.accepted, advance))
+      if (!bytesEqual(slot.accepted, advance))
         throw new Error("conflicting message advance");
       return slot.reply.slice();
     }
@@ -416,7 +405,7 @@ class MessageChannel implements ConfirmedMessageChannel {
     plaintext: Uint8Array,
   ) {
     const id = exact(messageId, "message identifier", 64);
-    const body = concatBytes(id, snapshotByteInput(plaintext, "message"));
+    const body = joinBytes(id, snapshotByteInput(plaintext, "message"));
     try {
       for (;;) {
         const next = await this.#mutex.runExclusive(async () => {
@@ -425,7 +414,7 @@ class MessageChannel implements ConfirmedMessageChannel {
           const slot = this.#send;
           const bytes = await aesSeal(
             slot.keys.payload,
-            concatBytes(slot.keys.transcript, text(kind)),
+            joinBytes(slot.keys.transcript, text(kind)),
             body,
           );
           this.requireOpen();
@@ -452,7 +441,7 @@ class MessageChannel implements ConfirmedMessageChannel {
         throw new Error("no confirmed message exchange for this recipient");
       const plain = await aesOpen(
         slot.keys.payload,
-        concatBytes(slot.keys.transcript, text(kind)),
+        joinBytes(slot.keys.transcript, text(kind)),
         wire,
       );
       if (plain.length < 64) {
@@ -497,12 +486,12 @@ export const openConfirmedMessageChannel = async (
     certificate = exact(policy.policyDigest, "room policy", 64);
   const local = exact(policy.localMember, "local membership", 64),
     remote = exact(policy.remoteMember, "remote membership", 64);
-  if (equal(local, remote))
+  if (bytesEqual(local, remote))
     throw new Error("message exchange requires two distinct members");
   const suite = policy.suite,
     epoch = u64(policy.epoch);
   const context = await sha512(
-    concatBytes(
+    joinBytes(
       VERSION,
       room,
       epoch,
@@ -512,11 +501,11 @@ export const openConfirmedMessageChannel = async (
       text(suite),
     ),
   );
-  const out = concatBytes(context, Uint8Array.of(initiator ? 1 : 2)),
-    inc = concatBytes(context, Uint8Array.of(initiator ? 2 : 1));
+  const out = joinBytes(context, Uint8Array.of(initiator ? 1 : 2)),
+    inc = joinBytes(context, Uint8Array.of(initiator ? 2 : 1));
   const keys = await hkdfSha512Expand(
     exporter,
-    concatBytes(VERSION, text("/pair-control"), context),
+    joinBytes(VERSION, text("/pair-control"), context),
     128,
   );
   try {
@@ -559,7 +548,7 @@ const fileDomain = text("p2party/confirmed-message/file-write/v1");
 const fileAad = (id: Uint8Array, index: number) => {
   if (!Number.isSafeInteger(index) || index < 0 || index > 0xffffffff)
     throw new RangeError("Invalid confirmed file write index");
-  return concatBytes(fileDomain, id, u64(BigInt(index)));
+  return joinBytes(fileDomain, id, u64(BigInt(index)));
 };
 function fileChannel(channel: ConfirmedMessageChannel): MessageChannel {
   if (!(channel instanceof MessageChannel))

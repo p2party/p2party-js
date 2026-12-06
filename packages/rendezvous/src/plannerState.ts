@@ -15,17 +15,13 @@
 
 import {
   MAX_CANONICAL_ENCODING_BYTES,
-  bytesEqual,
   decodeCanonicalStrict,
   encodeCanonical,
 } from "./canonicalSchema";
-import { snapshotByteInput } from "@p2party/crypto";
-import {
-  base64urlNoPad,
-  base64urlNoPadDecode,
-  pairEdgeId,
-} from "./derivations";
+import { snapshotByteInput, bytesEqual } from "@p2party/crypto";
+import { base64urlNoPadDecode, pairEdgeId } from "./derivations";
 import { plannerAndExplicitStateV1Schema } from "./schemas";
+import { BASE64URL } from "@p2party/protocol";
 
 export type ConnectionPlannerModeV1 =
   "explicit" | "sparse-ring" | "full-mesh-small-room";
@@ -75,12 +71,6 @@ export class PlannerStateError extends Error {
 
 const fail = (message: string): never => {
   throw new PlannerStateError(message);
-};
-
-const hex = (value: Uint8Array): string => {
-  let result = "";
-  for (const byte of value) result += byte.toString(16).padStart(2, "0");
-  return result;
 };
 
 const hasExactOwnDataFields = (
@@ -146,7 +136,7 @@ const validateLocalPeerId = (value: string, label: string): void => {
   } catch {
     return fail(`${label} must be a canonical peer.v2 local peer ID`);
   }
-  if (digest.length !== 32 || `peer.v2.${base64urlNoPad(digest)}` !== value)
+  if (digest.length !== 32 || `peer.v2.${digest.toBase64(BASE64URL)}` !== value)
     fail(`${label} must be a canonical peer.v2 local peer ID`);
 };
 
@@ -235,13 +225,11 @@ const validateStateSemantics = (
       fail(
         `provisionalEdges[${String(index)}] must name exactly two endpoint presences`,
       );
-    const pairKey = hex(edge.pairEdgeId);
+    const pairKey = edge.pairEdgeId.toHex();
     if (pairEdgeIds.has(pairKey))
       fail("provisional edges must have unique pairEdgeId values");
     pairEdgeIds.add(pairKey);
-    const endpointKey = `${hex(edge.endpointPresenceOperationIds[0])}:${hex(
-      edge.endpointPresenceOperationIds[1],
-    )}`;
+    const endpointKey = `${edge.endpointPresenceOperationIds[0].toHex()}:${edge.endpointPresenceOperationIds[1].toHex()}`;
     if (endpointTuples.has(endpointKey))
       fail("provisional edges must have unique endpoint tuples");
     endpointTuples.add(endpointKey);
@@ -255,7 +243,7 @@ const validateStateSemantics = (
   const remotePeerIds = new Set<string>();
   for (let index = 0; index < state.activeStableEdges.length; index++) {
     const edge = state.activeStableEdges[index];
-    const stableEdgeKey = hex(edge.stableEdgeId);
+    const stableEdgeKey = edge.stableEdgeId.toHex();
     if (stableEdgeIds.has(stableEdgeKey))
       fail("active stable edges must have unique stableEdgeId values");
     stableEdgeIds.add(stableEdgeKey);

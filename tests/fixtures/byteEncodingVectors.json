@@ -1,0 +1,1635 @@
+{
+ "base64": [
+  {
+   "input": "",
+   "rendezvous": "",
+   "rooms": "",
+   "descriptorLength": 0,
+   "descriptor": null
+  },
+  {
+   "input": "GQ",
+   "rendezvous": "19",
+   "rooms": "19",
+   "descriptorLength": 1,
+   "descriptor": "19"
+  },
+  {
+   "input": "Pjo",
+   "rendezvous": "3e3a",
+   "rooms": "3e3a",
+   "descriptorLength": 2,
+   "descriptor": "3e3a"
+  },
+  {
+   "input": "tR83",
+   "rendezvous": "b51f37",
+   "rooms": "b51f37",
+   "descriptorLength": 3,
+   "descriptor": "b51f37"
+  },
+  {
+   "input": "0L85uA",
+   "rendezvous": "d0bf39b8",
+   "rooms": "d0bf39b8",
+   "descriptorLength": 4,
+   "descriptor": "d0bf39b8"
+  },
+  {
+   "input": "7rTTPLg",
+   "rendezvous": "eeb4d33cb8",
+   "rooms": "eeb4d33cb8",
+   "descriptorLength": 5,
+   "descriptor": "eeb4d33cb8"
+  },
+  {
+   "input": "X4refT-_",
+   "rendezvous": "5f8ade7d3fbf",
+   "rooms": "5f8ade7d3fbf",
+   "descriptorLength": 6,
+   "descriptor": "5f8ade7d3fbf"
+  },
+  {
+   "input": "3tiiHEnqjuF0ppprQcd6fg",
+   "rendezvous": "ded8a21c49ea8ee174a69a6b41c77a7e",
+   "rooms": "ded8a21c49ea8ee174a69a6b41c77a7e",
+   "descriptorLength": 16,
+   "descriptor": "ded8a21c49ea8ee174a69a6b41c77a7e"
+  },
+  {
+   "input": "fq7fnXMptHZlPabbdM79fUQPaHflKbiUmC7AU8_i7A",
+   "rendezvous": "7eaedf9d7329b476653da6db74cefd7d440f6877e529b894982ec053cfe2ec",
+   "rooms": "7eaedf9d7329b476653da6db74cefd7d440f6877e529b894982ec053cfe2ec",
+   "descriptorLength": 31,
+   "descriptor": "7eaedf9d7329b476653da6db74cefd7d440f6877e529b894982ec053cfe2ec"
+  },
+  {
+   "input": "sKssvcu3x8CHK3YBBZ_74ISkhtgbbPFpHAkP-BsM7d0",
+   "rendezvous": "b0ab2cbdcbb7c7c0872b7601059ffbe084a486d81b6cf1691c090ff81b0ceddd",
+   "rooms": "b0ab2cbdcbb7c7c0872b7601059ffbe084a486d81b6cf1691c090ff81b0ceddd",
+   "descriptorLength": 32,
+   "descriptor": "b0ab2cbdcbb7c7c0872b7601059ffbe084a486d81b6cf1691c090ff81b0ceddd"
+  },
+  {
+   "input": "yqG9Qp0M3r-pNeBVT7PXeINlu48WuzAbTeEdweV4mdhy",
+   "rendezvous": "caa1bd429d0cdebfa935e0554fb3d7788365bb8f16bb301b4de11dc1e57899d872",
+   "rooms": "caa1bd429d0cdebfa935e0554fb3d7788365bb8f16bb301b4de11dc1e57899d872",
+   "descriptorLength": 33,
+   "descriptor": "caa1bd429d0cdebfa935e0554fb3d7788365bb8f16bb301b4de11dc1e57899d872"
+  },
+  {
+   "input": "rK4txo0vkZB4XXR0GcL0dy4x7CsDFgb6EIWimSTTscgAx_ymg0y-5ghR8--1EK8N",
+   "rendezvous": "acae2dc68d2f9190785d747419c2f4772e31ec2b031606fa1085a29924d3b1c800c7fca6834cbee60851f3efb510af0d",
+   "rooms": "acae2dc68d2f9190785d747419c2f4772e31ec2b031606fa1085a29924d3b1c800c7fca6834cbee60851f3efb510af0d",
+   "descriptorLength": 48,
+   "descriptor": "acae2dc68d2f9190785d747419c2f4772e31ec2b031606fa1085a29924d3b1c800c7fca6834cbee60851f3efb510af0d"
+  },
+  {
+   "input": "hoqTLmXphivWSbX-NqzN5_buGKwGwHX9GC6KuhpaMPn_AkHxtkRq2CMT6sSwoMKuJLf2uKBloti1kQyvbrw9gQ",
+   "rendezvous": "868a932e65e9862bd649b5fe36accde7f6ee18ac06c075fd182e8aba1a5a30f9ff0241f1b6446ad82313eac4b0a0c2ae24b7f6b8a065a2d8b5910caf6ebc3d81",
+   "rooms": "868a932e65e9862bd649b5fe36accde7f6ee18ac06c075fd182e8aba1a5a30f9ff0241f1b6446ad82313eac4b0a0c2ae24b7f6b8a065a2d8b5910caf6ebc3d81",
+   "descriptorLength": 64,
+   "descriptor": "868a932e65e9862bd649b5fe36accde7f6ee18ac06c075fd182e8aba1a5a30f9ff0241f1b6446ad82313eac4b0a0c2ae24b7f6b8a065a2d8b5910caf6ebc3d81"
+  },
+  {
+   "input": "1pMyGYkI7nLMapP2xbCHGJJwrTcJzn1S_Qt5NPyo0wPg2DV-J-cdpAa6cJmr7_gEZy5bUnEFsx5YynrenRdQxOg",
+   "rendezvous": "d69332198908ee72cc6a93f6c5b087189270ad3709ce7d52fd0b7934fca8d303e0d8357e27e71da406ba7099abeff804672e5b527105b31e58ca7ade9d1750c4e8",
+   "rooms": "d69332198908ee72cc6a93f6c5b087189270ad3709ce7d52fd0b7934fca8d303e0d8357e27e71da406ba7099abeff804672e5b527105b31e58ca7ade9d1750c4e8",
+   "descriptorLength": 65,
+   "descriptor": "d69332198908ee72cc6a93f6c5b087189270ad3709ce7d52fd0b7934fca8d303e0d8357e27e71da406ba7099abeff804672e5b527105b31e58ca7ade9d1750c4e8"
+  },
+  {
+   "input": "=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " ",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "GQ=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "GQ==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " GQ",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "GQ\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "GR",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "Pjo=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "Pjo==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " Pjo",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "Pjo\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "Pj o",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "Pj",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "Pjp",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "tR83=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "tR83==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " tR83",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "tR83\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "tR 83",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "tR8",
+   "rendezvous": "b51f",
+   "rooms": "b51f",
+   "descriptorLength": 2,
+   "descriptor": "b51f"
+  },
+  {
+   "input": "0L85uA=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "0L85uA==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " 0L85uA",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "0L85uA\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "0L 85uA",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "0L85u",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "0L85uB",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "7rTTPLg=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "7rTTPLg==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " 7rTTPLg",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "7rTTPLg\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "7r TTPLg",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "7rTTPL",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "7rTTPLh",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "X4refT-_=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "X4refT-_==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " X4refT-_",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "X4refT-_\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "X4 refT-_",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "X4refT-",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "X4refT+/",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "3tiiHEnqjuF0ppprQcd6fg=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "3tiiHEnqjuF0ppprQcd6fg==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " 3tiiHEnqjuF0ppprQcd6fg",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "3tiiHEnqjuF0ppprQcd6fg\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "3t iiHEnqjuF0ppprQcd6fg",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "3tiiHEnqjuF0ppprQcd6f",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "3tiiHEnqjuF0ppprQcd6fh",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "fq7fnXMptHZlPabbdM79fUQPaHflKbiUmC7AU8_i7A=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "fq7fnXMptHZlPabbdM79fUQPaHflKbiUmC7AU8_i7A==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " fq7fnXMptHZlPabbdM79fUQPaHflKbiUmC7AU8_i7A",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "fq7fnXMptHZlPabbdM79fUQPaHflKbiUmC7AU8_i7A\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "fq 7fnXMptHZlPabbdM79fUQPaHflKbiUmC7AU8_i7A",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "fq7fnXMptHZlPabbdM79fUQPaHflKbiUmC7AU8_i7",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "fq7fnXMptHZlPabbdM79fUQPaHflKbiUmC7AU8/i7A",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "fq7fnXMptHZlPabbdM79fUQPaHflKbiUmC7AU8_i7B",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "sKssvcu3x8CHK3YBBZ_74ISkhtgbbPFpHAkP-BsM7d0=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "sKssvcu3x8CHK3YBBZ_74ISkhtgbbPFpHAkP-BsM7d0==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " sKssvcu3x8CHK3YBBZ_74ISkhtgbbPFpHAkP-BsM7d0",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "sKssvcu3x8CHK3YBBZ_74ISkhtgbbPFpHAkP-BsM7d0\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "sK ssvcu3x8CHK3YBBZ_74ISkhtgbbPFpHAkP-BsM7d0",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "sKssvcu3x8CHK3YBBZ_74ISkhtgbbPFpHAkP-BsM7d",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "sKssvcu3x8CHK3YBBZ/74ISkhtgbbPFpHAkP+BsM7d0",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "sKssvcu3x8CHK3YBBZ_74ISkhtgbbPFpHAkP-BsM7d1",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "yqG9Qp0M3r-pNeBVT7PXeINlu48WuzAbTeEdweV4mdhy=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "yqG9Qp0M3r-pNeBVT7PXeINlu48WuzAbTeEdweV4mdhy==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " yqG9Qp0M3r-pNeBVT7PXeINlu48WuzAbTeEdweV4mdhy",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "yqG9Qp0M3r-pNeBVT7PXeINlu48WuzAbTeEdweV4mdhy\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "yq G9Qp0M3r-pNeBVT7PXeINlu48WuzAbTeEdweV4mdhy",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "yqG9Qp0M3r-pNeBVT7PXeINlu48WuzAbTeEdweV4mdh",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "yqG9Qp0M3r+pNeBVT7PXeINlu48WuzAbTeEdweV4mdhy",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "rK4txo0vkZB4XXR0GcL0dy4x7CsDFgb6EIWimSTTscgAx_ymg0y-5ghR8--1EK8N=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "rK4txo0vkZB4XXR0GcL0dy4x7CsDFgb6EIWimSTTscgAx_ymg0y-5ghR8--1EK8N==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " rK4txo0vkZB4XXR0GcL0dy4x7CsDFgb6EIWimSTTscgAx_ymg0y-5ghR8--1EK8N",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "rK4txo0vkZB4XXR0GcL0dy4x7CsDFgb6EIWimSTTscgAx_ymg0y-5ghR8--1EK8N\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "rK 4txo0vkZB4XXR0GcL0dy4x7CsDFgb6EIWimSTTscgAx_ymg0y-5ghR8--1EK8N",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "rK4txo0vkZB4XXR0GcL0dy4x7CsDFgb6EIWimSTTscgAx_ymg0y-5ghR8--1EK8",
+   "rendezvous": "acae2dc68d2f9190785d747419c2f4772e31ec2b031606fa1085a29924d3b1c800c7fca6834cbee60851f3efb510af",
+   "rooms": "acae2dc68d2f9190785d747419c2f4772e31ec2b031606fa1085a29924d3b1c800c7fca6834cbee60851f3efb510af",
+   "descriptorLength": 47,
+   "descriptor": "acae2dc68d2f9190785d747419c2f4772e31ec2b031606fa1085a29924d3b1c800c7fca6834cbee60851f3efb510af"
+  },
+  {
+   "input": "rK4txo0vkZB4XXR0GcL0dy4x7CsDFgb6EIWimSTTscgAx/ymg0y+5ghR8++1EK8N",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "hoqTLmXphivWSbX-NqzN5_buGKwGwHX9GC6KuhpaMPn_AkHxtkRq2CMT6sSwoMKuJLf2uKBloti1kQyvbrw9gQ=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "hoqTLmXphivWSbX-NqzN5_buGKwGwHX9GC6KuhpaMPn_AkHxtkRq2CMT6sSwoMKuJLf2uKBloti1kQyvbrw9gQ==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " hoqTLmXphivWSbX-NqzN5_buGKwGwHX9GC6KuhpaMPn_AkHxtkRq2CMT6sSwoMKuJLf2uKBloti1kQyvbrw9gQ",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "hoqTLmXphivWSbX-NqzN5_buGKwGwHX9GC6KuhpaMPn_AkHxtkRq2CMT6sSwoMKuJLf2uKBloti1kQyvbrw9gQ\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "ho qTLmXphivWSbX-NqzN5_buGKwGwHX9GC6KuhpaMPn_AkHxtkRq2CMT6sSwoMKuJLf2uKBloti1kQyvbrw9gQ",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "hoqTLmXphivWSbX-NqzN5_buGKwGwHX9GC6KuhpaMPn_AkHxtkRq2CMT6sSwoMKuJLf2uKBloti1kQyvbrw9g",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "hoqTLmXphivWSbX+NqzN5/buGKwGwHX9GC6KuhpaMPn/AkHxtkRq2CMT6sSwoMKuJLf2uKBloti1kQyvbrw9gQ",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "hoqTLmXphivWSbX-NqzN5_buGKwGwHX9GC6KuhpaMPn_AkHxtkRq2CMT6sSwoMKuJLf2uKBloti1kQyvbrw9gR",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "1pMyGYkI7nLMapP2xbCHGJJwrTcJzn1S_Qt5NPyo0wPg2DV-J-cdpAa6cJmr7_gEZy5bUnEFsx5YynrenRdQxOg=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "1pMyGYkI7nLMapP2xbCHGJJwrTcJzn1S_Qt5NPyo0wPg2DV-J-cdpAa6cJmr7_gEZy5bUnEFsx5YynrenRdQxOg==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": " 1pMyGYkI7nLMapP2xbCHGJJwrTcJzn1S_Qt5NPyo0wPg2DV-J-cdpAa6cJmr7_gEZy5bUnEFsx5YynrenRdQxOg",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "1pMyGYkI7nLMapP2xbCHGJJwrTcJzn1S_Qt5NPyo0wPg2DV-J-cdpAa6cJmr7_gEZy5bUnEFsx5YynrenRdQxOg\n",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "1p MyGYkI7nLMapP2xbCHGJJwrTcJzn1S_Qt5NPyo0wPg2DV-J-cdpAa6cJmr7_gEZy5bUnEFsx5YynrenRdQxOg",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "1pMyGYkI7nLMapP2xbCHGJJwrTcJzn1S_Qt5NPyo0wPg2DV-J-cdpAa6cJmr7_gEZy5bUnEFsx5YynrenRdQxO",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "1pMyGYkI7nLMapP2xbCHGJJwrTcJzn1S/Qt5NPyo0wPg2DV+J+cdpAa6cJmr7/gEZy5bUnEFsx5YynrenRdQxOg",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "1pMyGYkI7nLMapP2xbCHGJJwrTcJzn1S_Qt5NPyo0wPg2DV-J-cdpAa6cJmr7_gEZy5bUnEFsx5YynrenRdQxOh",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "A",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "AA",
+   "rendezvous": "00",
+   "rooms": "00",
+   "descriptorLength": 1,
+   "descriptor": "00"
+  },
+  {
+   "input": "AAA",
+   "rendezvous": "0000",
+   "rooms": "0000",
+   "descriptorLength": 2,
+   "descriptor": "0000"
+  },
+  {
+   "input": "AAAA",
+   "rendezvous": "000000",
+   "rooms": "000000",
+   "descriptorLength": 3,
+   "descriptor": "000000"
+  },
+  {
+   "input": "AB",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "AQ",
+   "rendezvous": "01",
+   "rooms": "01",
+   "descriptorLength": 1,
+   "descriptor": "01"
+  },
+  {
+   "input": "AR",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "_w",
+   "rendezvous": "ff",
+   "rooms": "ff",
+   "descriptorLength": 1,
+   "descriptor": "ff"
+  },
+  {
+   "input": "_x",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "é",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "AQ==",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "AQ=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "A=",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "+/",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: value is not unpadded base64url"
+   },
+   "rooms": {
+    "error": "Uint8Array.fromBase64 requires a valid base64 string"
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "-_",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  },
+  {
+   "input": "AQIDBA",
+   "rendezvous": "01020304",
+   "rooms": "01020304",
+   "descriptorLength": 4,
+   "descriptor": "01020304"
+  },
+  {
+   "input": "AQIDBB",
+   "rendezvous": {
+    "error": "blindRendezvous derivation: base64url encoding is not canonical"
+   },
+   "rooms": {
+    "error": "Invalid base64url."
+   },
+   "descriptorLength": 32,
+   "descriptor": null
+  }
+ ],
+ "encodings": [
+  {
+   "bytes": "",
+   "base64url": "",
+   "pass": "",
+   "hex": ""
+  },
+  {
+   "bytes": "19",
+   "base64url": "GQ",
+   "pass": "GQ",
+   "hex": "19"
+  },
+  {
+   "bytes": "3e3a",
+   "base64url": "Pjo",
+   "pass": "Pjo",
+   "hex": "3e3a"
+  },
+  {
+   "bytes": "b51f37",
+   "base64url": "tR83",
+   "pass": "tR83",
+   "hex": "b51f37"
+  },
+  {
+   "bytes": "d0bf39b8",
+   "base64url": "0L85uA",
+   "pass": "0L85uA",
+   "hex": "d0bf39b8"
+  },
+  {
+   "bytes": "eeb4d33cb8",
+   "base64url": "7rTTPLg",
+   "pass": "7rTTPLg",
+   "hex": "eeb4d33cb8"
+  },
+  {
+   "bytes": "5f8ade7d3fbf",
+   "base64url": "X4refT-_",
+   "pass": "X4refT-_",
+   "hex": "5f8ade7d3fbf"
+  },
+  {
+   "bytes": "ded8a21c49ea8ee174a69a6b41c77a7e",
+   "base64url": "3tiiHEnqjuF0ppprQcd6fg",
+   "pass": "3tiiHEnqjuF0ppprQcd6fg",
+   "hex": "ded8a21c49ea8ee174a69a6b41c77a7e"
+  },
+  {
+   "bytes": "7eaedf9d7329b476653da6db74cefd7d440f6877e529b894982ec053cfe2ec",
+   "base64url": "fq7fnXMptHZlPabbdM79fUQPaHflKbiUmC7AU8_i7A",
+   "pass": "fq7fnXMptHZlPabbdM79fUQPaHflKbiUmC7AU8_i7A",
+   "hex": "7eaedf9d7329b476653da6db74cefd7d440f6877e529b894982ec053cfe2ec"
+  },
+  {
+   "bytes": "b0ab2cbdcbb7c7c0872b7601059ffbe084a486d81b6cf1691c090ff81b0ceddd",
+   "base64url": "sKssvcu3x8CHK3YBBZ_74ISkhtgbbPFpHAkP-BsM7d0",
+   "pass": "sKssvcu3x8CHK3YBBZ_74ISkhtgbbPFpHAkP-BsM7d0",
+   "hex": "b0ab2cbdcbb7c7c0872b7601059ffbe084a486d81b6cf1691c090ff81b0ceddd"
+  },
+  {
+   "bytes": "caa1bd429d0cdebfa935e0554fb3d7788365bb8f16bb301b4de11dc1e57899d872",
+   "base64url": "yqG9Qp0M3r-pNeBVT7PXeINlu48WuzAbTeEdweV4mdhy",
+   "pass": "yqG9Qp0M3r-pNeBVT7PXeINlu48WuzAbTeEdweV4mdhy",
+   "hex": "caa1bd429d0cdebfa935e0554fb3d7788365bb8f16bb301b4de11dc1e57899d872"
+  },
+  {
+   "bytes": "acae2dc68d2f9190785d747419c2f4772e31ec2b031606fa1085a29924d3b1c800c7fca6834cbee60851f3efb510af0d",
+   "base64url": "rK4txo0vkZB4XXR0GcL0dy4x7CsDFgb6EIWimSTTscgAx_ymg0y-5ghR8--1EK8N",
+   "pass": "rK4txo0vkZB4XXR0GcL0dy4x7CsDFgb6EIWimSTTscgAx_ymg0y-5ghR8--1EK8N",
+   "hex": "acae2dc68d2f9190785d747419c2f4772e31ec2b031606fa1085a29924d3b1c800c7fca6834cbee60851f3efb510af0d"
+  },
+  {
+   "bytes": "868a932e65e9862bd649b5fe36accde7f6ee18ac06c075fd182e8aba1a5a30f9ff0241f1b6446ad82313eac4b0a0c2ae24b7f6b8a065a2d8b5910caf6ebc3d81",
+   "base64url": "hoqTLmXphivWSbX-NqzN5_buGKwGwHX9GC6KuhpaMPn_AkHxtkRq2CMT6sSwoMKuJLf2uKBloti1kQyvbrw9gQ",
+   "pass": "hoqTLmXphivWSbX-NqzN5_buGKwGwHX9GC6KuhpaMPn_AkHxtkRq2CMT6sSwoMKuJLf2uKBloti1kQyvbrw9gQ",
+   "hex": "868a932e65e9862bd649b5fe36accde7f6ee18ac06c075fd182e8aba1a5a30f9ff0241f1b6446ad82313eac4b0a0c2ae24b7f6b8a065a2d8b5910caf6ebc3d81"
+  },
+  {
+   "bytes": "d69332198908ee72cc6a93f6c5b087189270ad3709ce7d52fd0b7934fca8d303e0d8357e27e71da406ba7099abeff804672e5b527105b31e58ca7ade9d1750c4e8",
+   "base64url": "1pMyGYkI7nLMapP2xbCHGJJwrTcJzn1S_Qt5NPyo0wPg2DV-J-cdpAa6cJmr7_gEZy5bUnEFsx5YynrenRdQxOg",
+   "pass": "1pMyGYkI7nLMapP2xbCHGJJwrTcJzn1S_Qt5NPyo0wPg2DV-J-cdpAa6cJmr7_gEZy5bUnEFsx5YynrenRdQxOg",
+   "hex": "d69332198908ee72cc6a93f6c5b087189270ad3709ce7d52fd0b7934fca8d303e0d8357e27e71da406ba7099abeff804672e5b527105b31e58ca7ade9d1750c4e8"
+  }
+ ],
+ "privateFields": [
+  {
+   "fields": [],
+   "code": "p.W10"
+  },
+  {
+   "fields": [
+    "a",
+    1,
+    null
+   ],
+   "code": "p.WyJhIiwxLG51bGxd"
+  },
+  {
+   "fields": [
+    "Opérateur ünïcode",
+    {
+     "x": "ß"
+    }
+   ],
+   "code": "p.WyJPcFx1MDBlOXJhdGV1ciBcdTAwZmNuXHUwMGVmY29kZSIseyJ4IjoiXHUwMGRmIn1d"
+  },
+  {
+   "fields": [
+    "😀",
+    "line\nbreak"
+   ],
+   "code": "p.WyJcdWQ4M2RcdWRlMDAiLCJsaW5lXG5icmVhayJd"
+  }
+ ],
+ "privateCodes": [
+  {
+   "input": "p.",
+   "error": "Paste the complete code for this step."
+  },
+  {
+   "input": "p.!!",
+   "error": "This code could not be read. Copy it again in full."
+  },
+  {
+   "input": "p.WyJhIl0",
+   "fields": [
+    "a"
+   ]
+  },
+  {
+   "input": "p.WyJhIl0=",
+   "error": "This code could not be read. Copy it again in full."
+  },
+  {
+   "input": "p.WyJhIl1",
+   "error": "This code could not be read. Copy it again in full."
+  },
+  {
+   "input": "p.WyLpIl0",
+   "fields": [
+    "é"
+   ]
+  },
+  {
+   "input": "p.eyJhIjoxfQ",
+   "error": "This code could not be read. Copy it again in full."
+  }
+ ],
+ "hexDecode": [
+  {
+   "input": "00aaff",
+   "crypto": "00aaff"
+  },
+  {
+   "input": "0xA5",
+   "crypto": "a5"
+  },
+  {
+   "input": "0xAbF",
+   "crypto": "0abf"
+  },
+  {
+   "input": "abc",
+   "crypto": "0abc"
+  },
+  {
+   "input": "",
+   "crypto": {
+    "error": "No hex characters in string"
+   }
+  },
+  {
+   "input": "0x",
+   "crypto": {
+    "error": "No hex characters in string"
+   }
+  },
+  {
+   "input": "zz",
+   "crypto": {
+    "error": "Found non-hex characters z"
+   }
+  },
+  {
+   "input": "0g",
+   "crypto": {
+    "error": "Found non-hex characters g"
+   }
+  },
+  {
+   "input": "DEADbeef",
+   "crypto": "deadbeef"
+  },
+  {
+   "input": "",
+   "crypto": {
+    "error": "No hex characters in string"
+   }
+  },
+  {
+   "input": "19",
+   "crypto": "19"
+  },
+  {
+   "input": "3e3a",
+   "crypto": "3e3a"
+  },
+  {
+   "input": "b51f37",
+   "crypto": "b51f37"
+  },
+  {
+   "input": "d0bf39b8",
+   "crypto": "d0bf39b8"
+  },
+  {
+   "input": "eeb4d33cb8",
+   "crypto": "eeb4d33cb8"
+  },
+  {
+   "input": "5f8ade7d3fbf",
+   "crypto": "5f8ade7d3fbf"
+  },
+  {
+   "input": "ded8a21c49ea8ee174a69a6b41c77a7e",
+   "crypto": "ded8a21c49ea8ee174a69a6b41c77a7e"
+  },
+  {
+   "input": "7eaedf9d7329b476653da6db74cefd7d440f6877e529b894982ec053cfe2ec",
+   "crypto": "7eaedf9d7329b476653da6db74cefd7d440f6877e529b894982ec053cfe2ec"
+  },
+  {
+   "input": "b0ab2cbdcbb7c7c0872b7601059ffbe084a486d81b6cf1691c090ff81b0ceddd",
+   "crypto": "b0ab2cbdcbb7c7c0872b7601059ffbe084a486d81b6cf1691c090ff81b0ceddd"
+  },
+  {
+   "input": "caa1bd429d0cdebfa935e0554fb3d7788365bb8f16bb301b4de11dc1e57899d872",
+   "crypto": "caa1bd429d0cdebfa935e0554fb3d7788365bb8f16bb301b4de11dc1e57899d872"
+  },
+  {
+   "input": "acae2dc68d2f9190785d747419c2f4772e31ec2b031606fa1085a29924d3b1c800c7fca6834cbee60851f3efb510af0d",
+   "crypto": "acae2dc68d2f9190785d747419c2f4772e31ec2b031606fa1085a29924d3b1c800c7fca6834cbee60851f3efb510af0d"
+  },
+  {
+   "input": "868a932e65e9862bd649b5fe36accde7f6ee18ac06c075fd182e8aba1a5a30f9ff0241f1b6446ad82313eac4b0a0c2ae24b7f6b8a065a2d8b5910caf6ebc3d81",
+   "crypto": "868a932e65e9862bd649b5fe36accde7f6ee18ac06c075fd182e8aba1a5a30f9ff0241f1b6446ad82313eac4b0a0c2ae24b7f6b8a065a2d8b5910caf6ebc3d81"
+  },
+  {
+   "input": "d69332198908ee72cc6a93f6c5b087189270ad3709ce7d52fd0b7934fca8d303e0d8357e27e71da406ba7099abeff804672e5b527105b31e58ca7ade9d1750c4e8",
+   "crypto": "d69332198908ee72cc6a93f6c5b087189270ad3709ce7d52fd0b7934fca8d303e0d8357e27e71da406ba7099abeff804672e5b527105b31e58ca7ade9d1750c4e8"
+  }
+ ],
+ "equality": [
+  {
+   "left": "",
+   "right": "",
+   "equal": true
+  },
+  {
+   "left": "b51f37",
+   "right": "b51f37",
+   "equal": true
+  },
+  {
+   "left": "b51f37",
+   "right": "d0bf39b8",
+   "equal": false
+  },
+  {
+   "left": "b0ab2cbdcbb7c7c0872b7601059ffbe084a486d81b6cf1691c090ff81b0ceddd",
+   "right": "b0ab2cbdcbb7c7c0872b7601059ffbe084a486d81b6cf1691c090ff81b0ceddc",
+   "equal": false
+  },
+  {
+   "left": "b0ab2cbdcbb7c7c0872b7601059ffbe084a486d81b6cf1691c090ff81b0ceddd",
+   "right": "caa1bd429d0cdebfa935e0554fb3d7788365bb8f16bb301b4de11dc1e57899d8",
+   "equal": false
+  }
+ ],
+ "joins": [
+  {
+   "parts": [],
+   "joined": ""
+  },
+  {
+   "parts": [
+    ""
+   ],
+   "joined": ""
+  },
+  {
+   "parts": [
+    "19",
+    "3e3a"
+   ],
+   "joined": "193e3a"
+  },
+  {
+   "parts": [
+    "b51f37",
+    "",
+    "eeb4d33cb8"
+   ],
+   "joined": "b51f37eeb4d33cb8"
+  }
+ ],
+ "integrity": [
+  {
+   "bytes": "",
+   "integrity": "sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg=="
+  },
+  {
+   "bytes": "616263",
+   "integrity": "sha512-3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw=="
+  },
+  {
+   "bytes": "868a932e65e9862bd649b5fe36accde7f6ee18ac06c075fd182e8aba1a5a30f9ff0241f1b6446ad82313eac4b0a0c2ae24b7f6b8a065a2d8b5910caf6ebc3d81",
+   "integrity": "sha512-k5KJ5lhFgVlV4BvCNj6mP0YIh0yR6hJ0Jwzx9apmw3PRstA0vgdfloOAHbzRB9uSP+JoB6aCs+EhvVbEsqlXxQ=="
+  }
+ ]
+}

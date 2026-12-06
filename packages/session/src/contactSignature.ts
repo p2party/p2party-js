@@ -17,7 +17,7 @@ import {
   type ContactSignatureProvider,
   type SessionContactAuthentication,
 } from "./contactIdentity";
-import { hexToUint8Array, joinBytes } from "@p2party/crypto";
+import { joinBytes } from "@p2party/crypto";
 import { snapshotByteInput } from "@p2party/crypto";
 import { keyPairFromMnemonic } from "@p2party/crypto";
 import type { LibCrypto } from "@p2party/crypto";
@@ -151,7 +151,7 @@ export async function restoreContactSigningKey(
 }
 
 const accountKeyPair = (key: ContactSigningKey) => ({
-  publicKey: hexToUint8Array(signingIdentityId(key)),
+  publicKey: Uint8Array.fromHex(signingIdentityId(key)),
   secretKey: key.seed,
 });
 
@@ -201,7 +201,7 @@ const encodePin = (key?: ContactCredential) =>
   key
     ? joinBytes(
         Uint8Array.of(contactSuites[key.suite].id),
-        hexToUint8Array(key.fingerprint),
+        Uint8Array.fromHex(key.fingerprint),
       )
     : new Uint8Array(65);
 export async function bindContactPolicy(

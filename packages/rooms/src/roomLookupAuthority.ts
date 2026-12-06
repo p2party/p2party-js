@@ -11,11 +11,13 @@ import {
   type SignedRoomLookup,
 } from "./roomLookup";
 import { readSigningIdentityId, contactProofBytes } from "@p2party/session";
-import { hex, unhex } from "./volunteerChannels";
-import { encodePass } from "./hostedBlindChat";
+import { BASE64URL, fromBase64Url } from "@p2party/protocol";
 
 export function signedLookupFields(value: SignedRoomLookup) {
-  return [lookupPolicyFields(value.policy), encodePass(unhex(value.signature))];
+  return [
+    lookupPolicyFields(value.policy),
+    Uint8Array.fromHex(value.signature).toBase64(BASE64URL),
+  ];
 }
 export function readSignedLookup(value: unknown): SignedRoomLookup {
   if (
@@ -25,13 +27,14 @@ export function readSignedLookup(value: unknown): SignedRoomLookup {
     !/^[A-Za-z0-9_-]+$/u.test(value[1])
   )
     throw Error("Invalid lookup policy signature.");
-  const raw = Uint8Array.from(
-    atob(value[1].replaceAll("-", "+").replaceAll("_", "/")),
-    (c) => c.charCodeAt(0),
-  );
-  const signature = hex(raw);
-  if (!isSignature(signature) || encodePass(raw) !== value[1])
+  let raw: Uint8Array;
+  try {
+    raw = fromBase64Url(value[1]);
+  } catch {
     throw Error("Invalid lookup policy signature.");
+  }
+  const signature = raw.toHex();
+  if (!isSignature(signature)) throw Error("Invalid lookup policy signature.");
   return { policy: readLookupPolicy(value[0]), signature };
 }
 const signedBytes = (binding: unknown[], policy: RoomLookupPolicy) =>

@@ -56,7 +56,6 @@ import {
 import {
   exportDoorKey,
   newDoorSigningKey,
-  BASE64URL,
   type DoorSignaling,
   type DoorSigningKey,
 } from "../../src/doorSignaling";
@@ -67,6 +66,7 @@ import type {
 import { member, randomHex, type Device } from "./rollingGroup";
 import type { JoinSeat } from "../../src/joinSeat";
 import { signDoorFreshness, type DoorFreshness } from "../../src/doorFreshness";
+import { BASE64URL } from "@p2party/protocol";
 
 /** For entries whose fake room is its own identity already: nothing here
  * makes a browser certificate, and the fake never reads what it is given. */

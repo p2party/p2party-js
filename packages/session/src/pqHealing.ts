@@ -1,4 +1,9 @@
-import { hkdfExpand, hkdfExtract } from "@p2party/crypto";
+import {
+  hkdfExpand,
+  hkdfExtract,
+  joinBytes,
+  bytesEqual,
+} from "@p2party/crypto";
 import {
   getMlKemSuite,
   type MlKemBackend,
@@ -403,25 +408,6 @@ const requirePlainRecord = (
   return record as Record<string, unknown>;
 };
 
-const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.length !== right.length) return false;
-  let difference = 0;
-  for (let index = 0; index < left.length; index += 1)
-    difference |= left[index] ^ right[index];
-  return difference === 0;
-};
-
-const concatenate = (...parts: readonly Uint8Array[]): Uint8Array => {
-  const length = parts.reduce((total, part) => total + part.length, 0);
-  const result = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    result.set(part, offset);
-    offset += part.length;
-  }
-  return result;
-};
-
 const parameterSetToTag = (parameterSet: number): number => {
   // Byte-match the authenticated room-policy / bootstrap transcript tags.
   if (parameterSet === 768) return 1;
@@ -821,7 +807,7 @@ const deriveNextRoot = (
 ): Uint8Array => {
   requireBytes(currentRoot, "PQ root", PQ_HEALING_ROOT_BYTES);
   const prk = hkdfExtract(currentRoot, sharedSecret, module);
-  const info = concatenate(KDF_DOMAIN, advanceRecord);
+  const info = joinBytes(KDF_DOMAIN, advanceRecord);
   try {
     return hkdfExpand(prk, info, PQ_HEALING_ROOT_BYTES, module);
   } finally {

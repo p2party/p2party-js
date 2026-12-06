@@ -20,9 +20,9 @@
  * descriptor join each proof requires of both of its checkpoints.
  */
 
-import { verify } from "@p2party/crypto";
+import { verify, bytesEqual, joinBytes } from "@p2party/crypto";
 import { encodeCanonical } from "./canonicalSchema";
-import { concatBytes, domain, sha512Prefix32 } from "./derivations";
+import { domain, sha512Prefix32 } from "./derivations";
 import {
   chainStartConflict,
   descriptorChainStart,
@@ -115,13 +115,6 @@ const fail: (message: string) => never = (message) => {
 
 export const ZERO32: Uint8Array = new Uint8Array(32);
 
-const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index++)
-    if (left[index] !== right[index]) return false;
-  return true;
-};
-
 const compareBytes = (left: Uint8Array, right: Uint8Array): number => {
   const shared = Math.min(left.length, right.length);
   for (let index = 0; index < shared; index++)
@@ -201,7 +194,7 @@ export const publicBucketId = async (
   bucket: PublicBucketV1,
 ): Promise<Uint8Array> =>
   sha512Prefix32(
-    concatBytes(
+    joinBytes(
       domain("p2party/public-bucket/v1"),
       encodeCanonical(publicBucketV1Schema, bucket),
     ),
@@ -212,7 +205,7 @@ export const publicChunkSigningHash = async (
   body: PublicChunkBodyV1,
 ): Promise<Uint8Array> =>
   sha512Prefix32(
-    concatBytes(
+    joinBytes(
       domain("p2party/public-chunk/signing/v1"),
       encodeCanonical(publicChunkBodyV1Schema, body),
     ),
@@ -223,7 +216,7 @@ export const publicChunkHash = async (
   chunk: PublicChunkV1,
 ): Promise<Uint8Array> =>
   sha512Prefix32(
-    concatBytes(
+    joinBytes(
       domain("p2party/public-chunk/signed/v1"),
       encodeCanonical(publicChunkV1Schema, chunk),
     ),
@@ -233,7 +226,7 @@ export const publicStoreCheckpointSigningHash = async (
   body: PublicStoreCheckpointBodyV1,
 ): Promise<Uint8Array> =>
   sha512Prefix32(
-    concatBytes(
+    joinBytes(
       domain("p2party/public-store-checkpoint/signing/v1"),
       encodeCanonical(publicStoreCheckpointBodyV1Schema, body),
     ),
@@ -243,7 +236,7 @@ export const publicStoreCheckpointHash = async (
   checkpoint: PublicStoreCheckpointV1,
 ): Promise<Uint8Array> =>
   sha512Prefix32(
-    concatBytes(
+    joinBytes(
       domain("p2party/public-store-checkpoint/signed/v1"),
       encodeCanonical(publicStoreCheckpointV1Schema, checkpoint),
     ),
@@ -253,7 +246,7 @@ export const publicStoreCheckpointHash = async (
 export const publicCheckpointChunkLeafInput = (
   leaf: PublicCheckpointChunkLeafV1,
 ): Uint8Array =>
-  concatBytes(
+  joinBytes(
     domain("p2party/public-checkpoint-chunk-leaf/v1"),
     encodeCanonical(publicCheckpointChunkLeafV1Schema, leaf),
   );
@@ -373,14 +366,14 @@ export const profileFinalizedChunkCount = (
  * unprefixed Merkle trees.
  */
 export const rfc9162LeafHash = async (entry: Uint8Array): Promise<Uint8Array> =>
-  sha512Prefix32(concatBytes(Uint8Array.of(0x00), entry));
+  sha512Prefix32(joinBytes(Uint8Array.of(0x00), entry));
 
 /** RFC 9162 Section 2.1.1 interior node: `HASH(0x01 || left || right)`. */
 export const rfc9162NodeHash = async (
   left: Uint8Array,
   right: Uint8Array,
 ): Promise<Uint8Array> =>
-  sha512Prefix32(concatBytes(Uint8Array.of(0x01), left, right));
+  sha512Prefix32(joinBytes(Uint8Array.of(0x01), left, right));
 
 /** The largest power of two strictly less than `n`, as RFC 9162 defines. */
 const largestPowerOfTwoBelow = (n: number): number => {

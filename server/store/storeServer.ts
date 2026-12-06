@@ -112,9 +112,6 @@ const META_PROFILE_HASH = "deliveryProfileHash";
 const DECIMAL = /^(0|[1-9][0-9]*)$/;
 const MAX_U64 = (1n << 64n) - 1n;
 
-const hexOf = (value: Uint8Array): string =>
-  [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-
 const refuse: (message: string) => never = (message) => {
   console.error(`p2party store prototype: ${message}`);
   process.exit(1);
@@ -281,7 +278,7 @@ const openPersistence = (): SqliteStorePersistence => {
   }
 };
 const persistence = openPersistence();
-const profileHashHex = hexOf(await deliveryProfileHash(profile));
+const profileHashHex = (await deliveryProfileHash(profile)).toHex();
 
 // A chain already on disk was measured with one ruler; changing the ruler now
 // would sign windows that disagree with the ones already signed.
@@ -436,7 +433,7 @@ console.log(
   [
     `p2party store prototype: listening on ${listenerOrigin}`,
     `advertisedOrigin=${origin}`,
-    `storeId=${hexOf(core.storeId)}`,
+    `storeId=${core.storeId.toHex()}`,
     `profile=${profileHashHex}`,
     `windowMs=${String(profile.deliveryWindowMs)}`,
     `chainStart=${String(chainStartIngressWindow)}`,

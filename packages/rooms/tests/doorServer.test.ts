@@ -27,10 +27,10 @@ import {
   exportDoorKey,
   importDoorKey,
   newDoorSigningKey,
-  BASE64URL,
 } from "../src/doorSignaling";
 import { openDoorSession } from "../src/doorSession";
 import { Room as MemoryRoom } from "./support/doorRoom";
+import { BASE64URL } from "@p2party/protocol";
 
 const SIGNAL = process.env.P2PARTY_DOOR_SIGNAL;
 const WORKERS = process.env.P2PARTY_DOOR_WORKERS?.split(",");

@@ -19,6 +19,7 @@
  * all derived from it, which is what makes the generated projections in
  * `projections.ts` mechanically checkable instead of hand-maintained.
  */
+import { bytesEqual } from "@p2party/crypto";
 
 export type Bytes32 = Uint8Array;
 
@@ -355,9 +356,6 @@ const compareBytes = (left: Uint8Array, right: Uint8Array): number => {
   }
   return left.length - right.length;
 };
-
-export const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean =>
-  left.length === right.length && compareBytes(left, right) === 0;
 
 const encodeInto = (
   writer: ByteWriter,

@@ -158,12 +158,6 @@ interface RTCStatEntry {
   fingerprintAlgorithm?: string;
 }
 
-const toHex = (bytes: Uint8Array): string => {
-  let hex = "";
-  for (const byte of bytes) hex += byte.toString(16).padStart(2, "0");
-  return hex;
-};
-
 const normalizeFingerprintHex = (fingerprint: string): string =>
   fingerprint.replace(/:/g, "").toLowerCase();
 
@@ -181,7 +175,7 @@ const expectedFingerprintHex = (
       "negotiation",
       `${label} must be ${SHA256_FINGERPRINT_BYTES} bytes, got ${fingerprint.length}`,
     );
-  return toHex(fingerprint);
+  return fingerprint.toHex();
 };
 
 const decodeSdp = (bytes: Uint8Array, label: string): string => {
@@ -446,9 +440,9 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
           ? dtls.getRemoteCertificates?.()[0]
           : undefined;
       if (leaf?.byteLength)
-        remote = toHex(
-          new Uint8Array(await crypto.subtle.digest("SHA-256", leaf)),
-        );
+        remote = new Uint8Array(
+          await crypto.subtle.digest("SHA-256", leaf),
+        ).toHex();
     }
     if (
       (local && local !== expectedLocal) ||

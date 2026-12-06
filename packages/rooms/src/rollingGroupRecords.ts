@@ -3,11 +3,11 @@ import { isRollingDigest } from "./rollingGroupProtocol";
 import { validGroupId } from "./privateGroupRoster";
 import { isGroupIdentity, isSignature, rollingHash } from "./rollingGroupKeys";
 import { VOLUNTEER_INTRO_MS } from "./volunteerLimits";
-import { fromBase64Url } from "./doorSignaling";
 import {
   messagePolicyRecord,
   type GroupMessagePolicy,
 } from "./groupMessagePolicy";
+import { fromBase64Url } from "@p2party/protocol";
 
 export { validGroupId as validRollingRoomId };
 export { ROLLING_VERSION, ROLLING_TEXT_BYTES } from "./rollingGroupProtocol";

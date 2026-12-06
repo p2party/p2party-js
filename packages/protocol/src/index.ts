@@ -10,4 +10,5 @@ export * from "./metadata";
 export * from "./messageTypes";
 export * from "./serverDescriptor";
 export * from "./ip";
+export * from "./base64url";
 export { VERSION } from "./version";

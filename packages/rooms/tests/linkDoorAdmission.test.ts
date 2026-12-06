@@ -24,7 +24,6 @@ import {
 import { DoorKeeper, type DoorKeeperHost } from "../src/doorKeeper";
 import { DoorRefusals } from "../src/doorSession";
 import {
-  BASE64URL,
   DoorKnockEnded,
   newDoorSigningKey,
   type DoorSignaling,
@@ -51,6 +50,7 @@ import type { DynamicGroup } from "../src/dynamicGroupTransport";
 import { FakeDoorServers, knockPair } from "./support/doorFakes";
 import { noSeat, Room } from "./support/doorRoom";
 import { member, randomHex } from "./support/rollingGroup";
+import { BASE64URL } from "@p2party/protocol";
 
 const operator = "ed25519." + "A".repeat(43);
 const pair: OperatorPair = [

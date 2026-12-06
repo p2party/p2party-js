@@ -119,9 +119,6 @@ const DECIMAL = /^(0|[1-9][0-9]*)$/;
 const LOWERCASE_HEX_32 = /^[0-9a-f]{64}$/;
 const MAX_U64 = (1n << 64n) - 1n;
 
-const hexOf = (value: Uint8Array): string =>
-  [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-
 const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => {
   if (left.length !== right.length) return false;
   for (let index = 0; index < left.length; index++)
@@ -346,7 +343,7 @@ export const createPrototypeStoreHandler = (
         status: core.descriptorExpired() ? "descriptor-expired" : "ok",
         role: "store-prototype",
         protocol: PROTOTYPE_STORE_PROTOCOL,
-        storeId: hexOf(core.storeId),
+        storeId: core.storeId.toHex(),
         window: String(core.currentWindow()),
       }),
       { status: 200, headers: headersFor(JSON_MEDIA_TYPE, NO_STORE) },
@@ -467,7 +464,7 @@ export const createPrototypeStoreHandler = (
     if (token === null) return malformed();
     // Before parsing, so the audit sees exactly the bytes that arrived rather
     // than a re-encoding of what the store made of them.
-    if (recordBodyHex) recordBodyHex(hexOf(body));
+    if (recordBodyHex) recordBodyHex(body.toHex());
 
     switch (kind) {
       case "allocation-token":

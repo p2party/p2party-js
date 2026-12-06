@@ -16,11 +16,10 @@
 import {
   MAX_CANONICAL_ENCODING_BYTES,
   bytes32,
-  bytesEqual,
   decodeCanonicalStrict,
   encodeCanonical,
 } from "./canonicalSchema";
-import { snapshotByteInput } from "@p2party/crypto";
+import { snapshotByteInput, bytesEqual } from "@p2party/crypto";
 import {
   pairAcceptedSlotCoordinateV1Schema,
   pairAcceptedSlotLedgerSnapshotV1Schema,
@@ -160,12 +159,6 @@ const compareBytes = (left: Uint8Array, right: Uint8Array): number => {
   return left.length - right.length;
 };
 
-const bytesKey = (value: Uint8Array): string => {
-  let result = "";
-  for (const byte of value) result += byte.toString(16).padStart(2, "0");
-  return result;
-};
-
 const canonicalOwned = <Value>(
   descriptor: TypeDescriptor,
   value: unknown,
@@ -206,7 +199,7 @@ const validateCandidateSemantics = (
       fail(
         `${name}.authorChainPrefix[${String(index)}].exactOperationBytes must not be empty`,
       );
-    const operationIdKey = bytesKey(evidence.operationId);
+    const operationIdKey = evidence.operationId.toHex();
     if (prefixOperationIds.has(operationIdKey))
       fail(`${name}.authorChainPrefix must contain unique operation IDs`);
     prefixOperationIds.add(operationIdKey);
@@ -409,7 +402,7 @@ const validateGlobalEntrySemantics = (
 
   for (const entry of entries) {
     for (const operationId of entryOperationIds(entry.value)) {
-      const key = bytesKey(operationId);
+      const key = operationId.toHex();
       const priorCoordinate = operationCoordinates.get(key);
       if (
         priorCoordinate !== undefined &&
@@ -419,7 +412,7 @@ const validateGlobalEntrySemantics = (
       operationCoordinates.set(key, entry.coordinateKey);
     }
 
-    const tagKey = bytesKey(entry.value.routingTag);
+    const tagKey = entry.value.routingTag.toHex();
     const priorCoordinate = routingTagCoordinates.get(tagKey);
     if (
       priorCoordinate !== undefined &&

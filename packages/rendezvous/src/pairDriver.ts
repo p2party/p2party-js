@@ -87,7 +87,7 @@ import {
   encodeRoomPolicyV4,
 } from "./roomPolicyV4";
 import { RENDEZVOUS_HYBRID_KEM_PUBLIC_KEY_BYTES_V1 } from "./schemas";
-import { newKeyPair, sign, verify } from "@p2party/crypto";
+import { newKeyPair, sign, verify, bytesEqual } from "@p2party/crypto";
 import { deriveHpkeRecipientKeyPair } from "@p2party/crypto";
 import {
   HybridKemInvalidPublicKeyError,
@@ -149,12 +149,6 @@ const fail = (message: string): never => {
 };
 
 const ZERO32 = new Uint8Array(32);
-
-const hex = (value: Uint8Array): string =>
-  [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-
-const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean =>
-  compareBytes(left, right) === 0;
 
 /**
  * The endpoint side of a complete-ICE WebRTC negotiation.
@@ -783,7 +777,7 @@ export class PairDriver {
   ): Promise<void> {
     await this.ensureInitialized();
     for (const candidate of operations) {
-      const key = hex(candidate.operationId);
+      const key = candidate.operationId.toHex();
       if (!this.knownOperations.has(key))
         this.knownOperations.set(key, candidate);
     }
@@ -813,7 +807,7 @@ export class PairDriver {
 
     for (const pairOperationId of state.activePairOuterOperationIds) {
       if (this.isFailedEdge()) return;
-      const key = hex(pairOperationId);
+      const key = pairOperationId.toHex();
       if (this.handledPairOperationIds.has(key)) continue;
       if (this.ownOperationIds.has(key)) {
         this.handledPairOperationIds.add(key);
@@ -875,9 +869,9 @@ export class PairDriver {
     readonly sdpRemote: string | null;
   } {
     return {
-      capabilityHex: hex(this.capability),
-      roomContextIdHex: hex(this.roomContextId),
-      stableKeyHex: hex(this.identity.ed25519PublicKey),
+      capabilityHex: this.capability.toHex(),
+      roomContextIdHex: this.roomContextId.toHex(),
+      stableKeyHex: this.identity.ed25519PublicKey.toHex(),
       sdpLocal: this.localSdp === null ? null : decodeSdpUtf8(this.localSdp),
       sdpRemote: this.remoteSdp === null ? null : decodeSdpUtf8(this.remoteSdp),
     };
@@ -1093,7 +1087,7 @@ export class PairDriver {
   }
 
   private recordOwnOperation(operationId: Uint8Array): void {
-    this.ownOperationIds.add(hex(operationId));
+    this.ownOperationIds.add(operationId.toHex());
     this.lastOwnOperationId = Uint8Array.from(operationId);
     this.authorSequence += 1n;
   }
@@ -1190,7 +1184,9 @@ export class PairDriver {
           throw error;
         }
       }
-      const candidate = this.knownOperations.get(hex(fact.presenceOperationId));
+      const candidate = this.knownOperations.get(
+        fact.presenceOperationId.toHex(),
+      );
       if (candidate === undefined) continue;
       remote = {
         operationId: Uint8Array.from(fact.presenceOperationId),

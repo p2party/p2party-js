@@ -55,9 +55,9 @@ import {
   verifySuccessorProof,
 } from "../src/linkAdmission";
 import { HistorySuffix, historyPage } from "../src/dynamicGroupHistory";
-import { BASE64URL } from "../src/doorSignaling";
 import { admitOverLink, Room } from "./support/doorRoom";
 import { member, randomHex, type Device } from "./support/rollingGroup";
+import { BASE64URL } from "@p2party/protocol";
 
 const dir = new URL("../src/", import.meta.url);
 const sources = Object.fromEntries(

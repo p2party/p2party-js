@@ -29,9 +29,7 @@ const cdnRequest = {
 /** `sha512-<base64>` of `bytes`, by this runtime's WebCrypto. */
 const sha512Integrity = async (bytes: BufferSource): Promise<string> => {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-512", bytes));
-  let binary = "";
-  for (const byte of digest) binary += String.fromCharCode(byte);
-  return `sha512-${btoa(binary)}`;
+  return `sha512-${digest.toBase64()}`;
 };
 
 /** True iff `bytes` are this release's WASM: their SHA-512 is the pinned one. */

@@ -1,4 +1,4 @@
-import { messageKemWorkerBytes } from "@p2party/crypto";
+import { messageKemWorkerBytes, bytesEqual, joinBytes } from "@p2party/crypto";
 import { libcrypto } from "@p2party/crypto";
 import {
   openConfirmedMessageChannel,
@@ -19,11 +19,7 @@ export type {
   ConfirmedMessageChannel,
   ConfirmedMessageSuite,
 } from "./confirmedMessageChannel";
-import {
-  concatBytes,
-  hkdfSha512Expand,
-  hkdfSha512Extract,
-} from "@p2party/crypto";
+import { hkdfSha512Expand, hkdfSha512Extract } from "@p2party/crypto";
 import { wasmLoader } from "@p2party/crypto";
 import { fileCodec } from "./fileCodec";
 export { MAX_FILE_WRITE, type FileProgress } from "./fileCodec";
@@ -68,7 +64,6 @@ import {
   SparsePqHealingState,
 } from "./pqHealingRuntime";
 import { hashMerkleLeafWasm } from "@p2party/crypto";
-import { hexToUint8Array } from "@p2party/crypto";
 import {
   CHUNK_LEN,
   DECRYPTED_LEN,
@@ -355,16 +350,6 @@ const requireSafeUint = (value: number, name: string): void => {
   )
     throw new RangeError(`${name} must be a non-negative safe integer`);
 };
-
-const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean => {
-  if (a.length !== b.length) return false;
-  let difference = 0;
-  for (let i = 0; i < a.length; i++) difference |= a[i] ^ b[i];
-  return difference === 0;
-};
-
-const bytesHex = (value: Uint8Array): string =>
-  Array.from(value, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 const sha512 = async (value: Uint8Array): Promise<Uint8Array> =>
   new Uint8Array(
@@ -839,7 +824,7 @@ class Session implements P2PartySession {
       }
       const nonces = new Set<string>();
       for (const frame of parsed) {
-        const nonce = bytesHex(frame.nonce);
+        const nonce = frame.nonce.toHex();
         if (nonces.has(nonce))
           throw new Error("session: duplicate chunk nonce");
         nonces.add(nonce);
@@ -900,11 +885,11 @@ class Session implements P2PartySession {
         ) {
           // A peer that returns to an earlier DH key makes that chain current
           // again; the record never holds the current chain.
-          this.#previousReceiveChains.delete(bytesHex(nextRemote));
+          this.#previousReceiveChains.delete(nextRemote.toHex());
           if (supersededLength > 0)
             rememberReceiveChain(
               this.#previousReceiveChains,
-              bytesHex(supersededRemote),
+              supersededRemote.toHex(),
               supersededLength,
             );
         }
@@ -934,7 +919,7 @@ class Session implements P2PartySession {
     const remote = this.#state.dhRemotePub;
     if (remote && bytesEqual(header.dhPub, remote))
       return header.N < this.#state.Nr;
-    const length = this.#previousReceiveChains.get(bytesHex(header.dhPub));
+    const length = this.#previousReceiveChains.get(header.dhPub.toHex());
     return length !== undefined && header.N < length;
   }
 
@@ -1032,7 +1017,7 @@ const retireRestoredReceiveKeys = (
   state: RatchetState,
   record: Map<string, number>,
 ): void => {
-  const currentRemote = state.dhRemotePub ? bytesHex(state.dhRemotePub) : null;
+  const currentRemote = state.dhRemotePub ? state.dhRemotePub.toHex() : null;
   // Both maps use canonical "dhPubHex:N[:epoch]" identities.
   const lengthOf = (identity: string): [string, number] => {
     const [dhPubHex, n] = identity.split(":");
@@ -1195,7 +1180,7 @@ const encodeSessionSnapshot = (
     view.setUint16(offset, previousReceiveChains.size, false);
     offset += SNAPSHOT_PREVIOUS_CHAIN_COUNT_BYTES;
     for (const [dhPubHex, length] of previousReceiveChains) {
-      const dhPub = hexToUint8Array(dhPubHex);
+      const dhPub = Uint8Array.fromHex(dhPubHex);
       requireBytes(dhPub, "snapshot.previousChain.dhPub", 32);
       if (length < 1) throw new Error("snapshot: empty superseded chain");
       output.set(dhPub, offset);
@@ -1323,7 +1308,7 @@ const decodeSessionSnapshot = (
       const dhPubBytes = take(32);
       const n = readU64();
       const messageKeyBytes = take(32);
-      const key = `${bytesHex(dhPubBytes)}:${String(n)}`;
+      const key = `${dhPubBytes.toHex()}:${String(n)}`;
       if (seen.has(key))
         throw new Error("snapshot: duplicate skipped message key");
       seen.add(key);
@@ -1353,10 +1338,10 @@ const decodeSessionSnapshot = (
       if (chainCount > 0 && dhRemotePub === null)
         throw new Error("snapshot: superseded chains require a remote DH key");
       const currentRemote = dhRemotePub
-        ? bytesHex(new Uint8Array(dhRemotePub))
+        ? new Uint8Array(dhRemotePub).toHex()
         : null;
       for (let index = 0; index < chainCount; index++) {
-        const dhPubHex = bytesHex(take(32));
+        const dhPubHex = take(32).toHex();
         const length = readU64();
         if (length < 1) throw new Error("snapshot: empty superseded chain");
         if (dhPubHex === currentRemote || previousReceiveChains.has(dhPubHex))
@@ -1494,14 +1479,14 @@ export const createSession = async (
       : captureContactAuth(options.contactAuthentication);
   const identitySecret = copyBytes(options.identity.x25519SecretKey);
   const identityPublic = auth?.local
-    ? hexToUint8Array(auth.local.fingerprint)
+    ? Uint8Array.fromHex(auth.local.fingerprint)
     : copyBytes(localEd!.ed25519PublicKey);
   const identityX25519Public = copyBytes(options.identity.x25519PublicKey);
   const identityCrossSignature = auth?.local
     ? new Uint8Array(64)
     : copyBytes(localEd!.x25519CrossSignature);
   const peerIdentityPublic = auth?.peer
-    ? hexToUint8Array(auth.peer.fingerprint)
+    ? Uint8Array.fromHex(auth.peer.fingerprint)
     : copyBytes(options.peerIdentityEd25519PublicKey!);
   const channelId = copyBytes(options.channel.channelId);
   const localFingerprint = copyBytes(options.channel.localFingerprint);
@@ -1571,7 +1556,7 @@ export const createSession = async (
       amInitiator: initiator,
     });
     const exporter = await hkdfSha512Extract(
-      concatBytes(
+      joinBytes(
         new TextEncoder().encode("p2party/confirmed-message/v1/pair-exporter"),
         pqHealingBinding,
       ),

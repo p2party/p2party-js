@@ -22,7 +22,7 @@
  * registry.
  */
 
-import { bytesEqual } from "@p2party/rendezvous";
+import { bytesEqual } from "@p2party/crypto";
 import { encodeStoreWitnessRecordV1 } from "@p2party/rendezvous";
 
 import type {
@@ -299,9 +299,6 @@ export const copyStoreWindowState = (
  * In-memory implementation
  * ------------------------------------------------------------------ */
 
-export const hexOf = (value: Uint8Array): string =>
-  [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-
 /** One window's witness records, keyed by canonical bytes, and per-key counts. */
 interface MemoryWitnessWindow {
   readonly records: Map<string, StoreWitnessRecordV1>;
@@ -398,7 +395,7 @@ export class MemoryStorePersistence implements StorePersistencePort {
     const key = String(record.ingressWindow);
     // Keyed by the canonical encoding, which is what makes a re-offer of the
     // same observation a no-op rather than a second row.
-    const encoded = hexOf(encodeStoreWitnessRecordV1(record));
+    const encoded = encodeStoreWitnessRecordV1(record).toHex();
     const held = this.#witnesses.get(key) ?? {
       records: new Map<string, StoreWitnessRecordV1>(),
       recordsByQuotaKey: new Map<string, number>(),
@@ -406,7 +403,7 @@ export class MemoryStorePersistence implements StorePersistencePort {
     if (held.records.has(encoded)) return "present";
     if (held.records.size >= bounds.maxRecordsPerWindow) return "window-full";
     const quotaKey =
-      bounds.quotaKey32 === null ? null : hexOf(bounds.quotaKey32);
+      bounds.quotaKey32 === null ? null : bounds.quotaKey32.toHex();
     const charged =
       quotaKey === null ? 0 : (held.recordsByQuotaKey.get(quotaKey) ?? 0);
     if (quotaKey !== null && charged >= bounds.maxRecordsPerQuotaKey)

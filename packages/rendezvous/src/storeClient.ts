@@ -37,7 +37,7 @@
  * registry, and nothing here is a v0.4 release artifact.
  */
 
-import { sign, verify } from "@p2party/crypto";
+import { sign, verify, bytesEqual } from "@p2party/crypto";
 import {
   PROTOTYPE_READ_BACK_WINDOWS,
   PROTOTYPE_STORE_ADMISSION_TOKEN_BYTES,
@@ -54,7 +54,6 @@ import {
   decodeWindowRead,
 } from "./windowRead";
 import { readBoundedBody } from "@p2party/net";
-import { bytesEqual } from "./canonicalSchema";
 import {
   allocationAppendSignedMessage,
   allocationTokenIssueResultSignedMessage,
@@ -1458,9 +1457,6 @@ const transportOf = (
   options: Pick<StoreClientOptions, "fetch">,
 ): StoreTransport => options.fetch ?? ((...args) => globalThis.fetch(...args));
 
-const hexOf = (value: Uint8Array): string =>
-  [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-
 const copyBytes = (value: Uint8Array): Uint8Array => Uint8Array.from(value);
 
 const copyLease = (
@@ -1700,7 +1696,7 @@ export class PrototypeStoreClient {
     },
   ) {
     this.storeId = copyBytes(pinned.storeId);
-    this.storeIdHex = hexOf(pinned.storeId);
+    this.storeIdHex = pinned.storeId.toHex();
     this.descriptor = pinned.descriptor;
     this.carrierContextId = copyBytes(pinned.carrierContextId);
     this.origin = options.origin;
@@ -1711,7 +1707,7 @@ export class PrototypeStoreClient {
     this.#geometry = profileGeometry(options.profile);
     this.#wholeWindowReads = pinned.wholeWindowReads;
     this.#profileHash = pinned.profileHash;
-    this.#profileHex = hexOf(pinned.profileHash);
+    this.#profileHex = pinned.profileHash.toHex();
     this.#storeId = pinned.storeId;
     this.#storeKey = copyBytes(pinned.descriptor.storeIdentityEd25519Key);
     this.#chainStart = pinned.chainStart;
@@ -2867,7 +2863,7 @@ export class PrototypeStoreClient {
           ? { "content-type": mediaType }
           : {
               "content-type": mediaType,
-              authorization: `Bearer ${hexOf(admissionToken)}`,
+              authorization: `Bearer ${admissionToken.toHex()}`,
             },
       body: buffer,
     });

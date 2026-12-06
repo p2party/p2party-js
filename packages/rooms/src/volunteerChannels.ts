@@ -106,12 +106,6 @@ export function validateContact(value: VolunteerContact, role: VolunteerRole) {
     );
 }
 
-export function hex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-export function unhex(value: string) {
-  return Uint8Array.from(value.match(/../g)!, (part) => parseInt(part, 16));
-}
 export function fingerprint(
   description: VolunteerDescription,
   type: VolunteerDescription["type"],

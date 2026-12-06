@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 
 import { loadTestModule } from "../../crypto/src/testModule";
-import { bytesEqual } from "../src/canonicalSchema";
+import { bytesEqual } from "@p2party/crypto";
 import { ingressWindowStartMs } from "../src/publicWindow";
 import { runBlindRendezvousPrototype } from "../src/client";
 import { PROTOTYPE_DELIVERY_PROFILE_V0 } from "../src/profile";

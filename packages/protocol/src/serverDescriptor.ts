@@ -3,6 +3,7 @@
  * its suggested peers and its signature, and the rules a browser checks.
  */
 import { DOOR_PROTOCOL_VERSION, RELAY_GRANT_PATH } from "./wire";
+import { fromBase64Url } from "./base64url";
 import { canonicalIp } from "./ip";
 
 const hour = 3600000;
@@ -189,20 +190,13 @@ function decode(
   value: unknown,
   length: number,
 ): Uint8Array<ArrayBuffer> | undefined {
-  if (
-    typeof value !== "string" ||
-    value.length !== Math.ceil((length * 4) / 3) ||
-    !/^[A-Za-z0-9_-]+$/u.test(value)
-  )
+  if (typeof value !== "string" || value === "") return;
+  try {
+    const bytes = fromBase64Url(value);
+    return bytes.length === length ? bytes : undefined;
+  } catch {
     return;
-  const raw = atob(value.replaceAll("-", "+").replaceAll("_", "/"));
-  if (
-    raw.length !== length ||
-    btoa(raw).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "") !==
-      value
-  )
-    return;
-  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  }
 }
 
 /** The HTTPS origin requested by the caller is part of the signed body. */

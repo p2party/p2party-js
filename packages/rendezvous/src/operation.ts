@@ -10,12 +10,8 @@
  * split is what keeps another pair's private plaintext out of room convergence.
  */
 
-import { sign, verify } from "@p2party/crypto";
-import {
-  bytesEqual,
-  decodeCanonicalStrict,
-  encodeCanonical,
-} from "./canonicalSchema";
+import { sign, verify, bytesEqual } from "@p2party/crypto";
+import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
 import {
   operationId,
   operationSignatureMessage,

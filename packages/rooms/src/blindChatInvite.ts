@@ -7,6 +7,7 @@ import {
   HOSTED_INVITE_PREFIX,
   COMPACT_INVITE_PREFIX as prefix,
 } from "./blindChatRoute";
+import { BASE64URL } from "@p2party/protocol";
 
 export type BlindChatInvite = {
   origins: [string, string];
@@ -27,10 +28,9 @@ export function validSecretEncoding(
 export function blindSecretBytes(key: string, byteLength = 32) {
   if (!validSecretEncoding(key, byteLength))
     throw Error("Incomplete introduction secret.");
-  return Uint8Array.from(
-    atob(key.replaceAll("-", "+").replaceAll("_", "/")),
-    (value) => value.charCodeAt(0),
-  );
+  // As atob read it: the checks above fix the alphabet and the length, and
+  // the platform ignores the last character's spare bits.
+  return Uint8Array.fromBase64(key, { alphabet: "base64url" });
 }
 export function blindChatMBPerMinute(
   invite: Pick<BlindChatInvite, "origins" | "windowMs">,
@@ -82,10 +82,7 @@ export function blindInviteLink(invite: BlindChatInvite, site: string) {
     a: invite.origins[0],
     b: invite.origins[1],
     w: String(invite.windowMs),
-    k: btoa(String.fromCharCode(...invite.secret))
-      .replaceAll("+", "-")
-      .replaceAll("/", "_")
-      .replace(/=+$/u, ""),
+    k: invite.secret.toBase64(BASE64URL),
   });
   if (invite.guestPass) {
     if (

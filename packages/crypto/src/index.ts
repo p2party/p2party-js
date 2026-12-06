@@ -29,7 +29,6 @@ export {
 
 // Hashes and key derivation.
 export {
-  concatBytes,
   hkdfSha512Expand,
   hkdfSha512Extract,
   hmacSha512,
@@ -108,13 +107,7 @@ export {
 
 // Bytes, randomness and memory.
 export { snapshotByteInput, type ByteInputConstraints } from "./byteInput";
-export {
-  concatUint8Arrays,
-  hexToUint8Array,
-  joinBytes,
-  uint8ArraysAreEqual,
-  uint8ArrayToHex,
-} from "./uint8array";
+export { bytesEqual, joinBytes } from "./uint8array";
 export { fillRandomBytesInto, secureRandomUint32 } from "./random";
 export { randomBytesToString, randomNumberInRange } from "./utils";
 export { zeroFree } from "./zeroFree";

@@ -47,6 +47,7 @@ import {
   KERNEL_MODULE_IDS,
   V04_REQUIRED_FORMAL_OBLIGATION_IDS,
 } from "./schemas";
+import { bytesEqual } from "@p2party/crypto";
 
 export type Bytes32 = Uint8Array;
 export type Uint16 = number;
@@ -398,16 +399,6 @@ function assertBytes32(name: string, value: unknown): asserts value is Bytes32 {
   if (!(value instanceof Uint8Array) || value.byteLength !== 32)
     fail(`${name} must be exactly 32 bytes`);
 }
-
-const compareBytes = (left: Uint8Array, right: Uint8Array): number => {
-  for (let i = 0; i < left.length; i++) {
-    if (left[i] !== right[i]) return left[i] - right[i];
-  }
-  return 0;
-};
-
-const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean =>
-  compareBytes(left, right) === 0;
 
 function assertSortedUniqueUint16(
   name: string,

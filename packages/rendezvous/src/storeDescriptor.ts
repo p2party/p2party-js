@@ -16,9 +16,9 @@
  * route cannot be transplanted onto another store or another descriptor.
  */
 
-import { verify } from "@p2party/crypto";
+import { verify, bytesEqual, joinBytes } from "@p2party/crypto";
 import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
-import { concatBytes, domain, sha512Prefix32 } from "./derivations";
+import { domain, sha512Prefix32 } from "./derivations";
 import {
   storeDescriptorUnsignedV1Schema,
   storeDescriptorV1Schema,
@@ -82,13 +82,6 @@ const fail: (message: string) => never = (message) => {
 const isUnsignedU64 = (value: unknown): value is bigint =>
   typeof value === "bigint" && value >= 0n && value <= U64_MAX;
 
-const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index++)
-    if (left[index] !== right[index]) return false;
-  return true;
-};
-
 const compareBytes = (left: Uint8Array, right: Uint8Array): number => {
   const shared = Math.min(left.length, right.length);
   for (let index = 0; index < shared; index++)
@@ -112,7 +105,7 @@ export const storeId = async (
   if (storeIdentityEd25519Key.length !== 32)
     fail("store identity key must be exactly 32 bytes");
   return sha512Prefix32(
-    concatBytes(domain("p2party/store-id/v1"), storeIdentityEd25519Key),
+    joinBytes(domain("p2party/store-id/v1"), storeIdentityEd25519Key),
   );
 };
 
@@ -125,7 +118,7 @@ export const descriptorHash = async (
 ): Promise<Uint8Array> => {
   const { descriptorSignature: _signature, ...unsigned } = descriptor;
   return sha512Prefix32(
-    concatBytes(
+    joinBytes(
       domain("p2party/store-descriptor/v1"),
       encodeCanonical(storeDescriptorUnsignedV1Schema, unsigned),
     ),
@@ -139,7 +132,7 @@ export const descriptorHash = async (
 export const routeId = async (route: StoreRouteV1): Promise<Uint8Array> => {
   const { routeSignature: _signature, ...unsigned } = route;
   return sha512Prefix32(
-    concatBytes(
+    joinBytes(
       domain("p2party/store-route/v1"),
       encodeCanonical(storeRouteUnsignedV1Schema, unsigned),
     ),
@@ -150,7 +143,7 @@ export const routeId = async (route: StoreRouteV1): Promise<Uint8Array> => {
 export const storeDescriptorSignedMessage = async (
   descriptor: StoreDescriptorV1,
 ): Promise<Uint8Array> =>
-  concatBytes(
+  joinBytes(
     domain("p2party/store-descriptor-signature/v1"),
     await descriptorHash(descriptor),
   );
@@ -159,7 +152,7 @@ export const storeDescriptorSignedMessage = async (
 export const storeRouteSignedMessage = async (
   route: StoreRouteV1,
 ): Promise<Uint8Array> =>
-  concatBytes(domain("p2party/store-route-signature/v1"), await routeId(route));
+  joinBytes(domain("p2party/store-route-signature/v1"), await routeId(route));
 
 /**
  * `PublicCarrierContextId = H("p2party/public-carrier-context/v1" ||
@@ -174,7 +167,7 @@ export const publicCarrierContextId = async (
   deliveryProfileHash: Uint8Array,
 ): Promise<Uint8Array> =>
   sha512Prefix32(
-    concatBytes(
+    joinBytes(
       domain("p2party/public-carrier-context/v1"),
       storeIdBytes,
       deliveryProfileHash,
@@ -194,7 +187,7 @@ export const publicRouteInstanceId = async (
   routeIdBytes: Uint8Array,
 ): Promise<Uint8Array> =>
   sha512Prefix32(
-    concatBytes(
+    joinBytes(
       domain("p2party/public-route-instance/v1"),
       carrierContextId,
       routeIdBytes,

@@ -12,12 +12,8 @@
  * local address-book key or the pair-private stable key is available.
  */
 
-import { verify } from "@p2party/crypto";
-import {
-  bytesEqual,
-  decodeCanonicalStrict,
-  encodeCanonical,
-} from "./canonicalSchema";
+import { verify, bytesEqual } from "@p2party/crypto";
+import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
 import {
   admissionGrantSignedMessage,
   admissionRevokeSemanticSlot,

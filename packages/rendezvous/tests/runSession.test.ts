@@ -978,12 +978,15 @@ describe("prototype run session", () => {
     const both = await pair(time);
     const { initiator, responder } = both;
     // The initiator's last handshake input is the responder's FINISH, its
-    // third control frame. Stopping as it lands leaves the handshake to finish
-    // its cryptography after the teardown.
+    // third control frame. Stopping one microtask after it lands, once the
+    // handshake has taken it, leaves the handshake to finish its
+    // cryptography after the teardown. (The handshake's byte joins and
+    // comparisons are synchronous; a stop in the same turn as the frame
+    // would discard it before the handshake reads it.)
     let controlFrames = 0;
     initiator.channel.onReceive = (frame) => {
       if (frame[0] === TAG_CONTROL && (controlFrames += 1) === 3)
-        initiator.run.stop();
+        queueMicrotask(() => initiator.run.stop());
     };
     try {
       initiator.run.handlePhase("handoff");

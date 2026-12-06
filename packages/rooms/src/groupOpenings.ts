@@ -2,7 +2,6 @@ import { blindSecretBytes } from "./blindChatInvite";
 import {
   checkoutKey,
   dailyAllowanceReset,
-  encodePass,
   groupOpeningStatus,
   openingOccupied,
   reserveSponsored,
@@ -11,6 +10,7 @@ import {
 import type { GroupEntry } from "./groupIntroduction";
 import { bookOperators, operatorBearers } from "./operatorBooking";
 import { roomPilot } from "./environment";
+import { BASE64URL } from "@p2party/protocol";
 
 export type GroupOpening = {
   key: string;
@@ -57,9 +57,11 @@ export async function groupOpenings(
       ]),
     );
     const derive = async (key: CryptoKey) =>
-      encodePass(
-        new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes), 0, 32),
-      );
+      new Uint8Array(
+        await crypto.subtle.sign("HMAC", key, bytes),
+        0,
+        32,
+      ).toBase64(BASE64URL);
     const [key, secret] = await Promise.all([
       derive(bookings),
       derive(discovery),

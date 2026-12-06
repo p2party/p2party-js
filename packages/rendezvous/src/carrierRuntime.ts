@@ -64,8 +64,7 @@
  * Status: PROTOTYPE. Nothing here is a v0.4 release byte.
  */
 
-import { newKeyPair } from "@p2party/crypto";
-import { bytesEqual } from "./canonicalSchema";
+import { newKeyPair, bytesEqual } from "@p2party/crypto";
 import {
   CARRIER_AEAD_SUITE_1_NONCE_BYTES,
   buildCarrierPlaintext,
@@ -388,9 +387,6 @@ interface OutboxEntry {
 /* ------------------------------------------------------------------ *
  * Helpers
  * ------------------------------------------------------------------ */
-
-const hexOf = (value: Uint8Array): string =>
-  [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
 /** `getRandomValues` fills at most 65_536 bytes per call, and the larger size
  * class's body is bigger than that, so a dummy is filled in chunks. */
@@ -1556,7 +1552,7 @@ export class CarrierRuntime {
       if (run !== this.#activeRun) return status;
       const fresh: OuterValidatedIdentifiedOperationV1[] = [];
       for (const candidate of observed) {
-        const idHex = hexOf(candidate.operationId);
+        const idHex = candidate.operationId.toHex();
         const holders = union.carriedBy.get(idHex) ?? new Set<string>();
         holders.add(store.storeIdHex);
         union.carriedBy.set(idHex, holders);
@@ -1892,7 +1888,7 @@ export class CarrierRuntime {
     window: bigint,
   ): void {
     for (const candidate of fresh) {
-      const idHex = hexOf(candidate.operationId);
+      const idHex = candidate.operationId.toHex();
       const holders = carriedBy.get(idHex);
       if (holders === undefined || holders.size >= this.#schedulers.length)
         continue;

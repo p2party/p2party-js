@@ -34,7 +34,6 @@ import {
   deferred,
   fingerprint,
   MAX_LINK_CANDIDATES,
-  unhex,
   type VolunteerDescription,
 } from "./volunteerChannels";
 import { GROUP_SESSION_POLICY } from "./groupMessagePolicy";
@@ -316,8 +315,8 @@ export class DynamicGroupLink {
           channelId: encoder.encode(
             `p2party/incremental-group/v${ROLLING_VERSION}/${r.groupId}/${r.anchor}`,
           ),
-          localFingerprint: unhex(r.own.fingerprint),
-          remoteFingerprint: unhex(remote.fingerprint),
+          localFingerprint: Uint8Array.fromHex(r.own.fingerprint),
+          remoteFingerprint: Uint8Array.fromHex(remote.fingerprint),
         },
         transport: {
           send: (bytes) => {

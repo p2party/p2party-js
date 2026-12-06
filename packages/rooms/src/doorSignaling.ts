@@ -23,7 +23,11 @@ import {
   type RelayIssuer,
   type RelayReply,
 } from "@p2party/net";
-import { DOOR_PROTOCOL_VERSION } from "@p2party/protocol";
+import {
+  DOOR_PROTOCOL_VERSION,
+  BASE64URL,
+  fromBase64Url,
+} from "@p2party/protocol";
 import type { RoomStepCode } from "./connectionProblems";
 export { DOOR_PROTOCOL_VERSION };
 /** Bytes one doorFrame may carry, decoded. */
@@ -44,20 +48,6 @@ export type DoorOpenOutcome =
   | { kind: "refused"; reason: string };
 
 const utf8 = new TextEncoder();
-
-/** The door's byte fields: base64url without padding (RFC 4648 section 5),
- * as `Uint8Array.prototype.toBase64(BASE64URL)` writes them. */
-export const BASE64URL = { alphabet: "base64url", omitPadding: true } as const;
-/**
- * Read a door byte field. The platform decodes; the field must be the
- * canonical spelling of what it decoded: no padding, no whitespace and no
- * stray bits, which `Uint8Array.fromBase64` alone would accept.
- */
-export function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
-  const bytes = Uint8Array.fromBase64(value, { alphabet: "base64url" });
-  if (bytes.toBase64(BASE64URL) !== value) throw Error("Invalid base64url.");
-  return bytes;
-}
 
 export const isDoorLocator = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{128}$/u.test(value);

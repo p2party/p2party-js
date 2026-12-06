@@ -19,6 +19,7 @@ import {
   createMlKemBackend,
   getMlKemSuite,
   type MlKemParameterSet,
+  bytesEqual,
 } from "@p2party/crypto";
 import { pqModeToParameterSet, pqModeToRootSuite, type PqMode } from "./pqMode";
 import { MAX_SKIP_SESSION } from "./ratchet";
@@ -96,14 +97,6 @@ export interface RestoreSparsePqHealingOptions {
 
 const fail = (message: string): never => {
   throw new Error(`pqHealingRuntime: ${message}`);
-};
-
-const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.length !== right.length) return false;
-  let difference = 0;
-  for (let index = 0; index < left.length; index += 1)
-    difference |= left[index] ^ right[index];
-  return difference === 0;
 };
 
 const requireBytes = (

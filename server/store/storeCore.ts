@@ -74,7 +74,7 @@
  * registry, and nothing here is a v0.4 release artifact.
  */
 
-import { keyPairFromSeed, sign, verify } from "@p2party/crypto";
+import { keyPairFromSeed, sign, verify, bytesEqual } from "@p2party/crypto";
 import {
   PROTOTYPE_STORE_ADMISSION_TOKEN_BYTES,
   PROTOTYPE_STORE_MIN_RETENTION_WINDOWS,
@@ -152,10 +152,7 @@ import type {
   PublicStoreCheckpointBodyV1,
   PublicStoreCheckpointV1,
 } from "@p2party/rendezvous";
-import type {
-  StoreDescriptorV1,
-  StoreRouteV1,
-} from "@p2party/rendezvous";
+import type { StoreDescriptorV1, StoreRouteV1 } from "@p2party/rendezvous";
 import type {
   DeliveryProfileV1,
   DeliverySizeClassV1,
@@ -494,13 +491,6 @@ const presentedToken = (token: Uint8Array | undefined): Uint8Array => {
   )
     fail("an admission token must be exactly 32 bytes");
   return copyBytes(token);
-};
-
-const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index++)
-    if (left[index] !== right[index]) return false;
-  return true;
 };
 
 /**

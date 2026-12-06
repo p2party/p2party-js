@@ -2,6 +2,7 @@ import { solveAdmissionWork } from "@p2party/net";
 import type { AdmissionChallenge } from "@p2party/net";
 import { roomPilot } from "./environment";
 import { connectionAttempt } from "./connectionTimeline";
+import { BASE64URL } from "@p2party/protocol";
 
 /** The hosted introduction service's two stores, from the configured pilot. */
 export const hostedStores = (): [string, string] => {
@@ -10,13 +11,7 @@ export const hostedStores = (): [string, string] => {
 };
 export const passPattern = /^[A-Za-z0-9_-]{43}$/;
 export function checkoutKey() {
-  return encodePass(crypto.getRandomValues(new Uint8Array(32)));
-}
-export function encodePass(bytes: Uint8Array) {
-  return btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
+  return crypto.getRandomValues(new Uint8Array(32)).toBase64(BASE64URL);
 }
 class HostedServiceError extends Error {
   constructor(

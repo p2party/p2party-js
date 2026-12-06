@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  base64urlNoPad,
-  pairEdgeId,
-} from "../src/derivations";
+import { pairEdgeId } from "../src/derivations";
 import {
   assertPlannerStateRoomBindingV1,
   decodePlannerAndExplicitStateV1,
@@ -18,6 +15,7 @@ import type {
   PlannerStateValidationLimitsV1,
   ProvisionalTopologyEdgeV1,
 } from "../src/plannerState";
+import { BASE64URL } from "@p2party/protocol";
 
 const ROOM_CONTEXT_ID = new Uint8Array(32).fill(0x11);
 const LIMITS: PlannerStateValidationLimitsV1 = {
@@ -28,7 +26,7 @@ const LIMITS: PlannerStateValidationLimitsV1 = {
 const bytes32 = (value: number): Uint8Array => new Uint8Array(32).fill(value);
 
 const localPeerId = (value: number): string =>
-  `peer.v2.${base64urlNoPad(bytes32(value))}`;
+  `peer.v2.${bytes32(value).toBase64(BASE64URL)}`;
 
 const POLICY: ConnectionPlannerPolicyV1 = {
   version: 1,

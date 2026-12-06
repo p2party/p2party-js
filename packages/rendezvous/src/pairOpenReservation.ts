@@ -14,7 +14,6 @@
  * promise is awaited while that transaction is live.
  */
 
-import { bytesEqual } from "./canonicalSchema";
 import { localRoomId as deriveLocalRoomId } from "./derivations";
 import {
   assertExpectedIdentityHelloTrialReservationLivenessV1,
@@ -25,7 +24,7 @@ import {
   encodePairOpenBudgetSnapshotV1,
   reducePairOpenBudgetV1,
 } from "./pairOpenBudget";
-import { snapshotByteInput } from "@p2party/crypto";
+import { snapshotByteInput, bytesEqual } from "@p2party/crypto";
 
 import type { ActivePairOperationCandidateV1 } from "./coreReduce";
 import type { ExpectedIdentityHelloTrialV1 } from "./identityHelloTrial";

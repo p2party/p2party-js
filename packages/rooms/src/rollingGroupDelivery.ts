@@ -1,6 +1,5 @@
 import { rollingAncestor } from "./rollingGroupContext";
 import { isRollingDigest } from "./rollingGroupProtocol";
-import { hex } from "./volunteerChannels";
 import { ROLLING_TEXT_BYTES } from "./rollingGroupProtocol";
 export { ROLLING_TEXT_BYTES } from "./rollingGroupProtocol";
 import {
@@ -55,7 +54,7 @@ const checkedTexts = new WeakMap<RollingText, string>();
 const fileDigests = new WeakMap<RollingText, string>();
 export const verifiedFileDigest = (text: RollingText) => fileDigests.get(text);
 const digestOf = async (bytes?: Uint8Array<ArrayBuffer>) =>
-  bytes && hex(new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)));
+  bytes && new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)).toHex();
 
 function sequence(n: unknown): string {
   if (
@@ -157,7 +156,7 @@ export async function signRollingText(
     after = previous(afterText, seq),
     text = messageText(body);
   const digest = await digestOf(bytes);
-  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const salt = crypto.getRandomValues(new Uint8Array(16)).toHex();
   const id = await textId(view, from, seq, salt, after, text, digest);
   observeRollingView(signer, view);
   const signature = await signer.sign(

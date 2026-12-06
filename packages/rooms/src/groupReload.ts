@@ -16,7 +16,6 @@ import { contactSuites, isContactPqSuite } from "@p2party/session";
 import type { GroupIdentity } from "./groupSigningIdentity";
 import type { GeneratedSessionIdentity } from "@p2party/session";
 import type { GroupChatMessage } from "./privateGroupChatHistory";
-import { hex, unhex } from "./volunteerChannels";
 import { ROOM_RELOAD_DATABASE } from "./browserStorage";
 
 const fields = [
@@ -179,11 +178,11 @@ export class GroupReload {
           ? {
               suite: identity.contact.suite,
               fingerprint: identity.contact.fingerprint,
-              seed: hex(identity.contact.seed),
-              agreementPublic: hex(identity.x25519PublicKey),
-              agreementSecret: hex(identity.x25519SecretKey),
+              seed: identity.contact.seed.toHex(),
+              agreementPublic: identity.x25519PublicKey.toHex(),
+              agreementSecret: identity.x25519SecretKey.toHex(),
             }
-          : fields.map((f) => hex(identity[f])),
+          : fields.map((f) => identity[f].toHex()),
       ),
     );
     try {
@@ -228,7 +227,12 @@ export class GroupReload {
     row.claim = crypto.randomUUID();
     store.put(row);
     await completion;
-    const vault = new GroupReload(db, row, unhex(h.key), lifetimeMs);
+    const vault = new GroupReload(
+      db,
+      row,
+      Uint8Array.fromHex(h.key),
+      lifetimeMs,
+    );
     return { vault, ...(await vault.own()) };
   }
   /** The identity this vault holds, read again. A room session wipes its
@@ -267,7 +271,7 @@ export class GroupReload {
         )
           throw Error("Invalid saved group signing identity.");
         identity = Object.fromEntries(
-          fields.map((f, i) => [f, unhex(values[i] as string)]),
+          fields.map((f, i) => [f, Uint8Array.fromHex(values[i] as string)]),
         ) as unknown as GeneratedSessionIdentity;
       } else {
         const v = values as Record<string, unknown> | null;
@@ -289,10 +293,10 @@ export class GroupReload {
           contact: {
             suite: v.suite,
             fingerprint: v.fingerprint,
-            seed: unhex(v.seed),
+            seed: Uint8Array.fromHex(v.seed),
           },
-          x25519PublicKey: unhex(v.agreementPublic),
-          x25519SecretKey: unhex(v.agreementSecret),
+          x25519PublicKey: Uint8Array.fromHex(v.agreementPublic),
+          x25519SecretKey: Uint8Array.fromHex(v.agreementSecret),
         };
       }
       return { identity, certificate: this.row.certificate };
@@ -323,7 +327,7 @@ export class GroupReload {
       ...state,
       id: this.row.id,
       claim: this.row.claim,
-      key: hex(this.secret),
+      key: this.secret.toHex(),
       expires: this.row.expires,
     };
   }

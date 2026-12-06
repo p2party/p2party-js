@@ -56,9 +56,6 @@ const AEAD_TAG_LEN = crypto_aead_chacha20poly1305_ietf_ABYTES; // 16
 const AAD_LEN = crypto_hash_sha512_BYTES + CHUNK_AAD_HEADER_LEN; // 121
 const MAX_U64 = (1n << 64n) - 1n;
 
-const toHex = (u8: Uint8Array): string =>
-  Array.from(u8, (b) => b.toString(16).padStart(2, "0")).join("");
-
 /**
  * Per-message key-cache key. Production passes the parsed epoch explicitly and
  * gets an epoch-bound `(dhPub,N,epoch)` identity. Omitting the epoch preserves
@@ -71,7 +68,7 @@ export const messageCacheKey = (
   N: number,
   pqEpoch?: bigint,
 ): string => {
-  const prefix = `${toHex(dhPub)}:${N}`;
+  const prefix = `${dhPub.toHex()}:${N}`;
   if (pqEpoch === undefined) return prefix;
   if (typeof pqEpoch !== "bigint" || pqEpoch < 0n || pqEpoch > MAX_U64)
     throw new Error("messageChunkCrypto: PQ epoch out of u64 range");

@@ -3,10 +3,6 @@ import {
   serializeMetadata,
   deserializeMetadata,
 } from "../packages/protocol/src/metadata";
-import {
-  hexToUint8Array,
-  uint8ArrayToHex,
-} from "../packages/crypto/src/uint8array";
 
 let checksum = 0;
 function measure(name: string, iterations: number, operation: () => number) {
@@ -28,15 +24,15 @@ console.log(
 );
 for (const length of [64, 16384]) {
   const bytes = Uint8Array.from({ length }, (_, i) => i);
-  const hex = uint8ArrayToHex(bytes);
+  const hex = bytes.toHex();
   const iterations = length === 64 ? 100000 : 1000;
   measure("hex encode " + length, iterations, () =>
-    uint8ArrayToHex(bytes).charCodeAt(length),
+    bytes.toHex().charCodeAt(length),
   );
   measure(
     "hex decode " + length,
     iterations,
-    () => hexToUint8Array(hex)[length - 1],
+    () => Uint8Array.fromHex(hex)[length - 1]!,
   );
 }
 const metadata = {

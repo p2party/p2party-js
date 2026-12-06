@@ -31,6 +31,7 @@ import type {
   MlKem768X25519KeyPair,
 } from "./hybridKem";
 import type { LibCrypto } from "./libcrypto";
+import { joinBytes } from "./uint8array";
 
 export {
   HPKE_CHACHA20POLY1305_AEAD_ID,
@@ -94,22 +95,11 @@ const i2osp16 = (value: number): Uint8Array => {
   return Uint8Array.of(value >>> 8, value & 0xff);
 };
 
-const concatenate = (...parts: readonly Uint8Array[]): Uint8Array => {
-  const length = parts.reduce((total, part) => total + part.length, 0);
-  const output = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    output.set(part, offset);
-    offset += part.length;
-  }
-  return output;
-};
-
-const KEM_SUITE_ID = concatenate(
+const KEM_SUITE_ID = joinBytes(
   textEncoder.encode("KEM"),
   i2osp16(HPKE_MLKEM768_X25519_KEM_ID),
 );
-const HPKE_SUITE_ID = concatenate(
+const HPKE_SUITE_ID = joinBytes(
   textEncoder.encode("HPKE"),
   i2osp16(HPKE_MLKEM768_X25519_KEM_ID),
   i2osp16(HPKE_HKDF_SHA512_KDF_ID),
@@ -125,7 +115,7 @@ const kemLabeledDeriveKeyPairSeed = (
   ikm: Uint8Array,
   module: LibCrypto,
 ): Uint8Array => {
-  const transcript = concatenate(
+  const transcript = joinBytes(
     ikm,
     HPKE_VERSION_LABEL,
     KEM_SUITE_ID,
@@ -145,7 +135,7 @@ const labeledExtract = async (
   label: Uint8Array,
   ikm: Uint8Array,
 ): Promise<Uint8Array> => {
-  const labeledIkm = concatenate(HPKE_VERSION_LABEL, HPKE_SUITE_ID, label, ikm);
+  const labeledIkm = joinBytes(HPKE_VERSION_LABEL, HPKE_SUITE_ID, label, ikm);
   try {
     return await hkdfSha512Extract(salt, labeledIkm);
   } finally {
@@ -159,7 +149,7 @@ const labeledExpand = async (
   info: Uint8Array,
   length: number,
 ): Promise<Uint8Array> => {
-  const labeledInfo = concatenate(
+  const labeledInfo = joinBytes(
     i2osp16(length),
     HPKE_VERSION_LABEL,
     HPKE_SUITE_ID,
@@ -208,7 +198,7 @@ const keySchedule = async (
       pskId,
     );
     infoHash = await labeledExtract(new Uint8Array(0), INFO_HASH_LABEL, info);
-    keyScheduleContext = concatenate(Uint8Array.of(mode), pskIdHash, infoHash);
+    keyScheduleContext = joinBytes(Uint8Array.of(mode), pskIdHash, infoHash);
     secret = await labeledExtract(sharedSecret, SECRET_LABEL, psk);
     key = await labeledExpand(
       secret,

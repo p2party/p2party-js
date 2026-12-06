@@ -14,12 +14,8 @@
  * those facts are available. This file is not exported from the package barrel.
  */
 
-import {
-  bytesEqual,
-  decodeCanonicalStrict,
-  encodeCanonical,
-} from "./canonicalSchema";
-import { snapshotByteInput } from "@p2party/crypto";
+import { decodeCanonicalStrict, encodeCanonical } from "./canonicalSchema";
+import { snapshotByteInput, bytesEqual } from "@p2party/crypto";
 import {
   admissionGrantId,
   stableIdentityCommitment as deriveStableIdentityCommitment,

@@ -3,7 +3,6 @@ import {
   assertContactKeySeed,
   getContactSignatureProvider,
 } from "../contactSignature";
-import { uint8ArrayToHex } from "@p2party/crypto";
 /**
  * Main-realm ownership boundary for the persisted Ed25519 identity.
  *
@@ -15,6 +14,7 @@ import { uint8ArrayToHex } from "@p2party/crypto";
 import {
   captureConsistentEd25519KeyMaterial,
   wipeOwnedEd25519KeyMaterial,
+  bytesEqual,
 } from "@p2party/crypto";
 
 import type { IdentityEd25519, IdentityEd25519KeyMaterial } from "./types";
@@ -25,14 +25,6 @@ type IdentityWriter = (
   identity: IdentityEd25519KeyMaterial,
   transfer: Transferable[],
 ) => Promise<unknown> | unknown;
-
-const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.byteLength !== right.byteLength) return false;
-  let difference = 0;
-  for (let index = 0; index < left.byteLength; index++)
-    difference |= left[index] ^ right[index];
-  return difference === 0;
-};
 
 const requireRecord = (value: unknown): Record<string, unknown> => {
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -65,9 +57,7 @@ const captureConsistentIdentity = async (
     throw new Error("Ed25519 identity has invalid key lengths");
 
   const publicKey = Uint8Array.from(new Uint8Array(pub));
-  const credential = readSigningIdentityId(
-    uint8ArrayToHex(publicKey),
-  )?.credential;
+  const credential = readSigningIdentityId(publicKey.toHex())?.credential;
   if (credential) {
     const secretKey = Uint8Array.from(new Uint8Array(secret));
     try {

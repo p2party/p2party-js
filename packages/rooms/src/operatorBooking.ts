@@ -1,12 +1,12 @@
 import { blindSecretBytes } from "./blindChatInvite";
 import {
   activateOperator,
-  encodePass,
   finishGroupOpening,
   reserveSponsored,
   waitingSeats,
 } from "./hostedBlindChat";
 import { operatorFields, type OperatorPair } from "./introductionOperators";
+import { BASE64URL } from "@p2party/protocol";
 
 type Pair = [string, string];
 const encoder = new TextEncoder();
@@ -36,7 +36,7 @@ export async function operatorBearers(
       key,
       encoder.encode(JSON.stringify(context)),
     );
-    return encodePass(new Uint8Array(bytes, 0, 32));
+    return new Uint8Array(bytes, 0, 32).toBase64(BASE64URL);
   };
   return Promise.all([derive(0), derive(1)]);
 }

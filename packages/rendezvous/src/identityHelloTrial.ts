@@ -14,7 +14,6 @@
  * barrel.
  */
 
-import { bytesEqual } from "./canonicalSchema";
 import {
   decodeCoreRoomStateV1,
   snapshotActivePairOperationCandidate,
@@ -25,7 +24,7 @@ import { validatePresenceOwnershipV1 } from "./operationPayload";
 import { decodeRoomPolicyV4, encodeRoomPolicyV4 } from "./roomPolicyV4";
 import { PAIR_BOOTSTRAP_SUITE_V2 } from "./pairBootstrapSuite";
 import { snapshotLocalStableIdentityCustodyV1 } from "./localStableIdentityCustody";
-import { snapshotByteInput } from "@p2party/crypto";
+import { snapshotByteInput, bytesEqual } from "@p2party/crypto";
 import { createMlKem768X25519Backend } from "@p2party/crypto";
 
 import type { LibCrypto } from "@p2party/crypto";
@@ -292,12 +291,6 @@ const compareBytes = (left: Uint8Array, right: Uint8Array): number => {
     if (difference !== 0) return difference;
   }
   return left.length - right.length;
-};
-
-const bytesKey = (value: Uint8Array): string => {
-  let output = "";
-  for (const byte of value) output += byte.toString(16).padStart(2, "0");
-  return output;
 };
 
 const requireU32 = (name: string, value: unknown): number => {
@@ -567,7 +560,7 @@ export const createHistoricalIdentityHelloEvidenceViewV1 = async (
     if (!bytesEqual(evidence.exactCoreStateBytes, exactCoreStateBytes))
       fail(`${name} was not captured from the exact same Core snapshot`);
     validateEvidenceAtHelloWindow(evidence, helloLogicalWindow, name);
-    const presenceId = bytesKey(evidence.presenceOperationId);
+    const presenceId = evidence.presenceOperationId.toHex();
     if (presenceIds.has(presenceId))
       fail("historical presence evidence IDs must be unique");
     presenceIds.add(presenceId);
@@ -614,7 +607,7 @@ export const createHistoricalIdentityHelloEvidenceViewV1 = async (
     ),
   );
   const entriesByPresenceId = new Map(
-    entries.map((entry) => [bytesKey(entry.presenceOperationId), entry]),
+    entries.map((entry) => [entry.presenceOperationId.toHex(), entry]),
   );
   const handle = Object.freeze({}) as HistoricalIdentityHelloEvidenceViewV1;
   genuineEvidenceViews.add(handle);
@@ -820,7 +813,7 @@ export const createExpectedIdentityHelloTrialV1 = (
     fail("historical evidence view is beyond its retained evidence horizon");
 
   const localEntry = evidenceView.entriesByPresenceId.get(
-    bytesKey(custody.localPresenceOperationId),
+    custody.localPresenceOperationId.toHex(),
   );
   const exactLocalEntry =
     localEntry ??
@@ -995,7 +988,7 @@ const consumeExpectedIdentityHelloTrialForPairOpenV1 = (
           state.historicalEvidenceView,
         );
         const entry = evidenceView.entriesByPresenceId.get(
-          bytesKey(ownedPresenceOperationId),
+          ownedPresenceOperationId.toHex(),
         );
         if (
           entry === undefined ||

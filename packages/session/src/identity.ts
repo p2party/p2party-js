@@ -50,7 +50,6 @@ import {
   runIdentityPurgeSettlement,
   runTerminalSettlement,
 } from "./terminalSettlement";
-import { uint8ArrayToHex } from "@p2party/crypto";
 
 // Identity swaps and purges run one at a time: a restore cannot write a key
 // that a purge running beside it is deleting, nor the reverse.
@@ -152,7 +151,7 @@ export interface IdentityBackupStatus {
  */
 const getIdentityBackupStatus = async (): Promise<IdentityBackupStatus> => {
   const stored = await getIdentityEd25519();
-  const publicKey = stored ? uint8ArrayToHex(new Uint8Array(stored.pub)) : "";
+  const publicKey = stored ? new Uint8Array(stored.pub).toHex() : "";
   // The read boundary hands back the account secret; nothing here wants it.
   if (stored) new Uint8Array(stored.secret).fill(0);
   return { publicKey, derivation: await getIdentityDerivation() };

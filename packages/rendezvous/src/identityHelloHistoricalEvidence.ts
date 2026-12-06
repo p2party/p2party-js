@@ -9,11 +9,10 @@
 
 import {
   MAX_CANONICAL_ENCODING_BYTES,
-  bytesEqual,
   decodeCanonicalStrict,
   encodeCanonical,
 } from "./canonicalSchema";
-import { snapshotByteInput } from "@p2party/crypto";
+import { snapshotByteInput, bytesEqual } from "@p2party/crypto";
 import { roomContextConfirmation } from "./derivations";
 import { decodeOperation, deriveOperationId } from "./operation";
 import { decodePresenceV1 } from "./operationPayload";
@@ -59,12 +58,6 @@ export class IdentityHelloHistoricalEvidenceError extends Error {
 
 const fail = (message: string): never => {
   throw new IdentityHelloHistoricalEvidenceError(message);
-};
-
-const bytesKey = (value: Uint8Array): string => {
-  let result = "";
-  for (const byte of value) result += byte.toString(16).padStart(2, "0");
-  return result;
 };
 
 const checkedAddU64 = (left: bigint, right: bigint): bigint => {
@@ -188,7 +181,7 @@ const validateStructuralSemantics = (
         fail(
           `endpoint ${String(endpoint)} author-prefix bytes must not be empty`,
         );
-      const key = bytesKey(member.operationId);
+      const key = member.operationId.toHex();
       if (operationIds.has(key))
         fail(`endpoint ${String(endpoint)} author prefix repeats an operation`);
       operationIds.add(key);

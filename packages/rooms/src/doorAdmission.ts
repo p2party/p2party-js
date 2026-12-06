@@ -49,9 +49,7 @@ import {
 import {
   DoorKnockEnded,
   DoorSignaling,
-  fromBase64Url,
   signDoor,
-  BASE64URL,
   verifyDoor,
   type DoorKnock,
   type DoorSigningKey,
@@ -94,6 +92,7 @@ import {
   type JoiningGroup,
   type KnownRoom,
 } from "./linkExchange";
+import { BASE64URL, fromBase64Url } from "@p2party/protocol";
 
 /** A signal-role entry of the signed directory, as pickForRoom ranks it. */
 export type DoorInstance = {

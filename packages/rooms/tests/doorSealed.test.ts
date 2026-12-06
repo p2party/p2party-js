@@ -22,8 +22,8 @@ import {
   type IntroductionCarrier,
 } from "../src/linkExchange";
 import { rollingInviteLink } from "../src/rollingGroupInvite";
-import { BASE64URL } from "../src/doorSignaling";
 import { Room } from "./support/doorRoom";
+import { BASE64URL } from "@p2party/protocol";
 
 type To = "arrival" | "coordinator";
 type Meddle = (

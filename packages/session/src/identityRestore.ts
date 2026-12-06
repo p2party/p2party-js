@@ -12,7 +12,6 @@ import type { IdentitySigningSuite } from "./contactIdentity";
  */
 
 import { generateMnemonic, validateMnemonicPhrase } from "@p2party/crypto";
-import { uint8ArrayToHex } from "@p2party/crypto";
 
 import type { TerminalSettlementStep } from "./terminalSettlement";
 
@@ -117,7 +116,7 @@ export const restoreIdentityFromMnemonicWith = async (
       await effects.writeIdentityEd25519(identity);
       await effects.recordDerivation();
 
-      return { publicKey: uint8ArrayToHex(identity.publicKey) };
+      return { publicKey: identity.publicKey.toHex() };
     });
   } finally {
     identity.secretKey.fill(0);

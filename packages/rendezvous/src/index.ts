@@ -4,7 +4,6 @@
  * that a store server speaks.
  */
 export {
-  bytesEqual,
   CanonicalSchemaError,
   decodeCanonicalStrict,
   encodeCanonical,

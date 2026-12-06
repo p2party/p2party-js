@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 
-import { base64urlNoPad } from "../src/derivations";
 import {
   BlindStoreAliasResolutionError,
   MAX_INVITE_POLICY_BYTES,
@@ -16,9 +15,10 @@ import {
 } from "../src/roomPolicyV4";
 
 import type { BlindRoomInviteV4 } from "../src/roomInviteV4";
+import { BASE64URL } from "@p2party/protocol";
 
 const capability = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
-const capabilityBase64Url = base64urlNoPad(capability);
+const capabilityBase64Url = capability.toBase64(BASE64URL);
 
 const hex = (value: Uint8Array): string =>
   [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -177,7 +177,9 @@ describe("cross-version safety", () => {
     const extended = new Uint8Array(policyBytes.length + 1);
     extended.set(policyBytes);
     expect(() =>
-      parseRoomInvite(`v4.${capabilityBase64Url}.${base64urlNoPad(extended)}`),
+      parseRoomInvite(
+        `v4.${capabilityBase64Url}.${extended.toBase64(BASE64URL)}`,
+      ),
     ).toThrow("trailing bytes");
   });
 });

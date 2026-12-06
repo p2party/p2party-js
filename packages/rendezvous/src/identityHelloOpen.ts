@@ -15,7 +15,6 @@
 
 import {
   CanonicalSchemaError,
-  bytesEqual,
   decodeCanonicalStrict,
   encodeCanonical,
 } from "./canonicalSchema";
@@ -57,7 +56,7 @@ import {
 } from "./admissionPolicy";
 import { invalidAdmissionInput } from "./admissionInput";
 import { decodeRoomPolicyV1 } from "./roomPolicy";
-import { verify } from "@p2party/crypto";
+import { verify, bytesEqual } from "@p2party/crypto";
 import {
   HybridKemInvalidPublicKeyError,
   validateMlKem768X25519PublicKey,

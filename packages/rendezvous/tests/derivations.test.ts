@@ -4,7 +4,6 @@ import { encodeRoomPolicyV1, hashRoomPolicyV2 } from "../src/roomPolicy";
 import {
   addressBookPresenceRank,
   authorityPresenceRank,
-  base64urlNoPad,
   base64urlNoPadDecode,
   byteOf,
   domain,
@@ -35,6 +34,7 @@ import {
   DEFAULT_BLIND_POLICY_V4_0,
   DEFAULT_BLIND_SESSION_POLICY_V1,
 } from "../src/roomPolicyV4";
+import { BASE64URL } from "@p2party/protocol";
 
 const hex = (value: Uint8Array): string =>
   [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -80,7 +80,7 @@ describe("Section 3.3 primitive encodings", () => {
 
   test("base64url is unpadded and rejects alternate encodings", () => {
     const value = Uint8Array.of(1, 2, 3, 4);
-    expect(base64urlNoPad(value)).toBe("AQIDBA");
+    expect(value.toBase64(BASE64URL)).toBe("AQIDBA");
     expect([...base64urlNoPadDecode("AQIDBA")]).toEqual([1, 2, 3, 4]);
     // "AQIDBB" carries the same four bytes with non-zero trailing bits.
     expect(() => base64urlNoPadDecode("AQIDBB")).toThrow("not canonical");
@@ -154,8 +154,7 @@ describe("room identity derivations", () => {
   });
 
   test("carrier key derivation rejects a wrong-length room root", async () => {
-    const { carrierKey } =
-      await import("../src/derivations");
+    const { carrierKey } = await import("../src/derivations");
     await expect(
       carrierKey(
         new Uint8Array(31),
@@ -224,7 +223,7 @@ describe("room identity derivations", () => {
 
     const digest = await localPeerIdDigest(contextId, commitment);
     const peerId = await localPeerId(contextId, commitment);
-    expect(peerId).toBe(`peer.v2.${base64urlNoPad(digest)}`);
+    expect(peerId).toBe(`peer.v2.${digest.toBase64(BASE64URL)}`);
     expect(base64urlNoPadDecode(peerId.slice("peer.v2.".length))).toHaveLength(
       32,
     );

@@ -15,7 +15,6 @@ import {
   PROOF_LEVEL_BUILD_SLICE_MS,
   PROOF_LEVEL_MAX_HASHES_PER_SLICE,
 } from "../src/merkle";
-import { uint8ArrayToHex } from "../src/uint8array";
 
 import type { LibCrypto } from "../src/libcrypto";
 
@@ -125,7 +124,7 @@ describe("Merkle proof levels", () => {
     ): Promise<string> => {
       try {
         const proof = await prove();
-        return `${String(proof.length)}:${uint8ArrayToHex(proof.subarray(0, 4))}`;
+        return `${String(proof.length)}:${proof.subarray(0, 4).toHex()}`;
       } catch (error) {
         return `throws ${(error as Error).name}`;
       }

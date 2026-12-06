@@ -1,7 +1,6 @@
 import {
   AsyncMutex,
   acquireMessageHqc,
-  concatBytes,
   hkdfSha512Expand,
   hkdfSha512Extract,
   selectMessageMlKem,
@@ -10,6 +9,8 @@ import {
   type MlKemDecapsulation,
   type MlKemEncapsulation,
   type MlKemKeyPair,
+  bytesEqual,
+  joinBytes,
 } from "@p2party/crypto";
 import { loadSessionCrypto, type SessionCryptoOptions } from "@p2party/session";
 import { GROUP_ENVELOPE_SUITE } from "./groupEnvelopeApi";
@@ -163,10 +164,6 @@ const MAX_SIGNATURE_BYTES = 0xffff;
 /** version ‖ groupAnchor ‖ policyDigest ‖ from ‖ to ‖ generation ‖ count. */
 const ADVERT_HEADER_BYTES = 1 + 4 * DIGEST_BYTES + GENERATION_BYTES + 1;
 
-const hex = (bytes: Uint8Array): string =>
-  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-const equal = (a: Uint8Array, b: Uint8Array): boolean =>
-  a.length === b.length && a.every((byte, i) => byte === b[i]);
 const u64 = (value: bigint | number): Uint8Array => {
   const bytes = new Uint8Array(8);
   new DataView(bytes.buffer).setBigUint64(0, BigInt(value));
@@ -205,7 +202,7 @@ const contentKey = async (
   );
   const receiptSecret = await hkdfSha512Expand(
     await hkdfSha512Extract(DOMAIN, raw),
-    concatBytes(RECEIPT, id),
+    joinBytes(RECEIPT, id),
     64,
   );
   let receipts: CryptoKey | null = await crypto.subtle.importKey(
@@ -225,7 +222,7 @@ const contentKey = async (
     return {
       name: "AES-GCM",
       iv,
-      additionalData: concatBytes(DOMAIN, messageId, u64(index)),
+      additionalData: joinBytes(DOMAIN, messageId, u64(index)),
     };
   };
   const active = (): CryptoKey => {
@@ -243,7 +240,7 @@ const contentKey = async (
         32,
       );
       const previous = sealed.get(index);
-      if (previous && !equal(previous, fingerprint))
+      if (previous && !bytesEqual(previous, fingerprint))
         throw new Error("This index already sealed different content");
       // Recorded before the encryption yields: a concurrent seal of other
       // content under this index is refused, never encrypted.
@@ -414,7 +411,7 @@ export async function openGroupEnvelopes(
   const anchor = digestOf(scope.groupAnchor, "groupAnchor");
   const policy = digestOf(scope.policyDigest, "policyDigest");
   const self = digestOf(scope.self, "self");
-  const selfName = hex(self);
+  const selfName = self.toHex();
   const sign = scope.sign.bind(scope);
 
   let release = (): void => {};
@@ -470,7 +467,7 @@ export async function openGroupEnvelopes(
   };
   const peerName = (value: unknown, name: string): string => {
     const bytes = digestOf(value, name);
-    const peer = hex(bytes);
+    const peer = bytes.toHex();
     if (peer === selfName) throw new Error("A member cannot address itself");
     return peer;
   };
@@ -533,7 +530,7 @@ export async function openGroupEnvelopes(
     ciphertexts: Uint8Array,
   ): Promise<CryptoKey> => {
     const transcript = await sha512(
-      concatBytes(
+      joinBytes(
         anchor,
         policy,
         from,
@@ -545,14 +542,14 @@ export async function openGroupEnvelopes(
         ciphertexts,
       ),
     );
-    const ikm = concatBytes(...secrets);
+    const ikm = joinBytes(...secrets);
     let prk: Uint8Array | undefined;
     let okm: Uint8Array | undefined;
     try {
       prk = await hkdfSha512Extract(new Uint8Array(64), ikm);
       okm = await hkdfSha512Expand(
         prk,
-        concatBytes(DOMAIN, WRAP, transcript),
+        joinBytes(DOMAIN, WRAP, transcript),
         32,
       );
       return await crypto.subtle.importKey(
@@ -590,7 +587,7 @@ export async function openGroupEnvelopes(
       return {
         x25519Secret,
         encapsulations,
-        ciphertexts: concatBytes(
+        ciphertexts: joinBytes(
           ephemeral.publicKey,
           ...encapsulations.map((encapsulation) => encapsulation.ciphertext),
         ),
@@ -654,13 +651,13 @@ export async function openGroupEnvelopes(
           {
             name: "AES-GCM",
             iv: nonce,
-            additionalData: concatBytes(DOMAIN, messageId),
+            additionalData: joinBytes(DOMAIN, messageId),
           },
           key,
           Uint8Array.from(raw),
         ),
       );
-      return concatBytes(u64(prekey.id), ciphertexts, nonce, wrapped);
+      return joinBytes(u64(prekey.id), ciphertexts, nonce, wrapped);
     } finally {
       if (material) wipeEncapsulated(material);
     }
@@ -729,12 +726,12 @@ export async function openGroupEnvelopes(
               requireOpen();
               prekey.pairs.push(await kem.generateKeyPair());
             }
-            prekey.publicKeys = concatBytes(
+            prekey.publicKeys = joinBytes(
               x.publicKey,
               ...prekey.pairs.map((pair) => pair.publicKey),
             );
           }
-          const message = concatBytes(
+          const message = joinBytes(
             Uint8Array.of(VERSION),
             anchor,
             policy,
@@ -743,7 +740,7 @@ export async function openGroupEnvelopes(
             batch,
             Uint8Array.of(count),
             ...fresh.map((prekey) =>
-              concatBytes(u64(prekey.id), prekey.publicKeys),
+              joinBytes(u64(prekey.id), prekey.publicKeys),
             ),
           );
           const signature = await sign(Uint8Array.from(message));
@@ -760,7 +757,7 @@ export async function openGroupEnvelopes(
           fresh.length = 0;
           const length = new Uint8Array(2);
           new DataView(length.buffer).setUint16(0, signature.length);
-          return concatBytes(message, length, signature);
+          return joinBytes(message, length, signature);
         } finally {
           for (const prekey of fresh) wipeOwn(prekey);
         }
@@ -793,10 +790,10 @@ export async function openGroupEnvelopes(
         bytes.subarray(offset, offset + length);
       if (
         bytes[0] !== VERSION ||
-        !equal(field(1), anchor) ||
-        !equal(field(65), policy) ||
-        !equal(field(129), sender) ||
-        !equal(field(193), self)
+        !bytesEqual(field(1), anchor) ||
+        !bytesEqual(field(65), policy) ||
+        !bytesEqual(field(129), sender) ||
+        !bytesEqual(field(193), self)
       )
         throw new Error("The advertisement belongs to another scope");
       const batch = field(257, GENERATION_BYTES).slice();
@@ -920,7 +917,7 @@ export async function openGroupEnvelopes(
             peers.get(names[i]) === state &&
             record &&
             !record.dropped &&
-            equal(record.generation, prekey.generation)
+            bytesEqual(record.generation, prekey.generation)
           ) {
             state.held.unshift(prekey);
             returned = true;
@@ -938,7 +935,7 @@ export async function openGroupEnvelopes(
       const name = peerName(from, "from");
       const sender = digestOf(from, "from");
       const messageId = digestOf(id, "id");
-      const cacheName = name + hex(messageId);
+      const cacheName = name + messageId.toHex();
       const hit = cache.get(cacheName);
       if (hit) return hit;
       if (!(capsule instanceof Uint8Array) || capsule.length !== capsuleBytes)
@@ -1000,7 +997,7 @@ export async function openGroupEnvelopes(
                 {
                   name: "AES-GCM",
                   iv: Uint8Array.from(nonce),
-                  additionalData: concatBytes(DOMAIN, messageId),
+                  additionalData: joinBytes(DOMAIN, messageId),
                 },
                 key,
                 Uint8Array.from(wrapped),
@@ -1042,7 +1039,7 @@ export async function openGroupEnvelopes(
 
     release(from, id) {
       const name = peerName(from, "from");
-      cache.delete(name + hex(digestOf(id, "id")));
+      cache.delete(name + digestOf(id, "id").toHex());
     },
 
     dropPeer(peer) {

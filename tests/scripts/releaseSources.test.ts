@@ -4,12 +4,14 @@
 // `release:pack` shipped an uncommitted export and an untracked, ignored
 // `src/.env.local`.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   appendFileSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
   symlinkSync,
@@ -75,12 +77,21 @@ beforeAll(() => {
 
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const releasePack = (name: string, args: string[] = [], origin = "") =>
-  spawnSync("node", ["../../scripts/buildRelease.mjs", ...args], {
-    cwd: join(clone, "packages", name),
-    encoding: "utf8",
-    env: { ...process.env, P2PARTY_RELEASE_ORIGIN: origin },
-  });
+const releasePack = (name: string, args: string[] = [], registry = "") =>
+  new Promise<{ status: number | null; stdout: string; stderr: string }>(
+    (resolve) => {
+      // Asynchronous, so a mirror served by this process can answer it.
+      const child = spawn("node", ["../../scripts/buildRelease.mjs", ...args], {
+        cwd: join(clone, "packages", name),
+        env: { ...process.env, P2PARTY_DRY_RUN_REGISTRY: registry },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => (stdout += chunk));
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    },
+  );
 
 const restore = () => {
   git(clone, "checkout", "--quiet", "--", ".");
@@ -88,13 +99,13 @@ const restore = () => {
 };
 
 describe("release:pack builds committed bytes only", () => {
-  test("an uncommitted export stops it before the build", () => {
+  test("an uncommitted export stops it before the build", async () => {
     appendFileSync(
       join(clone, "packages/protocol/src/index.ts"),
       "export const leaked = 1;\n",
     );
     try {
-      const result = releasePack("protocol");
+      const result = await releasePack("protocol");
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain("packages/protocol/src/index.ts");
       expect(result.stdout).not.toContain("[3/7]");
@@ -103,13 +114,13 @@ describe("release:pack builds committed bytes only", () => {
     }
   });
 
-  test("an untracked source file stops it", () => {
+  test("an untracked source file stops it", async () => {
     writeFileSync(
       join(clone, "packages/protocol/src/extra.ts"),
       "export const extra = 1;\n",
     );
     try {
-      const result = releasePack("protocol");
+      const result = await releasePack("protocol");
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain("packages/protocol/src/extra.ts");
     } finally {
@@ -117,10 +128,10 @@ describe("release:pack builds committed bytes only", () => {
     }
   });
 
-  test("a change to the release tooling stops it", () => {
+  test("a change to the release tooling stops it", async () => {
     appendFileSync(join(clone, "scripts/packageStage.mjs"), "\n");
     try {
-      const result = releasePack("protocol");
+      const result = await releasePack("protocol");
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain("scripts/packageStage.mjs");
     } finally {
@@ -175,24 +186,39 @@ stagePackage({ name: "@p2party/wallet", stageRoot: ${JSON.stringify(stage)} });`
 });
 
 describe("a dry run cannot pass for a release", () => {
-  const mirror = "http://127.0.0.1:5873";
+  const registry = "http://127.0.0.1:55871/";
 
-  test("another release origin needs --dry-run", () => {
-    const result = releasePack("protocol", [], mirror);
+  test("a dry-run registry needs --dry-run", async () => {
+    const result = await releasePack("protocol", [], registry);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain(
-      `P2PARTY_RELEASE_ORIGIN=${mirror} is for a dry run only`,
+      `P2PARTY_DRY_RUN_REGISTRY=${registry} is for a dry run only`,
     );
     expect(readdirSync(clone).filter((file) => file.endsWith(".tgz"))).toEqual(
       [],
     );
   });
 
-  test("a dry run's tarball is named as one, and the CDN scripts refuse it", () => {
+  test("a dry-run registry is on this machine, above port 5000", async () => {
+    for (const elsewhere of [
+      "https://registry.npmjs.org/",
+      "http://192.0.2.1:55871/",
+      "http://127.0.0.1:4873/",
+    ]) {
+      const result = await releasePack("protocol", ["--dry-run"], elsewhere);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(
+        `P2PARTY_DRY_RUN_REGISTRY=${elsewhere} is not http://127.0.0.1:<port above 5000>/`,
+      );
+    }
+  });
+
+  test("a dry run's tarball is named as one, and the CDN scripts refuse it", async () => {
     try {
-      const result = releasePack("protocol", ["--dry-run"], mirror);
+      const result = await releasePack("protocol", ["--dry-run"]);
       expect(result.status).toBe(0);
       expect(result.stdout).toContain("DRY RUN against");
+      expect(result.stdout).toMatch(/Uncompressed tar SHA-512: [0-9a-f]{128}/u);
       expect(
         readdirSync(clone)
           .filter((file) => file.includes(".tgz"))
@@ -232,5 +258,85 @@ readReleaseTarball();`,
       for (const file of readdirSync(clone))
         if (file.includes(".tgz")) rmSync(join(clone, file));
     }
+  });
+});
+
+describe("release:pack reads the packages it uses from npm", () => {
+  // The registry and release downloads a dry run reads, served from a folder
+  // laid out as GitHub's (scripts/releaseMirror.mjs).
+  const port = 55872;
+  const registry = `http://127.0.0.1:${port}/`;
+  let folder: string;
+  let server: { close: () => void };
+
+  /** A tarball of `name` 0.1.0 under its release name, with a .sha512 of
+   * `claimed` bytes (its own by default). */
+  const release = (name: string, claimed?: string) => {
+    const tag = join(folder, `${name}-v0.1.0`);
+    const tree = join(work, `tree-${name}`);
+    mkdirSync(join(tree, "package"), { recursive: true });
+    writeFileSync(
+      join(tree, "package", "package.json"),
+      JSON.stringify({ name: `@p2party/${name}`, version: "0.1.0" }),
+    );
+    mkdirSync(tag, { recursive: true });
+    const file = join(tag, `p2party-${name}-0.1.0.tgz`);
+    execFileSync("tar", ["-czf", file, "-C", tree, "package"]);
+    const digest = createHash("sha512")
+      .update(claimed ?? readFileSync(file))
+      .digest("hex");
+    writeFileSync(`${file}.sha512`, `${digest}  p2party-${name}-0.1.0.tgz\n`);
+  };
+
+  beforeAll(async () => {
+    folder = join(work, "mirror");
+    mkdirSync(folder);
+    const { serveMirror } = (await import(
+      // @ts-expect-error: a script of the repository, not a typed module
+      "../../scripts/releaseMirror.mjs"
+    )) as {
+      serveMirror: (
+        folder: string,
+        port: number,
+      ) => Promise<{ close: () => void }>;
+    };
+    server = await serveMirror(folder, port);
+    // net uses crypto and protocol: release:pack wants both tagged here.
+    for (const tag of ["crypto-v0.1.0", "protocol-v0.1.0"])
+      git(clone, "tag", "--force", tag);
+  });
+  afterAll(() => {
+    server?.close();
+    for (const tag of ["crypto-v0.1.0", "protocol-v0.1.0"])
+      git(clone, "tag", "--delete", tag);
+  });
+
+  test("a dependency npm does not have stops it before the build", async () => {
+    release("crypto");
+    const result = await releasePack("net", ["--dry-run"], registry);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toContain(
+      `@p2party/crypto 0.1.0: ${registry} and its GitHub release hold the same tarball`,
+    );
+    expect(result.stderr).toContain(
+      `@p2party/protocol 0.1.0 is not on ${registry}: publish it first`,
+    );
+    expect(result.stdout).not.toContain("[3/7]");
+  });
+
+  test("a dependency whose npm bytes are not its GitHub release's stops it", async () => {
+    release("protocol", "another tarball");
+    const result = await releasePack("net", ["--dry-run"], registry);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(
+      /holds @p2party\/protocol 0\.1\.0 as sha512-\S+, but its GitHub release's \.sha512 is sha512-/u,
+    );
+    expect(result.stdout).not.toContain("[3/7]");
+  });
+
+  test("a dry run of a package with dependencies needs the registry", async () => {
+    const result = await releasePack("net", ["--dry-run"]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("set P2PARTY_DRY_RUN_REGISTRY");
   });
 });

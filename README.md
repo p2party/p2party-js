@@ -86,45 +86,25 @@ configuration for both clients and stores. [Two-store timing study](docs/rendezv
 
 ## Install
 
-Each package is the tarball of its GitHub release, tagged
-`<package>-v<version>`, and an application installs it by its URL. Nothing is
-published to npm. npm 12 installs a package from a URL only when `allow-remote`
-lets it. Set, in the application's `.npmrc`:
+Each package is on npm under `@p2party/` and released on its own, tagged
+`<package>-v<version>`. Install the one you use; npm brings the packages it
+uses at the exact versions it names, one copy of each. For rooms:
 
-```ini
-allow-remote=root
+```sh
+npm install @p2party/rooms
 ```
 
-With `root`, npm installs a URL only when the application's own `package.json`
-lists it, so list every `@p2party` package the application receives, the ones a
-package uses as well. For rooms:
-
-```json
-{
-  "dependencies": {
-    "@p2party/rooms": "https://github.com/p2party/p2party-js/releases/download/rooms-v0.1.0/p2party-rooms-0.1.0.tgz",
-    "@p2party/session": "https://github.com/p2party/p2party-js/releases/download/session-v0.1.0/p2party-session-0.1.0.tgz",
-    "@p2party/net": "https://github.com/p2party/p2party-js/releases/download/net-v0.1.0/p2party-net-0.1.0.tgz",
-    "@p2party/crypto": "https://github.com/p2party/p2party-js/releases/download/crypto-v0.1.0/p2party-crypto-0.1.0.tgz",
-    "@p2party/protocol": "https://github.com/p2party/p2party-js/releases/download/protocol-v0.1.0/p2party-protocol-0.1.0.tgz"
-  }
-}
-```
-
-npm then installs one copy of each and records its SHA-512 in the lock file. If
-a URL that a package names is missing from your list, npm stops with
-`EALLOWREMOTE` rather than install it. Each package's README lists the URLs it
-needs.
-
-Each release carries its tarball's SHA-512 in a `.sha512` file beside it. To
-check a download before installing it, in the download directory:
+Every version on npm is the tarball of its GitHub release, byte for byte:
+npm's `dist.integrity` is the SHA-512 in the release's `.sha512` file, in
+base64 rather than hex. To install a release's file itself, check it first, in
+the download directory:
 
 ```sh
 shasum -a 512 -c p2party-rooms-0.1.0.tgz.sha512
 npm install ./p2party-rooms-0.1.0.tgz
 ```
 
-These URLs answer once the packages' first versions are released.
+The packages are on npm from their first versions, 0.1.0.
 [Releasing](docs/releasing.md)
 
 To build a package yourself instead, see
@@ -669,7 +649,7 @@ fails the release rather than surfacing later as a broken offline install.
 
 ## Development
 
-The reproducible release toolchain is Node 26.13.1, npm 12.2.3, Bun 1.4.5,
+The reproducible release toolchain is Node 26.14.0, npm 12.2.3, Bun 1.4.5,
 Emscripten 7.0.1, and the repository's pinned libsodium source object. npm and
 `package-lock.json` are the dependency authority; Bun is the test runner.
 
@@ -694,8 +674,8 @@ of every package. [Source layers](docs/layers.md)
 Each package is released on its own. `npm run release:pack -w @p2party/<name>`
 builds it in a fresh staging tree, checks it, and writes
 `p2party-<name>-<version>.tgz` and its `.sha512` for the GitHub release tagged
-`<name>-v<version>`. The CDN files come from that tarball. Nothing is published
-to npm. [Releasing](docs/releasing.md)
+`<name>-v<version>`. npm and the CDN get that same tarball.
+[Releasing](docs/releasing.md)
 
 ## Built on
 

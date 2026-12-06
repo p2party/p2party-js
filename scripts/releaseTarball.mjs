@@ -6,8 +6,8 @@
 // The tarball is p2party-<package>-<version>.tgz at the repository root, as
 // `npm run release:pack` writes it (P2PARTY_RELEASE_TARBALL names another),
 // and must match its .sha512 file. A dry run's tarball (named
-// p2party-<package>-<version>.dry-run.tgz, or naming releases outside
-// https://github.com/p2party/ in its manifest) is read only with --dry-run.
+// p2party-<package>-<version>.dry-run.tgz) is read only with --dry-run, and
+// so is one whose manifest names a URL outside https://github.com/p2party/.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -42,7 +42,8 @@ export const releaseTarballPath = () => {
   return path.join(projectRoot, tarballName(name, version));
 };
 
-const extract = (tarball, file) =>
+/** One file of a tarball, by its path in it (package/package.json). */
+export const readTarballFile = (tarball, file) =>
   execFileSync("tar", ["-xOzf", tarball, file], {
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -63,7 +64,7 @@ export const readReleaseTarball = (tarball = releaseTarballPath()) => {
   if (expected !== digest)
     throw new Error(`${tarball} does not match ${path.basename(sums)}`);
   const manifest = JSON.parse(
-    extract(tarball, "package/package.json").toString("utf8"),
+    readTarballFile(tarball, "package/package.json").toString("utf8"),
   );
   const unreleased = unreleasedUrls(manifest);
   if (
@@ -88,7 +89,7 @@ export const readReleaseTarball = (tarball = releaseTarballPath()) => {
         file: relative,
         key: `${directory}/${relative}`,
         contentType: CONTENT_TYPES[path.posix.extname(file)],
-        bytes: extract(tarball, file),
+        bytes: readTarballFile(tarball, file),
       };
     });
   if (assets.length === 0)

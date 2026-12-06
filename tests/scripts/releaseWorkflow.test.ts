@@ -1,13 +1,17 @@
 // The tagged release workflow (.github/workflows/release.yml), read as data:
-// the properties that keep a write token and the CDN secrets away from any
-// job where dependency code ran, and that let publish refuse a tarball other
-// than the one the build packed. The publish job's own check runs here, in a
-// shell, against a tarball, a swapped tarball, a missing digest and a dry
-// run's tarball.
+// the properties that keep a write token, the npm identity and the CDN
+// secrets away from any job where dependency code ran, and that let publish
+// and npm refuse a tarball other than the one the build packed. The jobs' own
+// scripts run here, in a shell, with stand-ins for gh and npm: the checks
+// against a swapped tarball, a missing digest and a dry run's tarball; the
+// GitHub release made once and never repaired; npm found holding the same
+// bytes, refused when it holds others, or asked to stage the version.
 import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -28,25 +32,54 @@ type Step = {
 };
 type Job = {
   needs?: string | string[];
+  environment?: string;
   permissions?: Record<string, string>;
   outputs?: Record<string, string>;
   env?: Record<string, string>;
   steps: Step[];
 };
 
-const workflow = Bun.YAML.parse(
-  readFileSync(
-    join(import.meta.dir, "../../.github/workflows/release.yml"),
-    "utf8",
-  ),
-) as { permissions: Record<string, string>; jobs: Record<string, Job> };
-const { build, publish, cdn } = workflow.jobs;
+type Workflow = {
+  permissions: Record<string, string>;
+  jobs: Record<string, Job>;
+};
+const readWorkflow = (file: string) =>
+  Bun.YAML.parse(
+    readFileSync(
+      join(import.meta.dir, "../../.github/workflows", file),
+      "utf8",
+    ),
+  ) as Workflow;
+const workflow = readWorkflow("release.yml");
+const ci = readWorkflow("ci.yml");
+const { build, publish, npm, cdn } = workflow.jobs as Record<string, Job> & {
+  build: Job;
+  publish: Job;
+  npm: Job;
+  cdn: Job;
+};
 const index = (job: Job, match: (step: Step) => boolean) => {
   const found = job.steps.findIndex(match);
   if (found < 0) throw new Error("no such step");
   return found;
 };
 const runs = (step: Step, text: string) => step.run?.includes(text) ?? false;
+const named = (job: Job, name: string) => {
+  const step = job.steps.find((candidate) => candidate.name === name);
+  if (!step?.run) throw new Error(`no step ${name}`);
+  return step.run;
+};
+
+/** Executable stand-ins for commands, in a folder to put first on PATH. */
+const stubs = (dir: string, commands: Record<string, string>) => {
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  for (const [command, script] of Object.entries(commands)) {
+    writeFileSync(join(bin, command), `#!/usr/bin/env bash\n${script}\n`);
+    chmodSync(join(bin, command), 0o755);
+  }
+  return bin;
+};
 
 describe("the build job", () => {
   test("reads only, and runs every check before it packs", () => {
@@ -188,6 +221,224 @@ describe("the publish job", () => {
   });
 });
 
+describe("the GitHub release", () => {
+  const create = named(publish, "Create the GitHub release");
+  const TARBALL = "p2party-rooms-0.1.0.tgz";
+
+  /** The step, with a gh that holds `existing` (a folder of assets) or no
+   * release, or cannot be read. What gh was asked to create is returned. */
+  const runCreate = (existing?: Record<string, string> | "unreadable") => {
+    const dir = mkdtempSync(join(tmpdir(), "p2party-release-create-"));
+    try {
+      writeFileSync(join(dir, TARBALL), "the tarball");
+      writeFileSync(join(dir, `${TARBALL}.sha512`), "the digest");
+      const held = join(dir, "held");
+      if (existing && existing !== "unreadable") {
+        mkdirSync(held);
+        for (const [file, text] of Object.entries(existing))
+          writeFileSync(join(held, file), text);
+      }
+      const log = join(dir, "gh.log");
+      const bin = stubs(dir, {
+        gh: `case "$1 $2" in
+  "release view")
+    if [ "$STUB_UNREADABLE" = yes ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
+    if [ -d "$STUB_HELD" ]; then echo '{"tagName":"rooms-v0.1.0"}'; exit 0; fi
+    echo "release not found" >&2; exit 1 ;;
+  "release download") cp "$STUB_HELD"/* "$5"/ ;;
+  "release create") echo "$@" >> "$STUB_LOG" ;;
+  *) exit 99 ;;
+esac`,
+      });
+      const result = spawnSync("bash", ["-c", create], {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          PACKAGE: "rooms",
+          VERSION: "0.1.0",
+          GITHUB_REF_NAME: "rooms-v0.1.0",
+          STUB_HELD: held,
+          STUB_LOG: log,
+          STUB_UNREADABLE: existing === "unreadable" ? "yes" : "no",
+        },
+      });
+      return {
+        status: result.status,
+        output: result.stdout + result.stderr,
+        created: existsSync(log) ? readFileSync(log, "utf8") : "",
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("is created, from the tag, when there is none", () => {
+    const { status, created } = runCreate();
+    expect(status).toBe(0);
+    expect(created).toContain("release create rooms-v0.1.0 --verify-tag");
+    expect(created).toContain(`${TARBALL} ${TARBALL}.sha512`);
+  });
+
+  test("that already holds exactly these two files passes untouched", () => {
+    const { status, output, created } = runCreate({
+      [TARBALL]: "the tarball",
+      [`${TARBALL}.sha512`]: "the digest",
+    });
+    expect(status).toBe(0);
+    expect(output).toContain("already holds these two files");
+    expect(created).toBe("");
+  });
+
+  test("that holds other files fails, and is never repaired", () => {
+    for (const held of <Record<string, string>[]>[
+      { [TARBALL]: "another tarball", [`${TARBALL}.sha512`]: "the digest" },
+      { [TARBALL]: "the tarball" },
+      {
+        [TARBALL]: "the tarball",
+        [`${TARBALL}.sha512`]: "the digest",
+        "notes.txt": "",
+      },
+    ]) {
+      const { status, output, created } = runCreate(held);
+      expect(status).not.toBe(0);
+      expect(output).toContain("exists with other files");
+      expect(created).toBe("");
+    }
+  });
+
+  test("that cannot be read is neither assumed missing nor created", () => {
+    const { status, created } = runCreate("unreadable");
+    expect(status).not.toBe(0);
+    expect(created).toBe("");
+  });
+});
+
+describe("the npm job", () => {
+  test("has the npm identity alone, and checks out, installs and builds nothing", () => {
+    expect(npm.needs).toBe("build");
+    expect(npm.environment).toBe("npm");
+    expect(npm.permissions).toEqual({ contents: "read", "id-token": "write" });
+    for (const job of [build, publish, cdn])
+      expect(job.permissions?.["id-token"]).toBeUndefined();
+    expect(npm.steps.map((step) => step.uses?.split("@")[0] ?? "run")).toEqual([
+      "actions/download-artifact",
+      "run",
+      "actions/setup-node",
+      "run",
+      "run",
+    ]);
+    const setup = npm.steps.find((step) =>
+      step.uses?.startsWith("actions/setup-node"),
+    );
+    expect(setup?.with?.["registry-url"]).toBe("https://registry.npmjs.org");
+    for (const step of npm.steps)
+      expect(step.run ?? "").not.toMatch(
+        /npm (?:ci|install)(?! --global npm@12\.2\.3\n)/u,
+      );
+    expect(named(npm, "Install pinned npm")).toContain(
+      "npm install --global npm@12.2.3",
+    );
+    expect(named(npm, "Check the tarball and the tag")).toContain(
+      '= "$PACKED_SHA512"',
+    );
+    expect(npm.env?.PACKED_SHA512).toBe("${{ needs.build.outputs.sha512 }}");
+  });
+
+  const stage = named(npm, "Stage on npm, or find npm holding these bytes");
+  const DIGEST = createHash("sha512").update("the tarball").digest("hex");
+  const INTEGRITY = `sha512-${Buffer.from(DIGEST, "hex").toString("base64")}`;
+  const E404 = '{"error":{"code":"E404","summary":"Not Found"}}';
+
+  /** The step against an npm that holds `held` for the version (an
+   * integrity, or "missing" / "no package" / "unreadable"); `staging` is how
+   * npm stage publish exits. */
+  const runStage = (held: string, { version = "0.1.0", staging = 0 } = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), "p2party-npm-stage-"));
+    try {
+      const tarball = `p2party-rooms-${version}.tgz`;
+      writeFileSync(join(dir, tarball), "the tarball");
+      const log = join(dir, "npm.log");
+      const bin = stubs(dir, {
+        npm: `if [ "$1" = view ] && [ "$3" = dist.integrity ]; then
+  case "$STUB_HELD" in
+    missing|"no package") echo '${E404}'; exit 1 ;;
+    unreadable) echo '{"error":{"code":"ETIMEDOUT"}}'; exit 1 ;;
+    *) printf '["%s"]\\n' "$STUB_HELD"; exit 0 ;;
+  esac
+fi
+if [ "$1" = view ]; then
+  if [ "$STUB_HELD" = "no package" ]; then echo '${E404}'; exit 1; fi
+  echo '"@p2party/rooms"'; exit 0
+fi
+if [ "$1 $2" = "stage publish" ]; then echo "$@" >> "$STUB_LOG"; exit "$STUB_STAGING"; fi
+exit 99`,
+      });
+      const result = spawnSync("bash", ["-c", stage], {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          PACKAGE: "rooms",
+          VERSION: version,
+          PACKED_SHA512: DIGEST,
+          STUB_HELD: held,
+          STUB_LOG: log,
+          STUB_STAGING: String(staging),
+        },
+      });
+      return {
+        status: result.status,
+        output: result.stdout + result.stderr,
+        staged: existsSync(log) ? readFileSync(log, "utf8").trim() : "",
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("passes when npm holds the GitHub release's bytes", () => {
+    const { status, output, staged } = runStage(INTEGRITY);
+    expect(status).toBe(0);
+    expect(output).toContain(`npm holds @p2party/rooms@0.1.0 as ${INTEGRITY}`);
+    expect(staged).toBe("");
+  });
+
+  test("fails loudly when npm holds other bytes, and stages nothing", () => {
+    const { status, output, staged } = runStage(
+      `sha512-${Buffer.from(createHash("sha512").update("other").digest()).toString("base64")}`,
+    );
+    expect(status).not.toBe(0);
+    expect(output).toContain(`not this release's ${INTEGRITY}`);
+    expect(staged).toBe("");
+  });
+
+  test("stages a version npm lacks: latest, or a prerelease's identifier", () => {
+    expect(runStage("missing").staged).toBe(
+      "stage publish ./p2party-rooms-0.1.0.tgz --tag latest --access public",
+    );
+    expect(runStage("missing", { version: "0.7.2-testnet.2" }).staged).toBe(
+      "stage publish ./p2party-rooms-0.7.2-testnet.2.tgz --tag testnet --access public",
+    );
+  });
+
+  test("a first version that cannot be staged fails, saying why and what next", () => {
+    const { status, output } = runStage("no package", { staging: 1 });
+    expect(status).not.toBe(0);
+    expect(output).toContain("@p2party/rooms is not on npm yet");
+    expect(output).toContain("expected and harmless");
+    expect(output).toContain("run this job again");
+  });
+
+  test("an npm that cannot be read is not taken for a missing version", () => {
+    const { status, staged } = runStage("unreadable");
+    expect(status).not.toBe(0);
+    expect(staged).toBe("");
+  });
+});
+
 describe("the CDN job", () => {
   test("installs without running scripts, and gives the secrets to the upload alone", () => {
     const install = cdn.steps.filter((step) => runs(step, "npm ci"));
@@ -204,5 +455,65 @@ describe("the CDN job", () => {
     const checked = cdn.steps.find((step) => step.name === "Check the tarball");
     expect(checked?.run).toContain('= "$PACKED_SHA512"');
     expect(cdn.env?.PACKED_SHA512).toBe("${{ needs.build.outputs.sha512 }}");
+  });
+
+  test("reads its secrets from the cdn environment, and does not wait for npm", () => {
+    expect(cdn.environment).toBe("cdn");
+    expect(cdn.needs).toEqual(["build", "publish"]);
+    const upload = cdn.steps.find(
+      (step) => step.run?.trim() === "node scripts/uploadToCDN.mjs",
+    );
+    expect(Object.keys(upload?.env ?? {}).sort()).toEqual([
+      "AWS_S3_ACCESS_KEY",
+      "AWS_S3_BUCKET",
+      "AWS_S3_REGION",
+      "AWS_S3_SECRET_KEY",
+    ]);
+  });
+});
+
+describe("every workflow", () => {
+  const ALLOWED = [
+    "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+    "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6",
+    "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    "mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984",
+  ];
+  const steps = [workflow, ci].flatMap(({ jobs }) =>
+    Object.values(jobs).flatMap((job) => job.steps),
+  );
+
+  test("uses only the allowed actions, each at its pinned commit", () => {
+    for (const { uses } of steps) if (uses) expect(ALLOWED).toContain(uses);
+  });
+
+  test("reads only by default", () => {
+    expect(workflow.permissions).toEqual({ contents: "read" });
+    expect(ci.permissions).toEqual({ contents: "read" });
+  });
+
+  test("never makes a tag", () => {
+    for (const { run } of steps) {
+      expect(run ?? "").not.toMatch(/\bgit (?:tag|push)\b/u);
+      if (run?.includes("gh release create"))
+        expect(run).toContain("--verify-tag");
+    }
+  });
+
+  test("sets up one Node, the version every job that packs checks", () => {
+    const versions = new Set(
+      steps
+        .filter(({ uses }) => uses?.startsWith("actions/setup-node@"))
+        .map((step) => step.with?.["node-version"]),
+    );
+    expect([...versions]).toEqual(["26.14.0"]);
+    for (const job of [build, ci.jobs.verify!])
+      expect(
+        job.steps.some((step) =>
+          runs(step, 'test "$(node --version)" = "v26.14.0"'),
+        ),
+      ).toBe(true);
   });
 });

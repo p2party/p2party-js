@@ -26,24 +26,26 @@ The ledger's own formats, signatures and hashes come from [`@p2party/ledger-clie
 
 ## Install
 
-Every `@p2party` package is the tarball of its GitHub release, named by its URL. npm 12 installs a package from a URL only when `allow-remote` lets it, so an application sets, in its `.npmrc`:
+```sh
+npm install @p2party/wallet
+```
+
+Every version on npm is the tarball of its GitHub release (tag `wallet-v<version>`), byte for byte: npm's `dist.integrity` is the SHA-512 in the release's `.sha512` file, in base64 rather than hex.
+
+Until `@p2party/ledger-client` is on npm, the wallet names the GitHub release of its version 0.7.2-testnet.1 by URL. npm 12 installs a URL that a package names only when the application lists the same URL and its `.npmrc` sets `allow-remote=root`:
 
 ```ini
 allow-remote=root
 ```
 
-With `root`, npm installs a URL only when the application's own `package.json` lists it. List every `@p2party` package you receive, the ones the wallet uses as well as the wallet:
-
 ```json
 {
   "dependencies": {
-    "@p2party/wallet": "https://github.com/p2party/p2party-js/releases/download/wallet-v0.1.0/p2party-wallet-0.1.0.tgz",
+    "@p2party/wallet": "0.1.0",
     "@p2party/ledger-client": "https://github.com/p2party/p2party-server/releases/download/ledger-client-v0.7.2-testnet.1/p2party-ledger-client-0.7.2-testnet.1.tgz"
   }
 }
 ```
-
-npm then installs one copy of each and records its SHA-512 in the lock file. If a URL the wallet names is missing from your list, npm stops with an error rather than install it. Each release also carries the tarball's SHA-512 in a `.sha512` file next to it.
 
 ## Size
 

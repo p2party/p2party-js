@@ -41,7 +41,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
           cache: npm
 
       - name: Setup Bun
@@ -54,7 +54,7 @@ jobs:
 
       - name: Verify toolchain
         run: |
-          test "$(node --version)" = "v26.13.1"
+          test "$(node --version)" = "v26.14.0"
           test "$(npm --version)" = "12.2.3"
           test "$(bun --version)" = "1.4.5"
           emcc --version

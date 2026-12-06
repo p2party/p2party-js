@@ -4,7 +4,7 @@ Contributions and adversarial review are welcome.
 
 ## Development setup
 
-Use a fresh recursive clone and the pinned release toolchain: Node 26.13.1, npm
+Use a fresh recursive clone and the pinned release toolchain: Node 26.14.0, npm
 12.2.3, Bun 1.4.5, and Emscripten 7.0.1. npm and `package-lock.json` are the
 dependency authority. Bun runs the tests. Type checking uses the native
 TypeScript 7 compiler. Rollup and ESLint use the TypeScript 6 JavaScript API.
@@ -49,7 +49,11 @@ cryptographic module are outside this suite.
 
 Needed whenever you change the cryptography, and whenever you want to
 reproduce the published artifact yourself. The release build reproduces the pinned WASM and fails rather
-than emit an artifact it cannot attest, so the toolchain is exact:
+than emit an artifact it cannot attest, so the toolchain is exact. What you
+reproduce is the tar inside a release's tarball, `gzip -dc <tarball> | sha512sum`:
+the gzip stream around it depends on the zlib your Node links, and only an
+official Node build writes the same one as CI
+([Releasing](docs/releasing.md#the-same-bytes-from-a-local-build)).
 
 | Requirement | Version                                                      |
 | ----------- | ------------------------------------------------------------ |

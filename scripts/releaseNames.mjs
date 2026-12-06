@@ -1,5 +1,5 @@
 // The names a release uses: its tag, its tarball and that tarball's URL, its
-// CDN directory, and what makes a run a dry run. Read by the release tooling
+// CDN directory, npm, and what makes a run a dry run. Read by the release tooling
 // (packageStage.mjs, buildRelease.mjs) and by the CDN scripts
 // (releaseTarball.mjs), which import nothing but Node built-ins and the S3
 // client.
@@ -9,23 +9,45 @@ export const GITHUB = "https://github.com";
 /**
  * `--dry-run`, given to the script: a rehearsal of a release
  * (docs/releasing.md). Its tarball is named as one (dryRunTarballName), and
- * the publish job and the CDN upload refuse it.
+ * the release jobs and the CDN upload refuse it.
  */
 export const DRY_RUN = process.argv.includes("--dry-run");
 
+export const RELEASE_REPOSITORY = `${GITHUB}/p2party/p2party-js`;
+export const NPM_REGISTRY = "https://registry.npmjs.org/";
+
 /**
- * Where the releases are. P2PARTY_RELEASE_ORIGIN replaces https://github.com
- * for a dry run against releases served locally, and only for a dry run: the
- * tarballs packed with it name those local URLs in their manifest. Without
- * --dry-run any other origin stops every script that reads this module.
+ * The local registry a dry run installs and looks up the @p2party packages
+ * from (scripts/releaseMirror.mjs), or undefined. P2PARTY_DRY_RUN_REGISTRY
+ * names it; it must be http on this machine (127.0.0.1 or localhost) on a
+ * port above 5000, and it is refused without --dry-run, so a real release
+ * only ever reads npm and GitHub.
  */
-const origin = process.env.P2PARTY_RELEASE_ORIGIN?.trim() || GITHUB;
-if (origin !== GITHUB && !DRY_RUN)
-  throw new Error(
-    `P2PARTY_RELEASE_ORIGIN=${origin} is for a dry run only: add --dry-run, or unset it`,
-  );
-export const RELEASE_ORIGIN = origin;
-export const RELEASE_REPOSITORY = `${RELEASE_ORIGIN}/p2party/p2party-js`;
+export const dryRunRegistry = () => {
+  const value = process.env.P2PARTY_DRY_RUN_REGISTRY?.trim();
+  if (!value) return undefined;
+  if (!DRY_RUN)
+    throw new Error(
+      `P2PARTY_DRY_RUN_REGISTRY=${value} is for a dry run only: add --dry-run, or unset it`,
+    );
+  const url = URL.parse(value);
+  if (
+    url?.protocol !== "http:" ||
+    !["127.0.0.1", "localhost"].includes(url.hostname) ||
+    !(Number(url.port) > 5000) ||
+    url.pathname !== "/"
+  )
+    throw new Error(
+      `P2PARTY_DRY_RUN_REGISTRY=${value} is not http://127.0.0.1:<port above 5000>/`,
+    );
+  return url.href;
+};
+dryRunRegistry();
+
+/** npm's dist.integrity of a tarball whose SHA-512 is `hex`, as its .sha512
+ * file gives it. */
+export const integrityOfHex = (hex) =>
+  `sha512-${Uint8Array.fromHex(hex).toBase64()}`;
 export const CDN_ORIGIN = "https://cdn.p2party.com";
 
 /** "crypto" for "@p2party/crypto". */
@@ -40,8 +62,9 @@ export const dryRunTarballName = (name, version) =>
   `p2party-${shortName(name)}-${version}.dry-run.tgz`;
 /**
  * The dependencies of a packed manifest that a release cannot name: a URL
- * other than a GitHub release of the p2party organization. A dry run's
- * manifest names its local mirror; a release's names none of these.
+ * other than a GitHub release of the p2party organization. The @p2party
+ * packages of this repository are named by exact version; a URL names a
+ * release of another p2party repository only until it is on npm.
  */
 export const unreleasedUrls = (manifest) =>
   Object.values(manifest.dependencies ?? {}).filter(
@@ -49,7 +72,8 @@ export const unreleasedUrls = (manifest) =>
       /^[a-z][a-z0-9+.-]*:/iu.test(wanted) &&
       !wanted.startsWith(`${GITHUB}/p2party/`),
   );
-/** The release asset a dependent package names in its dependencies. */
+/** A package's GitHub release asset: its tarball (and, with .sha512 added,
+ * the tarball's SHA-512). */
 export const releaseUrl = (name, version) =>
   `${RELEASE_REPOSITORY}/releases/download/${releaseTag(name, version)}/${tarballName(name, version)}`;
 /**

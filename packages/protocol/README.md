@@ -14,23 +14,11 @@ It uses no other `@p2party` package.
 
 ## Install
 
-Every `@p2party` package is the tarball of its GitHub release, named by its URL. npm 12 installs a package from a URL only when `allow-remote` lets it. Set, in the application's `.npmrc`:
-
-```ini
-allow-remote=root
+```sh
+npm install @p2party/protocol
 ```
 
-With `root`, npm installs a URL only when the application's own `package.json` lists it, so list every `@p2party` package the application receives, the ones this package uses as well:
-
-```json
-{
-  "dependencies": {
-    "@p2party/protocol": "https://github.com/p2party/p2party-js/releases/download/protocol-v0.1.0/p2party-protocol-0.1.0.tgz"
-  }
-}
-```
-
-npm then installs one copy of each and records its SHA-512 in the lock file. If a URL a package names is missing from your list, npm stops with an error rather than install it. Each release carries the tarball's SHA-512 in a `.sha512` file next to it: `shasum -a 512 -c p2party-protocol-0.1.0.tgz.sha512`.
+npm installs the `@p2party` packages it uses at the exact versions it names, one copy of each, and records each one's SHA-512 in the lock file. Every version on npm is the tarball of its GitHub release (tag `protocol-v<version>`), byte for byte: npm's `dist.integrity` is the SHA-512 in the release's `.sha512` file, in base64 rather than hex. To install the release's file itself, check it first: `shasum -a 512 -c p2party-protocol-0.1.0.tgz.sha512`, then `npm install ./p2party-protocol-0.1.0.tgz`.
 
 ## Without a bundler
 

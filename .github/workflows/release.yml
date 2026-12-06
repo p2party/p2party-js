@@ -1,9 +1,10 @@
 name: tagged-release
 
 # One tag per package release: <package>-v<version>, such as crypto-v0.1.0.
-# Release the packages in the order of the root workspaces (docs/releasing.md).
+# The owner pushes the tag; this workflow never makes one. Release the
+# packages in the order of the root workspaces (docs/releasing.md).
 #
-# Three jobs, so that no token that can write and no secret is ever in a job
+# Four jobs, so that no token that can write and no secret is ever in a job
 # where dependency code has run:
 # - build (read-only): installs the dependencies, runs every check, then
 #   builds and checks the package, records the tarball's SHA-512 as a job
@@ -11,10 +12,19 @@ name: tagged-release
 #   .sha512; no dependency code runs after the digest is recorded;
 # - publish (contents: write): no checkout, no install, no build; checks the
 #   tarball against the recorded digest, its .sha512 and the tag, then
-#   creates the GitHub release;
-# - cdn: installs the lock file's packages with --ignore-scripts, so no
-#   dependency code runs before the upload step, the only step given the
-#   CDN secrets; the uploader needs @aws-sdk/client-s3.
+#   creates the GitHub release, or finds it already holding these two files;
+# - npm (environment npm, id-token: write): no checkout, no install; checks
+#   the tarball the same way, then stages it on npm by trusted publishing,
+#   or finds npm already holding these bytes; the owner approves a staged
+#   version on npmjs.com;
+# - cdn (environment cdn): installs the lock file's packages with
+#   --ignore-scripts, so no dependency code runs before the upload step, the
+#   only step given the CDN secrets; the uploader needs @aws-sdk/client-s3.
+#   It does not wait for npm.
+#
+# Every job that packs, here and in ci.yml, uses the same official Node
+# build: npm pack compresses with Node's zlib, so another build writes
+# another gzip stream of the same tar.
 on:
   push:
     tags:
@@ -64,7 +74,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
           cache: npm
 
       - name: Setup Bun
@@ -88,7 +98,7 @@ jobs:
 
       - name: Verify tag and toolchain
         run: |
-          test "$(node --version)" = "v26.13.1"
+          test "$(node --version)" = "v26.14.0"
           test "$(npm --version)" = "12.2.3"
           test "$(bun --version)" = "1.4.5"
           emcc --version
@@ -164,15 +174,35 @@ jobs:
           test -n "$PACKED_SHA512"
           test "$(sha512sum "$tarball" | cut -d ' ' -f 1)" = "$PACKED_SHA512"
           sha512sum --check --strict "${tarball}.sha512"
-          # A dry run's manifest names its local mirror: a release names only
-          # GitHub releases of the p2party organization.
+          # A release names the packages it uses by version, and a URL only
+          # for a GitHub release of the p2party organization.
           tar -xzOf "$tarball" package/package.json | jq -e '[.dependencies // {} | .[] | select(test("^[A-Za-z][A-Za-z0-9+.-]*:")) | select(startswith("https://github.com/p2party/") | not)] | length == 0' > /dev/null
 
+      # Releases are immutable: one that exists must hold exactly these two
+      # files, and is never repaired.
       - name: Create the GitHub release
         working-directory: release
         run: |
           set -euo pipefail
           tarball="p2party-${PACKAGE}-${VERSION}.tgz"
+          errors="$(mktemp)"
+          if gh release view "$GITHUB_REF_NAME" --json tagName > /dev/null 2> "$errors"; then
+            existing="$(mktemp -d)"
+            gh release download "$GITHUB_REF_NAME" --dir "$existing"
+            if [ "$(ls -A "$existing" | sort | tr '\n' ' ')" = "${tarball} ${tarball}.sha512 " ] &&
+              cmp -s "${existing}/${tarball}" "$tarball" &&
+              cmp -s "${existing}/${tarball}.sha512" "${tarball}.sha512"; then
+              echo "The release ${GITHUB_REF_NAME} already holds these two files; nothing to do."
+              exit 0
+            fi
+            echo "::error::The release ${GITHUB_REF_NAME} exists with other files than this build's. A release never changes: release a new version."
+            exit 1
+          fi
+          if ! grep -q "release not found" "$errors"; then
+            cat "$errors" >&2
+            echo "::error::The release ${GITHUB_REF_NAME} could not be read; nothing was created."
+            exit 1
+          fi
           gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "@p2party/${PACKAGE} ${VERSION}" \
             --notes "See packages/${PACKAGE}/CHANGELOG.md." \
@@ -180,6 +210,103 @@ jobs:
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+
+  # npm holds the bytes of the GitHub release. A version npm already has must
+  # be this tarball (dist.integrity is its SHA-512); one it lacks is staged by
+  # trusted publishing, for the owner to approve on npmjs.com. The first
+  # version of a package cannot be staged: npm has no package and no trusted
+  # publisher for it yet, so this job fails, harmlessly, until the owner
+  # publishes that version by hand and runs it again (docs/releasing.md).
+  npm:
+    name: npm
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PACKAGE: ${{ needs.build.outputs.package }}
+      VERSION: ${{ needs.build.outputs.version }}
+      PACKED_SHA512: ${{ needs.build.outputs.sha512 }}
+
+    steps:
+      - name: Download the validated tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Check the tarball and the tag
+        working-directory: release
+        run: |
+          set -euo pipefail
+          tarball="p2party-${PACKAGE}-${VERSION}.tgz"
+          test "$GITHUB_REF_NAME" = "${PACKAGE}-v${VERSION}"
+          test "$(ls -A | sort | tr '\n' ' ')" = "${tarball} ${tarball}.sha512 "
+          test -n "$PACKED_SHA512"
+          test "$(sha512sum "$tarball" | cut -d ' ' -f 1)" = "$PACKED_SHA512"
+          sha512sum --check --strict "${tarball}.sha512"
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26.14.0"
+          registry-url: https://registry.npmjs.org
+
+      - name: Install pinned npm
+        run: |
+          npm install --global npm@12.2.3
+          test "$(npm --version)" = "12.2.3"
+
+      - name: Stage on npm, or find npm holding these bytes
+        working-directory: release
+        run: |
+          set -euo pipefail
+          tarball="p2party-${PACKAGE}-${VERSION}.tgz"
+          spec="@p2party/${PACKAGE}@${VERSION}"
+          expected="sha512-$(node -e 'process.stdout.write(Uint8Array.fromHex(process.argv[1]).toBase64())' "$PACKED_SHA512")"
+          # latest for a release; for a prerelease, its first identifier
+          # (0.7.2-testnet.2 is tagged testnet).
+          tag=latest
+          if [[ "$VERSION" == *-* ]]; then
+            tag="${VERSION#*-}"
+            tag="${tag%%.*}"
+          fi
+          if ! [[ "$tag" =~ ^[a-z][a-z0-9-]*$ ]]; then
+            echo "::error::No npm dist-tag can be named from ${VERSION}."
+            exit 1
+          fi
+          answer="$(mktemp)"
+          status=0
+          npm view "$spec" dist.integrity --json > "$answer" 2> /dev/null || status=$?
+          if [ "$status" -eq 0 ]; then
+            published="$(jq -r 'if type == "array" then .[0] else . end' "$answer")"
+            if [ "$published" = "$expected" ]; then
+              echo "npm holds ${spec} as ${published}: the GitHub release's bytes. Nothing to do."
+              exit 0
+            fi
+            echo "::error::npm holds ${spec} as ${published}, not this release's ${expected}."
+            exit 1
+          fi
+          if [ "$(jq -r '.error.code // empty' "$answer" 2> /dev/null)" != "E404" ]; then
+            cat "$answer" >&2
+            echo "::error::npm could not be asked about ${spec}; nothing was staged."
+            exit 1
+          fi
+          first=no
+          npm view "@p2party/${PACKAGE}" name --json > /dev/null 2>&1 || first=yes
+          if npm stage publish "./${tarball}" --tag "$tag" --access public; then
+            echo "Staged ${spec} under ${tag}: approve it on npmjs.com."
+            exit 0
+          fi
+          if [ "$first" = yes ]; then
+            echo "::error::@p2party/${PACKAGE} is not on npm yet, so this first version cannot be staged: there is no package and no trusted publisher. This failure is expected and harmless: the GitHub release and the CDN do not wait for this job. Publish this version by hand from the GitHub release (docs/releasing.md, The first version of a package), connect the trusted publisher, then run this job again: it finds the same bytes on npm and passes."
+          else
+            echo "::error::npm refused to stage ${spec}. Check the package's trusted publisher (docs/releasing.md); nothing was published."
+          fi
+          exit 1
 
   # The CDN serves the bytes of the tarball just released, read from it rather
   # than rebuilt: a page fetches the WASM under the SRI pinned in that build.
@@ -189,6 +316,7 @@ jobs:
     if: needs.build.outputs.package != 'wallet'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: cdn
     permissions:
       contents: read
     env:
@@ -205,7 +333,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
 
       - name: Install pinned npm
         run: npm install --global npm@12.2.3
@@ -238,8 +366,6 @@ jobs:
           AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
           AWS_S3_ACCESS_KEY: ${{ secrets.AWS_S3_ACCESS_KEY }}
           AWS_S3_SECRET_KEY: ${{ secrets.AWS_S3_SECRET_KEY }}
-          AWS_S3_ENDPOINT: ${{ secrets.AWS_S3_ENDPOINT }}
-          AWS_S3_FORCE_PATH_STYLE: ${{ secrets.AWS_S3_FORCE_PATH_STYLE }}
 
       - name: Verify the public CDN bytes
         run: node scripts/verifyCDN.mjs

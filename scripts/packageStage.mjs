@@ -8,13 +8,13 @@
 // Every file staged from the package's folder is one git tracks: an
 // untracked file, even one .gitignore hides (a src/.env.local), never ships.
 //
-// The staged package.json differs from the workspace's in three ways:
+// The staged package.json differs from the workspace's in two ways:
 // - the "p2party-source" condition is gone: it points at src/, which a
 //   tarball does not carry;
 // - scripts and devDependencies are gone: they build the package, and the
-//   tarball is already built;
-// - each @p2party dependency is the GitHub release tarball of its exact
-//   version, the form npm installs once however many packages name it.
+//   tarball is already built.
+// Each @p2party package of this repository is named, here and in the
+// tarball, by its exact version on npm.
 import { execFileSync } from "node:child_process";
 import {
   cpSync,
@@ -42,7 +42,10 @@ export const PACKAGES = JSON.parse(
 // rules, live in releaseNames.mjs, which the CDN scripts read without the
 // build tooling.
 export * from "./releaseNames.mjs";
-import { releaseUrl, shortName } from "./releaseNames.mjs";
+import { shortName } from "./releaseNames.mjs";
+
+/** An exact version: 0.1.0 or 0.7.2-testnet.2, never a range. */
+export const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 
 /** A package with a `dist` script ships lib/; another ships its sources. */
 export const isBuilt = (manifest) => typeof manifest.scripts?.dist === "string";
@@ -100,19 +103,17 @@ export const releaseManifest = (manifest) => {
   delete released.scripts;
   delete released.devDependencies;
   released.exports = withoutSourceCondition(manifest.exports);
-  if (manifest.dependencies)
-    released.dependencies = Object.fromEntries(
-      Object.entries(manifest.dependencies).map(([dependency, version]) => {
-        if (!dependency.startsWith("@p2party/")) return [dependency, version];
-        if (!PACKAGES.includes(shortName(dependency)))
-          return [dependency, version];
-        if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version))
-          throw new Error(
-            `${manifest.name} names ${dependency} ${version}; a workspace dependency is an exact version`,
-          );
-        return [dependency, releaseUrl(dependency, version)];
-      }),
-    );
+  for (const [dependency, version] of Object.entries(
+    manifest.dependencies ?? {},
+  ))
+    if (
+      dependency.startsWith("@p2party/") &&
+      PACKAGES.includes(shortName(dependency)) &&
+      !EXACT_VERSION.test(version)
+    )
+      throw new Error(
+        `${manifest.name} names ${dependency} ${version}; a workspace dependency is an exact version`,
+      );
   return released;
 };
 

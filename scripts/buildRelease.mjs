@@ -16,30 +16,33 @@
 // - release order: each @p2party package it uses is released at the exact
 //   version it names (its tag exists here), and that package's folder has not
 //   changed since the tag, so the bytes a dependent installs are the ones it
-//   was tested against; a package of another repository is named by the URL
-//   of its release;
+//   was tested against; a package of another repository not yet on npm is
+//   named by the URL of its GitHub release;
+// - each @p2party package it uses is on npm at that version, and npm's
+//   dist.integrity of it is the SHA-512 its GitHub release's .sha512 gives;
 // - the documentation names no other released version of this package;
 // - @p2party/crypto: Node 26, Emscripten 7.0.1 and every source pin; the
 //   production WASM is compiled, its SRI written into the loader and the
 //   README, and its provenance and glue checked;
 // - the runtime modules import only their own files, Node built-ins and the
 //   packages they declare; only @p2party/crypto embeds the WASM pin;
-// - an application installs the package's dependencies from their releases
-//   with allow-remote=root, and their SHA-512 matches each release's .sha512;
-//   every entry then loads by name, offline, and has its public names;
+// - an application installs the package's dependencies from npm (a URL with
+//   allow-remote=root), each with that same SHA-512; every entry then loads by
+//   name, offline, and has its public names;
 //   @p2party/session also makes an identity offline and runs the standalone
 //   example;
 // - the tarball holds exactly the staged files, and its declarations
 //   type-check strictly in an application without the checkout's types.
 //
 // --dry-run rehearses a release: it writes p2party-<name>-<version>.dry-run.tgz
-// and its .sha512, which the publish job and the CDN upload refuse. Only a
-// dry run may set P2PARTY_RELEASE_ORIGIN, which replaces https://github.com
-// in every release URL, the ones the packed manifest names too, for releases
-// served locally (docs/releasing.md). npm installs a URL a package names only
-// if the application lists the same URL, so a dry run cannot mix the two.
-import { execFileSync } from "node:child_process";
+// and its .sha512, which the release jobs and the CDN upload refuse. Only a
+// dry run may set P2PARTY_DRY_RUN_REGISTRY, a registry on this machine
+// (scripts/releaseMirror.mjs) that it reads in place of npm and of this
+// repository's GitHub release downloads (docs/releasing.md). The tarball
+// itself is the same either way: it names its dependencies by version.
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import {
   copyFileSync,
   cpSync,
@@ -61,11 +64,14 @@ import { consumers } from "./packageConsumers.mjs";
 import { validatePackageDeclarations } from "./packageDeclarations.mjs";
 import {
   DRY_RUN,
-  GITHUB,
+  EXACT_VERSION,
+  NPM_REGISTRY,
   PACKAGES,
-  RELEASE_ORIGIN,
+  RELEASE_REPOSITORY,
   cdnDirectory,
+  dryRunRegistry,
   dryRunTarballName,
+  integrityOfHex,
   isBuilt,
   packageRoot,
   projectRoot,
@@ -105,11 +111,13 @@ const sha512 = (bytes) => createHash("sha512").update(bytes).digest("hex");
 const sri = (bytes) =>
   `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/gu, "\\$&");
-const exactVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
-/** A release URL as this run fetches it. */
-const fetched = (url) =>
-  url.startsWith(`${GITHUB}/`)
-    ? `${RELEASE_ORIGIN}${url.slice(GITHUB.length)}`
+/** The registry this run reads: npm, or a dry run's on this machine. */
+const registry = dryRunRegistry() ?? NPM_REGISTRY;
+/** Where this run downloads a release asset: GitHub, or for this
+ * repository's releases in a dry run, the dry run's registry. */
+const downloaded = (url) =>
+  registry !== NPM_REGISTRY && url.startsWith(`${RELEASE_REPOSITORY}/`)
+    ? `${registry}${url.slice("https://github.com/".length)}`
     : url;
 
 // ------------------------------------------------------------- the package
@@ -180,7 +188,7 @@ const tagExists = (candidate) => {
   }
 };
 
-/** Each runtime dependency, and for an @p2party one the release it names. */
+/** Each runtime dependency; for an @p2party one, its GitHub release asset. */
 const dependencies = Object.entries(manifest.dependencies ?? {}).map(
   ([dependency, wanted]) => {
     if (!dependency.startsWith("@p2party/"))
@@ -191,20 +199,25 @@ const dependencies = Object.entries(manifest.dependencies ?? {}).map(
         name: dependency,
         version: wanted,
         workspace: short,
-        url: releaseUrl(dependency, wanted),
+        release: releaseUrl(dependency, wanted),
       };
     const release = readReleaseUrl(wanted);
     if (!release || release.name !== dependency)
       fail(
         `${manifest.name} names ${dependency} as ${wanted}, not as the URL of its GitHub release (https://github.com/p2party/<repository>/releases/download/<package>-v<version>/p2party-<package>-<version>.tgz)`,
       );
-    return { name: dependency, version: release.version, url: wanted };
+    return {
+      name: dependency,
+      version: release.version,
+      url: wanted,
+      release: wanted,
+    };
   },
 );
 
 const assertReleaseOrder = () => {
   for (const dependency of dependencies) {
-    if (!dependency.url && !exactVersion.test(dependency.version))
+    if (!dependency.url && !EXACT_VERSION.test(dependency.version))
       fail(
         `${manifest.name} names ${dependency.name} ${dependency.version}; a release names each dependency exactly`,
       );
@@ -241,6 +254,92 @@ const assertReleaseOrder = () => {
     git("rev-parse", `${tag}^{commit}`) !== git("rev-parse", "HEAD")
   )
     fail(`${tag} already names another commit`);
+};
+
+// ------------------------------------------------------------ npm and GitHub
+
+/** The hex SHA-512 a release asset's .sha512 gives. */
+const releaseSha512 = async (url) => {
+  const response = await fetch(`${downloaded(url)}.sha512`);
+  if (!response.ok)
+    fail(`${url}.sha512 answered HTTP ${String(response.status)}`);
+  const [hex] = (await response.text()).trim().split(/\s+/u);
+  if (!/^[0-9a-f]{128}$/u.test(hex ?? ""))
+    fail(`${url}.sha512 holds no SHA-512`);
+  return hex;
+};
+
+/**
+ * npm's dist.integrity of `name` at `version` on this run's registry, or
+ * undefined when the registry has no such package or version (E404). Any
+ * other answer stops the run: a registry that cannot be read is not one
+ * without the package.
+ */
+const npmIntegrity = (name, version) => {
+  const result = spawnSync(
+    npm,
+    [
+      "view",
+      `${name}@${version}`,
+      "dist.integrity",
+      "--json",
+      `--registry=${registry}`,
+      `--@p2party:registry=${registry}`,
+    ],
+    {
+      cwd: releaseRoot,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        npm_config_cache: path.join(releaseRoot, "npm-cache"),
+      },
+    },
+  );
+  let answer;
+  try {
+    answer = JSON.parse(result.stdout || "null");
+  } catch {
+    fail(`npm view ${name}@${version} answered: ${result.stdout}`);
+  }
+  if (result.status !== 0) {
+    if (answer?.error?.code === "E404") return undefined;
+    fail(
+      `npm view ${name}@${version} failed: ${answer?.error?.summary ?? result.stderr}`,
+    );
+  }
+  const integrity = Array.isArray(answer) ? answer[0] : answer;
+  if (typeof integrity !== "string" || !integrity.startsWith("sha512-"))
+    fail(`npm view ${name}@${version} gave no SHA-512 integrity`);
+  return integrity;
+};
+
+/**
+ * Each @p2party package this one uses is on npm at the version it names, and
+ * npm holds the bytes of its GitHub release: dist.integrity is the SHA-512 of
+ * the release's .sha512. Recorded for the install check.
+ */
+const assertPublished = async () => {
+  const used = dependencies.filter(({ workspace }) => workspace);
+  if (used.length > 0 && DRY_RUN && registry === NPM_REGISTRY)
+    fail(
+      "a dry run of a package that uses other @p2party packages reads them from a registry on this machine: set P2PARTY_DRY_RUN_REGISTRY (scripts/releaseMirror.mjs)",
+    );
+  for (const dependency of used) {
+    const integrity = npmIntegrity(dependency.name, dependency.version);
+    if (!integrity)
+      fail(
+        `${dependency.name} ${dependency.version} is not on ${registry}: publish it first (docs/releasing.md)`,
+      );
+    const released = integrityOfHex(await releaseSha512(dependency.release));
+    if (integrity !== released)
+      fail(
+        `${registry} holds ${dependency.name} ${dependency.version} as ${integrity}, but its GitHub release's .sha512 is ${released}`,
+      );
+    dependency.integrity = integrity;
+    console.log(
+      `${dependency.name} ${dependency.version}: ${registry} and its GitHub release hold the same tarball (${integrity})`,
+    );
+  }
 };
 
 // ----------------------------------------------------------- documentation
@@ -598,9 +697,10 @@ const PUBLIC_NAMES = {
 };
 
 /**
- * Install the package's dependencies the way an application does: every
- * @p2party package by the URL of its release, allow-remote=root. Then check
- * each release's bytes against its .sha512 asset.
+ * Install the package's dependencies the way an application does: from npm
+ * by exact version (in a dry run, the @p2party ones from its registry), and
+ * a URL with allow-remote=root. Each @p2party one must install as the
+ * tarball checked against its GitHub release (assertPublished).
  */
 const installDependencies = async (consumerRoot, stageRoot) => {
   writeFileSync(
@@ -613,7 +713,7 @@ const installDependencies = async (consumerRoot, stageRoot) => {
         dependencies: Object.fromEntries(
           dependencies.map((dependency) => [
             dependency.name,
-            dependency.url ? fetched(dependency.url) : dependency.version,
+            dependency.url ?? dependency.version,
           ]),
         ),
       },
@@ -621,7 +721,15 @@ const installDependencies = async (consumerRoot, stageRoot) => {
       2,
     )}\n`,
   );
-  writeFileSync(path.join(consumerRoot, ".npmrc"), "allow-remote=root\n");
+  writeFileSync(
+    path.join(consumerRoot, ".npmrc"),
+    [
+      `registry=${NPM_REGISTRY}`,
+      `@p2party:registry=${registry}`,
+      ...(dependencies.some(({ url }) => url) ? ["allow-remote=root"] : []),
+      "",
+    ].join("\n"),
+  );
   if (dependencies.length > 0)
     run(npm, ["install", "--ignore-scripts", "--no-audit", "--no-fund"], {
       cwd: consumerRoot,
@@ -634,22 +742,19 @@ const installDependencies = async (consumerRoot, stageRoot) => {
         readFileSync(path.join(consumerRoot, "package-lock.json"), "utf8"),
       )
     : { packages: {} };
-  for (const dependency of dependencies.filter(({ url }) => url)) {
+  for (const dependency of dependencies.filter(({ release }) => release)) {
     const locked = lock.packages[`node_modules/${dependency.name}`];
     if (locked?.version !== dependency.version)
       fail(
-        `${dependency.url} installed ${String(locked?.version)}, not ${dependency.version}`,
+        `${dependency.name} installed as ${String(locked?.version)}, not ${dependency.version}`,
       );
-    const response = await fetch(`${fetched(dependency.url)}.sha512`);
-    if (!response.ok)
-      fail(`${dependency.url}.sha512 answered HTTP ${String(response.status)}`);
-    const [published] = (await response.text()).trim().split(/\s+/u);
-    const installed = Buffer.from(
-      String(locked.integrity).replace(/^sha512-/u, ""),
-      "base64",
-    ).toString("hex");
-    if (installed !== published)
-      fail(`${dependency.url} does not match its .sha512`);
+    const expected =
+      dependency.integrity ??
+      integrityOfHex(await releaseSha512(dependency.release));
+    if (locked.integrity !== expected)
+      fail(
+        `${dependency.name} ${dependency.version} installed as ${String(locked.integrity)}, not its GitHub release's ${expected}`,
+      );
   }
   const installed = path.join(
     consumerRoot,
@@ -803,6 +908,7 @@ try {
   );
   assertCommitted("Before the build");
   assertReleaseOrder();
+  await assertPublished();
   validateDocumentedVersions();
 
   const loaderPath = path.join(packageRoot("crypto"), "src", "wasmLoader.ts");
@@ -876,9 +982,7 @@ try {
   console.log("[4/7] Check the runtime modules");
   validateModules(stageRoot, released, integrity);
 
-  console.log(
-    "[5/7] Install the dependencies from their releases and load every entry",
-  );
+  console.log("[5/7] Install the dependencies from npm and load every entry");
   const consumerRoot = path.join(releaseRoot, "consumer");
   mkdirSync(consumerRoot);
   await installDependencies(consumerRoot, stageRoot);
@@ -955,16 +1059,25 @@ try {
     : packed.filename;
   const finalTarball = path.join(projectRoot, finalName);
   copyFileSync(tarball, finalTarball);
-  const digest = sha512(readFileSync(finalTarball));
+  const packedBytes = readFileSync(finalTarball);
+  const digest = sha512(packedBytes);
   writeFileSync(`${finalTarball}.sha512`, `${digest}  ${finalName}\n`);
 
   console.log("");
   if (DRY_RUN)
     console.log(
-      `DRY RUN against ${RELEASE_ORIGIN}: not a release; nothing may publish or upload it`,
+      `DRY RUN against ${registry}: not a release; nothing may publish or upload it`,
     );
   console.log(`${DRY_RUN ? "Dry-run" : "Release"} package: ${finalTarball}`);
   console.log(`Tarball SHA-512: ${digest} (also in ${finalName}.sha512)`);
+  console.log(`npm dist.integrity: ${integrityOfHex(digest)}`);
+  // npm pack compresses with Node's zlib: an official Node build (CI's)
+  // and a Homebrew one (the system zlib) write different gzip streams of
+  // the same tar. Compare a local pack with a release by this digest:
+  // gzip -dc <tarball> | sha512sum.
+  console.log(
+    `Uncompressed tar SHA-512: ${sha512(gunzipSync(packedBytes))} (zlib ${process.versions.zlib})`,
+  );
   console.log(
     `Package files: ${packed.entryCount}, ${packed.size} bytes packed, ${packed.unpackedSize} unpacked`,
   );

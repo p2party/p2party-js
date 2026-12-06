@@ -16,7 +16,7 @@ export const HEADER = { alg: "dir", enc: "A256GCM", typ: "p2party-wallet+jwe" };
 const PROTECTED = base64url.encode(
   new TextEncoder().encode(JSON.stringify(HEADER)),
 );
-// These are the two spending-key implementations the Hazel wallet can restore.
+// These are the two spending-key implementations the testnet wallet can restore.
 export const ALGORITHMS = new Map(
   signatureSuites
     .filter(({ id }) => id === 1 || id === 2)
@@ -111,7 +111,7 @@ export function exactFields(value, names) {
 export function checkSuite(suite) {
   requireWallet(
     ALGORITHMS.has(suite),
-    "Select a supported Hazel signing suite.",
+    "Select a supported testnet signing suite.",
   );
 }
 export function bytes(value, min, max) {
@@ -203,7 +203,7 @@ export async function unpackArchive(archive, code) {
   } catch {
     key?.fill(0);
     throw new WalletError(
-      "Could not open this Hazel backup. Check the file and its recovery code.",
+      "Could not open this testnet backup. Check the file and its recovery code.",
     );
   } finally {
     plaintext?.fill(0);
@@ -220,7 +220,7 @@ export function reviewPayment(request, accounts) {
     ]) &&
       request.chainId === CHAIN &&
       request.genesis === GENESIS,
-    "Choose a transfer request for Hazel.",
+    "Choose a transfer request for the testnet.",
   );
   const { input, recipient, expiryHeight } = request;
   const isId = (value) =>

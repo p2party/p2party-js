@@ -30,7 +30,7 @@ Rooms use signaling protocol **8** and peer wire protocol **4**. The signaling s
 
 Independent security review remains open. [Release notes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
-Hazel is P2Party’s public testnet for valueless native transfers. Its
+The P2Party testnet is a public network for valueless native transfers. Its
 first funded unit was spent with ML-DSA-65 by ethers at height 2 and with
 SLH-DSA-SHA2-192s by viem at height 3. One validator recorded both
 receipts. Existing wallets can stay offline through the upgrade at height 4

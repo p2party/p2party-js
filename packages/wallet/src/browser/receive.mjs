@@ -9,7 +9,7 @@ import {
 
 const wrongRequest = () =>
   new WalletError(
-    "Choose a public one-unit payment request for P2Party Hazel.",
+    "Choose a public one-unit payment request for the P2Party testnet.",
   );
 function publicOwner(value) {
   if (
@@ -75,7 +75,7 @@ export function composeTransfer(input, requestText, expiryHeight) {
   const { recipient, weight } = parsePaymentRequest(requestText);
   if (!input || input.weight !== weight)
     throw new WalletError(
-      "Choose one unspent Hazel unit for this payment request.",
+      "Choose one unspent testnet unit for this payment request.",
     );
   return {
     version: 2,

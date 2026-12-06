@@ -1,8 +1,8 @@
-# Hazel public testnet
+# The P2Party testnet
 
-Hazel (formerly Testnet 1) has one public validator and 128 valueless whole units. Server 0.5.0 accepts an ordinary payment from an older unit at height 4. An offline holder can return with the existing backup. The payment itself proves ownership, and an unused receive request issued before activation can still receive funds. The public genesis, chain IDs and historical receipts carry forward. [Protocol and upgrade references](https://p2party.com/protocol/#testnet-1-upgrade-at-height-4) · [Testnet explorer](https://p2party.com/explorer/testnet/)
+The P2Party testnet (Testnet 1) has one public validator and 128 valueless whole units. Server 0.5.0 accepts an ordinary payment from an older unit at height 4. An offline holder can return with the existing backup. The payment itself proves ownership, and an unused receive request issued before activation can still receive funds. The public genesis, chain IDs and historical receipts carry forward. [Protocol and upgrade references](https://p2party.com/protocol/#testnet-1-upgrade-at-height-4) · [Testnet explorer](https://p2party.com/explorer/testnet/)
 
-The browser wallet lets you create a Hazel wallet, restore your latest encrypted backup with its separate recovery code, and check for payments received while you were away. The examples below use the JavaScript client. [Open the P2PARTY wallet](https://p2party.com/wallet/) · [Wallet help](https://p2party.com/wallet/help/)
+The browser wallet lets you create a testnet wallet, restore your latest encrypted backup with its separate recovery code, and check for payments received while you were away. The examples below use the JavaScript client. [Open the P2PARTY wallet](https://p2party.com/wallet/) · [Wallet help](https://p2party.com/wallet/help/)
 
 | Setting                                    | Testnet value                                                         |
 | ------------------------------------------ | --------------------------------------------------------------------- |
@@ -20,7 +20,7 @@ curl -fsS -H 'Content-Type: application/json' \
   https://signaling.p2party.com/rpc
 ```
 
-Read the numeric chain ID, native head and upgrade policy. Compare the policy's chain ID, canonical genesis fingerprint, activation height, direct-payment height and native rules digest with the `testnet1Upgrade` pins from the client before signing. Hazel’s canonical genesis fingerprint is `0x6bd2366c1034c93827cb1a79118f3cd18d403a35865e4baed5f2d3b3f6adab21`. The SHA-256 checksum of the downloadable JSON file is `38d42d50a5a6d5ceb43fd6f63235e542716b1df5ccff59161c5fd7810aed17c6`. Wallet receive requests use the file checksum. [Public genesis](https://p2party.com/downloads/testnet-1/genesis.json) · [Genesis checksum](https://p2party.com/downloads/testnet-1/genesis.json.sha256)
+Read the numeric chain ID, native head and upgrade policy. Compare the policy's chain ID, canonical genesis fingerprint, activation height, direct-payment height and native rules digest with the `testnet1Upgrade` pins from the client before signing. The testnet’s canonical genesis fingerprint is `0x6bd2366c1034c93827cb1a79118f3cd18d403a35865e4baed5f2d3b3f6adab21`. The SHA-256 checksum of the downloadable JSON file is `38d42d50a5a6d5ceb43fd6f63235e542716b1df5ccff59161c5fd7810aed17c6`. Wallet receive requests use the file checksum. [Public genesis](https://p2party.com/downloads/testnet-1/genesis.json) · [Genesis checksum](https://p2party.com/downloads/testnet-1/genesis.json.sha256)
 
 ### Verify the first public transfers
 

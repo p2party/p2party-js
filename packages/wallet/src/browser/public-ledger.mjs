@@ -66,7 +66,7 @@ async function verified(suite, sig, msg, pk, context = new Uint8Array()) {
 }
 function invalid() {
   throw new WalletError(
-    "The public receipt history does not verify against the pinned Hazel checkpoint.",
+    "The public receipt history does not verify against the pinned testnet checkpoint.",
   );
 }
 function checkPointState(checkpoint) {

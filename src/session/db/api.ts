@@ -159,10 +159,13 @@ const databaseClient = (): DatabaseClient => {
   const workerBlob = new Blob([workerSrc], {
     type: "application/javascript",
   });
+  const workerUrl = URL.createObjectURL(workerBlob);
   let worker: Worker;
   try {
-    worker = new Worker(URL.createObjectURL(workerBlob), { type: "module" });
+    worker = new Worker(workerUrl, { type: "module" });
   } catch (error) {
+    // Each later call tries again with a new URL, so this one is let go.
+    URL.revokeObjectURL(workerUrl);
     throw new DatabaseWorkerError(
       "The identity database's worker could not start.",
       { cause: error },

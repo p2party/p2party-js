@@ -44,9 +44,6 @@
       "types": "./lib/contactVerifier.d.mts",
       "default": "./lib/contact-verifier.mjs"
     },
-    "./db.worker.js": {
-      "default": "./lib/db.worker.js"
-    },
     "./package.json": "./package.json"
   },
   "dependencies": {
@@ -65,7 +62,6 @@
     "lib/*.mjs",
     "lib/**/*.d.ts",
     "lib/*.d.mts",
-    "lib/db.worker.js",
     "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md"
   ],

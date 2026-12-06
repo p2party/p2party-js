@@ -75,10 +75,10 @@ license. Beyond the entries above:
 - `@p2party/crypto/libcrypto.wasm` — the exact compiled cryptographic module;
 - `@p2party/crypto/libcrypto.provenance.json` — source, toolchain and digest
   provenance;
-- `@p2party/crypto/wordlist.json` — the recovery phrase wordlist;
-- `@p2party/session/db.worker.js` — the identity database worker. The
-  identity entry embeds its source, so an application does not construct its
-  URL; the page's CSP must allow `worker-src blob:`.
+- the identity database's worker is no file of its own:
+  `@p2party/session/identity` carries its source and starts it from a `blob:`
+  URL on the first database call, so the page's CSP must allow
+  `worker-src blob:`.
 
 In a browser, `@p2party/crypto` fetches the WASM of its own version from the
 CDN under a build-pinned SHA-512 Subresource Integrity value. Its JavaScript

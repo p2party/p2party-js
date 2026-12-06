@@ -45,10 +45,6 @@
       "p2party-source": "./src/libcrypto.provenance.json",
       "default": "./lib/libcrypto.provenance.json"
     },
-    "./wordlist.json": {
-      "p2party-source": "./src/wordlist.json",
-      "default": "./lib/wordlist.json"
-    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -57,7 +53,6 @@
     "lib/*.d.mts",
     "lib/libcrypto.wasm",
     "lib/libcrypto.provenance.json",
-    "lib/wordlist.json",
     "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md"
   ],

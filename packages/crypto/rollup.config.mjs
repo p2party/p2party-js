@@ -10,5 +10,5 @@ export default packageConfig({
     },
   ],
   inline: { P2PARTY_KEM_WORKER_JS: "message-kem.worker.js" },
-  assets: ["libcrypto.wasm", "libcrypto.provenance.json", "wordlist.json"],
+  assets: ["libcrypto.wasm", "libcrypto.provenance.json"],
 });

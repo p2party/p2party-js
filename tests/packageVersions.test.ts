@@ -41,9 +41,7 @@ describe("the release check's public names", () => {
         readFileSync(join(ROOT, "packages", name, "package.json"), "utf8"),
       ) as { exports: Record<string, unknown> };
       const entries = Object.keys(exports).filter((subpath) =>
-        targets(exports[subpath]).some(
-          (target) => /\.m?js$/u.test(target) && !/\.worker\.js$/u.test(target),
-        ),
+        targets(exports[subpath]).some((target) => /\.m?js$/u.test(target)),
       );
       expect(Object.keys(publicNames[name] ?? {}).sort()).toEqual(
         entries.sort(),
@@ -79,6 +77,16 @@ describe("the published manifest", () => {
       url: "git+https://github.com/p2party/p2party-js.git",
       directory: `packages/${name}`,
     });
+  });
+
+  // A worker starts from a blob URL, so the entry that starts it carries its
+  // text (scripts/rollupPackage.mjs): a file of it would ship it twice.
+  test.each(PACKAGES)("@p2party/%s ships no worker file", (name) => {
+    const { exports, files } = JSON.parse(
+      readFileSync(join(ROOT, "packages", name, "package.json"), "utf8"),
+    ) as { exports: Record<string, unknown>; files?: string[] };
+    const shipped = [...(files ?? []), ...JSON.stringify(exports).split('"')];
+    expect(shipped.filter((file) => /worker\.js$/u.test(file))).toEqual([]);
   });
 
   test.each(PACKAGES)(

@@ -599,12 +599,11 @@ const validateModules = (stageRoot, released, integrity) => {
     const source = readFileSync(path.join(stageRoot, file), "utf8");
     if (!isCrypto && integrity && source.includes(integrity))
       fail(`${file} embeds the WASM pin, which only @p2party/crypto holds`);
+    // A worker starts from a blob URL: the entry that starts it carries its
+    // text, so a file of it would ship the worker twice.
+    if (/\.worker\.js$/u.test(file))
+      fail(`${file} is a worker, which the entry that starts it carries`);
     const { importedFiles } = ts.preProcessFile(source, true, true);
-    // A worker starts from a blob URL and imports nothing.
-    if (/\.worker\.js$/u.test(file)) {
-      if (importedFiles.length > 0) fail(`${file} is a worker, and imports`);
-      continue;
-    }
     for (const { fileName: specifier } of importedFiles) {
       if (specifier.startsWith("./") || specifier.startsWith("../")) continue;
       if (specifier.startsWith("node:") || specifier === "module") continue;
@@ -738,9 +737,8 @@ const validateLoading = (consumerRoot, released) => {
       ? { ".": released.exports }
       : released.exports,
   ).filter((subpath) =>
-    // A worker starts from a blob URL; it is no module to import.
-    exportTargets(released.exports[subpath]).some(
-      (target) => /\.m?js$/u.test(target) && !/\.worker\.js$/u.test(target),
+    exportTargets(released.exports[subpath]).some((target) =>
+      /\.m?js$/u.test(target),
     ),
   );
   const names = publicNames[name] ?? {};

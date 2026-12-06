@@ -97,6 +97,11 @@ describe("package rule", () => {
     ["packages/rooms/src/x.ts", 'import "@p2party/session/db.worker";'],
     ["packages/rooms/src/x.ts", 'import "@p2party/crypto/wasmLoader";'],
     ["packages/session/src/x.ts", 'import "@p2party/net";'],
+    // The word list is crypto's ENGLISH_WORDLIST, not a file of its own.
+    [
+      "packages/rooms/src/x.ts",
+      'import words from "@p2party/crypto/wordlist.json" with { type: "json" };',
+    ],
     // Itself by name, a package that does not exist, the old package.
     ["packages/session/src/x.ts", 'import "@p2party/session";'],
     ["packages/rooms/src/x.ts", 'import "@p2party/rooms/words";'],
@@ -158,7 +163,7 @@ describe("package rule", () => {
     ],
     [
       "packages/rooms/src/x.ts",
-      'import words from "@p2party/crypto/wordlist.json" with { type: "json" };',
+      'import { ENGLISH_WORDLIST } from "@p2party/crypto";',
     ],
     [
       "packages/rooms/src/x.ts",

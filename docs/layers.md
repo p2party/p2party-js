@@ -28,18 +28,18 @@ In the repository the packages name each other by exact version, and npm links t
 
 ## Entries
 
-| Entry                               | Built from                                | Contents                                                                                             |
-| ----------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `@p2party/crypto`                   | `packages/crypto/src/index.ts`            | The cryptography; `./libcrypto.wasm`, `./libcrypto.provenance.json` and `./wordlist.json` beside it. |
-| `@p2party/protocol`                 | `packages/protocol/src/index.ts`          | The wire constants and descriptor rules.                                                             |
-| `@p2party/session`                  | `packages/session/src/index.ts`           | The session, for any transport.                                                                      |
-| `@p2party/session/identity`         | `packages/session/src/identity.ts`        | Identity, recovery backup, `purgeIdentity`, `purgeStorage`, errors.                                  |
-| `@p2party/session/contact-verifier` | `packages/session/src/contactVerifier.ts` | Contact signature checks, for servers.                                                               |
-| `@p2party/net`                      | `packages/net/src/index.ts`               | The network clients.                                                                                 |
-| `@p2party/rendezvous`               | `packages/rendezvous/src/index.ts`        | The blind rendezvous client.                                                                         |
-| `@p2party/rooms`                    | `packages/rooms/src/index.ts`             | The rooms and `purge()`, one file per module under `lib/`.                                           |
-| `@p2party/rooms/words`              | `packages/rooms/src/words.ts`             | Word suggestions for the words-and-PIN door.                                                         |
-| `@p2party/wallet/…`                 | `packages/wallet/src/`                    | One entry per module; see [its README](../packages/wallet/README.md).                                |
+| Entry                               | Built from                                | Contents                                                                                                    |
+| ----------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `@p2party/crypto`                   | `packages/crypto/src/index.ts`            | The cryptography, with the BIP-39 wordlist; `./libcrypto.wasm` and `./libcrypto.provenance.json` beside it. |
+| `@p2party/protocol`                 | `packages/protocol/src/index.ts`          | The wire constants and descriptor rules.                                                                    |
+| `@p2party/session`                  | `packages/session/src/index.ts`           | The session, for any transport.                                                                             |
+| `@p2party/session/identity`         | `packages/session/src/identity.ts`        | Identity, recovery backup, `purgeIdentity`, `purgeStorage`, errors.                                         |
+| `@p2party/session/contact-verifier` | `packages/session/src/contactVerifier.ts` | Contact signature checks, for servers.                                                                      |
+| `@p2party/net`                      | `packages/net/src/index.ts`               | The network clients.                                                                                        |
+| `@p2party/rendezvous`               | `packages/rendezvous/src/index.ts`        | The blind rendezvous client.                                                                                |
+| `@p2party/rooms`                    | `packages/rooms/src/index.ts`             | The rooms and `purge()`, one file per module under `lib/`.                                                  |
+| `@p2party/rooms/words`              | `packages/rooms/src/words.ts`             | Word suggestions for the words-and-PIN door.                                                                |
+| `@p2party/wallet/…`                 | `packages/wallet/src/`                    | One entry per module; see [its README](../packages/wallet/README.md).                                       |
 
 The browser discovery example (`examples/browser-rendezvous/`) bundles `@p2party/rendezvous`: `trial.ts` for a page that reaches real stores, and `localTrial.ts`, the one-tab trial, which is the only browser module that contains the store server.
 

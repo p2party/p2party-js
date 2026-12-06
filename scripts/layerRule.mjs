@@ -97,7 +97,7 @@ const declared = (name) =>
       manifest(name).p2party?.inlines,
     ].flatMap((field) => Object.keys(field ?? {})),
   );
-/** The entries a package exports: ".", "./identity", "./wordlist.json"… */
+/** The entries a package exports: ".", "./identity", "./libcrypto.wasm"… */
 const entries = (name) => {
   const { exports } = manifest(name);
   if (exports === undefined) return new Set(["."]);

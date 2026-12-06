@@ -6,7 +6,7 @@ import {
   ONE_ROOM_KEY_DOMAIN,
   oneRoomLocatorCommitment,
 } from "../src/oneRoomKeys";
-import words from "../../crypto/src/wordlist.json";
+import { ENGLISH_WORDLIST as words } from "@p2party/crypto";
 
 describe("one-room door keys", () => {
   test("the locator follows the spec and depends on the PIN", async () => {

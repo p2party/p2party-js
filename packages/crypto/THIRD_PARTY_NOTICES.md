@@ -390,7 +390,7 @@ obstacle to adoption, that text has been removed.
 
 ## BIP39 English word list
 
-`src/crypto/wordlist.json` is word-for-word equal to the canonical BIP39 English
+`src/wordlist.json` (exported as `ENGLISH_WORDLIST`) is word-for-word equal to the canonical BIP39 English
 list at bitcoinjs/bip39 commit
 `a7ecbfe2e60d0214ce17163d610cad9f7b23140c`
 (`src/wordlists/english.json`). The tracked p2party JSON file has SHA-256

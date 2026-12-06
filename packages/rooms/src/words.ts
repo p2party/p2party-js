@@ -1,4 +1,4 @@
-import words from "@p2party/crypto/wordlist.json" with { type: "json" };
+import { ENGLISH_WORDLIST as words } from "@p2party/crypto";
 
 /** Complete words from the local invitation dictionary. Match one word at
  * the cursor, retaining protocol order and leaving free-form names valid. */

@@ -8,12 +8,11 @@ Version 0.1.0. [Changelog](CHANGELOG.md) · [References](../../docs/references.m
 
 ## Entries
 
-| Import                                      | What it holds                                                                                                                                                            |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `@p2party/crypto`                           | The primitives and the loader: `libcrypto`, `setWasmSourceUrl`, `newKeyPair`, `sha512`, `generateMnemonic` and the rest; `joinBytes` and the constant-time `bytesEqual`. |
-| `@p2party/crypto/libcrypto.wasm`            | The WebAssembly file, for an application that hands its bytes to the loader.                                                                                             |
-| `@p2party/crypto/libcrypto.provenance.json` | What the WebAssembly was built from: every source pin, the toolchain and its SHA-512.                                                                                    |
-| `@p2party/crypto/wordlist.json`             | The BIP-39 English wordlist.                                                                                                                                             |
+| Import                                      | What it holds                                                                                                                                                                                                             |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@p2party/crypto`                           | The primitives and the loader: `libcrypto`, `setWasmSourceUrl`, `newKeyPair`, `sha512`, `generateMnemonic` and the rest; `joinBytes` and the constant-time `bytesEqual`; `ENGLISH_WORDLIST`, the BIP-39 English wordlist. |
+| `@p2party/crypto/libcrypto.wasm`            | The WebAssembly file, for an application that hands its bytes to the loader.                                                                                                                                              |
+| `@p2party/crypto/libcrypto.provenance.json` | What the WebAssembly was built from: every source pin, the toolchain and its SHA-512.                                                                                                                                     |
 
 It uses no other `@p2party` package. Hex and base64 are the platform's own (`toHex`, `Uint8Array.fromHex`, `toBase64`, `Uint8Array.fromBase64`), in Node 26, Bun and current browsers (Chrome 140, Firefox 133 and Safari 18.2 or later); the package carries no codec of its own.
 
@@ -34,14 +33,12 @@ Each release is also on the CDN under `https://cdn.p2party.com/crypto@0.1.0/`, b
   {
     "imports": {
       "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.0/crypto.mjs",
-      "@p2party/crypto/libcrypto.provenance.json": "https://cdn.p2party.com/crypto@0.1.0/libcrypto.provenance.json",
-      "@p2party/crypto/wordlist.json": "https://cdn.p2party.com/crypto@0.1.0/wordlist.json"
+      "@p2party/crypto/libcrypto.provenance.json": "https://cdn.p2party.com/crypto@0.1.0/libcrypto.provenance.json"
     }
   }
 </script>
 <script type="module">
   import * as crypto from "@p2party/crypto";
-  import wordlist from "@p2party/crypto/wordlist.json" with { type: "json" };
   import provenance from "@p2party/crypto/libcrypto.provenance.json" with { type: "json" };
 </script>
 ```

@@ -2,7 +2,7 @@
 
 Rooms kept by their members: created in a browser, entered by an invitation link or by two words and a PIN at a door one member holds on a signaling server (protocol 8). Every text and file is sealed for one recipient alone, and every file chunk is checked against its author's signed root. The package owns the links, the door, the encryption and the files; the application owns the page.
 
-`purge()` deletes the identity and everything the rooms keep in this browser. `./words` is the room words list, small enough for a page that only suggests words.
+`purge()` deletes the identity and everything the rooms keep in this browser. `./words` suggests room words, from the BIP-39 English list that `@p2party/crypto` exports as `ENGLISH_WORDLIST`.
 
 Version 0.1.0. [Changelog](CHANGELOG.md) · [Room API](../../docs/room-api.md) · [Design and wire](../../docs/one-room.md)
 
@@ -68,8 +68,7 @@ Each release is also on the CDN under `https://cdn.p2party.com/rooms@0.1.0/`, by
       "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.0/crypto.mjs",
       "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.0/protocol.mjs",
       "@p2party/session": "https://cdn.p2party.com/session@0.1.0/session.mjs",
-      "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.0/identity.mjs",
-      "@p2party/crypto/wordlist.json": "https://cdn.p2party.com/crypto@0.1.0/wordlist.json"
+      "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.0/identity.mjs"
     }
   }
 </script>

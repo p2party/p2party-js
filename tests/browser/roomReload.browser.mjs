@@ -125,6 +125,16 @@ async function reloadCase(size, who, moment, run) {
   const { id, hash, host, members } = await room(size);
   const reloader = who === "coordinator" ? host : members.at(-1);
   const others = members.filter((m) => m !== reloader);
+  // The room prepares its coordinator's successor after each join; a
+  // coordinator that goes before then leaves nobody the room can hand to
+  // (a limit, measured in 0.24.0-room.8). These cases reload a coordinator
+  // whose room has its successor ready.
+  let settledMs;
+  if (reloader === host) {
+    const from = performance.now();
+    await wait(host, () => window.current?.standbyReady === true);
+    settledMs = Math.round(performance.now() - from);
+  }
   let arriving;
   if (moment === "message") {
     await call(reloader, "send", "before " + label);
@@ -146,7 +156,7 @@ async function reloadCase(size, who, moment, run) {
   if (arriving) everyone.push(await arriving);
   const outcome = await settle(reloader, everyone.length);
   const ms = Math.round(performance.now() - started);
-  const result = { label, ms, lost: outcome.lost };
+  const result = { label, ms, settledMs, lost: outcome.lost };
   if (outcome.lost) {
     result.steps = outcome.steps;
     result.errors = outcome.errors;
@@ -197,7 +207,13 @@ try {
           const result = await reloadCase(size, who, moment, run);
           report.push(result);
           console.error(
-            (result.lost ? "LOST " : "ok ") + result.label + " " + result.ms,
+            (result.lost ? "LOST " : "ok ") +
+              result.label +
+              " " +
+              result.ms +
+              (result.settledMs === undefined
+                ? ""
+                : " (successor ready after " + result.settledMs + " ms)"),
           );
         }
   const lost = report.filter((r) => r.lost);

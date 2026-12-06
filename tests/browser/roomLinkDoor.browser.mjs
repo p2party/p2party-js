@@ -13,7 +13,11 @@
  * private introduction fails, and the guest is admitted through the link's
  * door with nothing typed and nothing asked. Measured: Join to certified,
  * on desktop and with 4x CPU throttling, and with stores that never answer
- * (the door then starts after the introduction's 6 s head start). Then the link is revoked: a guest
+ * (the door then starts after the introduction's 6 s head start), and
+ * with the directory shaped as production's: the link's hosted stores at an
+ * origin with no signal role, the operator's signaling at another, one key
+ * for both (0.24.0-room.7; before, the guest looked for the door twice and
+ * never knocked). Then the link is revoked: a guest
  * with the old link finds no door. A guest whose first link to the room is
  * cut as it is added knocks again and returns to the same seat. A member
  * opened without a door service learns the link from the room and keeps the
@@ -56,6 +60,28 @@ const operators = [
     key: otherKey,
   },
 ];
+/** A link whose introductions run at the operators above. */
+const operatorLink = { door, service: { kind: "operators", operators } };
+/** As production lists its operator: the link's hosted stores at an origin
+ * with no signal role, its signaling at another, one key for both. */
+const productionLink = {
+  door: {
+    instances: [
+      {
+        origin: "https://validator-1.p2party.com",
+        operator: { key: operatorKey },
+        roles: {},
+      },
+      {
+        origin: "https://signaling.door-a.test",
+        operator: { key: operatorKey },
+        roles: { signal: { url: signal } },
+      },
+      door.instances[1],
+    ],
+  },
+  service: undefined,
+};
 const harness = await openHarness();
 const report = {};
 const wait = (peer, predicate, arg, timeout = 60_000) =>
@@ -63,18 +89,20 @@ const wait = (peer, predicate, arg, timeout = 60_000) =>
 
 /** A room whose coordinator made a reusable link and holds its door;
  * `before` brings members in first. */
-async function linkedRoom(before) {
+async function linkedRoom(before, shape = operatorLink) {
   const id = crypto.randomUUID().replaceAll("-", "");
-  const host = await harness.newPeer(id, "Host", true, true, { door });
+  const host = await harness.newPeer(id, "Host", true, true, {
+    door: shape.door,
+  });
   const members = (await before?.(id, host)) ?? [];
-  const link = await host.p.evaluate(async (operators) => {
+  const link = await host.p.evaluate(async (service) => {
     const api = await import("/room.js");
     const room = window.room;
     const { anchor, head } = room.invitationOrigin();
     const entry = await api.protectGroupEntry(
       {
         ...api.newGroupEntry(room.groupId, room.view().host, false),
-        service: { kind: "operators", operators },
+        ...(service ? { service } : {}),
       },
       anchor,
       head,
@@ -83,7 +111,7 @@ async function linkedRoom(before) {
     );
     await room.setIntroduction(api.introductionContact(entry));
     return api.groupEntryLink(entry);
-  }, operators);
+  }, shape.service);
   await wait(host, () => window.current?.linkDoor?.holding === true);
   return { id, host, members, hash: new URL(link).hash };
 }
@@ -91,7 +119,7 @@ async function linkedRoom(before) {
 /** A guest that opens the link. */
 const guestOf = (id, hash, options = {}) =>
   harness.newPeer(id, "Guest", false, true, {
-    door,
+    door: (options.shape ?? operatorLink).door,
     link: { hash, groupId: id, patienceMs: options.patienceMs },
     cpu: options.cpu,
     cut: options.cut,
@@ -110,9 +138,9 @@ async function entered(guest) {
 }
 
 /** Join to certified through the link's door. */
-async function arrive(name, cpu, stall = false) {
-  const { id, host, hash } = await linkedRoom();
-  const guest = await guestOf(id, hash, { cpu, stall });
+async function arrive(name, cpu, stall = false, shape = operatorLink) {
+  const { id, host, hash } = await linkedRoom(undefined, shape);
+  const guest = await guestOf(id, hash, { cpu, stall, shape });
   const result = await entered(guest);
   assert.equal(result.entry, "admitted", String(result.detail));
   assert.equal(result.path, "link-door");
@@ -195,6 +223,12 @@ async function withoutDoor() {
 try {
   report.withoutDoor = await withoutDoor();
   report.desktop = await arrive("desktop");
+  report.production = await arrive(
+    "production",
+    undefined,
+    false,
+    productionLink,
+  );
   report.cpu4 = await arrive("cpu4", 4);
   // Stores that never answer: the door is tried after the introduction's
   // head start (LINK_PRIVATE_MS).

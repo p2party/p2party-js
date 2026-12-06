@@ -88,7 +88,11 @@ export async function joinByLink(options: LinkArrival): Promise<LinkJoin> {
   const ownSeat = options.seat ? undefined : memorySeat();
   const seat = options.seat ?? ownSeat!;
   const deadline = Date.now() + (options.patienceMs ?? 10 * 60_000);
-  // A link's door is held only at the operator of its introductions.
+  // A link's door is held only at the operator of its introductions. This
+  // says whether there is one and which origins this browser contacts;
+  // enterThroughDoor finds the same instances in the same directory. It is
+  // given the directory, never this list: the stores' origin that names the
+  // operator's key usually has no signal role, and is not in it.
   const doors =
     entry.authority && options.instances
       ? linkDoorInstances(entry, options.instances)
@@ -147,7 +151,7 @@ export async function joinByLink(options: LinkArrival): Promise<LinkJoin> {
             module: options.module,
             connect: options.connect,
             link: { ...entry, authority: authority! },
-            instances: doors,
+            instances: options.instances!,
             seatFor: seat,
             keepsRoom: true,
             signal: active,

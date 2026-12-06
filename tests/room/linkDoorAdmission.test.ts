@@ -85,12 +85,16 @@ type Linked = {
 };
 /** A room whose coordinator made an invitation link, and the link's door
  * as both ends derive it. */
-async function linked(size = 1, reusable = false): Promise<Linked> {
+async function linked(
+  size = 1,
+  reusable = false,
+  service: LinkAddress["service"] = { kind: "operators", operators: pair },
+): Promise<Linked> {
   const room = await Room.sized(size);
   const entry = (await protectGroupEntry(
     {
       ...newGroupEntry(room.view.roomId, room.view.host, false),
-      service: { kind: "operators", operators: pair },
+      service,
     },
     room.view.anchor,
     room.view.head,
@@ -660,6 +664,38 @@ describe("join by link: one entry, two ways in", () => {
     expect(calls.abandoned).toBe(1);
     expect(link.room.view.members).toContainEqual(arrival.guest.card);
     expect(steps).toEqual(["finding", "checking", "confirming"]);
+  });
+
+  test("stores at an origin with no signal role: the door is the operator's signal origin", async () => {
+    // As production lists them: the link's stores at one origin with no
+    // signal role, the operator's signaling at another, one key for both.
+    const stores = "https://stores.one.test";
+    const link = await linked(1, false, {
+      kind: "custom",
+      origins: [stores],
+      windowMs: 60_000,
+    });
+    const { arrival, group, calls } = await guestRoom(link);
+    const knocks: string[] = [];
+    const joined = await join(
+      link,
+      group,
+      () => Promise.reject(new Error("The store refused.")),
+      {
+        privateMs: 60_000,
+        knocks,
+        instances: [
+          foreign,
+          { origin: stores, operator: { key: operator }, roles: {} },
+          own,
+        ],
+      },
+    );
+    expect(joined).toMatchObject({ path: "link-door", origin: own.origin });
+    expect(knocks).toEqual([own.origin]);
+    expect(link.room.view.members).toContainEqual(arrival.guest.card);
+    // R1: the operator's signal origin, by the link and by its door.
+    expect(new Set(calls.entered)).toEqual(new Set([own.origin]));
   });
 
   test("stores that never answer: the door after the head start, and the introduction stops", async () => {

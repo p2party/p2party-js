@@ -372,7 +372,11 @@ if [ "$1" = view ]; then
   if [ "$STUB_HELD" = "no package" ]; then echo '${E404}'; exit 1; fi
   echo '"@p2party/rooms"'; exit 0
 fi
-if [ "$1 $2" = "stage publish" ]; then echo "$@" >> "$STUB_LOG"; exit "$STUB_STAGING"; fi
+if [ "$1 $2" = "stage publish" ]; then
+  echo "$@" >> "$STUB_LOG"
+  if [ "$STUB_STAGING" = 409 ]; then echo "npm error code E409" >&2; exit 1; fi
+  exit "$STUB_STAGING"
+fi
 exit 99`,
       });
       const result = spawnSync("bash", ["-c", stage], {
@@ -430,6 +434,13 @@ exit 99`,
     expect(output).toContain("@p2party/rooms is not on npm yet");
     expect(output).toContain("expected and harmless");
     expect(output).toContain("run this job again");
+  });
+
+  test("a version npm is still processing fails, saying to run it again", () => {
+    const { status, output } = runStage("missing", { staging: 409 });
+    expect(status).not.toBe(0);
+    expect(output).toContain("Run this job again in a few minutes");
+    expect(output).not.toContain("is not on npm yet");
   });
 
   test("an npm that cannot be read is not taken for a missing version", () => {

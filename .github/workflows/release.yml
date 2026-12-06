@@ -297,12 +297,15 @@ jobs:
           fi
           first=no
           npm view "@p2party/${PACKAGE}" name --json > /dev/null 2>&1 || first=yes
-          if npm stage publish "./${tarball}" --tag "$tag" --access public; then
+          staging="$(mktemp)"
+          if npm stage publish "./${tarball}" --tag "$tag" --access public 2>&1 | tee "$staging"; then
             echo "Staged ${spec} under ${tag}: approve it on npmjs.com."
             exit 0
           fi
-          if [ "$first" = yes ]; then
-            echo "::error::@p2party/${PACKAGE} is not on npm yet, so this first version cannot be staged: there is no package and no trusted publisher. This failure is expected and harmless: the GitHub release and the CDN do not wait for this job. Publish this version by hand from the GitHub release (docs/releasing.md, The first version of a package), connect the trusted publisher, then run this job again: it finds the same bytes on npm and passes."
+          if grep -q "E409" "$staging"; then
+            echo "::error::npm already has ${spec} but does not list it yet: npm processes a new package for a few minutes after its first publish. Run this job again in a few minutes; it then compares npm's bytes with this release's."
+          elif [ "$first" = yes ]; then
+            echo "::error::@p2party/${PACKAGE} is not on npm yet, so this first version cannot be staged: there is no package and no trusted publisher (E401). This failure is expected and harmless: the GitHub release and the CDN do not wait for this job. Publish this version by hand from the GitHub release (docs/releasing.md, The first version of a package), connect the trusted publisher, then run this job again: it finds the same bytes on npm and passes."
           else
             echo "::error::npm refused to stage ${spec}. Check the package's trusted publisher (docs/releasing.md); nothing was published."
           fi

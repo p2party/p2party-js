@@ -334,6 +334,55 @@ describe("release:pack reads the packages it uses from npm", () => {
     expect(result.stdout).not.toContain("[3/7]");
   });
 
+  test("a dependency npm lists but does not serve yet stops it", async () => {
+    // npm lists a new version before its tarball answers: a registry whose
+    // record and GitHub release agree, and whose tarball is a 404.
+    const bytes = "the tarball";
+    const hex = createHash("sha512").update(bytes).digest("hex");
+    const listing = Bun.serve({
+      port: 55873,
+      hostname: "127.0.0.1",
+      fetch: (request) => {
+        const { pathname, origin } = new URL(request.url);
+        if (decodeURIComponent(pathname) === "/@p2party/crypto")
+          return Response.json({
+            name: "@p2party/crypto",
+            "dist-tags": { latest: "0.1.0" },
+            versions: {
+              "0.1.0": {
+                name: "@p2party/crypto",
+                version: "0.1.0",
+                dist: {
+                  tarball: `${origin}/not-served-yet.tgz`,
+                  integrity: `sha512-${Uint8Array.fromHex(hex).toBase64()}`,
+                },
+              },
+            },
+          });
+        if (
+          pathname ===
+          "/p2party/p2party-js/releases/download/crypto-v0.1.0/p2party-crypto-0.1.0.tgz.sha512"
+        )
+          return new Response(`${hex}  p2party-crypto-0.1.0.tgz\n`);
+        return new Response("not yet", { status: 404 });
+      },
+    });
+    try {
+      const result = await releasePack(
+        "net",
+        ["--dry-run"],
+        "http://127.0.0.1:55873/",
+      );
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(
+        "lists @p2party/crypto 0.1.0 but does not serve its tarball yet (HTTP 404)",
+      );
+      expect(result.stdout).not.toContain("[3/7]");
+    } finally {
+      await listing.stop(true);
+    }
+  });
+
   test("a dry run of a package with dependencies needs the registry", async () => {
     const result = await releasePack("net", ["--dry-run"]);
     expect(result.status).not.toBe(0);

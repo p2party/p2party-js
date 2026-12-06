@@ -49,6 +49,8 @@ Needs Node 26, npm 12.2.3, Bun 1.4.5 and, for `@p2party/crypto`, Emscripten 7.0.
 5. The owner approves the staged version on npmjs.com, with two-factor authentication. npm then serves it under `latest`, or, for a prerelease such as `0.7.2-testnet.2`, under the prerelease's first identifier (`testnet`).
 6. Check that npm holds the GitHub release's bytes: `npm view @p2party/<name>@<version> dist.integrity` is `sha512-` and the base64 of the hex digest in the release's `.sha512`.
 
+npm lists a new version some seconds before it serves its tarball, and a new package's first tarball can answer 404 for several minutes more. A check that installs, and the release of a package that uses this one, wait until the tarball is served, not only until `npm view` shows the version: `release:pack` checks it and stops, saying so, when npm lists a dependency it does not serve yet.
+
 `npm run release:pack -w @p2party/<name>` builds the package into a fresh staging tree and checks it there:
 
 - that it ships committed bytes: nothing in the package's folder, `scripts/`, the root `package.json`, `package-lock.json`, `tsconfig.json`, `.npmrc` or `LICENSE.md` is modified, staged or untracked, before the build and again before packing; the files it copies from the package's folder are the ones git tracks, so a file `.gitignore` hides (a `src/.env.local`) never ships;
@@ -72,19 +74,21 @@ Every job that packs, in `release.yml` and `ci.yml`, uses the same official buil
 
 ## The first version of a package
 
-npm has no package of that name yet, so it has no trusted publisher to stage it with. The first version goes out in this order:
+npm has no package of that name yet, so it has no trusted publisher to stage it with. The first version goes out in this order, as the first one did (`@p2party/ledger-client` 0.7.2-testnet.2):
 
 1. The owner pushes the tag `<name>-v<version>`.
-2. The build and the GitHub release succeed, and so does the CDN upload, which does not wait for npm. The npm job fails, as expected: it finds no package on npm, tries to stage the version, cannot authenticate, and says so.
-3. The owner downloads the release and publishes that tarball by hand, with two-factor authentication:
+2. The build and the GitHub release succeed, and so does the CDN upload, which does not wait for npm. The npm job fails, as expected: it finds no package on npm and tries to stage the version, and npm answers E401, since no trusted publisher exists yet. The job says so.
+3. The owner downloads the release and publishes that tarball by hand, in a terminal:
 
    ```sh
    gh release download <name>-v<version> --repo p2party/p2party-js
    sha512sum --check --strict p2party-<name>-<version>.tgz.sha512
-   npm publish ./p2party-<name>-<version>.tgz --access public
+   npm publish ./p2party-<name>-<version>.tgz --access public --tag latest
    ```
 
-4. Within two days, the owner connects the trusted publisher, and on npmjs.com sets the package to "Require two-factor authentication and disallow tokens":
+   npm's two-factor approval in the browser waits only when npm runs in a terminal; run another way, npm exits with EOTP and does not show the link.
+
+4. The owner connects the trusted publisher, which works right after the publish and must be done within two days, and on npmjs.com sets the package to "Require two-factor authentication and disallow tokens":
 
    ```sh
    npm trust github @p2party/<name> --repo p2party/p2party-js --file release.yml --env npm --allow-stage-publish
@@ -92,13 +96,23 @@ npm has no package of that name yet, so it has no trusted publisher to stage it 
 
 5. The owner runs the failed npm job again, while the workflow run's artifact is kept (seven days). It finds npm holding the same bytes as the GitHub release and passes.
 
+npm answers a new package's first publish with `202 Accepted`, "Your package is being processed and may take a few minutes to become available". Until it is done:
+
+- npm lists a placeholder version, `0.0.0-stage` ("Temporary package placeholder for staged publishing"), under `latest`;
+- staging the real version fails with E409, "Cannot stage previously published version": the npm job says to run it again in a few minutes;
+- the package lists the real version after about half a minute, but its tarball answers 404 for several minutes more.
+
+The placeholder `0.0.0-stage` stays listed after the real version takes `latest`. It is npm's, not a release, and nothing here treats it as an error.
+
+The npm job publishes by trusted publishing alone (`--allow-stage-publish`, environment `npm`): GitHub's OpenID Connect token proves the workflow to npm, which needs no token of ours, and npm signs the version's provenance and records it in Sigstore's public log.
+
 ## The tagged workflow
 
 `.github/workflows/release.yml` runs four jobs, so that no token that can write, no npm identity and no secret is ever in a job where a dependency's code has run:
 
 - **build**, read-only: installs the dependencies, compiles the WASM and checks that the generated crypto files, loader pin and README are unchanged, runs `npm run check`, and only then runs `release:pack`; the step that packs records the tarball's SHA-512 as a job output before anything else runs, and the job hands on only the tarball and its `.sha512`. No check runs after packing: a check runs dependency code (the test runner, linters, bundlers), which could otherwise replace the tarball and its `.sha512` together;
 - **publish**, the only job that can write to the repository: no checkout, no install and no build. It checks the tarball against the digest the build recorded and against its `.sha512`, and the tag against the package's name and version, then creates the release with `gh release create --verify-tag`. A release that already holds exactly these two files passes untouched; one that holds anything else fails the job, since a release never changes;
-- **npm**, in the `npm` environment, the only job that can prove the workflow's identity to npm (`id-token: write`): no checkout and no install, only Node and npm 12.2.3. It checks the tarball the same way, then asks npm for the version. npm holding this tarball (`dist.integrity` equal to the build's digest) passes; npm holding other bytes fails loudly; npm without the version gets the tarball staged with `npm stage publish`, for the owner's approval;
+- **npm**, in the `npm` environment, the only job that can prove the workflow's identity to npm (`id-token: write`): no checkout and no install, only Node and npm 12.2.3. It checks the tarball the same way, then asks npm for the version. npm holding this tarball (`dist.integrity` equal to the build's digest) passes; npm holding other bytes fails loudly; npm without the version gets the tarball staged with `npm stage publish`, for the owner's approval. A first version cannot be staged (E401: no trusted publisher yet), and a version npm is still processing is refused (E409); the job fails with a message that says which, and what to do;
 - **cdn**, in the `cdn` environment: installs the locked dependencies with `--ignore-scripts`, so none of their code runs before the upload, checks the tarball against the recorded digest and its `.sha512` again, and uploads every runtime file of its `lib/`, gzipped, under `<name>@<version>/`, immutable; only the upload step is given the CDN credentials, and it refuses to replace an object whose content differs. It then fetches each file back and compares the bytes. The uploader uses `@aws-sdk/client-s3`, the one dependency whose code runs there. It does not wait for the npm job.
 
 `tests/scripts/releaseWorkflow.test.ts` reads both workflows and holds these properties; it runs the jobs' scripts against a swapped tarball, and against stand-ins for `gh` and `npm`: a release made once and never repaired, npm holding the same bytes, other bytes, no version, no package, or no answer.

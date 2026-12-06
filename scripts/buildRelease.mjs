@@ -270,18 +270,18 @@ const releaseSha512 = async (url) => {
 };
 
 /**
- * npm's dist.integrity of `name` at `version` on this run's registry, or
- * undefined when the registry has no such package or version (E404). Any
- * other answer stops the run: a registry that cannot be read is not one
- * without the package.
+ * npm's dist of `name` at `version` on this run's registry (its integrity
+ * and tarball URL), or undefined when the registry has no such package or
+ * version (E404). Any other answer stops the run: a registry that cannot be
+ * read is not one without the package.
  */
-const npmIntegrity = (name, version) => {
+const npmDist = (name, version) => {
   const result = spawnSync(
     npm,
     [
       "view",
       `${name}@${version}`,
-      "dist.integrity",
+      "dist",
       "--json",
       `--registry=${registry}`,
       `--@p2party:registry=${registry}`,
@@ -307,10 +307,14 @@ const npmIntegrity = (name, version) => {
       `npm view ${name}@${version} failed: ${answer?.error?.summary ?? result.stderr}`,
     );
   }
-  const integrity = Array.isArray(answer) ? answer[0] : answer;
-  if (typeof integrity !== "string" || !integrity.startsWith("sha512-"))
-    fail(`npm view ${name}@${version} gave no SHA-512 integrity`);
-  return integrity;
+  const dist = Array.isArray(answer) ? answer[0] : answer;
+  if (
+    typeof dist?.integrity !== "string" ||
+    !dist.integrity.startsWith("sha512-") ||
+    typeof dist.tarball !== "string"
+  )
+    fail(`npm view ${name}@${version} gave no SHA-512 integrity and tarball`);
+  return dist;
 };
 
 /**
@@ -325,15 +329,24 @@ const assertPublished = async () => {
       "a dry run of a package that uses other @p2party packages reads them from a registry on this machine: set P2PARTY_DRY_RUN_REGISTRY (scripts/releaseMirror.mjs)",
     );
   for (const dependency of used) {
-    const integrity = npmIntegrity(dependency.name, dependency.version);
-    if (!integrity)
+    const dist = npmDist(dependency.name, dependency.version);
+    if (!dist)
       fail(
         `${dependency.name} ${dependency.version} is not on ${registry}: publish it first (docs/releasing.md)`,
       );
+    const { integrity } = dist;
     const released = integrityOfHex(await releaseSha512(dependency.release));
     if (integrity !== released)
       fail(
         `${registry} holds ${dependency.name} ${dependency.version} as ${integrity}, but its GitHub release's .sha512 is ${released}`,
+      );
+    // npm lists a version before it serves the tarball: minutes, for a new
+    // package's first one.
+    const served = await fetch(dist.tarball).catch(() => undefined);
+    await served?.body?.cancel();
+    if (!served?.ok)
+      fail(
+        `${registry} lists ${dependency.name} ${dependency.version} but does not serve its tarball yet (${served ? `HTTP ${String(served.status)}` : "no answer"}): npm takes some minutes to serve a new version; run release:pack again shortly`,
       );
     dependency.integrity = integrity;
     console.log(
@@ -347,7 +360,7 @@ const assertPublished = async () => {
 /**
  * The documentation names no released version of this package but this one.
  * The released versions are the headings of the package's CHANGELOG, so a
- * toolchain pin (Node 26.13.1, Emscripten 7.0.1) or another package's
+ * toolchain pin (Node 26.14.0, Emscripten 7.0.1) or another package's
  * version cannot fire it: only a reference that names this package does
  * (`@p2party/crypto 0.1.0`, `crypto@0.1.0`, `crypto-v0.1.0`,
  * `p2party-crypto-0.1.0.tgz`). The files that record history are exempt.

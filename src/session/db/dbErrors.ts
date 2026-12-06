@@ -5,10 +5,12 @@
 /** The database cannot serve requests at all. */
 export class DatabaseUnavailableError extends Error {}
 
-/** The database worker stopped: it failed, or one of its replies was unreadable. */
+/** The database worker stopped, or never started: it failed, one of its
+ * replies was unreadable, or there is no Worker here (Node, a server-side
+ * render) or the page may not start one. */
 export class DatabaseWorkerError extends DatabaseUnavailableError {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "DatabaseWorkerError";
   }
 }

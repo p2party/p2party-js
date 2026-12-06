@@ -146,18 +146,30 @@ type DatabaseClient = ReturnType<typeof createDatabaseClient>;
 
 // The worker starts on the first database call, not when the module loads,
 // so the entry imports where there is no Worker (Node, a server-side render)
-// and a page that never touches the identity starts no thread.
+// and a page that never touches the identity starts no thread. Where none can
+// start, each call rejects with DatabaseWorkerError.
 let client: DatabaseClient | undefined;
 const databaseClient = (): DatabaseClient => {
   if (client) return client;
+  if (typeof Worker === "undefined")
+    throw new DatabaseWorkerError(
+      "The identity database runs in a Worker, and there is none here.",
+    );
   const workerSrc = process.env.INDEXEDDB_WORKER_JS ?? "";
   const workerBlob = new Blob([workerSrc], {
     type: "application/javascript",
   });
+  let worker: Worker;
+  try {
+    worker = new Worker(URL.createObjectURL(workerBlob), { type: "module" });
+  } catch (error) {
+    throw new DatabaseWorkerError(
+      "The identity database's worker could not start.",
+      { cause: error },
+    );
+  }
   client = createDatabaseClient(
-    new Worker(URL.createObjectURL(workerBlob), {
-      type: "module",
-    }) as unknown as DatabaseWorkerPort,
+    worker as unknown as DatabaseWorkerPort,
     workerSrc.length > 0,
   );
   return client;

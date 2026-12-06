@@ -75,7 +75,7 @@ describe("Node import", () => {
     expect(result).toMatchObject({
       worker: "undefined",
       main: "function",
-      firstCall: "ReferenceError",
+      firstCall: "DatabaseWorkerError",
       session: "function",
     });
     expect(result.verifier).toBeGreaterThan(0);

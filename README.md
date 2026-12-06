@@ -20,7 +20,7 @@ Two small helpers ship beside them: `p2party/room-words` (the room words
 list) and `p2party/contact-verifier` (the contact signature verifier). The
 named rooms of 0.23.0, with their WebRTC mesh, Redux store, durable outbox and
 the main entry's connection, message and address-book calls, are removed in
-0.24.0-room.7.
+0.24.0.
 
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
@@ -41,7 +41,7 @@ Applications with a peer-coordinated group can send attachments and voice record
 
 Peer-hosted groups can encrypt each message end to end with `createGroupEnvelopes` from `p2party/session`. Each recipient gets a fresh X25519 + ML-KEM-1024 + HQC-5 secret for every message under a single-use prekey it advertised, so a forwarding member that is not a recipient cannot read what it relays. The envelope provides confidentiality and binds each capsule to the sender digest, the recipient, the prekey's generation and identifier and the message ID. It does not authenticate the sender or the body: sign the plaintext and verify that signature after opening, before using the data. Detecting a truncated multi-part message is also the caller's job, for example with a hash of the whole object. A relay that knows a recipient's public prekeys can spend them with bogus capsules; that amounts to dropping the messages, and the caller's re-seal path recovers. [Group envelopes](docs/session-api.md#end-to-end-group-envelopes)
 
-**Pre-release 0.24.0-room.7.** In `p2party/room` a member holds the door on a signaling server that speaks protocol 8, which keeps that member's socket and never the member list, and an arrival types two words and a PIN to be admitted by the room. Every text and file is sealed for one recipient alone, and every file chunk is checked against its author's signed root. The pre-release is not on npm; the stable install below stays 0.23.0. [Release notes](CHANGELOG.md) · [Room API](docs/room-api.md) · [Design and wire](docs/one-room.md)
+**SDK 0.24.0.** In `p2party/room` a member holds the door on a signaling server that speaks protocol 8, which keeps that member's socket and never the member list, and an arrival types two words and a PIN to be admitted by the room. Every text and file is sealed for one recipient alone, and every file chunk is checked against its author's signed root. Opening the identity database with 0.24.0 upgrades it to schema 27: the identity is kept, and an older SDK can no longer open it. [Release notes](CHANGELOG.md) · [Room API](docs/room-api.md) · [Design and wire](docs/one-room.md)
 
 ## What is shipped
 
@@ -75,11 +75,11 @@ configuration for both clients and stores. [Two-store timing study](docs/rendezv
 
 ## Install
 
-The tagged GitHub release provides the checked 0.23.0 archive.
-[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.23.0)
+The tagged GitHub release provides the checked 0.24.0 archive.
+[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.24.0)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.23.0/p2party-0.23.0.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.24.0/p2party-0.24.0.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -87,8 +87,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 512 -c p2party-0.23.0.tgz.sha512
-npm install ./p2party-0.23.0.tgz
+shasum -a 512 -c p2party-0.24.0.tgz.sha512
+npm install ./p2party-0.24.0.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -97,8 +97,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.23.0 dist.integrity
-openssl dgst -sha512 -binary p2party-0.23.0.tgz | openssl base64 -A
+npm view p2party@0.24.0 dist.integrity
+openssl dgst -sha512 -binary p2party-0.24.0.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.
@@ -508,8 +508,8 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <title>p2party in one file</title>
 
 <script
-  src="https://cdn.p2party.com/@0.23.0/p2party.min.js"
-  integrity="sha512-BlFbazG3/eKP0hoaPwVwNQECPDy/OraET0qfEh6F6FaEZkTfLWaUaUCV35LBCiS9m8t/j1UYo0sgrwQ0h70mXw=="
+  src="https://cdn.p2party.com/@0.24.0/p2party.min.js"
+  integrity="sha512-sdIr5tO3dxTAA6I68aRp33Zh/op6WhmkUZpwBUOVOx4yJgYnNHPT0rUFW2K3UV+el3NYPAFQYVbJS2KmL+QncQ=="
   crossorigin="anonymous"
 ></script>
 
@@ -536,7 +536,7 @@ https://cdn.p2party.com/@<version>/libcrypto.wasm  the cryptographic module
 The `integrity` value above is this release's bundle, and the release build
 fails if the README and the built artifact ever disagree — so it is safe to
 copy verbatim. The worker, if you host it yourself, is
-`integrity=sha512-wXyT9t1Ub02bmDquWR0Kw+aFIhO1SDNYy8bWDUsXZG9z3hLTHm0XUWcmKt5CJQHWiowA4NKs51und1q1tvPzBQ==`.
+`integrity=sha512-2z3i9MNFapsYdLx93C5p/3mXN1gMgZoMP9/X4UPBWPvbMTiiKfdLH2ZpQmJqsYhUB1fFfxhROuEVzazTj5WHTQ==`.
 
 The WASM is integrity-checked whether or not you pin the script: that hash is
 compiled into the bundle and cannot be turned off.

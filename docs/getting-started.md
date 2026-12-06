@@ -51,7 +51,8 @@ The identity survives an upgrade: a database an earlier release left keeps
 its identity rows, and loses everything else.
 
 An upgrade cannot be rolled back. Once a browser has opened the database with
-0.24.0-room.7 or later (schema 27), an older SDK cannot open it: the browser
+0.24.0 or later, or with its pre-releases from 0.24.0-room.7 (schema 27), an
+older SDK cannot open it: the browser
 refuses to open a database at a lower version, so that SDK's identity calls
 fail. The identity is not lost, but it is unreadable until the newer SDK runs
 again.

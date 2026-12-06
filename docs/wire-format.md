@@ -21,7 +21,7 @@ observable.
 
 Tags 3 (receipt), 4 (scheduled cover), 6 (immediate pause and cancel), 8
 (first cell with a prekey capsule) and 9 (prekey control) were the named
-rooms' WebRTC frames. 0.24.0-room.7 removed the code that sent them; tag 7
+rooms' WebRTC frames. 0.24.0 removed the code that sent them; tag 7
 was retired earlier. The WASM chunk opener still accepts a tag-8 cell until
 its next rebuild.
 

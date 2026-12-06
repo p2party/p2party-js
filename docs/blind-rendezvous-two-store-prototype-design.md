@@ -1,6 +1,6 @@
 # Blind rendezvous: two-store prototype — design
 
-> Historical record. The named rooms, signaling protocol 7, and the main entry's connection, message, address-book and Redux API this document mentions were removed in 0.24.0-room.7. The current entry points are in [Getting started](getting-started.md).
+> Historical record. The named rooms, signaling protocol 7, and the main entry's connection, message, address-book and Redux API this document mentions were removed in 0.24.0. The current entry points are in [Getting started](getting-started.md).
 
 Date: 2026-09-07. Status: design for a flagged prototype. Not a v0.4 release
 artifact; see "What this is not" before anything else.

@@ -30,7 +30,7 @@ rather than PBKDF2-HMAC-SHA512. This is the phrase
 derives an identity from. It rejects the canonical BIP-39 English test vectors,
 and no BIP-39 tool can restore it. Do not describe it as BIP-39. (The 24-word
 room invite that shared the list was removed with the named rooms in
-0.24.0-room.7.)
+0.24.0.)
 
 ## 2. Standards the wire format implements
 

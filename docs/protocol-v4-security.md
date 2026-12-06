@@ -2,7 +2,7 @@
 
 This document describes peer wire protocol 4: the handshake and message protection of `p2party/session`, which the rooms of `p2party/room` run on every link between two members. It records the implemented checks and their limits. What a room adds on top (per-recipient envelopes, signed file roots, the door) and what each party of a room learns are in [One room](one-room.md). Independent review of the combined message exchange remains open.
 
-The named rooms of earlier releases, their WebRTC mesh on signaling protocol 5 to 7, their durable outbox and their scheduled cover were removed in 0.24.0-room.7.
+The named rooms of earlier releases, their WebRTC mesh on signaling protocol 5 to 7, their durable outbox and their scheduled cover were removed in 0.24.0.
 
 Protocol v4 is a clean wire break. Missing, malformed, older, and mismatched
 wire versions fail closed; there is no legacy cryptographic fallback.
@@ -147,7 +147,7 @@ sees the identities that connect and controls availability.
 
 ## Shipped, implemented core, and research
 
-| Status                    | Boundary in 0.24.0-room.7                                                                                                                                                                                                                         |
+| Status                    | Boundary in 0.24.0                                                                                                                                                                                                                                |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Shipped                   | Protocol-v4 hybrid 3DH + policy-fixed ML-KEM-512/768/1024 bootstrap; optional CPace PIN; chained triple confirmation; per-edge Double Ratchet; fixed message cells; sparse post-quantum healing; store-free `createSession()`/`restoreSession()`. |
 | Shipped, on top           | Rooms kept by their members (`p2party/room`): per-recipient envelopes, signed file roots, the words-and-PIN door and the link's door. See [One room](one-room.md).                                                                                |

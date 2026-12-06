@@ -38,7 +38,7 @@ lanes never open. In production the `main` channel plays that role.
 
 - session mesh: n=2 / n=3 / n=4 all PASS.
 
-## Removed with the named rooms (0.24.0-room.7)
+## Removed with the named rooms (0.24.0)
 
 The `appstack/`, `desync/` and `cover-timers/` harnesses drove the named-room
 mesh (signaling protocol 7), which the SDK no longer has: signaling server

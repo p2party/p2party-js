@@ -1,6 +1,6 @@
 # Distance report: flagged two-store server-blind rendezvous prototype
 
-> Historical record. The named rooms, signaling protocol 7, and the main entry's connection, message, address-book and Redux API this document mentions were removed in 0.24.0-room.7. The current entry points are in [Getting started](getting-started.md).
+> Historical record. The named rooms, signaling protocol 7, and the main entry's connection, message, address-book and Redux API this document mentions were removed in 0.24.0. The current entry points are in [Getting started](getting-started.md).
 
 Date: 2026-09-07. Tree: `p2party-js` master at `b8c3f02` (HEAD, same day), `p2party-server` master at `5e76a90`. Spec: `spec/spec-architecture-l2-blind-rendezvous.md` (`S:` below). Every `file:line` was read from the working tree during this pass; where the 26 research reports disagree with the tree, the tree wins and the disagreement is listed in section 6.
 

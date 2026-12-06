@@ -1,6 +1,6 @@
 # p2party — Design Decisions & Security Findings
 
-> Historical record. The named rooms, signaling protocol 7, and the main entry's connection, message, address-book and Redux API this document mentions were removed in 0.24.0-room.7. The current entry points are in [Getting started](getting-started.md).
+> Historical record. The named rooms, signaling protocol 7, and the main entry's connection, message, address-book and Redux API this document mentions were removed in 0.24.0. The current entry points are in [Getting started](getting-started.md).
 
 > Consolidated project record synthesized from four mined datasets (git history, spec docs, crypto code, curated memory). Commit hashes (`abc1234`) and source files are preserved where the inputs recorded them. Nothing here is asserted beyond what those inputs support; a few points where the inputs disagree or leave a gap are flagged inline.
 >

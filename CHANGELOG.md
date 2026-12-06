@@ -4,7 +4,29 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
-## 0.24.0-room.8 (pre-release)
+## [0.24.0] — 2026-12-06
+
+The SDK is now three entry points: the account identity (`p2party`), rooms kept by their members (`p2party/room`) and the store-free protocol-4 session (`p2party/session`). The named rooms and everything that spoke signaling protocol 7 are removed. This release needs p2party-server 0.13.0, which speaks signaling protocol 8 only. It follows nine pre-releases, 0.24.0-room.0 to 0.24.0-room.8; what each one changed is kept below, in its own section.
+
+### Breaking
+
+- **Removed: signaling protocol 7, the signaling and WebRTC APIs, the named rooms and Redux.** The main entry no longer connects to a signaling server, joins named rooms, sends or receives messages, resumes an outbox or keeps an address book or blacklist. The RTK Query signaling and WebRTC APIs, the named-room handlers, the Redux store with its slices and selectors, and the `@reduxjs/toolkit` dependency are deleted: the package has no runtime dependencies. Named-room links and 24-word invitations no longer open, and the named rooms' WebRTC frames (tags 3, 4, 6, 8 and 9) are no longer sent. Every removed export is listed under [0.24.0-room.7](#changes-verified-in-0240-room7).
+- **Replaced by: the identity, `p2party/room` and `p2party/session`.** The main `p2party` entry keeps the account identity, its recovery-phrase backup and the purges, and opens no connection. Rooms are `p2party/room`: a certified member list kept by the members, entered by an invitation link or by two words and a PIN at a door a member holds, with every text and file sealed for one recipient alone. `p2party/session` keeps the protocol-4 handshake, Double Ratchet and message cryptography; `createSession`, `restoreSession`, `generateSessionIdentity`, `SessionReplayError` and `WIRE_CHUNK_FRAME_LEN` are imported from there, no longer from the main entry. [Getting started](docs/getting-started.md) · [Room API](docs/room-api.md) · [Design and wire](docs/one-room.md)
+- **Storage: the identity database moves to schema 27, and the identity is kept.** The upgrade keeps the wrap key, the signing identity and its revision and derivation records, so the same public key and backup status come back. It deletes every other store and row: messages, chunks, the outbox, the address book, the blacklist, rooms, PIN attempts and the X25519 identity. It cannot be rolled back: once a browser has opened the database with 0.24.0, or with a pre-release from 0.24.0-room.7, older SDKs cannot open it, and the identity is unreadable to them until the newer SDK runs again.
+- **Server: p2party-server 0.13.0 (signaling protocol 8).** That server refuses protocol 7 and has no named rooms. Peer wire protocol 4 is unchanged.
+- **Pre-release links and saved rooms are retired.** Room links begin `p2party-group-blind-v5.`, membership records are version 6 and reload handoffs live under `p2party.groupReload.v4`, so links, saved rooms and handoffs of earlier pre-releases do not open; `isRetiredRoomLink` recognises them. An application built on a pre-release finds that pre-release's own breaks in its section.
+
+### Release verification
+
+- `npm run check` (lint, format, typecheck, tests and the standalone session example): 1,632 tests pass and 7 skip, in 155 files.
+- `npm run release:pack` rebuilt the production WASM byte for byte; its SRI is unchanged from 0.23.0, `sha512-eS7LTwd7DqHT7EKmkHMrMlYw13U2ul8kC+MsMHa71QzRIrspKBvE0XE1PnsMvx0zWMu8ESxT6hZYZv1IOBPSIQ==`. The pack checked every file in the tarball, the session and room entry points and the strict consumer types.
+
+### Dependencies
+
+- Development dependencies at their latest within each major: `@aws-sdk/client-s3` 3.1185.0, `@rollup/plugin-commonjs` 29.1.0, `@rollup/plugin-json` 6.2.0, `@rollup/plugin-terser` 1.1.0, `rollup` 4.70.0, `globals` 17.15.0, `prettier` 3.10.2 and `fake-indexeddb` 6.2.9, with `minimatch` 11.0.10 in the lockfile (GHSA-3924-r96c-gp9w, low). Built at the same version, the rollup outputs are byte for byte those in the 0.24.0-room.8 tarball, which the previous versions built.
+- TypeScript stays at 6.0.3 for the build and the declarations: TypeScript 7.0.2 ships no compiler API, so `@rollup/plugin-typescript` fails to load (`TypeError: Cannot read properties of undefined (reading 'ES2015')`), typescript-eslint refuses it ("typescript-eslint does not support TS 7.0") and the release script's `ts.preProcessFile` is undefined. Typechecking already runs on 7.0.2 (`typescript-native7`).
+
+### Changes verified in 0.24.0-room.8
 
 A join by link finishes privately in about half the time and no longer knocks on the link's door while it does; `purge()` leaves a page's own rows alone and takes every form of the old plaintext key. No wire, storage or invitation break against 0.24.0-room.7. **API:** `DynamicGroup` gains `scout()`, which an object standing in for a room must have; `offerLink` runs `afterAccept` after it told the newcomer "joined"; `connectBlindPeer` takes an optional `loading`. Needs p2party-server 0.13.0 (`fix/door-review-server` `b5b09e8`). **No rollback:** once a browser has opened the database with 0.24.0-room.7 or later (schema 27), an older SDK cannot open it. The identity is not lost, but it is unreadable until the newer SDK runs again (`docs/getting-started.md`).
 
@@ -22,7 +44,7 @@ A join by link finishes privately in about half the time and no longer knocks on
 - **Reused, extracted, deleted.** The worker runs the same search function as the page (its source, not a copy) with the native WebCrypto digest; `Blob`, `URL.createObjectURL` and `Worker` carry it, nothing is bundled. One hex matcher serves every old localStorage row. Extracted: `scoutCandidates` (the guest's own look and the early one), `needsLookup` (what a look decides) and the harness's `holdMessages`. Deleted: the link's own scout controller, `connectBlindPeer`'s second module load in a room's introduction, and the hold's timer per message.
 - **Docs.** `docs/one-room.md` section 2.3 says what p2party-server `b5b09e8` keeps for a door: three unlogged tables keyed by `HMAC-SHA-512(day key, locator)`, a grace of 120 s, knocks and signals of 60 s, and as a relay grant's principal only `SHA-512("p2party/relay/account/v2\0" ‖ hex(public key))` of an Ed25519 account key each door socket holds in memory; it used to name a principal the server no longer stores. `docs/getting-started.md` gains the rollback note above and the purge's rule for the old rows; `docs/room-api.md` and `docs/session-api.md` describe the timing changes and the worker.
 
-## 0.24.0-room.7 (pre-release)
+### Changes verified in 0.24.0-room.7
 
 A link's automatic door knocks on production's directory, links between members on one network stay up, an arrival whose admission ended says why, and `purge()` removes everything the library stores. **API break** against 0.24.0-room.6: the named rooms and the main entry's protocol-7 API are removed (below). Needs p2party-server 0.13.0 (`fix/door-review-server` `b5b09e8`, signaling protocol 8 only); its served descriptors are byte-for-byte those of `8452386`, so the fixtures stand.
 
@@ -31,7 +53,7 @@ A link's automatic door knocks on production's directory, links between members 
 - **`AdmissionEnded`.** An arrival whose admission ended before it was seated rejected with a bare `Error` ("The room did not admit this browser."), which read as `failed`. It now rejects with `AdmissionEnded`, an `IntroductionError` with the problem `link` (its link to the coordinator closed first; the link's reason is the `cause`), `retired` (the room removed it) or `introduction-ended` (the coordinator refused it, the wait was for an invitation the room no longer holds, or a returning member's carrier ended first). A link closed by an error in its handshake or its read loop keeps that error as the cause of its reason, so the chain shows what the arrival could not read.
 - **The lost arrival after a reload (measured, not fixed).** Of about 45 reloads during a join by words and PIN (`roomWordsReload.browser.mjs`, moments `answered` and `opened`, 4 s hold), one lost its arrival: on the path where the old link is still connecting, the new link came up and closed 12 s later with "The peer's group message could not be verified.", that is, the arrival's frame handler threw on a frame from the coordinator. The inner error was then discarded; it is now kept as the cause, and the harness records the chain. 18 further runs, 10 of them under CPU load, did not reproduce it.
 
-### Removed
+#### Removed
 
 The named rooms and everything that spoke signaling protocol 7 are removed: signaling server 0.13.0 (p2party-server `b5b09e8`) refuses protocol 7 and has no named rooms, so nothing could answer them. Rooms are `p2party/room`, on signaling protocol 8. No backward compatibility and no deprecated aliases.
 
@@ -50,7 +72,7 @@ The named rooms and everything that spoke signaling protocol 7 are removed: sign
 - **Deleted examples and harnesses:** `examples/browser-mesh`, and the named-room browser harnesses `docs/e2e/appstack`, `docs/e2e/desync` and `docs/e2e/cover-timers` with `tests/e2e`, and the cover half of `docs/e2e/webrtc-e2e`. Their recorded results stay in the history.
 - **Docs.** `docs/getting-started.md` is now the guide to the entry points, identity and purge; the README, `SECURITY.md`, `ROADMAP.md`, `docs/references.md`, `docs/protocol-v4-security.md` and `docs/e2e/README.md` lose their named-room sections. `docs/wire-format.md` loses the frames only named rooms sent (tags 3, 4, 6, 8 and 9); `docs/getting-started.md` and the README describe the identity-only database and the purge. The README now opens by saying what the SDK is: the identity (`p2party`), `p2party/room` and `p2party/session`. `docs/protocol-v4-security.md` describes protocol 4 as `p2party/session` and the rooms' links use it, and points to `docs/one-room.md` for what each party of a room learns; its mesh sections (durable resume, scheduled cover, signaling v5 rosters, `purgeRoom`) are gone. Historical design records that name removed calls carry a note saying so.
 
-## 0.24.0-room.6 (pre-release)
+### Changes verified in 0.24.0-room.6
 
 A reload keeps its seat, and the wording, links and lookup rules the site asked for. **Invitation, storage and API break** against 0.24.0-room.5: room links begin `p2party-group-blind-v5.` and reload handoffs live under `p2party.groupReload.v4`, so links and handoffs of earlier releases are retired; `isRetiredRollingInvite` is gone. Needs p2party-server 0.13.0 with relay addresses in its descriptor (`fix/door-review-server`, 8452386 or later): descriptors name signaling protocol 8.
 
@@ -64,7 +86,7 @@ A reload keeps its seat, and the wording, links and lookup rules the site asked 
 - **The relay check closes a direct link on one network (measured, open).** `tests/browser/roomMdns.browser.mjs` runs a room of two in Chromium as shipped, which names its local addresses by mDNS name. The member's checks reach the coordinator before the coordinator has the member's candidates, so the coordinator's selected remote is peer-reflexive, and Chromium shows no address for it: the peer-reflexive rule of the relay check (M3) cannot tell this peer from one behind an operator's relay, and closes the link as soon as it is up. In 4 runs of 4 (both ends resolving the other's names, or only the member) the admission failed with "The new membership was not confirmed". Any exception the browser could check (an mDNS name the peer named, a private address) is one a peer behind a relay can claim too, so the rule is unchanged here; how it should treat this case is the room's decision. The harness gained `mdns`, with names resolved per page.
 - **Where a reload during a join by words spends its time (measured, unchanged).** `tests/browser/roomWordsReload.browser.mjs` repeats the site's case: everything the arrival's first room link brings arrives 4 s late, and the page reloads as it knocks, once its room opened, or once it answered the room's offer. A join by words then takes 28.4 s with or without a reload: the arrival waits on about seven of the room's messages in turn (20 s of them in the link's handshake before the room adds it). A reload after the arrival answered but before its link was up adds 15 s: the room admits one arrival at a time, and the gone page's link holds that admission until the browser declares the connection failed; the door session's end does not cut it short, because the link, not the carrier, decides an admission. The harness gained the site's `hold` and a words join's reload handoff.
 
-## 0.24.0-room.5 (pre-release)
+### Changes verified in 0.24.0-room.5
 
 Fixes for the SDK findings of the second security review of the doors (6 December 2026). **API and wire break** against 0.24.0-room.4: only the coordinator turns the door on (`setDoor(true)` throws for anyone else, and verifiers refuse a door change that names another member), and `door-request` carries only `rotate` or `off`. Needs p2party-server 0.13.0 (`fix/door-review-server`), whose grant and holder fixes are the server half of M3 and M4.
 
@@ -79,7 +101,7 @@ Fixes for the SDK findings of the second security review of the doors (6 Decembe
 - **The relay grant waits for the holder's acceptance.** An arrival that asks for its operator's relay before the holder's acceptance reached the server gets `invalid_account`; it now asks again after 0.2, 0.4, 0.8 and 1.6 s. Any other refusal, `relay_busy` included, leaves the attempt direct and is reported as the new entry step `direct`. The docs describe the server's grant rules of 0.13.0: per source, holders only with an accepted knock open, arrivals only while their socket stays open, revoked when it closes.
 - **Tests (L8).** A known-answer vector for the typed door's keys computed with Node's own Argon2id and HKDF; tests that kill the offer-digest, hello-binding, stall-penalty, charge and `DoorUnanswered` mutants (`sealedLane` is exported for the one that plays a lying coordinator); the R2 check covers every member but the coordinator. The envelope test that failed under load pins its clock.
 
-## 0.24.0-room.4 (pre-release)
+### Changes verified in 0.24.0-room.4
 
 **Wire, storage, invitation and API breaks** against 0.24.0-room.3: membership records are version 6, so rooms, saved rooms and links made before this release are retired (`p2party-private-group-v5.` and `p2party-group-blind-v3.` links show the retired notice).
 
@@ -104,7 +126,7 @@ Fixes for the SDK findings of the second security review of the doors (6 Decembe
 - `createRollingSigner` and the door key of a link import an Ed25519 seed through one helper (`ed25519PrivateKey`, PKCS#8 per RFC 8410); the connection certificate of every room link comes from `newLinkCertificate()`.
 - A door record's key is read with the platform's base64url decoder (`Uint8Array.fromBase64`), like every other door byte field.
 
-## 0.24.0-room.3 (pre-release)
+### Changes verified in 0.24.0-room.3
 
 **Wire and API breaks** against 0.24.0-room.2: the door exchange, the room's `welcome` record and the door errors changed. Needs p2party-server with signaling protocol 8 on `/ws` (its cutover release).
 
@@ -121,7 +143,7 @@ Fixes for the SDK findings of the second security review of the doors (6 Decembe
 - **Door errors have stable codes.** `DoorAbsent`, `DoorPinRefused`, `DoorSquatted`, `DoorCoordinatorUnproven` and the new `DoorNotCurrent` and `LinkTooOld` are `IntroductionError`s with a `problem` code and the wording of `connectionProblemWords`.
 - **Door sockets use `/ws`.** The server speaks protocol 8 on every socket; the `?protocol=8` query is gone.
 
-## 0.24.0-room.2 (pre-release)
+### Changes verified in 0.24.0-room.2
 
 Fixes for the independent security review of the words-and-PIN door (5 December 2026). **Wire, storage and API breaks** against 0.24.0-room.1: the door exchange, invitation links and the room checkpoint changed, and `createOneRoomDoor` takes no name. [What changed and why](docs/one-room.md#after-the-door-review-0240-room2)
 
@@ -137,7 +159,7 @@ Fixes for the independent security review of the words-and-PIN door (5 December 
 - **One content layer.** The shared-body sealing helpers are removed; `GroupEnvelopeSession` seals for one recipient only.
 - The browser door test uses STUN from two operators and fails if a private member sends the door's operator one request; R2 checks every description and candidate a PIN entrant applies.
 
-## 0.24.0-room.1 (pre-release)
+### Changes verified in 0.24.0-room.1
 
 - **The words-and-PIN door (one room, stage 4).** A room's members may open a door that people enter by typing two words and a PIN. One member holds it on a signaling server that speaks protocol 8; the server keeps that member's socket and never the member list. [Room API](docs/room-api.md#the-words-and-pin-door) · [Design and wire](docs/one-room.md)
   - `p2party/session`: `deriveOneRoomDoor` and `createOneRoomDoor` derive the door's PIN key, locator and locator commitment from the words (domain `p2party/one-room/v1`); the locator depends on the PIN, so a wrong PIN finds no door. `pickForRoom` ranks a signed directory's signal instances for a room by rendezvous hashing over SHA-512.
@@ -150,7 +172,7 @@ Fixes for the independent security review of the words-and-PIN door (5 December 
 - `P2PartySession.exportSecret`, `SESSION_CELL_PLAINTEXT_BYTES`, `GroupContentKey.receipt` and an advertisement target of one prekey are new in `p2party/session`.
 - `p2party/room` came from the p2party.com website, and its modules are now Apache-2.0 like the rest of the SDK.
 
-## 0.24.0-room.0 (pre-release)
+### Changes verified in 0.24.0-room.0
 
 - New entry point `p2party/room`: the peer-hosted room, moved from the p2party.com website with its tests, unchanged in behaviour. It holds the certified rolling member list, seat pauses, per-recipient envelopes, recovery through members, the send window, invitation links, introductions through stores, operators and volunteers, address lookup and reload checkpoints. The application supplies the WASM bytes, the native ML-DSA and SLH-DSA signer, its algorithm policy, its invitation origin and its introduction service through `configureRoom`. [Room API](docs/room-api.md)
 - The room ships one ES module per source file under `lib/room/`, and `package.json` marks them free of side effects, so a bundler splits the room like application code. It reaches the store-free session through `p2party/session`, which now also exports `isSigningProofHex`.

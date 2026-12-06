@@ -12,7 +12,7 @@ import { MESSAGE_LEN } from "../protocol/wire";
 // unavailable channel.
 export const MAX_BUFFERED_AMOUNT = 16 * MESSAGE_LEN;
 
-// ── Blind-rendezvous prototype data channel (prototype/webrtcProvider.ts) ────
+// ── Blind-rendezvous prototype data channel (webrtcProvider.ts) ──────────────
 // Inbound bounds, one pair per lane. A remote endpoint may speak before local
 // certificate verification or session startup completes, and a reader may fall
 // behind its peer, so what arrives with no reader waiting is queued, up to these
@@ -27,8 +27,7 @@ export const PROTOTYPE_CONTROL_LANE_MAX_FRAMES = 16;
 export const PROTOTYPE_APP_LANE_HIGH_WATER_BYTES = 16 * 1024 * 1024;
 export const PROTOTYPE_APP_LANE_MAX_FRAMES = 1024;
 // How long a graceful `stop()` of a prototype run waits for the data channel's
-// send buffer to drain before it closes the channel anyway. The same 5 s as the
-// default of `src/utils/drainAndClose.ts`.
+// send buffer to drain before it closes the channel anyway: 5 s.
 export const PROTOTYPE_STOP_DRAIN_TIMEOUT_MS = 5_000;
 
 // ── Sender waits (handleSendMessage.ts, reconcile.ts) ───────────────────────
@@ -41,7 +40,7 @@ export const PROTOTYPE_STOP_DRAIN_TIMEOUT_MS = 5_000;
 export const SEND_BUFFER_LOW_THRESHOLD = MAX_BUFFERED_AMOUNT / 2;
 
 // ── Blind-rendezvous prototype store, client and carrier runtime ────────────
-// (prototype/store/*, prototype/storeClient.ts, prototype/carrierRuntime.ts)
+// (server/store/*, storeClient.ts, carrierRuntime.ts)
 //
 // How far behind the clock a carrier runtime's schedule catches up, in windows.
 // A page suspended for longer gives the older windows up whole and reports

@@ -29,7 +29,7 @@
  *      evidence. A selected-contact run ends its edge before the handshake.
  *   3. NOTHING HERE IS NODE. This module is bundled for the browser with
  *      `bun build --target=browser`, so it may not import `node:*`, the Redux
- *      layer, or anything under `prototype/store/` (which reaches for
+ *      layer, or the store server in `server/store/` (which reaches for
  *      `node:fs` and `bun:sqlite`). The store is spoken to over `fetch` and
  *      nothing else.
  *

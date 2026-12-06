@@ -9,15 +9,11 @@ import { hasRelayCandidate } from "../net/directIce";
  * that channel to the store-free protocol-v4 session API as a
  * `HandshakeTransport`.
  *
- * BROWSER ONLY. Nothing here may import the Redux store, `src/api/**`,
- * `src/reducers/**` or anything under `prototype/store/`: the prototype's
- * browser bundle is built from this module and must stay free of the app's
- * state machinery. `verifyCertificates` therefore *copies* the certificate
- * comparison of `src/session/handleHandshake.ts` (`verifyDtlsFingerprints`)
- * rather than importing it — that function reaches the store through its
- * `IRTCPeerConnection` wrappers. Its one runtime import is
- * `src/protocol/wire.ts`, which imports only `cryptography/interfaces`; the
- * rest are types, which `verbatimModuleSyntax` erases at build time.
+ * BROWSER ONLY. Nothing here may import the store server in `server/store/`:
+ * the prototype's browser bundle is built from this module. Its runtime
+ * imports are two network helpers (`net/iceObservation`, `net/directIce`) and
+ * this directory's constants; the rest are types, which
+ * `verbatimModuleSyntax` erases at build time.
  *
  * Three properties of this file are load-bearing, and each one has cost a
  * debugging session before:

@@ -16,8 +16,8 @@ const {
   MLKEM_NATIVE_COMMIT,
   MLKEM_NATIVE_SOURCE_TREE_SHA512,
   MLKEM_WRAPPER_SHA512,
+  assertSourcePins,
   listFiles,
-  digestFiles,
 } = require("./cryptoSourcePins.js");
 
 const buildPath = path.join(process.cwd(), "src", "crypto");
@@ -89,12 +89,6 @@ const mlkemIncludePath = path.join(
   "mlkem-native",
   "mlkem",
 );
-const mlkemWrapperFiles = [512, 768, 1024]
-  .flatMap((parameterSet) => [
-    `mlkem${parameterSet}.c`,
-    `mlkem${parameterSet}.h`,
-  ])
-  .sort();
 const typesPath = path.join(process.cwd(), "scripts", "libcrypto.d.ts");
 const types = fs.readFileSync(typesPath);
 const buildMode =
@@ -116,13 +110,6 @@ const run = (command, args, options = {}) =>
 
 const capture = (command, args, options = {}) =>
   run(command, args, { ...options, capture: true }).trim();
-
-const assertEqual = (actual, expected, description) => {
-  if (actual !== expected)
-    throw new Error(
-      `${description} mismatch: expected ${expected}, received ${actual}`,
-    );
-};
 
 const sha = (algorithm, bytes, encoding = "hex") =>
   crypto.createHash(algorithm).update(bytes).digest(encoding);
@@ -285,51 +272,7 @@ const emccArgs = [
 ];
 
 try {
-  assertEqual(
-    digestFiles(hqcSourceRoot, listFiles(hqcSourceRoot)),
-    HQC_SOURCE_TREE_SHA512,
-    "HQC v5.1.0 portable source",
-  );
-  assertEqual(
-    digestFiles(buildPath, ["hqc5.c"]),
-    HQC_WRAPPER_SHA512,
-    "p2party HQC wrapper",
-  );
-  assertEqual(
-    digestFiles(buildPath, [hqcGf2xReplacement]),
-    HQC_GF2X_REPLACEMENT_SHA512,
-    "p2party HQC gf2x replacement",
-  );
-  const mlkemSourceTreeSha512 = digestFiles(
-    mlkemIncludePath,
-    listFiles(mlkemIncludePath),
-  );
-  const mlkemWrapperSha512 = digestFiles(buildPath, mlkemWrapperFiles);
-  assertEqual(
-    mlkemSourceTreeSha512,
-    MLKEM_NATIVE_SOURCE_TREE_SHA512,
-    "mlkem-native vendored source tree SHA-512",
-  );
-  assertEqual(
-    mlkemWrapperSha512,
-    MLKEM_WRAPPER_SHA512,
-    "p2party ML-KEM wrapper SHA-512",
-  );
-
-  const resolvedCommit = capture("git", [
-    "-C",
-    libsodiumRepositoryPath,
-    "rev-parse",
-    `${LIBSODIUM_COMMIT}^{commit}`,
-  ]);
-  const resolvedTree = capture("git", [
-    "-C",
-    libsodiumRepositoryPath,
-    "rev-parse",
-    `${LIBSODIUM_COMMIT}^{tree}`,
-  ]);
-  assertEqual(resolvedCommit, LIBSODIUM_COMMIT, "libsodium commit");
-  assertEqual(resolvedTree, LIBSODIUM_TREE, "libsodium tree");
+  assertSourcePins(process.cwd());
 
   fs.mkdirSync(libsodiumSourcePath);
   const sourceArchive = execFileSync(
@@ -453,8 +396,8 @@ try {
       mlkemNative: {
         release: "v2.1.0",
         commit: MLKEM_NATIVE_COMMIT,
-        sourceTreeSha512: mlkemSourceTreeSha512,
-        wrapperSha512: mlkemWrapperSha512,
+        sourceTreeSha512: MLKEM_NATIVE_SOURCE_TREE_SHA512,
+        wrapperSha512: MLKEM_WRAPPER_SHA512,
         backend: "portable-c",
         parameterSets: [512, 768, 1024],
         multilevel: {

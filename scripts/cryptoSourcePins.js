@@ -1,3 +1,4 @@
+const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -18,6 +19,15 @@ const HQC_WRAPPER_SHA512 =
 // src/crypto/hqc5_gf2x.c, compiled in place of upstream src/ref/gf2x.c.
 const HQC_GF2X_REPLACEMENT_SHA512 =
   "b0ca17823cbf34df36fa8bf38980f5feec98c3613645d59b2bff47c7ea096537be24313bb4948f87978f0c9e3e0b188c6f30e6038d74b40f03e1f0e4edad9048";
+// src/crypto/wordlist.json, the BIP39 English wordlist (plain SHA-512).
+const ENGLISH_WORDLIST_SHA512 =
+  "c0143ee33fc59956e5de5049a1c95e953d4b1d57ce963c51dc6ed0f1f998cb3350ff21243f90e6ecc3ec8eab89d2281cd9e508eb471950b17a66510c5c67b4eb";
+const MLKEM_WRAPPER_FILES = [512, 768, 1024]
+  .flatMap((parameterSet) => [
+    `mlkem${parameterSet}.c`,
+    `mlkem${parameterSet}.h`,
+  ])
+  .sort();
 
 const listFiles = (root, current = root) =>
   fs
@@ -44,7 +54,100 @@ const digestFiles = (root, relativePaths) => {
   return hash.digest("hex");
 };
 
+/**
+ * Every pinned source of the WASM build under `root` (the repository), each
+ * as `{ description, actual, expected }`. A file that cannot be read has the
+ * error as `actual`. The libsodium pins resolve the pinned commit in the
+ * `libsodium` checkout; pass `{ libsodium: false }` where there is none.
+ */
+const sourcePinChecks = (root, { libsodium = true } = {}) => {
+  const cryptoRoot = path.join(root, "src", "crypto");
+  const hqcRoot = path.join(cryptoRoot, "vendor", "hqc");
+  const mlkemRoot = path.join(cryptoRoot, "vendor", "mlkem-native", "mlkem");
+  const git = (revision) =>
+    execFileSync(
+      "git",
+      ["-C", path.join(root, "libsodium"), "rev-parse", revision],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    ).trim();
+  const pins = [
+    [
+      "HQC v5.1.0 portable source",
+      () => digestFiles(hqcRoot, listFiles(hqcRoot)),
+      HQC_SOURCE_TREE_SHA512,
+    ],
+    [
+      "p2party HQC wrapper",
+      () => digestFiles(cryptoRoot, ["hqc5.c"]),
+      HQC_WRAPPER_SHA512,
+    ],
+    [
+      "p2party HQC gf2x replacement",
+      () => digestFiles(cryptoRoot, ["hqc5_gf2x.c"]),
+      HQC_GF2X_REPLACEMENT_SHA512,
+    ],
+    [
+      "mlkem-native vendored source tree SHA-512",
+      () => digestFiles(mlkemRoot, listFiles(mlkemRoot)),
+      MLKEM_NATIVE_SOURCE_TREE_SHA512,
+    ],
+    [
+      "p2party ML-KEM wrapper SHA-512",
+      () => digestFiles(cryptoRoot, MLKEM_WRAPPER_FILES),
+      MLKEM_WRAPPER_SHA512,
+    ],
+    [
+      "BIP39 English wordlist",
+      () =>
+        crypto
+          .createHash("sha512")
+          .update(fs.readFileSync(path.join(cryptoRoot, "wordlist.json")))
+          .digest("hex"),
+      ENGLISH_WORDLIST_SHA512,
+    ],
+    ...(libsodium
+      ? [
+          [
+            "libsodium commit",
+            () => git(`${LIBSODIUM_COMMIT}^{commit}`),
+            LIBSODIUM_COMMIT,
+          ],
+          [
+            "libsodium tree",
+            () => git(`${LIBSODIUM_COMMIT}^{tree}`),
+            LIBSODIUM_TREE,
+          ],
+        ]
+      : []),
+  ];
+  return pins.map(([description, digest, expected]) => {
+    let actual;
+    try {
+      actual = digest();
+    } catch (error) {
+      actual = String(error?.message ?? error);
+    }
+    return { description, actual, expected };
+  });
+};
+
+/** Throw on the first pinned source that differs from its pin. */
+const assertSourcePins = (root, options) => {
+  for (const { description, actual, expected } of sourcePinChecks(
+    root,
+    options,
+  ))
+    if (actual !== expected)
+      throw new Error(
+        `${description} mismatch: expected ${expected}, received ${actual}`,
+      );
+};
+
 module.exports = {
+  ENGLISH_WORDLIST_SHA512,
   HQC_COMMIT,
   HQC_GF2X_REPLACEMENT_SHA512,
   HQC_SOURCE_TREE_SHA512,
@@ -53,7 +156,10 @@ module.exports = {
   LIBSODIUM_TREE,
   MLKEM_NATIVE_COMMIT,
   MLKEM_NATIVE_SOURCE_TREE_SHA512,
+  MLKEM_WRAPPER_FILES,
   MLKEM_WRAPPER_SHA512,
+  assertSourcePins,
   listFiles,
   digestFiles,
+  sourcePinChecks,
 };

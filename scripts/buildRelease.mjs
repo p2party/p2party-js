@@ -39,11 +39,8 @@ const {
   MLKEM_NATIVE_COMMIT: expectedMlkemNativeCommit,
   MLKEM_NATIVE_SOURCE_TREE_SHA512: expectedMlkemNativeSourceTreeSha512,
   MLKEM_WRAPPER_SHA512: expectedMlkemWrapperSha512,
-  digestFiles,
-  listFiles,
+  assertSourcePins,
 } = cryptoSourcePins;
-const expectedRoomWordlistSha512 =
-  "c0143ee33fc59956e5de5049a1c95e953d4b1d57ce963c51dc6ed0f1f998cb3350ff21243f90e6ecc3ec8eab89d2281cd9e508eb471950b17a66510c5c67b4eb";
 const releaseRoot = mkdtempSync(
   path.join(realpathSync(tmpdir()), "p2party-release-"),
 );
@@ -610,38 +607,11 @@ try {
   mkdirSync(path.join(stageRoot, "docs", "assets"), { recursive: true });
   mkdirSync(path.join(stageRoot, "examples"), { recursive: true });
 
-  const mlkemSourceRoot = path.join(
-    projectRoot,
-    "src",
-    "crypto",
-    "vendor",
-    "mlkem-native",
-    "mlkem",
-  );
-  if (
-    digestFiles(mlkemSourceRoot, listFiles(mlkemSourceRoot)) !==
-    expectedMlkemNativeSourceTreeSha512
-  )
-    fail("the vendored mlkem-native source tree does not match its pin");
-  const mlkemBuildRoot = path.join(projectRoot, "src", "crypto");
-  const mlkemWrapperFiles = [512, 768, 1024]
-    .flatMap((parameterSet) => [
-      `mlkem${parameterSet}.c`,
-      `mlkem${parameterSet}.h`,
-    ])
-    .sort();
-  if (
-    digestFiles(mlkemBuildRoot, mlkemWrapperFiles) !==
-    expectedMlkemWrapperSha512
-  )
-    fail("the p2party ML-KEM wrappers do not match their pin");
-  if (
-    sha(
-      "sha512",
-      readFileSync(path.join(projectRoot, "src", "crypto", "wordlist.json")),
-    ) !== expectedRoomWordlistSha512
-  )
-    fail("the BIP39 English room wordlist does not match its pin");
+  try {
+    assertSourcePins(projectRoot);
+  } catch (error) {
+    fail(error.message);
+  }
 
   const nodeMajor = Number.parseInt(process.versions.node, 10);
   if (nodeMajor !== expectedNodeMajor)

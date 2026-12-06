@@ -359,8 +359,12 @@ describe("the npm job", () => {
 
   /** The step against an npm that holds `held` for the version (an
    * integrity, or "missing" / "no package" / "unreadable"); `staging` is how
-   * npm stage publish exits. */
-  const runStage = (held: string, { version = "0.1.0", staging = 0 } = {}) => {
+   * npm stage publish exits; `named` is how npm answers whether the package
+   * exists, when it has the package ("unreadable": no answer). */
+  const runStage = (
+    held: string,
+    { version = "0.1.0", staging = 0, named = "readable" } = {},
+  ) => {
     const dir = mkdtempSync(join(tmpdir(), "p2party-npm-stage-"));
     try {
       const tarball = `p2party-rooms-${version}.tgz`;
@@ -376,6 +380,7 @@ describe("the npm job", () => {
 fi
 if [ "$1" = view ]; then
   if [ "$STUB_HELD" = "no package" ]; then echo '${E404}'; exit 1; fi
+  if [ "$STUB_NAMED" = unreadable ]; then echo '{"error":{"code":"ETIMEDOUT"}}'; exit 1; fi
   echo '"@p2party/rooms"'; exit 0
 fi
 if [ "$1 $2" = "stage publish" ]; then
@@ -397,6 +402,7 @@ exit 99`,
           STUB_HELD: held,
           STUB_LOG: log,
           STUB_STAGING: String(staging),
+          STUB_NAMED: named,
         },
       });
       return {
@@ -447,11 +453,33 @@ exit 99`,
     expect(output).toContain("run this job again");
   });
 
-  test("a version npm is still processing fails, saying to run it again", () => {
+  test("a version npm will not stage again (E409) fails, naming both causes", () => {
+    // npm is still processing a new package's first publish, or the version
+    // is staged already: npm view lists a staged version only once the owner
+    // approves it, so a re-run before then tries to stage it again.
     const { status, output } = runStage("missing", { staging: 409 });
     expect(status).not.toBe(0);
-    expect(output).toContain("Run this job again in a few minutes");
+    expect(output).toContain(
+      "still be processing this package's first publish",
+    );
+    expect(output).toContain("run this job again in a few minutes");
+    expect(output).toContain(
+      "already staged and waits for approval on npmjs.com",
+    );
     expect(output).not.toContain("is not on npm yet");
+  });
+
+  test("a package npm cannot be asked about is not taken for a first version", () => {
+    const { status, output, staged } = runStage("missing", {
+      named: "unreadable",
+      staging: 1,
+    });
+    expect(status).not.toBe(0);
+    expect(output).toContain(
+      "npm could not be asked whether @p2party/rooms exists",
+    );
+    expect(output).not.toContain("is not on npm yet");
+    expect(staged).toBe("");
   });
 
   test("an npm that cannot be read is not taken for a missing version", () => {

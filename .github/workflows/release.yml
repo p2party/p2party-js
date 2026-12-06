@@ -217,6 +217,8 @@ jobs:
   # version of a package cannot be staged: npm has no package and no trusted
   # publisher for it yet, so this job fails, harmlessly, until the owner
   # publishes that version by hand and runs it again (docs/releasing.md).
+  # npm lists a staged version only once it is approved, so a run before
+  # then finds no version and tries to stage it again: npm refuses (E409).
   npm:
     name: npm
     needs: build
@@ -287,15 +289,24 @@ jobs:
             echo "::error::npm could not be asked about ${spec}; nothing was staged."
             exit 1
           fi
+          # A first version: npm has no package of this name (E404), not
+          # merely no answer.
           first=no
-          npm view "@p2party/${PACKAGE}" name --json > /dev/null 2>&1 || first=yes
+          if ! npm view "@p2party/${PACKAGE}" name --json > "$answer" 2> /dev/null; then
+            if [ "$(jq -r '.error.code // empty' "$answer" 2> /dev/null)" != "E404" ]; then
+              cat "$answer" >&2
+              echo "::error::npm could not be asked whether @p2party/${PACKAGE} exists; nothing was staged."
+              exit 1
+            fi
+            first=yes
+          fi
           staging="$(mktemp)"
           if npm stage publish "./${tarball}" --tag latest --access public 2>&1 | tee "$staging"; then
             echo "Staged ${spec} under latest: approve it on npmjs.com."
             exit 0
           fi
           if grep -q "E409" "$staging"; then
-            echo "::error::npm already has ${spec} but does not list it yet: npm processes a new package for a few minutes after its first publish. Run this job again in a few minutes; it then compares npm's bytes with this release's."
+            echo "::error::npm already has ${spec} but does not list it (E409), for one of two reasons. npm may still be processing this package's first publish, which takes a few minutes: run this job again in a few minutes. Or ${spec} is already staged and waits for approval on npmjs.com, since npm lists a staged version only once it is approved: approve or reject it there. Once npm lists the version, this job compares its bytes with this release's (docs/releasing.md)."
           elif [ "$first" = yes ]; then
             echo "::error::@p2party/${PACKAGE} is not on npm yet, so this first version cannot be staged: there is no package and no trusted publisher (E401). This failure is expected and harmless: the GitHub release and the CDN do not wait for this job. Publish this version by hand from the GitHub release (docs/releasing.md, The first version of a package), connect the trusted publisher, then run this job again: it finds the same bytes on npm and passes."
           else

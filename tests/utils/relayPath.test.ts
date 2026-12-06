@@ -8,7 +8,6 @@ import {
   createSignalingRelayIssuer,
   handleRelayReply,
 } from "../../src/utils/signalingRelayIssuer";
-import type { KeyPair } from "../../src/reducers/keyPairSlice";
 
 const grant = {
   urls: ["turn:localhost:5348?transport=udp"],
@@ -452,7 +451,7 @@ test("the named issuer ties the signed grant to the proved socket, account and r
     publicKey: "key",
     peerId: "peer",
     challengeId: "verified-generation",
-  } as KeyPair;
+  };
   let signatureInput = "";
   let closing: (() => void) | undefined;
   const issuer = createSignalingRelayIssuer({

@@ -1,11 +1,5 @@
-/** Parse named room and blind room invitations without crossing their transport namespaces. */
+/** Parse and encode blind room invitations (`v4.`). */
 
-import {
-  decodeRoomInviteFragment,
-  ROOM_INVITE_VERSION,
-  decodeRoomCapabilityBase64Url,
-  encodeRoomCapabilityBase64Url,
-} from "../roomInvite";
 import { base64urlNoPad, base64urlNoPadDecode } from "./derivations";
 import {
   copyBlindDefaultPolicy,
@@ -27,11 +21,6 @@ export const BLIND_ROOM_INVITE_PREFIX = "v4.";
  */
 export const MAX_INVITE_POLICY_BYTES = 512;
 
-export type SignalingRoomInviteV3 = {
-  version: typeof ROOM_INVITE_VERSION;
-  capability: Uint8Array;
-};
-
 export type BlindRoomInviteV4 =
   | { version: 4; form: "default"; capability: Uint8Array }
   | {
@@ -41,30 +30,12 @@ export type BlindRoomInviteV4 =
       roomPolicy: RoomPolicyV4;
     };
 
-export type ParsedRoomInvite = SignalingRoomInviteV3 | BlindRoomInviteV4;
 
 export class RoomInviteParseError extends Error {
   override readonly name = "RoomInviteParseError";
 
   constructor(message: string) {
     super(`roomInvite: ${message}`);
-  }
-}
-
-/**
- * Thrown when a current signaling invitation is executed in a build without the optional
- * legacy-signaling adapter. It is raised before any adapter or network work
- * and before capability or identity disclosure, and it never reinterprets a signaling invitation as blind.
- */
-export class LegacySignalingAdapterUnavailableError extends Error {
-  override readonly name = "LegacySignalingAdapterUnavailableError";
-  readonly code = "legacy-signaling-adapter-unavailable";
-  readonly inviteVersion = ROOM_INVITE_VERSION;
-
-  constructor() {
-    super(
-      "This build has no legacy-signaling adapter, so this signaling invitation cannot be joined.",
-    );
   }
 }
 
@@ -91,6 +62,7 @@ const fail = (message: string): never => {
   throw new RoomInviteParseError(message);
 };
 
+const CAPABILITY_BYTES = 32;
 const CAPABILITY_COMPONENT_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 const POLICY_COMPONENT_PATTERN = /^[A-Za-z0-9_-]+$/u;
 
@@ -103,23 +75,12 @@ const stripLeadingHash = (value: string): string =>
  * A leading `#` is accepted here and only here; it is not part of the
  * canonical invitation.
  */
-export const parseRoomInvite = (fragment: string): ParsedRoomInvite => {
+export const parseRoomInvite = (fragment: string): BlindRoomInviteV4 => {
   if (typeof fragment !== "string") fail("invitation must be a string");
   const value = stripLeadingHash(fragment);
-
-  if (value.startsWith(BLIND_ROOM_INVITE_PREFIX))
-    return parseBlindRoomInviteV4(value);
-
-  try {
-    return {
-      version: ROOM_INVITE_VERSION,
-      capability: decodeRoomInviteFragment(value),
-    };
-  } catch (error) {
-    throw new RoomInviteParseError(
-      error instanceof Error ? error.message : "Unsupported room invitation",
-    );
-  }
+  if (!value.startsWith(BLIND_ROOM_INVITE_PREFIX))
+    fail("Unsupported room invitation");
+  return parseBlindRoomInviteV4(value);
 };
 
 const parseBlindRoomInviteV4 = (value: string): BlindRoomInviteV4 => {
@@ -131,8 +92,13 @@ const parseBlindRoomInviteV4 = (value: string): BlindRoomInviteV4 => {
   const [capabilityComponent, policyComponent] = components;
   if (!CAPABILITY_COMPONENT_PATTERN.test(capabilityComponent))
     fail("v4 capability must be exactly 43 unpadded base64url characters");
-  // The deployed decoder also rejects alternate encodings of the same 32 bytes.
-  const capability = decodeRoomCapabilityBase64Url(capabilityComponent);
+  const capability = base64urlNoPadDecode(capabilityComponent);
+  // Alternate encodings of the same 32 bytes are refused.
+  if (
+    capability.length !== CAPABILITY_BYTES ||
+    base64urlNoPad(capability) !== capabilityComponent
+  )
+    fail("v4 capability is not canonically encoded");
 
   if (policyComponent === undefined)
     return { version: 4, form: "default", capability };
@@ -157,8 +123,13 @@ const parseBlindRoomInviteV4 = (value: string): BlindRoomInviteV4 => {
 /** The capability-only default fragment: `v4.<43-character-base64url>`. */
 export const encodeBlindRoomInviteV4Default = (
   capability: Uint8Array,
-): string =>
-  `${BLIND_ROOM_INVITE_PREFIX}${encodeRoomCapabilityBase64Url(capability)}`;
+): string => {
+  if (!(capability instanceof Uint8Array))
+    fail("capability must be a Uint8Array");
+  if (capability.length !== CAPABILITY_BYTES)
+    fail(`capability must be ${String(CAPABILITY_BYTES)} bytes`);
+  return `${BLIND_ROOM_INVITE_PREFIX}${base64urlNoPad(capability)}`;
+};
 
 /**
  * The policy-bearing fragment used by the advanced-room flow, so a PIN, PQ, or

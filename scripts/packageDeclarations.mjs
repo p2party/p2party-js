@@ -175,18 +175,11 @@ export const validatePackageDeclarations = ({
 import p2party from "p2party";
 import * as session from "p2party/session";
 import * as room from "p2party/room";
-type CryptoModule = NonNullable<Parameters<typeof p2party.sign>[2]>;
-declare const crypto: CryptoModule;
-const memory: WebAssembly.Memory = crypto.wasmMemory;
-const pointer: number = crypto._malloc(32);
-crypto._free(pointer);
-const signature: Promise<Uint8Array> = p2party.sign(new Uint8Array(), new Uint8Array(64), crypto);
+const status: Promise<{ publicKey: string }> = p2party.getIdentityBackupStatus();
 const environment: room.RoomEnvironment = { publicOrigin: "https://example.org" };
-void [p2party, session, room, environment, memory, signature];
-// @ts-expect-error The public crypto API must retain real types, not any.
-p2party.sign("invalid", new Uint8Array(64));
-// @ts-expect-error Inherited allocation methods must remain typed.
-crypto._malloc("invalid");
+void [p2party, session, room, environment, status];
+// @ts-expect-error The public API must retain real types, not any.
+void p2party.restoreIdentityFromMnemonic(42);
 `,
   );
   const standardLibRoot = path.dirname(
@@ -241,9 +234,7 @@ crypto._malloc("invalid");
     fixture,
     readFileSync(fixture, "utf8") +
       `
-const upstream: EmscriptenModule = crypto;
-type Assert<T extends true> = T;
-type AllInheritedMembersRemain = Assert<Exclude<keyof EmscriptenModule, keyof CryptoModule> extends never ? true : false>;
+declare const upstream: EmscriptenModule;
 void upstream;
 `,
   );

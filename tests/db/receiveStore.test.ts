@@ -33,7 +33,6 @@ import { getDB } from "../../src/db/src/getDB";
 import { buildReceiveManifest } from "../../src/db/receiveManifest";
 import { fakeOpfs } from "./fakeOpfs";
 import { installFakeClock, untilTurns } from "./fakeClock";
-import { deleteRoomDataTerminal } from "../../src/api/webrtc/deleteRoomData";
 import {
   CHUNK_LEN,
   RECEIVE_VERIFY_PROGRESS_BYTES,
@@ -52,7 +51,6 @@ import type {
 } from "../../src/db/types";
 import type { ReceiveActivity } from "../../src/db/outboxTypes";
 import type { FakeOpfsHooks, FakeOpfsStats } from "./fakeOpfs";
-import type { DeleteRoomDataDependencies } from "../../src/api/webrtc/deleteRoomData";
 
 import fixture from "./fixtures/receive-progress-0.14.10.json";
 
@@ -138,25 +136,10 @@ const settle = async (
     ])
   ).result;
 
-// The room delete's storage calls, routed to this worker exactly as its
-// production dependencies route them (src/api/webrtc/deleteRoomData.ts).
 const workerResult = async (method: string, args: unknown[]) => {
   const reply = await callWorker(method, args);
   if (reply.error !== undefined) throw new Error(String(reply.error));
   return reply.result;
-};
-const workerRoomDelete: DeleteRoomDataDependencies = {
-  getMessages: async (roomId) =>
-    (await workerResult("getDBRoomMessageData", [roomId])) as MessageData[],
-  deleteRoomRecord: async (roomId) => {
-    await workerResult("deleteDBUniqueRoom", [roomId]);
-  },
-  deleteReceive: async (merkleRootHex) => {
-    await workerResult("deleteReceiveTransfer", [merkleRootHex]);
-  },
-  deleteOutgoing: async (merkleRootHex) => {
-    await workerResult("deleteDBNewChunk", [{ merkleRootHex }]);
-  },
 };
 
 // Store a file's chunk; when it is the completing one, verify and commit the
@@ -1134,18 +1117,6 @@ describe("no failure leaves a verification behind", () => {
     expect(reply.result).toBe(true);
   });
 
-  test("a room delete during its verification removes the file", async () => {
-    // What disconnectFromRoom with deleteMessages runs.
-    const root = "6d".repeat(64);
-    await deleteMidRead(root, () =>
-      deleteRoomDataTerminal(
-        "00000000-0000-4000-8000-000000000a05",
-        () => undefined,
-        workerRoomDelete,
-      ),
-    );
-  });
-
   test("a purge during its verification removes the file", async () => {
     const root = "6e".repeat(64);
     const reply = (await deleteMidRead(root, () =>
@@ -1274,37 +1245,6 @@ describe("no failure leaves a verification behind", () => {
     await deleteDuringAssembly("b7".repeat(64), () =>
       callWorker("deleteDB", []),
     );
-  });
-
-  test("deleting a room starts no verification", async () => {
-    notices.length = 0;
-    const files = new Map<string, Uint8Array>();
-    const opfs = installOpfs(files);
-    const root = "6f".repeat(64);
-    const room = "00000000-0000-4000-8000-000000000a05";
-    await holdFile(root);
-    const readsBefore = opfs.reads.length;
-    await deleteRoomDataTerminal(room, () => undefined, workerRoomDelete);
-    expect(opfs.list()).toEqual([]);
-
-    // Held files are verified through one queue for the whole worker, in
-    // order. A second held file, queued by a room load, is verified after
-    // anything the delete could have put in that queue: once its outcome is
-    // posted, the queue has run past the delete.
-    const after = "4e".repeat(64);
-    await holdFile(after);
-    await callWorker("getDBRoomMessageData", [room, { verifyHeld: true }]);
-    await untilTurns(() => notices.length > 0);
-    // The delete read the room's rows to delete them, and nothing of its file
-    // was hashed or settled: the only file read back and the only outcome
-    // posted are the second file's.
-    expect(notices).toMatchObject([{ merkleRoot: after, verdict: "match" }]);
-    expect(opfs.reads.slice(readsBefore).map((read) => read.name)).toEqual([
-      after,
-      after,
-      after,
-    ]);
-    expect(opfs.list()).toEqual([after]);
   });
 
   test("verification never creates a file", async () => {

@@ -8,17 +8,13 @@
 
 From **Start a blind chat** on the homepage, send one private invitation using the hosted pair or supply two store addresses. The SDK checks both signed profiles and lets the browsers join in either order. Local encrypted exchanges with delayed joins passed in Chromium, Firefox and WebKit. Two Chromium browsers using separate durable stores exchanged verified messages in **815–920 ms** across four local runs with the compact profile. Each store scan fell from 1,380,336 bytes to **141,296 bytes** per peer. At a simulated 20 Mbit/s, the 145 ms schedule missed read deadlines. A 500 ms interval passed. [Open a blind chat](https://p2party.com/blind-chat/) · [Run the one-tab trial](https://p2party.com/blind-chat/demo/) · [Timing study, earlier research and limits](examples/browser-rendezvous/compact-profile.md)
 
-Named rooms try direct WebRTC first. STUN can help peers discover a reachable address. When a room allows hosted TURN and a direct attempt fails, ordinary messages and files up to 1 MiB can use a short relay grant. [ICE connectivity checks](https://www.rfc-editor.org/rfc/rfc8445)
-
-The SDK uses native typed-array codecs for room hashes and transfer identifiers. File metadata is encoded directly into its fixed-size frame. You can repeat the measurements on your own machine. [Codec benchmark](scripts/bench-wire-codecs.ts) · [Field note](https://p2party.com/blog/recovering-transfers-and-verifying-ledger-moves/#reading-a-signed-payment-without-wasting-a-copy)
-
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-SDK **0.23.0** uses signaling protocol **7**, peer wire protocol **4**, and named room policy **2**. Upgrade the signaling server and clients together. The server verifies an account challenge and sees the room locator and participating identities. Current clients reject retired named invitations before connecting. Re-entering the same name and PIN words on two updated devices opens the same new room.
+Rooms (`p2party/room`) use signaling protocol **8** and peer wire protocol **4**. The named rooms of 0.23.0, which used signaling protocol 7, are removed in 0.24.0-room.7: signaling server 0.13.0 refuses protocol 7.
 [Web client](https://p2party.com) · [Web client source](https://github.com/p2party/p2party.com) · [Signaling server source](https://github.com/p2party/p2party-server) · [Signaling health](https://signaling.p2party.com/health) · [Release verification](docs/e2e/README.md)
 
-Contacts and blocks follow the authenticated contact key across routing changes. Old named rooms, their transfers and their saved cryptographic state belong to their original protocol epoch. A prepared current-format transfer can resume after sender reload. If deletion leaves a file on disk, the SDK reports it and can retry cleanup after restart. Independent security review remains open. [Release notes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+Independent security review remains open. [Release notes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
 Hazel is P2Party’s public testnet for valueless native transfers. Its
 first funded unit was spent with ML-DSA-65 by ethers at height 2 and with
@@ -27,7 +23,7 @@ receipts. Existing wallets can stay offline through the upgrade at height 4
 and use the same backup for their next payment. Rooms work independently of the ledger.
 [Verify both public receipts](docs/testnet-1.md#verify-the-first-public-transfers)
 
-Applications with a peer-coordinated group can send attachments and voice recordings using the same padded file cells and streaming SHA-512 as named rooms. [Files over an existing group connection](docs/session-api.md#files-over-an-existing-group-connection)
+Applications with a peer-coordinated group can send attachments and voice recordings using the same padded file cells and streaming SHA-512 as `p2party/room`. [Files over an existing group connection](docs/session-api.md#files-over-an-existing-group-connection)
 
 Peer-hosted groups can encrypt each message end to end with `createGroupEnvelopes` from `p2party/session`. Each recipient gets a fresh X25519 + ML-KEM-1024 + HQC-5 secret for every message under a single-use prekey it advertised, so a forwarding member that is not a recipient cannot read what it relays. The envelope provides confidentiality and binds each capsule to the sender digest, the recipient, the prekey's generation and identifier and the message ID. It does not authenticate the sender or the body: sign the plaintext and verify that signature after opening, before using the data. Detecting a truncated multi-part message is also the caller's job, for example with a hash of the whole object. A relay that knows a recipient's public prekeys can spend them with bogus capsules; that amounts to dropping the messages, and the caller's re-seal path recovers. [Group envelopes](docs/session-api.md#end-to-end-group-envelopes)
 
@@ -35,75 +31,31 @@ Peer-hosted groups can encrypt each message end to end with `createGroupEnvelope
 
 ## What is shipped
 
-- Named rooms use a WebRTC mesh. Each edge authenticates interactive 3DH and [ML-KEM-1024](https://csrc.nist.gov/pubs/fips/203/final). PIN rooms additionally authenticate with [CPace](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-cpace-21).
-- Each logical outgoing message or file spends one freshly confirmed ML-KEM-1024 and HQC-5 exchange per recipient. An active edge prepares the next exchange ahead of time. An authenticated retransmission of the original transfer can use its existing keys. The combined exchange is a p2party research construction. [Protocol and local measurements](docs/session-api.md#confirmed-messages-and-room-controls)
-- Three chained key-confirmation messages complete the application-layer
-  cryptographic handshake. An `RTCDataChannel` becoming `open` establishes the
-  transport; it is not a substitute for that confirmation.
-- Per-peer [Double Ratchet](https://signal.org/docs/specifications/doubleratchet/)
-  state protects messages after the handshake.
-- Message data travels in fixed 65,490-byte protocol-v4 frames. Cryptographic
-  overhead is absorbed inside that fixed cell budget; randomized padding and
-  decoy slots can hide a message's exact payload length within its transfer.
-- Each outbound message has its own transfer identity and data channel, a
-  cancellable handle, authenticated receipts, selective retransmission, and
-  reconnect and sender-reload recovery from a bounded durable outbox.
-- Text and files up to the enforced 10 GiB application limit are supported.
-  Browser builds use IndexedDB and, where available, OPFS for disk-backed large
-  file receipt.
-- Room capabilities have a compact 43-character base64url form, a versioned
-  fragment invite, and an optional checksum-protected 24-word representation
-  drawn from the
-  [BIP-39 English wordlist](https://github.com/bitcoin/bips/blob/master/bip-0039/bip-0039-wordlists.md).
-  The first word carries the version prefix `v5.`. The checksum uses SHA-512
-  over the project’s domain and the capability. See
-  [docs/references.md](docs/references.md).
-- An identity created from a recovery phrase can be restored on another device:
-  12 to 48 words drawn from the same wordlist, checksummed with SHA-512 and
-  stretched with Argon2id. Save the signing algorithm alongside the phrase and optional password. The derivation runs one way, so
-  a randomly generated identity cannot be exported — it can only be replaced by
-  a recoverable one. See
+- `p2party/room`: rooms kept by their members, entered by an invitation link
+  or by two words and a PIN at a door a member holds on a signaling server
+  (protocol 8). Every text and file is sealed for one recipient. See
+  [Room API](docs/room-api.md) and [design and wire](docs/one-room.md).
+- Each logical outgoing message or file spends one freshly confirmed ML-KEM-1024 and HQC-5 exchange per recipient. The combined exchange is a p2party research construction. [Protocol and local measurements](docs/session-api.md#confirmed-messages-and-room-controls)
+- `p2party/session` exposes the handshake, the per-peer
+  [Double Ratchet](https://signal.org/docs/specifications/doubleratchet/) and
+  the message cryptography without IndexedDB, WebRTC, signaling, `window`, or
+  `localStorage`. Three chained key-confirmation messages complete its
+  handshake.
+- Message data travels in fixed 65,490-byte protocol-v4 frames.
+- `p2party` keeps the account identity in IndexedDB. An identity created from
+  a recovery phrase can be restored on another device: 12 to 48 words drawn
+  from the
+  [BIP-39 English wordlist](https://github.com/bitcoin/bips/blob/master/bip-0039/bip-0039-wordlists.md),
+  checksummed with SHA-512 and stretched with Argon2id. Save the signing
+  algorithm alongside the phrase and optional password. The derivation runs
+  one way, so a randomly generated identity cannot be exported. See
   [Back up and restore your identity](#back-up-and-restore-your-identity).
-- `p2party/session` exposes the cryptography without
-  [Redux](https://redux-toolkit.js.org/), IndexedDB, WebRTC, signaling,
-  `window`, or `localStorage`.
-
-Immediate delivery over the existing signaling rendezvous is the shipped
-default. Scheduled timing cover is also wired: a room policy may
-pin a cadence, lane count, and frames per cell, and every edge in the room then
-emits fixed-size cells on that schedule whether or not there is data to send.
-Sparse post-quantum healing (the OFFER/ADVANCE/ACK epoch exchange) is likewise
-live on the mesh path, with persistence before dispatch and application traffic
-blocked while an epoch is in flight.
-
-The public `connect()` path still rejects opaque and blind meeting points —
-any `rendezvousMode` other than `legacy-signaling` — because that transport is
-not wired. The private BitTorrent extension remains a research direction, not a
-shipped property.
 
 A private group uses the SDK’s MLKEM768-X25519 hybrid KEM to introduce a guest. Ed25519 authenticates the peer. See the [deployed handshake and native HQC comparison](examples/browser-rendezvous/README.md#which-algorithms-protect-the-introduction).
 
 The separate local two-store prototype offers an experimental append
 schedule for slower reads. Its study includes paired timings and the
 configuration for both clients and stores. [Two-store timing study](docs/rendezvous-latency-2026-09/slot-order-study.md)
-
-The current signaling operator can observe room membership, peer identities,
-network metadata, and timing. Fixed message cells and in-transfer decoys do not
-by themselves provide continuous traffic-analysis resistance.
-
-### Meet using a room name and four words
-
-Pass `{ hostedRelay: true }` to `joinNamedRoom` to try the room operator’s relay after direct ICE fails or spends eight seconds checking. Ordinary messages and files up to 1 MiB can use the hosted grant. The relay sees addresses, timing and traffic volume. The browsers keep trying to reach each other directly and confirm delivery on the selected direct path before returning the grant. Scheduled-cover rooms require a direct path. An oversized file waits in the sender’s outbox for its recipient; the SDK retries it automatically when both endpoints confirm direct delivery. `observePendingMessageResults(roomId, callback, signal)` reports the explicit per-recipient result to the UI.
-
-Create every new room with `await p2party.createNamedRoom()`. Its `name` and `words` are the invitation. A share link or QR code may carry the name alone. On both devices, `deriveNamedRoom(name, words)` produces a 32-byte capability and a separate 32-byte CPace PIN. Named rooms use the immediate PIN policy with ML-KEM-1024 at bootstrap and a confirmed ML-KEM-1024 + HQC-5 exchange per message and recipient. Browsers can import these functions from `p2party/session` inside a dedicated worker. Set the WASM source on that worker before derivation when self-hosting.
-
-Apps that used `generateRoomInvite`, `generateRandomRoomUrl` or `generateRoomCapability` to create a room must switch to `createNamedRoom()`. Display `name` and `words` to the creator. On a guest device call `deriveNamedRoom(name, words)`, then `joinNamedRoom`. Ask a member for a new invitation to replace a retired link or unversioned invitation phrase.
-
-The four words have 44 bits of randomly generated entropy. The signaling operator sees a room locator against which guesses can be checked offline. Each guess takes one Argon2id computation with 64 MiB and two passes. Existing random-capability invitations encode 256 bits. An optional fifth word checks spelling and adds no entropy. [RFC 9106, Argon2](https://www.rfc-editor.org/rfc/rfc9106) · [RFC 5869, HKDF](https://www.rfc-editor.org/rfc/rfc5869)
-
-### Relay a single send
-
-Capture the people on the selected channel with `p2party.channelRecipients(roomId, channel)`. After reconnecting with `{ relayOnly: true }`, wait until those keys are present in `p2party.channelRecipients(roomId, channel, true)`. Pass `{ relayRecipients: keys }` as the last argument to `sendMessage`. The sender checks this requirement for initial transmission and recovery. A direct connection used earlier may already have exposed the sender's address. The recipient sees a normal end-to-end encrypted message. [W3C, WebRTC 1.0, §4.2.3](https://www.w3.org/TR/webrtc/#dom-rtcicetransportpolicy-relay)
 
 ## Install
 
@@ -141,67 +93,11 @@ exact toolchain (Node 26, Emscripten 7.0.1, pinned submodules), because the
 release build reproduces the pinned WASM and refuses to emit an artifact it
 cannot attest.
 
-## Send a message between two browsers
-
-A complete working page is in
-[`examples/browser-mesh/`](examples/browser-mesh/) — serve it, open it twice,
-give the second tab the name and four PIN words displayed in the first:
-
-```sh
-bunx vite examples/browser-mesh
-```
-
-The part that matters is short:
-
-```ts
-import p2party from "p2party";
-
-// Creator shares invitation.name and invitation.words privately.
-const invitation = await p2party.createNamedRoom("Friday Poker");
-// A guest obtains credentials via await p2party.deriveNamedRoom(name, words).
-const room = await p2party.joinNamedRoom(invitation);
-
-// Fires once per fully-arrived message, already decoded.
-p2party.onMessage(room.id, ({ message }) => {
-  console.log("received", message);
-});
-
-// A room id does not mean anyone can receive yet.
-await p2party.waitForPeers(room.id);
-await p2party.sendMessage("hello", "chat", room.id).done;
-```
-
-`joinRoom` resolves once the signaling service has assigned the room its id. It
-rejects on a timeout rather than waiting forever, and takes an `AbortSignal` if
-the user navigates away:
-
-```ts
-const controller = new AbortController();
-// controller.abort() on unmount, route change, or a Cancel button.
-
-const room = await p2party.joinNamedRoom(invitation, undefined, undefined, {
-  timeoutMs: 10_000,
-  signal: controller.signal,
-});
-```
-
-Reading an inbound message needs its Merkle root, which arrives on the room's
-`messages` state:
-
-```ts
-const rooms = p2party.roomSelector(p2party.store.getState());
-const latest = rooms.find((r) => r.id === room.id)?.messages.at(-1);
-if (latest) {
-  const opened = await p2party.readMessage(latest.merkleRootHex);
-  console.log(opened.message);
-}
-```
-
 ## Choose your integration
 
-**`p2party`** — the browser room mesh. It owns signaling, full-mesh WebRTC,
-Redux state, IndexedDB/OPFS, the handshake, the ratchet, and transfer with
-resume. You own the room capability and policy, the UI, and the optional PIN.
+**`p2party/room`** — rooms kept by their members. It owns the links, the
+door, the encryption and the files; you own the UI and the services it calls.
+See [docs/room-api.md](docs/room-api.md).
 
 **`p2party/session`** — the cryptography alone, for Node, Bun, native shells or
 a custom network. It owns the handshake, the ratchet, uniform encrypted
@@ -215,95 +111,13 @@ integrity-pinned deployments.
 
 Deeper guides:
 
-- [Getting started](docs/getting-started.md) — the browser tutorial
+- [Getting started](docs/getting-started.md) — the entry points, identity and purge
 - [Wire format](docs/wire-format.md) — frame layouts and the handshake ladder
 - [Store-free session API](docs/session-api.md) — the `p2party/session` contract
 - [Protocol-v4 security boundary](docs/protocol-v4-security.md) — what is and
   is not a guarantee
 - [References](docs/references.md) — standards, papers and related projects
 - [Roadmap](ROADMAP.md) — what is next, and the open problems it depends on
-
-## Browser mesh
-
-Every peer present in the same room connects to every other peer. The signaling
-service coordinates discovery and WebRTC setup; it is not the message hub. A
-room with `n` participants therefore has up to `n(n - 1) / 2` peer edges.
-
-`joinRoom()` covers the common case. The two steps underneath it are separate
-when you need them — `connect()` starts the join and returns immediately,
-`waitForRoom()` resolves once the id arrives:
-
-```ts
-await p2party.connect(invite);
-// ...render a joining state, wire up other listeners...
-const room = await p2party.waitForRoom(invite, { timeoutMs: 10_000 });
-```
-
-`joinRoom()` resolving does not mean every peer edge has finished its
-handshake. The library gates message cryptography on that separately, so render
-peer and message state from the exported store rather than treating the room as
-ready for everything at once.
-
-An open RTCDataChannel means its DTLS/SCTP transport is ready. It is not the
-protocol-v4 acknowledgement: p2party next runs its authenticated HELLO plus
-three chained confirmation flights over the main channel. Message receipts are
-a third, delivery-level acknowledgement.
-
-### When a peer sleeps
-
-A phone that backgrounds with its radio off for less than WebRTC's ~30 s ICE
-consent timeout used to wake into a permanent split. Its peer had already torn
-that edge down and built a fresh one, but the woken side still read
-`connected`, reused the dead transport, and let its zombie `main` channel block
-a replacement — so no handshake ever ran on the peer's new transport. One side
-showed the peer reachable and every send failed undelivered; the other showed
-no handshake at all and its sends hung forever. Only a manual reconnect cleared
-it.
-
-Seven behaviours now hold the edge together, and each is what the library does
-rather than a guarantee about your network:
-
-- **A peer edge is bound to the DTLS certificate it authenticated against.**
-  When the remote certificate changes, an already-authenticated transport is
-  replaced outright. One that never authenticated is re-authenticated in place
-  instead, at most once, so a peer that keeps presenting fresh certificates
-  still converges on a replacement rather than looping.
-- **Descriptions from a retired transport are discarded**, so an answer
-  belonging to a dead connection can no longer poison the one that replaced it.
-- **Every failure teardown re-dials the room** under its own debounce budget.
-  Deliberate teardowns — `disconnectFromPeer`, leaving, address-book removal —
-  do not. A superseded handshake attempt dies quietly instead of tearing down
-  the transport that superseded it.
-- **A send to a peer that never authenticates fails inside a bounded wait**
-  with a stated reason, rather than hanging on the ratchet gate forever.
-- **A half-open signaling socket is detected**, by a heartbeat watchdog (25 s
-  with no server ping) and on wake events, and marked disconnected so a
-  reconnect can run.
-- **RTCPeerConnection operations settle when the connection closes underneath
-  them**, so a closing connection cannot strand the per-peer lock and wedge the
-  socket's ingress queue.
-- **An interrupted transfer resumes across an edge re-authentication.** The
-  transfer's cipher and its cancel detection follow the cryptographic
-  generation rather than the connection object, so a channel closed by a
-  re-authentication reads as a resume, not as a peer cancelling on you.
-
-Verified with two separate headless-Chromium processes against a Bun relay
-mirroring the signaling server, one process SIGSTOPped whole-tree with its UDP
-host-candidate buffers flooded — a phone asleep with the radio off. Across
-seven scenarios (baseline, socket drop, a 20 s freeze in each identity role
-with the socket dropped and with it kept, and a 45 s freeze) both sides
-reconverge and exchange byte-exact messages 0.5–6.5 s after wake, and four
-in-flight 8 MiB transfer configurations finish byte-exact with the sender
-reporting `delivered`.
-
-Prepared sends now survive sender reloads in the same browser storage and
-identity. Pending state and retry/cancel APIs are described in
-[durable transfer recovery](docs/getting-started.md). A failed `handle.done`
-reports the outcome of that attempt; it does not mean its pending data was
-removed. The outbox retains prepared sends for up to 24 hours and cannot recover
-an upload whose preparation never finished or whose browser storage was erased.
-Current measured recovery results and remaining compatibility limits are in
-[the browser report](docs/e2e/README.md).
 
 ## Wire format
 
@@ -312,107 +126,9 @@ an application cell, a decoy and a post-quantum healing record indistinguishable
 by size. Byte layouts, the handshake ladder and the healing exchange are in
 [docs/wire-format.md](docs/wire-format.md).
 
-## What a room invite looks like
-
-Every new named room has a two-word name and four generated PIN words. A guest enters both on p2party.com. A `v5.` room link or a `v5.` 24-word invitation encodes a 256-bit capability. Retired invitation formats need a new room invitation. Signaling v7 uses a domain-separated SHA-512 digest of the canonical capability as a stable room locator and sees which identities join it.
-
-To restrict a room to TURN relays, pass `{ relayOnly: true }` as the fourth
-argument to `connect`. The SDK applies the relay ICE policy and forwards only
-relay candidates. The known-contacts preference is saved with the room in
-IndexedDB. On the next room load, existing capability-bearing preference keys
-are migrated out of localStorage.
-
-## PIN rooms
-
-A capability alone authenticates whoever _received the link_. If the link leaks
-— a forwarded chat, a screenshot, a shared clipboard — the holder joins. A PIN
-adds a second factor over a separate channel: peers must also prove they know
-the same short secret, using [CPace](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-cpace-21),
-a balanced PAKE, so the PIN itself never crosses the wire and a wrong PIN fails
-the handshake instead of leaking a guess oracle.
-
-PIN mode is **in addition to** identity authentication, never instead of it:
-
-```ts
-import p2party, { type RoomPolicyV2 } from "p2party";
-
-const policy = {
-  ...p2party.DEFAULT_ROOM_POLICY_V2,
-  authMode: "pin",
-} satisfies RoomPolicyV2;
-
-// Both peers need these exact bytes, carried out of band — spoken aloud,
-// not sent through the same channel as the invite.
-const pin = new TextEncoder().encode("correct horse battery staple");
-
-try {
-  await p2party.connect(invite, undefined, undefined, { policy, pin });
-} finally {
-  pin.fill(0); // connect() copied it into the in-memory room vault.
-}
-```
-
-Room policy is immutable once the room is created locally, and every peer must
-present the same policy and the same PIN bytes. The ML-KEM suite is fixed
-before the handshake runs — there is no in-band negotiation, no downgrade, and
-no classical fallback, so a mismatched peer fails closed rather than quietly
-agreeing on something weaker.
-
-PIN bytes are deliberately absent from the public policy, from Redux, from
-persisted room records and from logs. Wipe your copy when the room is up.
-
-## Scheduled cover traffic
-
-Encryption hides what you say. It does not hide _that_ you said something —
-an observer still sees a burst of frames the moment you press send. Scheduled
-cover replaces that pattern with a constant one: every edge in the room emits
-fixed-size cells on a fixed cadence whether or not there is anything to send,
-and real chunks are substituted into slots that were going to be sent anyway.
-
-```ts
-const policy = {
-  ...p2party.DEFAULT_ROOM_POLICY_V2,
-  coverMode: "scheduled",
-  coverCadenceMs: 10_000, // one cycle every 10s
-  coverLanes: 2, // parallel schedules per edge
-  coverFramesPerCell: 1, // 65,490-byte frames per slot
-  coverDurationEpochs: 360,
-} satisfies RoomPolicyV2;
-
-p2party.validateRoomPolicyV2(policy); // throws before you build a room on it
-```
-
-The bounds are exported — `MIN_COVER_CADENCE_MS`, `MAX_COVER_CADENCE_MS`,
-`MAX_COVER_LANES`, `MAX_COVER_FRAMES_PER_CELL`, `MIN_COVER_SLOT_MS` — so a
-policy UI validates against the library instead of re-declaring limits that
-drift.
-
-Cover is a **room-wide** property: it hides timing only for as long as every
-edge keeps emitting on schedule, and it costs bandwidth continuously. It has
-been measured on loopback, not across a real network path, and fixed cells over
-a fixed cadence are not by themselves traffic-analysis resistance — see
-[The Last Hop Attack](https://doi.org/10.56553/popets-2025-0067) for how loop
-cover over fixed cascades fails, and the
-[security boundary](docs/protocol-v4-security.md) for what is actually claimed.
-Immediate delivery remains the default.
-
-## Send, cancel, and read
-
-`sendMessage()` returns a `MessageTransferHandle`, not a promise: `transferId`
-identifies this logical send, `cancel()` works even during hashing and channel
-setup, and `done` settles after every started peer send and cleanup.
-
-`done` **rejects** when no peer took delivery — an empty room, or a cancel.
-Both are ordinary outcomes. The rejection is a `MessageDeliveryError` whose
-`result.outcomes` carries the same per-peer detail a resolved value would, so
-handle it rather than treating it as a crash. The quickstart above shows the
-shape; [docs/getting-started.md](docs/getting-started.md#send-cancel-and-read)
-covers reading inbound messages and the metadata-only read that avoids
-materializing large files.
-
 ## Back up and restore your identity
 
-Named rooms use the selected identity to answer the signaling server’s fresh login challenge and authenticate connections to other members. The account secret stays on the device. Ed25519 is the default. ML-DSA-65 and SLH-DSA-SHA2-192s use a native signing provider. Record the algorithm, recovery phrase and optional password. Choosing a different algorithm produces a different contact.
+`p2party` keeps the account identity in IndexedDB. The account secret stays on the device. Ed25519 is the default. ML-DSA-65 and SLH-DSA-SHA2-192s use a native signing provider. Record the algorithm, recovery phrase and optional password. Choosing a different algorithm produces a different contact.
 
 ```ts
 p2party.setContactSignatureProvider(
@@ -425,7 +141,7 @@ const { mnemonic, publicKey } = await p2party.createRecoverableIdentity({
 await p2party.restoreIdentityFromMnemonic(mnemonic, undefined, "ML-DSA-65");
 ```
 
-The room’s ML-KEM key agreement and the account’s signature serve different purposes. The application can retire an identity algorithm using `setAllowedIdentitySigningSuites` on its SDK entry point. The policy applies when starting a session or signing in. The separate blind-store protocol has its own credentials. [Session authentication and proof sizes](docs/session-api.md#contact-signing-algorithms)
+The room’s ML-KEM key agreement and the account’s signature serve different purposes. The application can retire an identity algorithm using `setAllowedIdentitySigningSuites` on its SDK entry point. The separate blind-store protocol has its own credentials. [Session authentication and proof sizes](docs/session-api.md#contact-signing-algorithms)
 
 ```ts
 // Can the identity in use be backed up at all?
@@ -450,7 +166,7 @@ if (status.derivation !== "mnemonic") {
 }
 ```
 
-On another device, before connecting, adopt the identity a phrase encodes:
+On another device, store the identity a phrase encodes:
 
 ```ts
 try {
@@ -461,13 +177,10 @@ try {
   console.log("restored", publicKey);
 } catch (error) {
   if (error instanceof p2party.InvalidRecoveryPhraseError) {
-    // A typo. Nothing was disconnected and nothing was replaced, so keep the
-    // form open and let the user fix it.
+    // A typo. Nothing was replaced, so keep the form open and let the user
+    // fix it.
   }
 }
-
-// Both calls leave signaling disconnected. Come back online yourself.
-await p2party.connect(roomUrl);
 ```
 
 **What the phrase is.** 12 to 48 words from the shared wordlist, checksummed
@@ -479,8 +192,7 @@ derivation runs one way: an identity can be _created_ from a phrase, never
 exported to one.
 
 **Existing identities cannot be exported.** Every identity the SDK generated
-before this — and any it still generates on first connect — comes from a random
-seed, so no phrase describes it. A newly generated one is recorded as
+before these calls comes from a random seed, so no phrase describes it. A newly generated one is recorded as
 `"random"`; one that predates the record, or whose record no longer binds to
 the stored key, reads `null`. Both mean the same thing to an app, and reporting
 it is the point: say the identity has no backup instead of offering one that
@@ -495,17 +207,13 @@ an app that drops it before the user has written it down has lost the backup.
 The password is not stored or checked either: restoring with a different one
 silently derives a different identity.
 
-**What restoring does to a running mesh.** It rotates the account key, so it
-takes the same exclusive path a purge does: signaling is disconnected, every
-room's WebRTC transport is brought to a terminal state, and the cross-signed
-X25519 identity is dropped so the next connection regenerates and re-signs it.
-Rooms, messages, the address book and cached room PINs are all kept — reconnect
-and you are in the same rooms under the restored key. An invalid phrase rejects
-with `InvalidRecoveryPhraseError` before any of that starts.
+**What restoring does.** It replaces the stored signing key, drops the X25519
+identity the old key cross-signed, and records that the new key came from a
+phrase. An invalid phrase rejects with `InvalidRecoveryPhraseError` before
+anything is written.
 
 While a phrase is being typed, `validateMnemonicWords(words)` is synchronous
-and names the first word that is not in the wordlist; `validateMnemonic(phrase)`
-adds the SHA-512 checksum and returns a promise.
+and names the first word that is not in the wordlist.
 
 ## Cryptography without WebRTC
 
@@ -611,7 +319,7 @@ const [alice, bob] = await Promise.all([
 ```
 
 For a PIN-authenticated session, both sides pass `mode: "pin"` with identical
-`pin` bytes instead — the same CPace step the browser mesh uses.
+`pin` bytes instead.
 
 ### What goes over the wire
 
@@ -696,53 +404,8 @@ envelope codec and the sparse-PQ healing hooks are in
 
 ## Running the operations one at a time
 
-`joinRoom()` and `createSession()` are the batteries-included paths. Every step
-they take is also a public call, so you can drive the protocol yourself.
-
-**Identity, signing, and recovery phrases.** Keys are Ed25519, and a phrase
-derives one deterministically:
-
-```ts
-const mnemonic = await p2party.generateMnemonic(256); // 24 words
-const keyPair = await p2party.keyPairFromMnemonic(mnemonic); // deterministic
-const fresh = await p2party.newKeyPair(); // or just random
-
-const bytes = new TextEncoder().encode("anything you want attributable");
-const signature = await p2party.sign(bytes, keyPair.secretKey);
-const ok = await p2party.verify(bytes, signature, keyPair.publicKey);
-```
-
-**This phrase is not BIP-39, and a BIP-39 wallet cannot restore it.** It draws
-its words from the BIP-39 English wordlist and nothing else: the checksum is
-the leading bits of SHA-512 rather than SHA-256, entropy runs from 128 to 512
-bits (12 to 48 words, where BIP-39 stops at 24), and the seed comes from
-argon2id over the normalized phrase — with an optional password used as the
-salt — rather than PBKDF2-HMAC-SHA512. The three canonical BIP-39 English test
-vectors all fail `validateMnemonic()`. Treat it as a p2party-specific format.
-
-These are the primitives. The identity the mesh actually uses is created,
-replaced and restored through
-[`createRecoverableIdentity()` and `restoreIdentityFromMnemonic()`](#back-up-and-restore-your-identity),
-which take care of the storage, the cross-signed X25519 identity and the
-transports authenticated by the outgoing key.
-
-**Room policy as data.** A policy is a value you can encode, hash, compare and
-validate before anything touches the network — useful for showing two peers
-that they really are about to join the same room:
-
-```ts
-const policy = { ...p2party.DEFAULT_ROOM_POLICY_V2 } satisfies RoomPolicyV2;
-
-const encoded = p2party.encodeRoomPolicyV2(policy); // canonical bytes
-const digest = await p2party.hashRoomPolicyV3(policy); // stable identifier
-p2party.validateRoomPolicyV2(policy); // throws with the offending field
-
-// Peers fail closed on a policy mismatch, so compare before you connect and
-// you can say *which* setting differs instead of surfacing a failed handshake.
-// `encoded` here stands in for the canonical bytes the other peer sent you.
-const theirs = p2party.decodeRoomPolicyV2(encoded);
-const agreed = p2party.roomPoliciesEqualV2(policy, theirs);
-```
+`createSession()` is the batteries-included path. Every step it takes is
+also a public call, so you can drive the protocol yourself.
 
 **The ratchet, step by step.** A `P2PartySession` exposes each operation
 individually rather than only a send/receive loop:
@@ -757,11 +420,8 @@ individually rather than only a send/receive loop:
 | `pqEpoch`, `healingInProgress`, `canEncrypt` | Inspect live state                                         |
 | `destroy`                                    | Wipe key material                                          |
 
-**Driving the ratchet by hand.** This is a `p2party/session` concern only. The
-browser root installs a healing orchestrator on every peer edge as its channel
-opens and drives exchanges on a timer, so a `p2party` room needs none of the
-code below. `p2party/session` owns no transport and therefore no scheduler,
-which is why it hands you the steps instead.
+**Driving the ratchet by hand.** `p2party/session` owns no transport and
+therefore no scheduler, which is why it hands you the steps instead.
 
 Each `encrypt()` advances the ratchet one step either way. A complete healing
 exchange, both sides:
@@ -841,29 +501,14 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <script type="module">
   // The bundle embeds its worker and fetches its own WASM from the same
   // versioned path, under a build-pinned SHA-512 SRI.
-  const name = prompt("Two-word room name (leave empty to create)");
-  if (name === null) throw Error("Cancelled");
-  const invitation = name.trim()
-    ? await p2party.deriveNamedRoom(name, prompt("Four-word PIN") ?? "")
-    : await p2party.createNamedRoom();
-  if ("words" in invitation) alert(invitation.name + " / " + invitation.words);
-  const room = await p2party.joinNamedRoom(invitation);
-
-  p2party.onMessage(room.id, ({ message }) => {
-    document.body.append(
-      Object.assign(document.createElement("p"), {
-        textContent: message,
-      }),
-    );
-  });
-
-  await p2party.waitForPeers(room.id);
-  await p2party.sendMessage("hello from a script tag", "chat", room.id).done;
+  const { publicKey, derivation } = await p2party.getIdentityBackupStatus();
+  document.body.textContent = publicKey
+    ? `This browser keeps ${publicKey} (${derivation ?? "no backup"}).`
+    : "This browser keeps no p2party identity.";
 </script>
 ```
 
-Open that file in two tabs, enter the first tab’s room name and four words in the second, and they
-connect directly to each other.
+Open that file and it says which identity this browser keeps.
 
 The three published objects:
 
@@ -887,8 +532,8 @@ The browser root fetches the exact versioned CDN WASM by default. Before it
 instantiates the bytes, the loader computes their SHA-512 and compares it with
 the build-pinned digest, on every runtime. The request also carries that digest
 as its SRI `integrity` value, which browsers enforce and Bun ignores. A
-self-hosted app can point the loader at the same release bytes before calling
-`connect()`:
+self-hosted app can point the loader at the same release bytes before its
+first identity call:
 
 ```ts
 import p2party from "p2party";
@@ -1019,8 +664,7 @@ Cryptography, compiled into the shipped `libcrypto.wasm`:
 | [libsodium](https://github.com/jedisct1/libsodium)                                            | X25519, Ed25519, ChaCha20-Poly1305, BLAKE2b, HKDF-SHA512, Argon2 |
 | [mlkem-native](https://github.com/pq-code-package/mlkem-native)                               | ML-KEM-512/768/1024                                              |
 | [Emscripten](https://emscripten.org/)                                                         | Compiles both to the pinned WebAssembly module                   |
-| [Redux Toolkit](https://redux-toolkit.js.org/)                                                | The browser root's state store                                   |
-| [BIP-39 wordlist](https://github.com/bitcoin/bips/blob/master/bip-0039/bip-0039-wordlists.md) | The 24-word capability and recovery-phrase encoding              |
+| [BIP-39 wordlist](https://github.com/bitcoin/bips/blob/master/bip-0039/bip-0039-wordlists.md) | The recovery-phrase encoding                                     |
 
 Standards the wire format implements:
 

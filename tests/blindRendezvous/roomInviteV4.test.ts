@@ -1,16 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  decodeRoomCapability,
-  decodeRoomInviteFragment,
-  encodeRoomCapabilityBase64Url,
-  encodeRoomInviteFragment,
-  normalizeRoomCapability,
-} from "../../src/roomInvite";
 import { base64urlNoPad } from "../../src/blindRendezvous/derivations";
 import {
   BlindStoreAliasResolutionError,
-  LegacySignalingAdapterUnavailableError,
   MAX_INVITE_POLICY_BYTES,
   encodeBlindRoomInviteV4Default,
   encodeBlindRoomInviteV4WithPolicy,
@@ -26,37 +18,20 @@ import {
 import type { BlindRoomInviteV4 } from "../../src/blindRendezvous/roomInviteV4";
 
 const capability = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
-const capabilityBase64Url = encodeRoomCapabilityBase64Url(capability);
+const capabilityBase64Url = base64urlNoPad(capability);
 
 const hex = (value: Uint8Array): string =>
   [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
-describe("current signaling invitations", () => {
-  test("raw capability encodings and the current signaling invitation agree", () => {
-    const compact = capabilityBase64Url;
-    const currentFragment = encodeRoomInviteFragment(capability);
-    const legacyHex = hex(capability);
-
-    expect(currentFragment).toBe(`v5.${compact}`);
-    expect(hex(decodeRoomCapability(compact))).toBe(legacyHex);
-    expect(hex(decodeRoomCapability(currentFragment))).toBe(legacyHex);
-    expect(hex(decodeRoomCapability(`#${currentFragment}`))).toBe(legacyHex);
-    expect(hex(decodeRoomCapability(legacyHex))).toBe(legacyHex);
-    expect(normalizeRoomCapability(currentFragment)).toBe(legacyHex);
-  });
-
-  test("parseRoomInvite requires an explicit current version for signaling invitations", () => {
-    for (const prefix of ["v5.", "#v5."]) {
-      const invite = parseRoomInvite(prefix + capabilityBase64Url);
-      expect(invite.version).toBe(5);
-      expect(hex(invite.capability)).toBe(hex(capability));
-    }
-    for (const old of [
+describe("only blind invitations parse", () => {
+  test("a fragment without the v4 prefix is refused", () => {
+    for (const other of [
       capabilityBase64Url,
+      "v5." + capabilityBase64Url,
       "v1." + capabilityBase64Url,
       hex(capability),
     ])
-      expect(() => parseRoomInvite(old)).toThrow();
+      expect(() => parseRoomInvite(other)).toThrow();
   });
 });
 
@@ -157,20 +132,9 @@ describe("v2 fragment grammar", () => {
 });
 
 describe("cross-version safety", () => {
-  test("an old capability-only helper rejects v4 instead of downgrading it", () => {
-    const fragment = encodeBlindRoomInviteV4Default(capability);
-    // The deployed helpers must never strip the version and hand back bare
-    // bytes: that would silently reinterpret a blind invite as a legacy one.
-    expect(() => decodeRoomCapability(fragment)).toThrow();
-    expect(() => normalizeRoomCapability(fragment)).toThrow();
-    expect(() => decodeRoomInviteFragment(fragment)).toThrow(
-      "Unsupported room invite version",
-    );
-  });
-
   test("an unknown future version is rejected, not treated as legacy", () => {
     expect(() => parseRoomInvite(`v99.${capabilityBase64Url}`)).toThrow(
-      "Unsupported room invite version",
+      "Unsupported room invitation",
     );
   });
 
@@ -219,13 +183,6 @@ describe("cross-version safety", () => {
 });
 
 describe("typed errors carry their frozen codes", () => {
-  test("the legacy adapter error names its code and version", () => {
-    const error = new LegacySignalingAdapterUnavailableError();
-    expect(error.name).toBe("LegacySignalingAdapterUnavailableError");
-    expect(error.code).toBe("legacy-signaling-adapter-unavailable");
-    expect(error.inviteVersion).toBe(5);
-  });
-
   test("the store alias error names the option it refused to guess", () => {
     const error = new BlindStoreAliasResolutionError();
     expect(error.name).toBe("BlindStoreAliasResolutionError");

@@ -13,6 +13,12 @@ Citation numbers refer to [docs/references.md](docs/references.md).
 
 ## Where things stand
 
+In 0.24.0-room.7 the named-room mesh, which used signaling protocol 7, is
+removed: signaling server 0.13.0 refuses protocol 7. Rooms are `p2party/room`,
+on signaling protocol 8, and the main `p2party` entry keeps only the account
+identity, its backup and the purges. The record below of the mesh's recovery
+and measurements describes that removed stack.
+
 The SDK `0.18.0` includes durable sender recovery, selective scheduled receipts,
 sparse-PQ overlap handling, and disabled secret-bearing DevTools integration.
 Signaling protocol 5 provides authenticated room membership snapshots and targeted
@@ -99,11 +105,9 @@ checks wrong PINs, corrected entry and persisted PIN backoff. Packet-trace
 indistinguishability at n > 2 and cover behaviour across a wide-area network
 remain open.
 
-The recovery harness is committed at `docs/e2e/desync/`. It uses separate
-Chromium processes and floods the frozen peer's UDP receive buffers, so a
-process freeze also exercises the lost network traffic that made the original
-split reproducible. Current results, including in-flight immediate and scheduled
-transfers, are recorded in [the E2E report](docs/e2e/README.md).
+The named-room recovery harness (`docs/e2e/desync/`) was removed with the
+named rooms in 0.24.0-room.7; it and its results are in the history before
+commit `c31d5a4`.
 
 The historical responder-transfer case took roughly 37 seconds to reconverge.
 The rebind authentication deadline now rebuilds an association that cannot
@@ -118,16 +122,9 @@ establish traffic-analysis resistance or recovery bounds on real networks.
 This is the single most valuable thing that could happen to the project, and
 no amount of internal testing substitutes for it.
 
-**Untangle the module graph.** 15 elementary import cycles remain, all of them
-in the same runtime cluster: `store.ts`, the RTK Query layer
-(`api/signalingServerApi.ts`, `api/webrtc/*`), and the handlers. Re-measured on
-2026-09-02 with `npx --yes madge --circular --extensions ts src/index.ts`; an
-earlier count of 62 was taken on 2026-07-27, and an earlier estimate of
-"roughly eleven" counted clusters rather than cycles. The number moves; the
-cluster does not. They are latent initialization-order hazards, not current bugs —
-but they are also what stands between the SDK and a second rendezvous
-transport, since no board client can reuse the peer-connection handlers without
-importing the WebSocket API.
+**Untangle the module graph.** The import cycles lived in the named-room
+stack: `store.ts`, the RTK Query layer (`api/signalingServerApi.ts`,
+`api/webrtc/*`) and the handlers. That stack was removed in 0.24.0-room.7.
 
 **Identity backup and restore.** The SDK flow now exists:
 `createRecoverableIdentity()`, `restoreIdentityFromMnemonic()` and

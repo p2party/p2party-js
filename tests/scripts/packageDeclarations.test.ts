@@ -149,8 +149,9 @@ export type Result = Input & Legacy.Legacy & Ambient;
       "lib/index.d.ts",
       `
 import type { LibCrypto } from "./cryptography/libcrypto";
-export declare function sign(message: Uint8Array, key: Uint8Array, crypto?: LibCrypto): Promise<Uint8Array>;
-declare const p2party: { sign: typeof sign };
+export declare function getIdentityBackupStatus(crypto?: LibCrypto): Promise<{ publicKey: string }>;
+export declare function restoreIdentityFromMnemonic(mnemonic: string): Promise<{ publicKey: string }>;
+declare const p2party: { getIdentityBackupStatus: typeof getIdentityBackupStatus; restoreIdentityFromMnemonic: typeof restoreIdentityFromMnemonic };
 export default p2party;
 `,
     );
@@ -170,7 +171,7 @@ export default p2party;
     const fixture = createFixture();
     fixture.put(
       "lib/index.d.ts",
-      'export declare function sign(message: Uint8Array, key: Uint8Array, crypto?: import("./missing").Crypto): Promise<Uint8Array>; declare const p2party: { sign: typeof sign }; export default p2party;',
+      'export declare function getIdentityBackupStatus(crypto?: import("./missing").Crypto): Promise<{ publicKey: string }>; export declare function restoreIdentityFromMnemonic(mnemonic: string): Promise<{ publicKey: string }>; declare const p2party: { getIdentityBackupStatus: typeof getIdentityBackupStatus; restoreIdentityFromMnemonic: typeof restoreIdentityFromMnemonic }; export default p2party;',
     );
     expect(() =>
       validatePackageDeclarations({

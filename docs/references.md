@@ -19,27 +19,18 @@ package. Licences and notices are reproduced in
 | mlkem-native            | ML-KEM-512/768/1024 (FIPS 203)                                                                  | [github.com/pq-code-package/mlkem-native](https://github.com/pq-code-package/mlkem-native) |
 | Emscripten              | Compiles the C cryptography to the pinned WASM module                                           | [emscripten.org](https://emscripten.org/)                                                  |
 | BIP-39 English wordlist | The 2,048 words only, shared by room invites and identity recovery phrases — see the note below | [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039/bip-0039-wordlists.md)       |
-| Redux Toolkit           | Browser-root state store                                                                        | [redux-toolkit.js.org](https://redux-toolkit.js.org/)                                      |
 
 `src/utils/wordlist.json` is the BIP-39 English list, and that is the whole
-extent of the relationship. Two unrelated encodings share it, and **neither
-uses BIP-39 checksum semantics**:
-
-- the 24-word room invite (`src/roomInvite.ts`), which encodes a 32-byte room
-  capability and checksums it with SHA-512 over the domain separator
-  `p2party/room-invite/checksum/v3\0`, under its own wordlist id
-  `p2party-invite-en-v1`; and
-- the identity recovery phrase (`src/cryptography/mnemonic.ts`), which takes
-  128–512 bits of entropy (12–48 words), checksums with the leading bits of
-  SHA-512, and derives its seed with argon2id rather than PBKDF2-HMAC-SHA512.
-  This is the phrase
-  [identity backup and restore](../README.md#back-up-and-restore-your-identity)
-  derives an Ed25519 identity from; the invite encodes a room capability and
-  restores no identity at all.
-
-Both reject the canonical BIP-39 English test vectors — the invite decoder with
-`Room invite checksum is invalid`, `validateMnemonic()` by returning `false` —
-and no BIP-39 tool can restore either. Do not describe them as BIP-39.
+extent of the relationship. The identity recovery phrase
+(`src/cryptography/mnemonic.ts`) draws its words from it but does **not** use
+BIP-39 checksum semantics: it takes 128–512 bits of entropy (12–48 words),
+checksums with the leading bits of SHA-512, and derives its seed with argon2id
+rather than PBKDF2-HMAC-SHA512. This is the phrase
+[identity backup and restore](../README.md#back-up-and-restore-your-identity)
+derives an identity from. It rejects the canonical BIP-39 English test vectors,
+and no BIP-39 tool can restore it. Do not describe it as BIP-39. (The 24-word
+room invite that shared the list was removed with the named rooms in
+0.24.0-room.7.)
 
 ## 2. Standards the wire format implements
 

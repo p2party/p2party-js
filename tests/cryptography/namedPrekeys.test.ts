@@ -22,7 +22,6 @@ import {
   ML_KEM_1024_SUITE,
 } from "../../src/cryptography/mlkem";
 import { concatBytes, sha512 } from "../../src/cryptography/webCryptoSha512";
-import { encodePrekeyControlFrame } from "../../src/handlers/prekeyControlFrame";
 import {
   NAMED_PREKEY_START_BYTES,
   WIRE_CHUNK_FRAME_LEN,
@@ -155,7 +154,7 @@ interface LinkOptions {
 interface Link {
   a: NamedPrekeys;
   b: NamedPrekeys;
-  /** Wire frames A→B and B→A, in immediate-mode framing. */
+  /** Control packets A→B and B→A, as each was carried. */
   aToB: Uint8Array[];
   bToA: Uint8Array[];
   /** Adverts A has accepted from B, and when each arrived. */
@@ -199,7 +198,7 @@ const link = async (
     packet: Uint8Array,
     countAdvert: boolean,
   ) => {
-    log.push(encodePrekeyControlFrame(packet, false));
+    log.push(packet.slice());
     if (countAdvert && options.deliverToA && !options.deliverToA(packet))
       return;
     // In order, each packet after its own one-way delay.
@@ -696,7 +695,7 @@ describe("named per-message prekeys", () => {
     await edge.idle();
     const advertsBefore = edge.bToA.length;
     const reportsBefore = edge.aToB.filter(
-      (frame) => frame[5] === NAMED_PREKEY_STOCK,
+      (frame) => frame[0] === NAMED_PREKEY_STOCK,
     ).length;
     for (let i = 0; i < 17; i++) {
       const reserved = await edge.a.takeSend(undefined, rootFor(10 + i));
@@ -705,7 +704,7 @@ describe("named per-message prekeys", () => {
     }
     const adverts = edge.bToA.length - advertsBefore;
     const reports =
-      edge.aToB.filter((frame) => frame[5] === NAMED_PREKEY_STOCK).length -
+      edge.aToB.filter((frame) => frame[0] === NAMED_PREKEY_STOCK).length -
       reportsBefore;
     // Fourteen abandon-driven refills; every further one answered a report,
     // and those are answered at most once a second.
@@ -736,14 +735,14 @@ describe("named per-message prekeys", () => {
     await edge.a.takeSend(undefined, rootFor(1));
     expect(edge.a.pool.remote).toBe(0);
     const reports = () =>
-      edge.aToB.filter((frame) => frame[5] === NAMED_PREKEY_STOCK).length;
+      edge.aToB.filter((frame) => frame[0] === NAMED_PREKEY_STOCK).length;
     // Starved: the report goes out, and the same identifier comes back.
     const third = await edge.a.takeSend(undefined, rootFor(2));
     expect(reports()).toBeGreaterThan(0);
     expect(
       await receive(edge.b, third.epoch, rootFor(2), third.capsule, "t"),
     ).not.toBeNull();
-    expect(edge.aToB.some((frame) => frame[5] === NAMED_PREKEY_ABANDON)).toBe(
+    expect(edge.aToB.some((frame) => frame[0] === NAMED_PREKEY_ABANDON)).toBe(
       false,
     );
   }, 60_000);
@@ -753,7 +752,7 @@ describe("named per-message prekeys", () => {
       () => NAMED_PREKEY_POOL_DIRECT,
       () => NAMED_PREKEY_POOL_DIRECT,
     );
-    const advert = edge.bToA[0].slice(5);
+    const advert = edge.bToA[0].slice();
     expect(edge.a.pool.remote).toBe(7);
     // Replaying the advert adds nothing.
     await edge.a.accept(advert);
@@ -838,8 +837,8 @@ describe("bytes on the wire per short message", () => {
     };
     const relay = await measure(NAMED_PREKEY_POOL_RELAY);
     const direct = await measure(NAMED_PREKEY_POOL_DIRECT);
-    // type(1) ‖ length(4) ‖ kind(1) ‖ nonce(12) ‖ n × (id(8) ‖ 8,805) ‖ tag(16)
-    const advert = (n: number) => 5 + 1 + 12 + 16 + n * (8 + 1568 + 7237);
+    // kind(1) ‖ nonce(12) ‖ n × (id(8) ‖ 8,805) ‖ tag(16)
+    const advert = (n: number) => 1 + 12 + 16 + n * (8 + 1568 + 7237);
     expect(relay.initialAdvertBytes).toBe(advert(2));
     expect(direct.initialAdvertBytes).toBe(advert(7));
     expect(relay.advertBytesPerMessage).toBe(advert(1));

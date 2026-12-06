@@ -48,19 +48,12 @@ export interface IdentityRestoreEffects {
   ) => Promise<DerivedIdentityKeyPair>;
   /**
    * Run the identity swap under the same exclusive boundary a purge uses, so
-   * no connection attempt, room operation or bootstrap can interleave with it.
+   * no purge can interleave with it.
    */
   readonly runExclusive: <T>(operation: () => Promise<T>) => Promise<T>;
-  readonly disconnectSignaling: TerminalSettlementStep;
-  /**
-   * Close every authenticated WebRTC transport. Rooms, their messages and the
-   * address book are kept: this rotates the account key, it does not purge the
-   * account.
-   */
-  readonly teardownRooms: TerminalSettlementStep;
   /**
    * D2=B: the X25519 identity is cross-signed by the outgoing Ed25519 key, so
-   * it must not outlive it. The next bootstrap regenerates and re-cross-signs.
+   * it must not outlive it.
    */
   readonly deleteIdentityX25519: TerminalSettlementStep;
   readonly writeIdentityEd25519: (
@@ -68,9 +61,6 @@ export interface IdentityRestoreEffects {
   ) => void | Promise<void>;
   /** Record that this key came from a phrase, so it can be backed up again. */
   readonly recordDerivation: TerminalSettlementStep;
-  /** Drop the previous identity's peer id, challenge and signature. */
-  readonly resetIdentityState: TerminalSettlementStep;
-  readonly adoptIdentity: (publicKey: string, secretKey: string) => void;
 }
 
 /** What a caller needs to show the user, and nothing that could identify them further. */
@@ -104,17 +94,14 @@ export interface CreatedRecoverableIdentity extends RestoredIdentity {
  *
  * The phrase is checked, then derived, before any effect runs, so a mistyped
  * phrase costs the caller nothing. Only then does the exclusive boundary open:
- * signaling is disconnected, every room transport is brought to a terminal
- * state, and the cross-signed X25519 identity is dropped — all three settle
- * even if one of them fails, and a failure there aborts the swap rather than
- * moving the identity out from under a transport that may still be live.
+ * the cross-signed X25519 identity is dropped, and a failure there aborts the
+ * swap.
  *
  * The remaining steps are fail-fast in dependency order: the Ed25519 key is
  * persisted first, because the derivation flag binds to whatever key is stored
- * when it is written; the in-memory identity is adopted last, because an
- * identity that could not be persisted must not survive only until a reload.
+ * when it is written.
  *
- * @param effects - The storage, transport and state seams to drive
+ * @param effects - The storage seams to drive
  * @param mnemonic - The recovery phrase, in any transcription
  * @param password - The optional passphrase the phrase was created with
  * @returns The restored Ed25519 public key, hex-encoded
@@ -140,22 +127,13 @@ export const restoreIdentityFromMnemonicWith = async (
     return await effects.runExclusive(async () => {
       await runTerminalSettlement(
         "Identity restore could not reach a terminal boundary",
-        [
-          effects.disconnectSignaling,
-          effects.teardownRooms,
-          effects.deleteIdentityX25519,
-        ],
+        [effects.deleteIdentityX25519],
       );
 
       await effects.writeIdentityEd25519(identity);
       await effects.recordDerivation();
 
-      const publicKey = uint8ArrayToHex(identity.publicKey);
-      const secretKey = uint8ArrayToHex(identity.secretKey);
-      await effects.resetIdentityState();
-      effects.adoptIdentity(publicKey, secretKey);
-
-      return { publicKey };
+      return { publicKey: uint8ArrayToHex(identity.publicKey) };
     });
   } finally {
     identity.secretKey.fill(0);
@@ -169,7 +147,7 @@ export const restoreIdentityFromMnemonicWith = async (
  * The phrase is returned once and kept nowhere. A caller that loses it before
  * the user has copied it has lost the only backup.
  *
- * @param effects - The storage, transport and state seams to drive
+ * @param effects - The storage seams to drive
  * @param options - Entropy bits and an optional passphrase
  * @returns The phrase and the Ed25519 public key it now derives
  */

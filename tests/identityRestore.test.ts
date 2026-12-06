@@ -1,18 +1,5 @@
 import { describe, expect, test } from "bun:test";
 
-// The store reads localStorage at module load and the public-surface check
-// imports the SDK entry point, so the shim has to exist before any of these
-// imports are evaluated. Static imports hoist, hence the dynamic form.
-const memory = new Map<string, string>();
-(globalThis as { localStorage?: unknown }).localStorage = {
-  getItem: (key: string) => memory.get(key) ?? null,
-  setItem: (key: string, value: string) => memory.set(key, value),
-  removeItem: (key: string) => memory.delete(key),
-  clear: () => memory.clear(),
-  key: () => null,
-  length: 0,
-};
-
 const {
   InvalidRecoveryPhraseError,
   createRecoverableIdentityWith,
@@ -58,24 +45,13 @@ const harness = (
   failing?: (order: string[]) => Partial<IdentityRestoreEffects>,
 ) => {
   const order: string[] = [];
-  const rooms = [
-    { id: "room-1", transportOpen: true, messages: ["kept"] },
-    { id: "room-2", transportOpen: true, messages: ["also kept"] },
-  ];
-  const addressBook = ["a peer"];
   const stored = {
     ed25519: { publicKey: "old".padEnd(64, "0"), secretKey: "old" },
     x25519: true as boolean | false,
     derivation: "random" as string | null,
   };
-  const redux = {
-    publicKey: "old".padEnd(64, "0"),
-    secretKey: "old",
-    peerId: "a peer id bound to the old identity",
-  };
   /** The exact buffer handed to the write step, so its wiping can be observed. */
   let writtenSecretBuffer: Uint8Array | undefined;
-  let socketConnected = true;
 
   const working: IdentityRestoreEffects = {
     deriveIdentity: async (mnemonic, password) => {
@@ -89,14 +65,6 @@ const harness = (
       } finally {
         order.push("exclusive-exit");
       }
-    },
-    disconnectSignaling: () => {
-      order.push("disconnect");
-      socketConnected = false;
-    },
-    teardownRooms: () => {
-      order.push("rooms-terminal");
-      for (const room of rooms) room.transportOpen = false;
     },
     deleteIdentityX25519: () => {
       order.push("x25519-deleted");
@@ -114,31 +82,14 @@ const harness = (
       order.push("derivation-recorded");
       stored.derivation = "mnemonic";
     },
-    resetIdentityState: () => {
-      order.push("identity-reset");
-      redux.publicKey = "";
-      redux.secretKey = "";
-      redux.peerId = "";
-    },
-    adoptIdentity: (publicKey, secretKey) => {
-      order.push("adopted");
-      redux.publicKey = publicKey;
-      redux.secretKey = secretKey;
-    },
   };
 
   return {
     order,
-    rooms,
-    addressBook,
     stored,
-    redux,
     effects: { ...working, ...failing?.(order) } as IdentityRestoreEffects,
     get writtenSecretBuffer() {
       return writtenSecretBuffer;
-    },
-    get socketConnected() {
-      return socketConnected;
     },
   };
 };
@@ -173,14 +124,12 @@ describe("restoring an identity from its recovery phrase", () => {
     await expect(failing).rejects.toBeInstanceOf(InvalidRecoveryPhraseError);
     await expect(failing).rejects.toThrow(/checksum/i);
 
-    // Not one lifecycle step ran: no derivation, no exclusive boundary, no
-    // socket teardown. A mistyped phrase must cost the user nothing.
+    // Not one step ran: no derivation, no exclusive boundary, no deletion.
+    // A mistyped phrase must cost the user nothing.
     expect(calls).toEqual([]);
     expect(fake.order).toEqual([]);
-    expect(fake.socketConnected).toBe(true);
     expect(fake.stored.x25519).toBe(true);
     expect(fake.stored.derivation).toBe("random");
-    expect(fake.redux.peerId).toBe("a peer id bound to the old identity");
   });
 
   test("a phrase with an unknown word names the word it could not read", async () => {
@@ -195,7 +144,7 @@ describe("restoring an identity from its recovery phrase", () => {
     expect(fake.order).toEqual([]);
   });
 
-  test("a valid phrase adopts the identity in a fixed order and keeps every room", async () => {
+  test("a valid phrase stores the identity in a fixed order", async () => {
     const { calls, derive } = stubDerivation(0x33);
     const fake = harness(derive);
 
@@ -211,8 +160,6 @@ describe("restoring an identity from its recovery phrase", () => {
       // takes seconds, and nothing is torn down until a key actually exists.
       "derive",
       "exclusive-enter",
-      "disconnect",
-      "rooms-terminal",
       // The X25519 identity is cross-signed by the outgoing Ed25519 key, so it
       // goes before the key that would orphan it.
       "x25519-deleted",
@@ -220,9 +167,6 @@ describe("restoring an identity from its recovery phrase", () => {
       // written, so the key has to be there first.
       "ed25519-written",
       "derivation-recorded",
-      // Stale reconnect data belongs to the previous identity.
-      "identity-reset",
-      "adopted",
       "exclusive-exit",
     ]);
 
@@ -233,20 +177,6 @@ describe("restoring an identity from its recovery phrase", () => {
     });
     expect(fake.stored.x25519).toBe(false);
     expect(fake.stored.derivation).toBe("mnemonic");
-    expect(fake.redux).toEqual({
-      publicKey: "33".repeat(32),
-      secretKey: "34".repeat(64),
-      peerId: "",
-    });
-    expect(fake.socketConnected).toBe(false);
-
-    // Rooms, their messages and the address book survive: this rotates the
-    // account key, it does not purge the account.
-    expect(fake.rooms).toEqual([
-      { id: "room-1", transportOpen: false, messages: ["kept"] },
-      { id: "room-2", transportOpen: false, messages: ["also kept"] },
-    ]);
-    expect(fake.addressBook).toEqual(["a peer"]);
 
     // The derived secret is wiped once it has been handed on, so a restore
     // leaves no copy of the key behind in the caller's heap.
@@ -256,7 +186,7 @@ describe("restoring an identity from its recovery phrase", () => {
     ).toBe(true);
   });
 
-  test("a failed identity write never adopts the key, and still wipes it", async () => {
+  test("a failed identity write records no derivation", async () => {
     const { derive } = stubDerivation(0x44);
     const fake = harness(derive, (order) => ({
       writeIdentityEd25519: () => {
@@ -272,24 +202,19 @@ describe("restoring an identity from its recovery phrase", () => {
     expect(fake.order).toEqual([
       "derive",
       "exclusive-enter",
-      "disconnect",
-      "rooms-terminal",
       "x25519-deleted",
       "ed25519-written",
       "exclusive-exit",
     ]);
-    // Redux still holds the previous identity rather than one that no reload
-    // could ever bring back.
-    expect(fake.redux.publicKey).toBe("old".padEnd(64, "0"));
     expect(fake.stored.derivation).toBe("random");
   });
 
-  test("teardown settles fully before the new identity is written", async () => {
+  test("a key the old identity cross-signed that cannot be deleted stops the swap", async () => {
     const { derive } = stubDerivation(0x55);
     const fake = harness(derive, (order) => ({
-      disconnectSignaling: () => {
-        order.push("disconnect");
-        throw new Error("socket close failed");
+      deleteIdentityX25519: () => {
+        order.push("x25519-deleted");
+        throw new Error("IndexedDB unavailable");
       },
     }));
 
@@ -297,13 +222,10 @@ describe("restoring an identity from its recovery phrase", () => {
       restoreIdentityFromMnemonicWith(fake.effects, KAT_MNEMONIC),
     ).rejects.toBeInstanceOf(AggregateError);
 
-    // Every teardown step still ran, and the identity was not swapped under a
-    // transport that may still be live.
+    // The new key is not written while the old identity's key survives.
     expect(fake.order).toEqual([
       "derive",
       "exclusive-enter",
-      "disconnect",
-      "rooms-terminal",
       "x25519-deleted",
       "exclusive-exit",
     ]);
@@ -357,10 +279,10 @@ describe("the public identity backup surface", () => {
     expect(p2party.restoreIdentityFromMnemonic).toBeFunction();
     expect(p2party.createRecoverableIdentity).toBeFunction();
     expect(p2party.getIdentityBackupStatus).toBeFunction();
-    expect(p2party.validateMnemonic).toBeFunction();
     expect(p2party.validateMnemonicWords).toBeFunction();
+    expect(p2party.purge).toBeFunction();
+    expect(p2party.purgeIdentity).toBeFunction();
 
-    expect(await p2party.validateMnemonic(KAT_MNEMONIC)).toBe(true);
     expect(p2party.validateMnemonicWords(KAT_MNEMONIC).ok).toBe(true);
     expect(p2party.validateMnemonicWords("adapt notaword eternal").ok).toBe(
       false,

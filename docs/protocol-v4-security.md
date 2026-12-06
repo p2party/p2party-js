@@ -308,6 +308,6 @@ Applications using `p2party/session` own several security-critical jobs:
 - enforce timeouts, message-size/resource limits, and abuse controls; and
 - update JavaScript and its exact release-matched WASM together.
 
-For browser-mesh setup and artifact behavior, see
+For the entry points and artifact behavior, see
 [Getting started](getting-started.md). For the standalone transport and
 snapshot contract, see [Store-free session API](session-api.md).

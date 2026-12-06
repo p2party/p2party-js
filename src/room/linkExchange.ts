@@ -260,7 +260,7 @@ export async function offerLink(
   const active = AbortSignal.any([options.signal, stop.signal]);
   const say = inOrder(carrier);
   const next = reader(carrier, active);
-  let back = false;
+  let back: boolean;
   try {
     const proof = options.proof && (await options.proof());
     const pieces = proof ? proofPieces(proof) : [];

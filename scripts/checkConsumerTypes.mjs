@@ -3,7 +3,8 @@
 // it out (scripts/packageStage.mjs), packs it, installs every tarball into
 // two small consumer projects (moduleResolution "bundler" and "nodenext")
 // and runs tsc on each package's consumer and its deliberate error
-// (scripts/packageConsumers.mjs).
+// (scripts/packageConsumers.mjs). It also holds the import map each README
+// shows to what the staged builds import (scripts/importMaps.mjs).
 //
 //   node scripts/checkConsumerTypes.mjs [package…]
 import { execFileSync, spawnSync } from "node:child_process";
@@ -12,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 
+import { importMapProblems, projectReadmes } from "./importMaps.mjs";
 import { consumers, wrongs } from "./packageConsumers.mjs";
 import {
   PACKAGES,
@@ -96,6 +98,14 @@ try {
   }
 
   let failed = false;
+  const staged = Object.fromEntries(
+    TYPED.map((name) => [name, path.join(work, "stage", name)]),
+  );
+  const maps = importMapProblems(projectReadmes(projectRoot, staged), staged);
+  if (maps.length > 0) {
+    failed = true;
+    console.error(`The READMEs' import maps are stale:\n${maps.join("\n")}`);
+  } else console.log("Every README's import map names what its page reaches");
   for (const [resolution, options] of Object.entries(projects)) {
     const dir = path.join(work, resolution);
     for (const name of TYPED) {

@@ -557,6 +557,12 @@ worker comes with `identity.mjs`, and the cryptography fetches its WASM from
 cannot be turned off. These files are on the CDN once the packages' first
 versions are released.
 
+Each package's README shows the map for all of its entries. `npm run check`
+holds every map to what the packages' builds import, so none names a
+missing entry or an earlier version (`scripts/importMaps.mjs`), and
+`tests/browser/importMaps.browser.mjs` loads each one in Chromium from the
+release tarballs.
+
 The script tag of 0.24.1, `p2party.min.js` and its `window.p2party`, has no
 successor: the packages are ES modules only.
 

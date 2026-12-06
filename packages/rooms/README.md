@@ -79,15 +79,19 @@ Each release is also on the CDN under `https://cdn.p2party.com/rooms@0.1.0/`, by
   {
     "imports": {
       "@p2party/rooms": "https://cdn.p2party.com/rooms@0.1.0/rooms.mjs",
+      "@p2party/rooms/words": "https://cdn.p2party.com/rooms@0.1.0/words.mjs",
+      "@p2party/net": "https://cdn.p2party.com/net@0.1.0/net.mjs",
       "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.0/crypto.mjs",
       "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.0/protocol.mjs",
       "@p2party/session": "https://cdn.p2party.com/session@0.1.0/session.mjs",
-      "@p2party/net": "https://cdn.p2party.com/net@0.1.0/net.mjs"
+      "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.0/identity.mjs",
+      "@p2party/crypto/wordlist.json": "https://cdn.p2party.com/crypto@0.1.0/wordlist.json"
     }
   }
 </script>
 <script type="module">
   import * as rooms from "@p2party/rooms";
+  import { suggestRoomWords } from "@p2party/rooms/words";
 </script>
 ```
 

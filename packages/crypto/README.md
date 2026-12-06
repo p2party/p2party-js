@@ -45,12 +45,16 @@ Each release is also on the CDN under `https://cdn.p2party.com/crypto@0.1.0/`, b
 <script type="importmap">
   {
     "imports": {
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.0/crypto.mjs"
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.0/crypto.mjs",
+      "@p2party/crypto/libcrypto.provenance.json": "https://cdn.p2party.com/crypto@0.1.0/libcrypto.provenance.json",
+      "@p2party/crypto/wordlist.json": "https://cdn.p2party.com/crypto@0.1.0/wordlist.json"
     }
   }
 </script>
 <script type="module">
   import * as crypto from "@p2party/crypto";
+  import wordlist from "@p2party/crypto/wordlist.json" with { type: "json" };
+  import provenance from "@p2party/crypto/libcrypto.provenance.json" with { type: "json" };
 </script>
 ```
 

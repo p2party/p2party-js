@@ -70,7 +70,7 @@ _Source:_ Stage 2 `ratchet` + Methodology item 5(#2); commits `8bba4e9`, `d65ce7
 **C-13 — Ratchet decrypt mutates state before AEAD authentication (replay-desync).** _(resolved at the durable caller boundary; hard)_
 _Paper:_ Stage 2 found that `ratchetDecrypt` mutates its input state before the AEAD tag verifies, so a duplicate/replayed old-chain message could desynchronize a live session. The primitive retains that mutation model, but current message receive runs it on a clone, authenticates and validates the frame, persists the successor, and only then adopts it and publishes the message-key cache; a failed authentication discards and wipes the candidate. The once-deferred caller contract is now enforced by the durable receive boundary.
 _Blog:_ The primitive still moves first, so production gives it a disposable copy. Only an authenticated, durably stored successor is allowed to become the live ratchet.
-_Source:_ Stage 2 Methodology item 5(#1); `src/session/messageChunkCrypto.ts`; `src/session/ratchetPersist.ts`.
+_Source:_ Stage 2 Methodology item 5(#1); `src/handlers/messageChunkCrypto.ts`; `src/handlers/ratchetPersist.ts`.
 
 **C-14 — Ratchet granularity: per-chunk vs per-logical-message.**
 _Paper:_ Chunks of one message are shuffled, interleaved with decoys, and may retransmit, so advancing the ratchet per chunk would make out-of-order recovery and reconciliation needlessly stateful; resolved as durable pairwise state per `(roomId, peerPublicKey)` with the DH/chain ratchet advancing **per logical message**. One message key serves all of that message's chunks, fresh random nonces disambiguate every seal/reseal, a message key is never shared across logical messages, and the bounded skipped-key map handles out-of-order/lost messages.
@@ -102,12 +102,12 @@ _Source:_ design §2 pt 4, §3, §15, §12 R1; plan Global Constraints; Stage 7 
 **H-5 — Throttling online PIN-guessing: durable stable-identity backoff plus a soft room aggregate.**
 _Paper:_ CPace defeats offline dictionary attacks but an active signaling adversary still gets online guesses. Current v3 gives each stable Ed25519 peer identity three free failures for a room, then applies 500-ms exponential backoff capped at five minutes, persisted by `(roomId, peerIdentityEd25519)`. Success clears that identity's state. To make cheap identity rotation non-free without letting one peer hard-lock every honest member, an additional in-tab room aggregate softly throttles after 30 failures in a five-minute window. Both controls are backoff/window throttles, not permanent locks.
 _2026-11 audit fix:_ the in-tab aggregate reset on reload and, once full, refused every peer in the room, including members who had already authenticated. The room window is now stored beside the backoff, opens at the room's first failure, and while full refuses only identities that never completed a PIN handshake with the device in that room. A success still does not close it.
-_Source:_ `src/roomPinAttempts.ts`; `src/session/db/types.ts`; `src/session/db/db.worker.ts`; `src/session/handleOpenChannel.ts`.
+_Source:_ `src/roomPinAttempts.ts`; `src/db/types.ts`; `src/db/db.worker.ts`; `src/handlers/handleOpenChannel.ts`.
 
 **H-6 — DTLS remote-certificate verify failed OPEN when the live cert stat was unverifiable.** _(review-driven fix; hard)_
 _Paper:_ `verifyDtlsFingerprints` guarded with `if (liveRemoteFp !== null && liveRemoteFp !== remoteSdpFp) throw` — but `certificateFingerprint` legitimately returns `null` (missing transport stat / absent `remoteCertificateId` / no matching cert stat), and `null` short-circuited the `&&` so an _unverifiable_ MITM tripwire silently passed; rewritten to fail closed on both branches (`if (liveLocalFp === null || liveLocalFp !== localSdpFp) throw`, and symmetric for remote), with a regression test asserting rejection.
 _Blog:_ The tripwire that was supposed to catch a man-in-the-middle would wave one through whenever it couldn't read the certificate at all — caught as CRITICAL in Stage-4 review and made to treat "can't verify" identically to "mismatch," the canonical fail-open→fail-closed correction.
-_Source:_ introduced `445aaea`, fixed `2af322b` (re-reviewed APPROVED); `.superpowers/sdd/task-s4t3-report.md`; `src/session/handleHandshake.ts`.
+_Source:_ introduced `445aaea`, fixed `2af322b` (re-reviewed APPROVED); `.superpowers/sdd/task-s4t3-report.md`; `src/handlers/handleHandshake.ts`.
 
 **H-7 — Key-confirmation R2 ordering: verify-then-send deadlocks on a wrong PIN.** _(review-driven fix)_
 _Paper:_ The brief's flow had the initiator verify the responder's `mac_R` before sending its own `mac_I`, so a wrong PIN aborted the initiator before `mac_I` was ever sent and the responder's `recv()` blocked forever; fixed by sending `CONFIRM{0, mac_I}` (needs only transcript `T`, not ratchet state) _before_ verifying `mac_R`, so both legs reject independently, while `initRatchet` still runs only after `mac_R` verifies (a failed handshake yields no usable initiator ratchet).
@@ -166,7 +166,7 @@ _Source:_ commit `c835244`; `.superpowers/sdd/task-s4t4-report.md` consumed-sign
 
 **T-10 — Transfer identity and immediate cancellation: content hash → random v18 `transferId`.**
 _Paper:_ Identical concurrent sends cannot safely share cancellation, staging, progress, or reconciliation state. Database v18 therefore recreates only the transient `newChunks` store with key `['transferId','chunkIndex']`, where `transferId` is a fresh random 32-byte value returned synchronously with the send handle. Hash/root cancellation remains compatibility syntax but fails when ambiguous. In immediate mode, closing only the per-message DataChannel while the same authenticated room/peer RTCPeerConnection remains connected is the peer-cancel signal; a dead/replaced transport remains eligible for resume and receives a fresh ratchet step. Scheduled cover is not implemented, so its explicit encrypted `CANCEL` control record remains future D3 work.
-_Source:_ `src/entries/index.ts`; `src/session/transferAbort.ts`; `src/session/handleSendMessage.ts`; `src/session/db/getDB.ts`.
+_Source:_ `src/index.ts`; `src/handlers/transferAbort.ts`; `src/handlers/handleSendMessage.ts`; `src/db/src/getDB.ts`.
 
 ### 1d. Persistence
 
@@ -190,7 +190,7 @@ _Source:_ design §8, §15, §12 R3(a); plan Stage 3 (`ratchetWrap.ts`).
 
 **P-5 — Resume across a full peer reconnect: registry + re-derive vs keep-state-alive.**
 _Paper:_ The original reliability slice kept `sendWithReconcile` alive and re-opened the same Merkle-root-labelled channel, with the receiver persisting each leaf for receipt replay. Protocol-v3 tightens the transport boundary: reopening on the same authenticated RTCPeerConnection may retain the message key/header, but a replacement connection has a fresh hybrid root and must wait for its leased gate, advance its own ratchet, wipe the old message key, and reseal missing plaintext chunks. Receipt replay derives the current root/index/leaf token; v18 transfer identity keeps concurrent equal sends separate.
-_Source:_ ADR-R7; commit `69568e0` (historical step 3); `src/session/handleSendMessage.ts`; `src/session/handleOpenChannel.ts`.
+_Source:_ ADR-R7; commit `69568e0` (historical step 3); `src/handlers/handleSendMessage.ts`; `src/handlers/handleOpenChannel.ts`.
 
 **P-6 — Large-file handling: whole-file-in-RAM vs streaming to OPFS.**
 _Paper:_ The two whole-file-in-RAM spots (send-side message hash, receive-side reassembly Blob) blocked GB+ files; resolved by streaming both — a JS-callable incremental SHA-512 WASM export fed ~1 MiB at a time on send, and `assembleToOPFS` writing each chunk's slice to its file offset via a worker-only `createSyncAccessHandle` on receive; eventually (0.9.2) received chunks are written straight to OPFS at their offsets as they arrive, dropping the reassembly pass entirely.
@@ -229,7 +229,7 @@ _Source:_ commit `4b98c62` (re-reviewed APPROVED); `.superpowers/sdd/task-s4t2-r
 
 **M-4 — Reconnect ownership: registries need leases, not just composite keys.**
 _Paper:_ Room/peer keys stop cross-room collision but do not stop late async completion from an old transport overwriting its replacement at the same key. Current v3 gives each ratchet gate a `RatchetGateLease` and each main-channel handshake inbox a `HandshakeLease`; open/reject/deliver/clear paths validate the captured lease. Persistence separately serializes the stable `(roomId, peerPublicKey)` edge and invalidates an old connection's owner token before the replacement seed lands.
-_Source:_ `src/session/ratchetGate.ts`; `src/session/handleHandshake.ts`; `src/session/ratchetPersist.ts`.
+_Source:_ `src/handlers/ratchetGate.ts`; `src/handlers/handleHandshake.ts`; `src/handlers/ratchetPersist.ts`.
 
 ### 1f. Signaling
 
@@ -265,7 +265,7 @@ _Paper:_ Protocol-v3's single-flight CPace/Ristretto255 PIN handshake binds each
 _Rationale:_ Fill the `sid` because it is the on-spec, free move that takes the design from "sanctioned degenerate mode" to inside the letter of the cited proof; keep CI as belt-and-suspenders against signaling-layer bugs; name the PIN as the MITM defense (matching RFC 8827's SAS/IdP requirement and MLS's don't-trust-the-transport posture). The cert-fingerprint reuse concern is the **same class** as the historical `tls-unique` / triple-handshake failures — a static/reusable artifact standing in for a fresh-secret binding — **not literally that failure**; the fresh-`sid` + fresh-cert invariant plus the PIN is what neutralizes it in-browser today.
 _Standards:_ CPace draft §3.1 (initiator chooses a fresh random `sid`, ≥8 bytes; use 16+) and §10.9 (`sid` SHOULD NOT be reused — UC composability depends on it); RFC 9266 (channel binding to fresh handshake secrets; the corrected successor to fingerprint/`Finished`-based binding, parked as F-8); RFC 8827 (WebRTC Security Architecture: assume signaling is adversarial, require SAS/IdP).
 _Blog:_ The handshake's own author shipped empty-`sid` and, to his credit, flagged it as a Concern rather than a silent choice; a rigor pass then showed the "fix" rested on conflating _mutual contribution_ with mere _freshness_ — and that a fresh unilateral `sid`, on-spec and free, was already sitting in a HELLO field the code fills but doesn't yet read. The decision took the free fix, kept the belt-and-suspenders, and held a slot (F-8) for the binding that browsers won't yet expose.
-_Source:_ design spec `…v3-design.md` lines 117–123; `.superpowers/sdd/task-s4t4-report.md` deviation #5 / Concern #2; `.superpowers/sdd/progress.md` (escalation, now resolved); `scratchpad/handshake-rigor-memo.md` §D1; historical `c835244` flow; current `src/session/handshakeCore.ts`; `docs/paper-prior-art-and-related-work.md` line 342 (RFC 9266 nearest prior art).
+_Source:_ design spec `…v3-design.md` lines 117–123; `.superpowers/sdd/task-s4t4-report.md` deviation #5 / Concern #2; `.superpowers/sdd/progress.md` (escalation, now resolved); `scratchpad/handshake-rigor-memo.md` §D1; historical `c835244` flow; current `src/handlers/handshakeCore.ts`; `docs/paper-prior-art-and-related-work.md` line 342 (RFC 9266 nearest prior art).
 
 ### D2 — DECIDED: Option B, dedicated X25519 identity key + codebase-wide key separation
 
@@ -284,7 +284,7 @@ _Rationale + honest caveat:_ This is risk-aversion + PQ-forwardness, **not a dem
 _Standards:_ XEdDSA §8 (reuse for sign + certain DH is "a complicated topic requiring careful analysis… outside the scope"); NIST SP 800-57 Pt.1 Rev.5 §5.2 ("a single key shall be used for only one purpose"); libsodium FAQ (prefer distinct keypairs; PQ sig/KEM keys are incompatible types); Noise §14 (reusing a static key outside its protocol "would require extremely careful analysis"); MLS/RFC 9420 (structurally separate `signature_key` / `encryption_key`; Signal's PQXDH likewise added a _separate_ KEM key).
 _Implementation shape (current correction):_ the dedicated X25519 identity is generated independently, wrapped in IndexedDB, and cross-signed by Ed25519; its public key and cross-signature travel in-band and are verified before interactive 3DH. `performHandshakeCore` always runs that three-DH leg, while the PIN branch additionally runs CPace. This supersedes both the old `c835244` flow that fed a 64-byte Ed25519 secret into a 32-byte X25519 slot and the intermediate plan that left the PIN branch untouched.
 _Blog:_ The spec committed, in a single passing clause, to converting the one identity key p2party already has — and implementation then discovered the conversion primitive was never even exported, and the wired data flow was feeding a 64-byte Ed25519 secret into a 32-byte X25519 slot. The gap between "what one line of the design decided" and "what a safe implementation requires" _was_ the dilemma; the decision resolves it by separating the keys — and, in doing so, migrating p2party off the very same one-key-for-both reuse its shipped `chacha20poly1305` box scheme has quietly relied on all along.
-_Source:_ design spec `…v3-design.md` line 108, §9 (no conversion primitive listed); `.superpowers/sdd/task-s4t4-report.md` Concern #1; `.superpowers/sdd/progress.md` (escalation, now resolved); `scratchpad/handshake-rigor-memo.md` §D2; historical `handleHandshake.ts`/box implementation; current `src/session/handshakeCore.ts`, `src/session/x3dh.ts`, and `src/crypto/x25519.ts`.
+_Source:_ design spec `…v3-design.md` line 108, §9 (no conversion primitive listed); `.superpowers/sdd/task-s4t4-report.md` Concern #1; `.superpowers/sdd/progress.md` (escalation, now resolved); `scratchpad/handshake-rigor-memo.md` §D2; historical `handleHandshake.ts`/box implementation; current `src/handlers/handshakeCore.ts`, `src/cryptography/x3dh.ts`, and `src/cryptography/x25519.ts`.
 
 ### D3 — DECIDED: message-scoped DataChannels with a room-wide immediate/cover policy
 
@@ -329,7 +329,7 @@ Hiding even the **existence** of a fast large-file transfer requires dummy bulk 
 
 **Threat-model boundary:** This is link-local application-layer cover against a passive observer of an already-established direct or TURN-carried WebRTC association. It is not an anonymity network and does not hide who connected to whom. Dummy payloads must be cryptographically and syntactically valid at the encrypted-frame layer. ML-KEM control must remain inside the authenticated application encryption and DTLS envelope; at this declared observer layer, Kemeleon's raw-encoding distinguisher has no raw ML-KEM bytes to inspect. F-2 records the boundary and the condition under which an OKEM would become necessary.
 
-_Source:_ maintainer decisions and cover-scheduler analysis, 2026-07-23 (immediate default; cover is room-wide); `src/api/webrtc/handleSendMessage.ts` / `handleOpenChannel.ts` (current per-message-channel lifecycle); `src/session/chunkFrame.ts` and `src/protocol/wire.ts` (65,490-byte v3 application frame); `src/session/handleSendMessage.ts` (0.9 useful fill); finding #10 / `6016862` (historical true-or-random token decision) plus `src/session/receiptFrame.ts` (current 65-byte tagged frame); F-1/F-2 below (PQ substitution and byte-uniformity); `docs/paper-prior-art-and-related-work.md` (claim boundary).
+_Source:_ maintainer decisions and cover-scheduler analysis, 2026-07-23 (immediate default; cover is room-wide); `src/api/webrtc/handleSendMessage.ts` / `handleOpenChannel.ts` (current per-message-channel lifecycle); `src/handlers/chunkFrame.ts` and `src/utils/constants.ts` (65,490-byte v3 application frame); `src/handlers/handleSendMessage.ts` (0.9 useful fill); finding #10 / `6016862` (historical true-or-random token decision) plus `src/handlers/receiptFrame.ts` (current 65-byte tagged frame); F-1/F-2 below (PQ substitution and byte-uniformity); `docs/paper-prior-art-and-related-work.md` (claim boundary).
 
 ### D4 — DECIDED: paper claim re-scoped after independent SOTA adjudication
 
@@ -379,7 +379,7 @@ _Blog:_ The server used to know the guest list even when it could not read the p
 
 **Release/OSS blockers discovered while scoping (historical checkpoint):** the client then hardcoded `nopin`, left responder-first sending unprimed, and keyed runtime gates by peer only. Those client blockers are now addressed: room policy selects PIN/no-PIN, interactive 3DH and ML-KEM remain mandatory in both, the responder ratchet is primed before return, and gate/inbox ownership is `(room, peer)` plus per-attempt leases. The separately recorded server-side roster/membership-authorization findings are not made true by those client fixes and still require verification in the server repository before any L2 claim.
 
-_Source:_ maintainer decision 2026-07-23; `src/api/signalingServerApi.ts`, `src/middleware/keyPairListenerMiddleware.ts`, `src/session/handleWebSocketMessage.ts`, `src/session/handleConnectToPeer.ts`, `src/session/handleSendMessage.ts`, `src/session/handleOpenChannel.ts`; server `src/ws/handleRoom.ts`, `src/ws/handlePeers.ts`, `src/wss.ts`, `src/routes.ts`; `docs/paper-prior-art-and-related-work.md`; DP5 (PoPETs 2015), Talek (ACSAC 2020), 2PPS (2021), Private Signaling (USENIX Security 2022), Myco (IEEE S&P 2025, https://eprint.iacr.org/2025/687), Peer2PIR (IEEE S&P 2025, https://doi.org/10.1109/SP61157.2025.00231), and the metadata-protection SoK (PoPETs 2024).
+_Source:_ maintainer decision 2026-07-23; `src/api/signalingServerApi.ts`, `src/middleware/keyPairListenerMiddleware.ts`, `src/handlers/handleWebSocketMessage.ts`, `src/handlers/handleConnectToPeer.ts`, `src/handlers/handleSendMessage.ts`, `src/handlers/handleOpenChannel.ts`; server `src/ws/handleRoom.ts`, `src/ws/handlePeers.ts`, `src/wss.ts`, `src/routes.ts`; `docs/paper-prior-art-and-related-work.md`; DP5 (PoPETs 2015), Talek (ACSAC 2020), 2PPS (2021), Private Signaling (USENIX Security 2022), Myco (IEEE S&P 2025, https://eprint.iacr.org/2025/687), Peer2PIR (IEEE S&P 2025, https://doi.org/10.1109/SP61157.2025.00231), and the metadata-protection SoK (PoPETs 2024).
 
 ### D6 — DECIDED: explore p2party crypto as a fail-closed BitTorrent private-swarm extension
 
@@ -543,9 +543,9 @@ _Source:_ maintainer questions/decisions 2026-07-23; Signal PQXDH specification
 (https://signal.org/docs/specifications/pqxdh/); RFC 9794
 (https://www.rfc-editor.org/rfc/rfc9794.html); X-Wing draft-10
 (https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/10/);
-`src/session/handshakeCore.ts`,
-`src/session/ratchet.ts`, `src/session/messageChunkCrypto.ts`,
-`src/session/session.ts`, `src/session/db/ratchetWrap.ts`, and
+`src/handlers/handshakeCore.ts`,
+`src/cryptography/ratchet.ts`, `src/handlers/messageChunkCrypto.ts`,
+`src/session.ts`, `src/db/ratchetWrap.ts`, and
 `docs/paper-prior-art-and-related-work.md`.
 
 ### D8 — DECIDED: compact links plus a checksum-protected word encoding
@@ -601,7 +601,7 @@ way it is the same random key. We are changing the alphabet, not sanding entropy
 off the lock.
 
 _Source:_ maintainer decision 2026-07-24; `src/roomInvite.ts`,
-`src/roomInvite.test.ts`, current room normalization in `src/entries/index.ts`, and the
+`src/roomInvite.test.ts`, current room normalization in `src/index.ts`, and the
 L2 construction in D5.
 
 ---
@@ -631,7 +631,7 @@ _Source:_ H-2 (ADR-A2); D5; `p2party-double-ratchet-plan`.
 
 _Paper:_ The historical plan fork is closed. Current v3 serializes `FRAME_TYPE_CHUNK(1) ‖ dhPub(32) ‖ N(8) ‖ PN(8) ‖ PQ_EPOCH(1) ‖ nonce(12)`, so `CHUNK_HEADER_LEN=61`, `MESSAGE_START=62`, and each seal/reseal uses a fresh random nonce. The receiver reads that cleartext nonce; `PQ_EPOCH` is currently required to be zero because sparse epoch advancement remains unimplemented.
 _Blog:_ The random-nonce design finally reached both sides of the wire. The rejected 50-byte, index-derived layout survives only as history.
-_Source:_ `src/protocol/wire.ts`; `src/session/chunkFrame.ts`; `src/crypto/pake_ratchet.h`; `src/crypto/pake_ratchet.c`.
+_Source:_ `src/utils/constants.ts`; `src/handlers/chunkFrame.ts`; `src/cryptography/pake_ratchet.h`; `src/cryptography/pake_ratchet.c`.
 
 ### F-5 — Optimized chunk-flooding: peer-to-peer relay instead of sender-fans-out-to-all _(roadmap; direction only)_
 

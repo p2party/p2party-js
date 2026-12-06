@@ -60,7 +60,7 @@ Set `P2PARTY_PLAYWRIGHT` to an installed Playwright entry point if it is outside
 
 ```sh
 bash examples/browser-rendezvous/build.sh /tmp/discovery.mjs
-node examples/browser-rendezvous/measure.mjs /tmp/discovery.mjs src/crypto/libcrypto.wasm --windows=115,100 --deadline-ms=4000
+node examples/browser-rendezvous/measure.mjs /tmp/discovery.mjs src/cryptography/libcrypto.wasm --windows=115,100 --deadline-ms=4000
 bun docs/rendezvous-latency-2026-09/bench/benchstore.ts --readers=2 --windows=9
 bash docs/e2e/blind-two-store/build.sh
 node docs/e2e/blind-two-store/run.mjs --scenario=healthy --window-ms=200 --slot-order=early-read --start-phase-ms=80 --deadline-ms=12000

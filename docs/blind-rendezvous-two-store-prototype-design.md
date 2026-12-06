@@ -10,7 +10,7 @@ artifact; see "What this is not" before anything else.
 Build the smallest end-to-end demonstration of server-blind rendezvous that
 is **fault tolerant** across two independently run store processes and
 **as private per store as the spec's single-store baseline (S1)**, using the
-protocol library that already exists under `src/rendezvous/` and the
+protocol library that already exists under `src/blindRendezvous/` and the
 store-free protocol-v4 session API.
 
 Success is one reproducible run: two headless Chromium contexts holding the
@@ -112,7 +112,7 @@ which excludes source anonymity and traffic patterns by definition):
    profile's offsets, and the measured separation between the two stores'
    writes of one operation is 0 ms — minimum, median and maximum** over
    three operations in three consecutive windows
-   (`tests/rendezvous/carrierRuntime.test.ts`, "writes one
+   (`tests/blindRendezvous/prototype/carrierRuntime.test.ts`, "writes one
    operation to both stores in the same millisecond, measured"; the clock
    is injected, so 0 ms is the schedule's own contribution with network
    jitter removed). A per-store phase offset was measured against this
@@ -203,7 +203,7 @@ which excludes source anonymity and traffic patterns by definition):
     pair — and it points the wrong way: the shape of what this client sends to
     one store varies with the other store's behaviour towards it. Nothing in
     the test suite would notice a change here: `windowShape()` in
-    `tests/rendezvous/carrierRuntime.test.ts` counts five
+    `tests/blindRendezvous/prototype/carrierRuntime.test.ts` counts five
     hardcoded routes (token, allocation, append, checkpoint, chunk) and does
     **not** include the witness route, so the fixed-shape invariance test would
     pass unchanged if witness traffic varied arbitrarily. That is the test's
@@ -276,7 +276,7 @@ which excludes source anonymity and traffic patterns by definition):
     offsets, and 2 at `p > 2,100` — against **15** in every later window.
     The rule is pinned at every one of those boundaries by "issues exactly the
     scheduled events still ahead of its start phase" in
-    `tests/rendezvous/carrierRuntime.test.ts`, which drives the
+    `tests/blindRendezvous/prototype/carrierRuntime.test.ts`, which drives the
     runtime from an injected clock at fourteen start phases, and it was
     observed end to end at sixteen deliberately unlocked start phases from
     234 ms to 3,954 ms (`docs/rendezvous-latency-2026-09/stage-1-fixround-report.md`).
@@ -346,12 +346,12 @@ for a flagged prototype, not a cryptographic result.
 
 ## 4. Components
 
-All new code lives under `src/rendezvous/` and is **not**
-exported from `src/entries/index.ts`. The prototype flag is that directory boundary
+All new code lives under `src/blindRendezvous/prototype/` and is **not**
+exported from `src/index.ts`. The prototype flag is that directory boundary
 plus the store's environment gate; nothing in the package barrel or the
 `p2party/session` subpath changes.
 
-### 4.1 Shared codec additions (`src/rendezvous/schemas.ts`)
+### 4.1 Shared codec additions (`src/blindRendezvous/schemas.ts`)
 
 The store request/response types the spec defines in §4.3/§4.6 but the tree
 lacks get canonical descriptors in the one schema file, so client and server
@@ -690,7 +690,7 @@ prototype detects a fork at the identity slot, not at the transport slots.
 
 ### 4.8 Tests
 
-- `tests/rendezvous/schemas.test.ts` — round trips and
+- `tests/blindRendezvous/prototype/schemas.test.ts` — round trips and
   known-answer bytes for every new codec, generated once and pinned.
 - `storeCore.test.ts` — allocation ordinals, capacity, slot bind semantics
   (stored / already-present / slot-conflict / unallocated-cover /
@@ -817,17 +817,17 @@ and never answers cannot hold the union — or this trace — open.
 
 ## 7. Files
 
-New: `src/rendezvous/{profile,storeClient,carrierRuntime,pairDriver,transportCandidates,index}.ts`,
-`server/store/{storeCore,storePersistence,storeHttp,storeServer}.ts`,
-`tests/rendezvous/*.test.ts`, `docs/e2e/blind-two-store/{entry.ts,index.html,run.mjs,README.md}`,
+New: `src/blindRendezvous/prototype/{profile,storeClient,carrierRuntime,pairDriver,transportCandidates,index}.ts`,
+`src/blindRendezvous/prototype/store/{storeCore,storePersistence,storeHttp,storeServer}.ts`,
+`tests/blindRendezvous/prototype/*.test.ts`, `docs/e2e/blind-two-store/{entry.ts,index.html,run.mjs,README.md}`,
 `docs/blind-rendezvous-two-store-prototype.md`.
 
-Modified: `src/rendezvous/schemas.ts` (codecs), `derivations.ts`
+Modified: `src/blindRendezvous/schemas.ts` (codecs), `derivations.ts`
 (transcripts), `package.json` (`store:prototype` script),
 `docs/blind-rendezvous-implementation-status.md` (B3 note), `ROADMAP.md`
 (one paragraph under server-blind rendezvous), `docs/HANDOFF.md`.
 
-Untouched: `src/entries/index.ts`, `src/session/session.ts`, the Redux/RTK layer, the
+Untouched: `src/index.ts`, `src/session.ts`, the Redux/RTK layer, the
 signaling server, `p2party.com`.
 
 ## 8. Research extensions (FOSDEM 2027 track)

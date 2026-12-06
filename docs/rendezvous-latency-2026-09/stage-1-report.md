@@ -476,7 +476,7 @@ moves from "fourteen residual leaks" to "seventeen".
 >     per session rather than per window, states the first bit again. That is the
 >     alignment anchor a cross-store observer would reach for before anything
 >     else, so it sits directly against item 1. `windowShape()` in
->     `tests/rendezvous/carrierRuntime.test.ts` does not cover it,
+>     `tests/blindRendezvous/prototype/carrierRuntime.test.ts` does not cover it,
 >     because it asserts steady-state windows. **What would fix it** is to hold
 >     the first window's schedule and begin at the next window boundary, at the
 >     price of up to one window of extra latency for every session; it is
@@ -589,7 +589,7 @@ codec cost and its fix (§1.1) and the ≈22.6 s end-to-end result (§1.3).
 
 ## 7. Verification run before each commit
 
-`bun test tests/rendezvous` — 591 pass, 0 fail, 3,437 expect() calls, 40
+`bun test tests/blindRendezvous` — 591 pass, 0 fail, 3,437 expect() calls, 40
 files. `npx tsc --noEmit -p tsconfig.json` and `-p tsconfig.test.json` — both
 silent. `npx prettier --check` on every file touched — clean (the pre-change
 versions of all of them were prettier-clean, so the formatting is not a drift I
@@ -598,7 +598,7 @@ introduced). The full sibling suite was **not** run, per the brief.
 `git status --short` is empty and `git stash list` still holds both of the
 maintainer's entries, unchanged. Nothing was staged except by explicit path;
 `npm run predist` was never run. The generated artifacts this worktree needed —
-`src/crypto/libcrypto.wasm`, `libcrypto.provenance.json` and
+`src/cryptography/libcrypto.wasm`, `libcrypto.provenance.json` and
 `docs/e2e/blind-two-store/bundle.js` — were copied from the sibling checkout and
 rebuilt with `build.sh`; all three are `.gitignore`d and nothing was written to
 the sibling.

@@ -401,14 +401,14 @@ instant, so it is 10 serial reads, which is the observed ~854 ms mean TTFB and
 > Read "`JSON.parse`" below as "rebuilding the whole document", and see
 > `optimization-plan.md` §6.2(d).
 
-`server/store/storeCore.ts:1121`
+`src/blindRendezvous/prototype/store/storeCore.ts:1121`
 
 ```ts
 const state = await this.#persistence.loadWindow(requested.ingressWindow);
 const chunk = state?.finalized?.chunks.get(sizeClass.id)?.[Number(chunkIndex)];
 ```
 
-`server/store/storeSqlite.ts:277`
+`src/blindRendezvous/prototype/store/storeSqlite.ts:277`
 
 ```ts
 async loadWindow(window: bigint): Promise<StoreWindowState | null> {
@@ -607,7 +607,7 @@ in disclosure terms.
   > 5, 4, 3 and 2; **9 is not among them at any `p`**. The rule is pinned at
   > every schedule boundary by "issues exactly the scheduled events still ahead
   > of its start phase" in
-  > `tests/rendezvous/carrierRuntime.test.ts` and was observed at
+  > `tests/blindRendezvous/prototype/carrierRuntime.test.ts` and was observed at
   > sixteen unlocked start phases end to end
   > (`stage-1-fixround-report.md` §2). Also wrong here: "0 append POST bodies"
   > holds only above the last append offset — below `publicReadOffsetMs` the

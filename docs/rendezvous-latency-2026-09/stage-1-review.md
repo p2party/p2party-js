@@ -23,7 +23,7 @@ closed form that my own runs falsify outside the region it was sampled in.
 
 | Check | Result |
 | --- | --- |
-| `bun test tests/rendezvous` | **591 pass / 0 fail**, 3437 expect() calls, 40 files, 12.2 s |
+| `bun test tests/blindRendezvous` | **591 pass / 0 fail**, 3437 expect() calls, 40 files, 12.2 s |
 | `npx tsc -p tsconfig.json --noEmit` | clean |
 | `npx tsc -p tsconfig.test.json --noEmit` | clean |
 | `git status --short` at start and end | empty |
@@ -52,7 +52,7 @@ window-finalized`.
 
 I also reproduced the **before** figure rather than taking it on trust. I
 reverse-applied the two perf commits to the working tree, restricted to
-`server/store/` so that `196c52e`'s driver
+`src/blindRendezvous/prototype/store/` so that `196c52e`'s driver
 instrumentation stayed in place (`git diff HEAD 8be5c14 -- .../store/ | git
 apply`), and re-ran the same command:
 
@@ -396,7 +396,7 @@ same file, uncorrected.**
 - `docs/blind-rendezvous-two-store-prototype-design.md:619`: "**Thirteen fixed
   requests**, issued whether or not anything real was sent" — the exact sentence
   §6.2(c) exists to qualify, unqualified, with no pointer to item 15.
-- `src/rendezvous/carrierRuntime.ts:13-18`: "The same number of
+- `src/blindRendezvous/prototype/carrierRuntime.ts:13-18`: "The same number of
   same-sized requests leave for every store in every window whether the outbox
   is empty or full … **thirteen requests, always.** The witness pair is the one
   exception". This is the header of the file whose `#nextEvent` *is* item 15's
@@ -578,8 +578,8 @@ report's scope section.
 from the diff:
 
 - The pinned profile is **byte-identical**: `git rev-parse
-  8be5c14:src/rendezvous/profile.ts` and
-  `HEAD:src/rendezvous/profile.ts` are both
+  8be5c14:src/blindRendezvous/prototype/profile.ts` and
+  `HEAD:src/blindRendezvous/prototype/profile.ts` are both
   `bee30649b58ac3ca0f83679587581835824ad845`. `deliveryWindowMs: 4_000n`,
   `cohortAllocationsPerWindow: 8`, `fixedCarrierObjectBytes: 73_728`,
   `publicChunksPerWindow: 3` / `2`, and the append-slot roles are all in their
@@ -677,7 +677,7 @@ I would open the task. I would not yet believe the 23 %.
 **Critical (1)**
 
 1. `docs/blind-rendezvous-two-store-prototype-design.md:648-649` (with `:619`)
-   and `src/rendezvous/carrierRuntime.ts:13-18` — the design
+   and `src/blindRendezvous/prototype/carrierRuntime.ts:13-18` — the design
    document and the implementing source file still assert that the witness pair
    is "the only part of this trace that is not fixed" and that there are
    "thirteen requests, always", both disproved by item 15 added in the same

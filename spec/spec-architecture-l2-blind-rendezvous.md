@@ -336,7 +336,7 @@ The current source already supplies valuable substrate:
   bounds, health/version surfaces, PostgreSQL migrations, and multi-worker
   routing; and
 - an initial non-public-barrel
-  `src/rendezvous/normativeKernel.ts` scaffold with closed TypeScript
+  `src/blindRendezvous/normativeKernel.ts` scaffold with closed TypeScript
   registry/evaluation types, structural validators, and focused tests. It has
   intentionally no canonical encoder, production predicate implementation, or
   public package export and is not conformance evidence.
@@ -361,16 +361,16 @@ specified here. The production delta is:
 The implementation handoff starts from these audited source seams:
 
 - SDK invitation/policy/API:
-  `src/roomInvite.ts`, `src/rendezvous/roomPolicy.ts`, `src/entries/index.ts`,
+  `src/roomInvite.ts`, `src/roomPolicy.ts`, `src/index.ts`,
   `src/reducers/roomSlice.ts`, and `src/utils/signalingBounds.ts`;
 - SDK cryptographic reuse:
-  `src/session/handshakeCore.ts`, `handleHandshake.ts`,
+  `src/handlers/handshakeCore.ts`, `handleHandshake.ts`,
   `pqHealingRuntime.ts`, `pqHealingOrchestrator.ts`, `coverRuntime.ts`,
-  `ratchetPersist.ts`, and `src/session/session.ts`;
+  `ratchetPersist.ts`, and `src/session.ts`;
 - SDK legacy signaling/admission/persistence:
-  `src/store.ts`, `src/entries/index.ts`, `src/api/signalingServerApi.ts`,
-  `src/session/handleWebSocketMessage.ts`, `src/session/db/getDB.ts`,
-  `src/session/db/db.worker.ts`, `package.json`, and current room/key listener
+  `src/store.ts`, `src/index.ts`, `src/api/signalingServerApi.ts`,
+  `src/handlers/handleWebSocketMessage.ts`, `src/db/src/getDB.ts`,
+  `src/db/db.worker.ts`, `package.json`, and current room/key listener
   middleware;
 - frontend invite/room/policy:
   `p2party.com/src/protocol/roomAccess.ts`, `App.tsx`,
@@ -380,7 +380,7 @@ The implementation handoff starts from these audited source seams:
   `p2party.com/src/pages/privacy.tsx` and `src/pages/tos.tsx`; and
 - backend legacy/data retention:
   `p2party-server/src/wsServer.ts`, room/peer/description/candidate handlers,
-  `src/pubsub.ts`, `src/entries/index.ts`, `package.json`, `prisma/schema.prisma`,
+  `src/pubsub.ts`, `src/index.ts`, `package.json`, `prisma/schema.prisma`,
   `deploy/ansible/templates/Caddyfile.j2`,
   `deploy/ansible/group_vars/production/vars.yml`,
   `deploy/ansible/templates/turnserver.conf.j2`, and
@@ -3020,7 +3020,7 @@ shape-valid object never authorizes positive wording. No implementation may
 choose a friendlier state.
 
 The initial SDK foothold in
-`src/rendezvous/normativeKernel.ts` validates these logical shapes only.
+`src/blindRendezvous/normativeKernel.ts` validates these logical shapes only.
 Its shape validator does not evaluate a claim and exposes no positive-wording
 authorization helper. It is deliberately absent from the package's public
 barrel and defines no canonical encoder or protocol hash. It becomes normative

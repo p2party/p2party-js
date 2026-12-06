@@ -75,8 +75,8 @@ paper over either with lifecycle ordering.
 Two untracked drafts currently pass their focused suite (19 tests,
 109 assertions) and both typechecks:
 
-- `src/rendezvous/retainedOperationStore.ts`
-- `tests/rendezvous/retainedOperationStore.test.ts`
+- `src/blindRendezvous/retainedOperationStore.ts`
+- `tests/blindRendezvous/retainedOperationStore.test.ts`
 
 They define strict local historical manifests, exact content-address
 validation, absent-versus-empty state, exclusive capacity fences, sticky
@@ -187,7 +187,7 @@ the pair-subject endpoint evidence bundle alone. Those are structural
 selectors/fences, not non-omission or key-custody authority.
 
 Last verification after stable-identity custody:
-`bun test tests/rendezvous` — 383 pass, 0 fail, 2,410 assertions across
+`bun test tests/blindRendezvous` — 383 pass, 0 fail, 2,410 assertions across
 29 files. Both TypeScript configurations, focused ESLint, formatting, and
 `git diff --check` passed. `bun test tests` also passes: 1,027 tests and
 18,448 assertions across 128 files. A separate read-only security review
@@ -258,13 +258,13 @@ Verification commands for the current tree:
 bunx tsc --noEmit -p tsconfig.json
 bunx tsc --noEmit -p tsconfig.test.json
 bunx eslint <touched TypeScript files>
-python3 tests/rendezvous/reference/pair_plaintext_vectors.py
-bun test tests/rendezvous
+python3 tests/blindRendezvous/reference/pair_plaintext_vectors.py
+bun test tests/blindRendezvous
 bun test tests
 ```
 
 Verification after the final review edits:
-`bun test tests/rendezvous` — 263 pass, 0 fail, 17 files; `bun test tests`
+`bun test tests/blindRendezvous` — 263 pass, 0 fail, 17 files; `bun test tests`
 — 838 pass, 0 fail, 109 files. Both TypeScript configurations, targeted ESLint,
 and `git diff --check` also pass.
 
@@ -277,10 +277,10 @@ first section is what the work does **not** claim.
 
 ### What landed
 
-Fifteen modules under `src/rendezvous/` (10,508 lines) with nine
+Fifteen modules under `src/blindRendezvous/prototype/` (10,508 lines) with nine
 test files behind them, plus a browser harness under
 `docs/e2e/blind-two-store/`. The directory boundary is the flag: nothing is
-exported from `src/entries/index.ts`, nothing outside the directory imports it, and the
+exported from `src/index.ts`, nothing outside the directory imports it, and the
 store entrypoint refuses to start without two environment flags. Every route
 path and media type says `prototype-v1`; those are not the frozen §4.6 route
 family and are not a proposal for it.
@@ -309,7 +309,7 @@ secrets and found none.
 ### How to run it
 
 ```sh
-bun test tests/rendezvous          # 580 pass, 0 fail, 40 files
+bun test tests/blindRendezvous          # 580 pass, 0 fail, 40 files
 
 bash docs/e2e/blind-two-store/build.sh
 PLAYWRIGHT_BROWSERS_PATH=~/Library/Caches/ms-playwright \
@@ -407,7 +407,7 @@ do not stage it unless the maintainer explicitly reverses that decision.
 
 ## What exists now
 
-### `p2party-js/src/rendezvous/` (none exported from the package barrel)
+### `p2party-js/src/blindRendezvous/` (none exported from the package barrel)
 
 | Module                | Owns                                                                                                                       |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -457,7 +457,7 @@ AC-035 as a whole remains open on complete outer-operation vectors, nonempty
 `STORE_HINT` routes, the pre-open/post-open layer boundary, and exact
 state-owned predecessor/dependency validation.
 
-### `p2party-js/src/crypto/`
+### `p2party-js/src/cryptography/`
 
 `carrierAead.{c,h,ts}` expose XChaCha20-Poly1305 from the pinned libsodium.
 **The WASM was rebuilt** — `libcrypto.wasm` 209,081 → 210,504 bytes, SRI now
@@ -467,7 +467,7 @@ recorded in `wasmLoader.ts` and `libcrypto.provenance.json`.
 ### Live bug fixes (not spec work)
 
 - **SDK**: send admission waits for a repairing peer edge
-  (`PEER_ADMISSION_WAIT_MS` in `src/protocol/wire.ts`); Firefox certificate
+  (`PEER_ADMISSION_WAIT_MS` in `src/utils/constants.ts`); Firefox certificate
   notice deduped to once per session.
 - **SDK + server**: TURN relay enabled with correlated room responses,
   identity/expiry-bound credentials, separate caller/managed configuration,
@@ -492,7 +492,7 @@ it is not evidence for blind-rendezvous conformance.
 # p2party-js
 bunx tsc --noEmit -p tsconfig.json && bunx tsc --noEmit -p tsconfig.test.json
 bunx eslint .
-bun test tests/rendezvous
+bun test tests/blindRendezvous
 bun test tests
 
 # p2party.com   -- `tsc -p tsconfig.json` checks ZERO files here; only this is real

@@ -109,7 +109,7 @@ infer, nothing about request URLs, and nothing about source addresses, timing or
 sizes — all of which both stores see.
 
 **Nothing in it is reachable from the SDK.** The prototype lives entirely under
-`src/rendezvous/`, is not exported from `src/entries/index.ts`, and the
+`src/blindRendezvous/prototype/`, is not exported from `src/index.ts`, and the
 store process refuses to start without two environment flags. The public
 `connect()` path still rejects every rendezvous mode other than
 `legacy-signaling`. The frontend cannot reach any of this, and that is unchanged.
@@ -165,9 +165,9 @@ is the same one the released SDK uses.
 
 ## 3. How it is assembled
 
-Fifteen modules under `src/rendezvous/` (10,508 lines), with nine
+Fifteen modules under `src/blindRendezvous/prototype/` (10,508 lines), with nine
 test files behind them, built on top of the thirty-two release-candidate modules
-that already existed in `src/rendezvous/`.
+that already existed in `src/blindRendezvous/`.
 
 | Module | Owns |
 | --- | --- |
@@ -596,7 +596,7 @@ nothing.
 **The runtime schedules both stores at the profile's offsets, and the measured
 separation between the two stores' writes of one operation is 0 ms — minimum,
 median and maximum** over three operations in three consecutive windows
-(`tests/rendezvous/carrierRuntime.test.ts`, "writes one operation
+(`tests/blindRendezvous/prototype/carrierRuntime.test.ts`, "writes one operation
 to both stores in the same millisecond, measured"). The clock is injected, so
 0 ms is the schedule's own contribution with network jitter removed.
 
@@ -739,7 +739,7 @@ architectures.
 ### The unit suite
 
 ```sh
-bun test tests/rendezvous
+bun test tests/blindRendezvous
 ```
 
 581 pass, 0 fail, 3,396 assertions across 40 files, as of this commit. Nine of
@@ -801,7 +801,7 @@ temp database and key files, and tears everything down on every path including a
 thrown assertion. The driver exits non-zero if any scenario fails.
 
 Do **not** run `npm run predist` first. The harness runs against the development
-WASM (`src/crypto/libcrypto.wasm`, SRI-pinned in `wasmLoader.ts`), and
+WASM (`src/cryptography/libcrypto.wasm`, SRI-pinned in `wasmLoader.ts`), and
 `predist` overwrites that artifact with the web-only production build. The
 generated `bundle*.js`, `provider-smoke-bundle.js` and the copied
 `libcrypto.wasm` are all covered by `.gitignore`.

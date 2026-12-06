@@ -5,11 +5,11 @@ macOS 25.6.0 / arm64, headless Chromium, `bun 1.3.14`, `node v24.11.1`.
 Anchored throughout to `floor.md` and `observed.md` beside this file.
 
 **The real repository was never modified.** A sibling agent was editing
-`src/rendezvous/profile.ts` in the working tree while I ran, so
+`src/blindRendezvous/prototype/profile.ts` in the working tree while I ran, so
 every experiment below ran in an isolated `rsync` copy at
 `scratchpad/wt`, seeded from `git show HEAD:` for the three files I touch and
 with `node_modules` symlinked. `git status` and the `md5` of
-`src/rendezvous/schemas.ts` (`8f75190f…`) and
+`src/blindRendezvous/schemas.ts` (`8f75190f…`) and
 `docs/e2e/blind-two-store/run.mjs` (`398e9a61…`) are unchanged from session
 start. Ports 6100/6101 and 6120, above 5000, and away from the harness
 defaults so a concurrent sibling run could not collide.
@@ -117,7 +117,7 @@ ceiling needs only 36 KiB; the other 33 KiB is one complete protocol-v4 chunk
 frame carried as a pair step.** That is the PQ re-key control path over the
 mandatory `operation-carrier` (spec:10693-10706) — a *post-promotion, established
 session* path that the prototype does not implement at all: `PQ_CONTROL` and
-`V4_HANDSHAKE` appear nowhere under `src/rendezvous/`.
+`V4_HANDSHAKE` appear nowhere under `src/blindRendezvous/prototype/`.
 
 ### 1.4 Class 1 carries no real object — proved by running it
 
@@ -259,7 +259,7 @@ scenarios in 11.4–11.6 s.
 ### C1 — Shrink the class-1 **carrier object** only (one line, no codec change)
 
 **Mechanism.** In `PROTOTYPE_DELIVERY_PROFILE_V0`
-(`src/rendezvous/profile.ts:116`):
+(`src/blindRendezvous/prototype/profile.ts:116`):
 `fixedCarrierObjectBytes: 73_728` → `8_448`. Leave
 `OPERATION_PAYLOAD_CLASS_BYTES = { 0: 4096, 1: 69632 }` completely alone. The
 class-1 chunk stream keeps its two append slots, its two chunks per window and
@@ -324,7 +324,7 @@ pass.
 
 ### C2 — Also shrink the class-1 **payload class** to 8,192 (restores conformance)
 
-**Mechanism.** C1, plus `src/rendezvous/schemas.ts:48`:
+**Mechanism.** C1, plus `src/blindRendezvous/schemas.ts:48`:
 `OPERATION_PAYLOAD_CLASS_BYTES = Object.freeze({ 0: 4096, 1: 8192 })`.
 Now 8,448 ≥ 8,192 + 255 and **spec:4605-4607 holds again**. The class-1
 plaintext target becomes 8,113, so an offer with SDP up to 7,709 B (≈47 ICE
@@ -353,12 +353,12 @@ pair/class codec and profile", which is symmetric. Permitted for a prototype by
 comment at `schemas.ts:66-73`. Tests: `projections.test.ts:248` (1),
 `pairOpenBudget.test.ts` (8 sites), `pairPlaintextVectors.test.ts:315-320`
 (3 fields including **one recomputed SHA-256 conformance vector**), and
-`tests/rendezvous/reference/pair_plaintext_vectors.py:283,344,363`
+`tests/blindRendezvous/reference/pair_plaintext_vectors.py:283,344,363`
 (4 constants — the independent cross-language check must move in lockstep).
 **~2 + ~20 lines + 1 regenerated vector**, plus the same doc set as C1. The
 vector is the real cost: it is a conformance artifact, not a test fixture.
 
-**How to measure.** Everything in C1, plus `bun test tests/rendezvous` green
+**How to measure.** Everything in C1, plus `bun test tests/blindRendezvous` green
 and the Python reference reproducing the new `sha256` byte-for-byte, plus an
 added harness assertion that the transport flight's `operationPayloadClass` is
 what the SDP size predicts (today the class flip is silent — `floor.md` §11

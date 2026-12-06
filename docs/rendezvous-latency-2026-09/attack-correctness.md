@@ -160,7 +160,7 @@ prototype cliff; a silent hang is not.
 *Invariant violated:* I7 (which nothing enforces) and, one level up,
 `RoomProfileCompatible`. *Test that would fail:* none today — that is the
 finding. The test that **must** be added before anyone ships any carrier shrink
-is a unit test in `tests/rendezvous/carrierRuntime.test.ts` that
+is a unit test in `tests/blindRendezvous/prototype/carrierRuntime.test.ts` that
 publishes a class-1 operation into a profile whose class-1 carrier is too small
 and asserts the runtime raises a typed, driver-visible failure rather than a
 `missed` event.
@@ -220,7 +220,7 @@ schema and the codec agree, or make `sendOffer` catch and `failEdge`.
 *Tests:* `pairPlaintextVectors.test.ts:315-320` (one regenerated SHA-256
 conformance vector), `pairOpenBudget.test.ts` (8 sites),
 `projections.test.ts:248`, and
-`tests/rendezvous/reference/pair_plaintext_vectors.py:283,344,363` must
+`tests/blindRendezvous/reference/pair_plaintext_vectors.py:283,344,363` must
 move in lockstep. If the Python reference is not regenerated, the
 cross-language check is silently testing a different codec.
 

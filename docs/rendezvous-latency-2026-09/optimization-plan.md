@@ -3,7 +3,7 @@
 2026-09-08. Inputs: `floor.md`, `observed.md`, six angle reports, three
 adversarial verdicts, all read in full; every code fact re-verified against
 the repository root at the pinned profile
-(`profile.ts:86-125`, tree clean for `src/rendezvous/`).
+(`profile.ts:86-125`, tree clean for `src/blindRendezvous/`).
 
 **The honest headline, before the detail.**
 
@@ -122,7 +122,7 @@ offset, no geometry, no signature (the chunk is signed once at finalization,
 
 **Spec deviation.** None. The spec does not constrain a store's persistence.
 
-**Files.** `server/store/storeSqlite.ts`. **~25 LOC, one
+**Files.** `src/blindRendezvous/prototype/store/storeSqlite.ts`. **~25 LOC, one
 file.**
 
 **Measurement that proves it.** `probe-attribute.sh`: chunk-GET TTFB must drop
@@ -545,7 +545,7 @@ So nobody re-proposes it.
 
 | Candidate | Why it is dead |
 | --- | --- |
-| **Shrink payload class 1 to 8,192 or 36,864** (SHRINK-C2/C3) | `OPERATION_PAYLOAD_CLASS_BYTES` is not prototype-scoped — five non-prototype call sites — and `tests/rendezvous/projections.test.ts:246-252` pins class 1 above 65,490 with the comment "Class 1 must hold the existing 65,490-byte protocol-v4 control frame", which settles the maintainer question the report raised. |
+| **Shrink payload class 1 to 8,192 or 36,864** (SHRINK-C2/C3) | `OPERATION_PAYLOAD_CLASS_BYTES` is not prototype-scoped — five non-prototype call sites — and `tests/blindRendezvous/projections.test.ts:246-252` pins class 1 above 65,490 with the comment "Class 1 must hold the existing 65,490-byte protocol-v4 control frame", which settles the maintainer question the report raised. |
 | **Class 1 → 4,097** (SHRINK-C6) | Not measurably faster than 8,448 at any window where both work, and it deletes the large-body class outright. |
 | **Speculative offer under a HELLO-derived root** (COL-C2) | Its gate must refuse every non-open policy, and **the prototype has no admission kernel** — the gate would be a constant and its refusal test vacuous. Revisit when `Admit()` exists. Also: `promoteEstablishedRoot` wipes `HelloRoot` (`pairDriver.ts:1528-1533`), so the child must be derived before that or the fast path works only when the offer arrives first. |
 | **SDP inside HELLO/ACCEPT** (COL-C3) | 1,136 bytes of SDP headroom with **no class-1 bootstrap form to grow into** (`pairStepEnvelope.ts:112-115` fails closed), so it dies at ~5 ICE candidates — one STUN server already produces four — and the throw is swallowed into a silent hang. |

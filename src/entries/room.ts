@@ -37,7 +37,10 @@ export * from "../rooms/dynamicGroupWire";
 export * from "../rooms/environment";
 export * from "../rooms/groupControlQueue";
 export * from "../rooms/groupEnvelopeApi";
-export * from "../rooms/groupEnvelopes";
+export {
+  createGroupEnvelopes,
+  GroupEnvelopeUnknownKey,
+} from "../rooms/groupEnvelopes";
 export * from "../rooms/groupEnvelopeSession";
 export * from "../rooms/oneRoomKeys";
 export * from "../rooms/groupIntroduction";

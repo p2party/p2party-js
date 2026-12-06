@@ -12,7 +12,9 @@
 //   root package.json).
 // - A worker is bundled whole (it starts from a blob URL and imports
 //   nothing), before the entries that inline its text; `npm run dist`
-//   minifies it.
+//   minifies it. The libraries it bundles are those package.json's
+//   "p2party"."inlines" names for its input, and no entry bundles one of
+//   them (scripts/layerRule.mjs holds the sources to the same).
 // - The entries are not minified: the application's bundler minifies them
 //   with its own code, and the Node-only branch of the WASM loader keeps the
 //   indirect `import()` that stops a browser bundler from resolving it.
@@ -47,6 +49,21 @@ rmSync(dir, { recursive: true, force: true });
  * names: imported, never bundled. */
 const external = (id) =>
   id.startsWith("@p2party/") || id.startsWith("node:") || id === "module";
+
+/** "idb" for "idb/build/entry", "@scope/name" for "@scope/name/deep"; none
+ * for a path or a plugin's own module. */
+const libraryName = (id) =>
+  id.startsWith(".") || path.isAbsolute(id) || id.startsWith("\0")
+    ? undefined
+    : id
+        .split("/")
+        .slice(0, id.startsWith("@") ? 2 : 1)
+        .join("/");
+
+const sameInput = (a, b) =>
+  typeof a === "string" &&
+  typeof b === "string" &&
+  path.posix.normalize(a) === path.posix.normalize(b);
 
 const typescriptPlugin = () =>
   typescript({
@@ -126,6 +143,18 @@ export const packageConfig = ({
   assets = [],
   preserveModules = false,
 }) => {
+  // Each library the package inlines, and the worker input it goes into.
+  const inlines = Object.fromEntries(
+    Object.entries(
+      JSON.parse(readFileSync("package.json", "utf8")).p2party?.inlines ?? {},
+    ).map(([library, declaration]) => [library, declaration?.into]),
+  );
+  for (const [library, into] of Object.entries(inlines))
+    if (!workers.some(({ input }) => sameInput(input, into)))
+      throw new Error(
+        `package.json inlines ${library} into ${into ?? "no worker"}, which is not a worker of this build (${workers.map(({ input }) => input).join(", ") || "it has none"})`,
+      );
+
   const workerConfigs = workers.map(({ input, file, format }) => ({
     input,
     output: {
@@ -139,9 +168,15 @@ export const packageConfig = ({
       typescriptPlugin(),
       minify(),
     ],
-    external: (id) => {
+    external: (id, importer, isResolved) => {
       if (id.startsWith("@p2party/"))
         throw new Error(`${file} is bundled whole; it cannot import ${id}`);
+      // An import, not the input itself, of a library, not a path.
+      const library = importer && !isResolved && libraryName(id);
+      if (library && !sameInput(inlines[library], input))
+        throw new Error(
+          `${file} is bundled whole, and inlines only the libraries package.json's "p2party"."inlines" names for ${input}; ${id} is not one`,
+        );
       return false;
     },
   }));
@@ -164,7 +199,14 @@ export const packageConfig = ({
   );
   const entryConfig = {
     input: entries,
-    external,
+    external: (id, importer, isResolved) => {
+      const library = importer && !isResolved && libraryName(id);
+      if (library && Object.hasOwn(inlines, library))
+        throw new Error(
+          `${path.relative(process.cwd(), importer)} imports ${id}, which the build inlines into the worker ${inlines[library]} alone; no entry bundles it`,
+        );
+      return external(id);
+    },
     plugins: [
       replace(values),
       resolve({ browser: true, preferBuiltins: false }),

@@ -68,7 +68,10 @@
       }
     },
     "inlines": {
-      "idb": "The identity database's worker starts from a blob URL, so it can import nothing: the build inlines idb into lib/db.worker.js, whose text lib/identity.mjs carries."
+      "idb": {
+        "into": "src/db/db.worker.ts",
+        "reason": "The identity database's worker starts from a blob URL, so it can import nothing: the build inlines idb into lib/db.worker.js, whose text lib/identity.mjs carries. No entry bundles it."
+      }
     }
   },
   "files": [

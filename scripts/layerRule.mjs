@@ -16,11 +16,14 @@
 //   inside its own src/, except its own package.json; so the store server
 //   in server/ and the tests stay out of every bundle;
 // - any other import names a Node built-in ("node:…") or a package that the
-//   package's package.json declares as a dependency or peer dependency, or
-//   lists as one its build inlines ("p2party"."inlines", with the reason),
+//   package's package.json declares as a dependency or peer dependency,
 //   never a devDependency nor a path alias, which would reach a package
 //   unseen; an @p2party package released from another repository (the
 //   wallet's @p2party/ledger-client) is such a package;
+// - a library the package's build inlines into a worker ("p2party"."inlines":
+//   the worker's input and the reason) is imported only by the files of that
+//   worker's bundle: those its input reaches through relative imports, and
+//   no entry of the package reaches, so no entry bundles it;
 // - a relative import names a file, never a folder;
 // - a path separates its parts with "/" only: TypeScript and rollup also
 //   take a backslash as a separator, and path.resolve here would not;
@@ -37,6 +40,8 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+
+import ts from "typescript";
 
 /**
  * Where `target` really is: the real path of the target when it exists,
@@ -86,19 +91,86 @@ const manifest = (name) => {
 };
 /**
  * The packages a package's sources may import by name: its dependencies and
- * peer dependencies, which an application installs beside it, and the
- * libraries its package.json lists under "p2party"."inlines", each with the
- * reason its build inlines it. A devDependency builds or tests the package;
- * imported by src/, the build would inline it unannounced.
+ * peer dependencies, which an application installs beside it. A
+ * devDependency builds or tests the package; imported by src/, the build
+ * would inline it unannounced.
  */
 const declared = (name) =>
   new Set(
-    [
-      manifest(name).dependencies,
-      manifest(name).peerDependencies,
-      manifest(name).p2party?.inlines,
-    ].flatMap((field) => Object.keys(field ?? {})),
+    [manifest(name).dependencies, manifest(name).peerDependencies].flatMap(
+      (field) => Object.keys(field ?? {}),
+    ),
   );
+
+const SOURCE_EXTENSIONS = [
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+];
+/** The source file a relative import names, as rollup and TypeScript find it:
+ * as written, or without its extension. */
+const sourceFile = (target) =>
+  [target, ...SOURCE_EXTENSIONS.map((extension) => target + extension)]
+    .filter(
+      (file) =>
+        SOURCE_EXTENSIONS.includes(path.extname(file)) &&
+        existsSync(file) &&
+        statSync(file).isFile(),
+    )
+    .map(realTarget)[0];
+/** Every source file that `inputs` reach through relative imports, type
+ * imports included, as they are on disk. */
+const reached = (inputs) => {
+  const seen = new Set();
+  const queue = [...inputs];
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const { importedFiles } = ts.preProcessFile(
+      readFileSync(file, "utf8"),
+      true,
+      true,
+    );
+    for (const { fileName } of importedFiles) {
+      if (!fileName.startsWith(".")) continue;
+      const next = sourceFile(path.resolve(path.dirname(file), fileName));
+      if (next) queue.push(next);
+    }
+  }
+  return seen;
+};
+/**
+ * Where a package's build inlines `library` ("p2party"."inlines"): the worker
+ * input it names, and the files of that worker's bundle, which its input
+ * reaches and none of the package's entries (their "p2party-source") reaches.
+ * Undefined when the package does not inline it. Read from disk at each
+ * import of such a library, so the answer follows the files as they change.
+ */
+const inlined = (name, library) => {
+  const declaration = manifest(name).p2party?.inlines?.[library];
+  if (declaration === undefined) return undefined;
+  const root = path.join(PACKAGES, name);
+  const { into } = declaration;
+  const input = typeof into === "string" && sourceFile(path.join(root, into));
+  if (!input) return { into, files: new Set() };
+  const entries = reached(
+    Object.values(manifest(name).exports ?? {})
+      .map((target) => target?.["p2party-source"])
+      .filter((source) => typeof source === "string")
+      .map((source) => sourceFile(path.join(root, source)))
+      .filter(Boolean),
+  );
+  return {
+    into,
+    files: new Set([...reached([input])].filter((file) => !entries.has(file))),
+  };
+};
 /** The entries a package exports: ".", "./identity", "./libcrypto.wasm"… */
 const entries = (name) => {
   const { exports } = manifest(name);
@@ -202,9 +274,19 @@ const rule = {
             );
           return;
         }
-        if (!declared(home).has(name))
+        if (declared(home).has(name)) return;
+        const inline = inlined(home, name);
+        if (inline === undefined)
           return report(
             `'${specifier}' is neither a Node built-in ('node:…') nor a package that @p2party/${home}'s package.json declares; no path aliases`,
+          );
+        if (typeof inline.into !== "string" || inline.files.size === 0)
+          return report(
+            `@p2party/${home}'s package.json inlines '${name}' into ${typeof inline.into === "string" ? `'${inline.into}', which is not a worker input that no entry reaches` : 'no worker: name the worker input, "into"'}`,
+          );
+        if (!inline.files.has(file))
+          return report(
+            `'${specifier}' is inlined into the worker '${inline.into}' alone: only the files that worker reaches, and no entry of @p2party/${home} reaches, import it`,
           );
         return;
       }

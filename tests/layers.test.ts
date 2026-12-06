@@ -125,6 +125,16 @@ describe("package rule", () => {
     ["packages/protocol/src/x.ts", 'import "@libcrypto/wasmLoader";'],
     ["packages/session/src/x.ts", 'import "crypto";'],
     ["packages/crypto/src/x.ts", 'import { openDB } from "idb";'],
+    // A library the session's build inlines into its database worker, in a
+    // file outside that worker's bundle: an entry would bundle it.
+    ["packages/session/src/session.ts", 'import { openDB } from "idb";'],
+    ["packages/session/src/identity.ts", 'import { deleteDB } from "idb";'],
+    ["packages/session/src/db/api.ts", 'import { openDB } from "idb";'],
+    ["packages/session/src/db/x.ts", 'import { openDB } from "idb";'],
+    [
+      "packages/session/src/db/types.ts",
+      'import type { DBSchema } from "idb/build/entry";',
+    ],
     // A devDependency: it builds or tests the package, and is not shipped.
     ["packages/wallet/src/x.mjs", 'import "@noble/post-quantum/ml-dsa.js";'],
     // A backslash, which TypeScript and rollup read as a separator.
@@ -140,10 +150,12 @@ describe("package rule", () => {
   test.each([
     ["packages/crypto/src/x.ts", 'import "./interfaces";'],
     ["packages/crypto/src/x.ts", 'import { version } from "../package.json";'],
-    // A library the session's build inlines, as its package.json says.
-    ["packages/session/src/db/x.ts", 'import { openDB } from "idb";'],
+    // A library the session's build inlines into its database worker, as
+    // its package.json says, in the files of that worker's bundle.
+    ["packages/session/src/db/db.worker.ts", 'import { deleteDB } from "idb";'],
+    ["packages/session/src/db/getDB.ts", 'import { openDB } from "idb";'],
     [
-      "packages/session/src/db/x.ts",
+      "packages/session/src/db/ratchetWrap.ts",
       'import type { DBSchema } from "idb/build/entry";',
     ],
     [
@@ -211,6 +223,8 @@ describe("symlinks", () => {
         join(ROOT, "scripts", "layerRule.mjs"),
         join(tree, "scripts", "layerRule.mjs"),
       );
+      // The rule reads imports with TypeScript's own scanner.
+      symlinkSync(join(ROOT, "node_modules"), join(tree, "node_modules"));
       for (const name of ["session", "rooms"]) {
         mkdirSync(join(tree, "packages", name, "src"), { recursive: true });
         cpSync(

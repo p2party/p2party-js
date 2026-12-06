@@ -21,7 +21,7 @@ A room tells the page what happens and what failed as codes, never as sentences,
 
 - **Failures** are a `ConnectionProblem` (every code is in `CONNECTION_PROBLEMS`): `problemOf(error)` gives the code of any error, mapping one the room did not raise to `introduction`, `slow` or `failed`, and `retryHelps(problem)` says whether another attempt can help. `createDynamicGroup({ onError })` receives the code alone. An entry rejects with an `IntroductionError` (`DoorAbsent`, `DoorPinRefused`, `AdmissionEnded` and the rest), whose `problem` is the code.
 - **Steps** are reported as a `RoomStepReport`, `{ code?, problem?, retryAt? }`: `code` is a `RoomStepCode` (all in `ROOM_STEP_CODES`), `problem` a failure that caused the step, and `retryAt` when the room tries again by itself (an introduction that is `full`). `enterGroup` and `listenForGuest` call `onStep(report)`, and an empty report means the step ended; `enterThroughDoor` and `joinByLink` call `onStep(step, report)`, with `step` one of `finding`, `checking`, `confirming`, `waiting`, `retrying`, `direct` and, for a link, `introducing`. `connectBlindPeer` reports its stage (`discovery`, `identity`, `exchange`, `route`, `certificate`, `handshake`), and a `DoorKnockEnded` has a `code` (`absent`, `refused`, `busy`, `done`, `interrupted`).
-- **A volunteer's introduction** ends with a `VolunteerProblem`: `expired`, `unreachable`, `limit`, `link` or `failed`.
+- **A volunteer's introduction** ends with a `VolunteerProblem`: `expired`, `unreachable`, `limit` (its byte or record limit), `buffer` (it could not forward a record: the other person's connection held too much unsent data), `link` or `failed`.
 
 p2party.com keeps its words for every code in one table of its own.
 

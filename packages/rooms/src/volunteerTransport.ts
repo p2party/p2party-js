@@ -63,11 +63,15 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 
 const EXPIRED = "This introduction expired.";
 const LIMIT = "The volunteer's introduction limit was reached.";
-/** The code of a failure a volunteer link reports by its message: a record
- * that broke the limit or arrived after the introduction expired, or
- * anything else. */
-const linkFailure = (message: string): VolunteerProblem =>
-  message === LIMIT ? "limit" : message === EXPIRED ? "expired" : "failed";
+/** The code of a failure a volunteer link reports: the one it names (a full
+ * buffer), or by its message, a record that broke the limit or arrived
+ * after the introduction expired, or anything else. */
+const linkFailure = (
+  message: string,
+  problem?: VolunteerProblem,
+): VolunteerProblem =>
+  problem ??
+  (message === LIMIT ? "limit" : message === EXPIRED ? "expired" : "failed");
 
 export function introductionLifecycle(
   options: VolunteerOptions,
@@ -206,7 +210,8 @@ export function createVolunteerRelay(
       const link = new VolunteerLink({
         initiator: true,
         onRecord: (data) => record(role, data),
-        onFailure: (message) => fail(linkFailure(message), message),
+        onFailure: (message, problem) =>
+          fail(linkFailure(message, problem), message),
       });
       legs.set(role, {
         link,
@@ -493,10 +498,10 @@ export async function createVolunteerEndpoint(
             throw new Error("Unexpected volunteer record.");
           routed.push(data);
         },
-        onFailure(reason) {
+        onFailure(reason, problem) {
           if (!started)
             fail("link", "The direct connection to the volunteer closed.");
-          else if (!finished) fail(linkFailure(reason), reason);
+          else if (!finished) fail(linkFailure(reason, problem), reason);
           else life.stop("complete");
         },
       });

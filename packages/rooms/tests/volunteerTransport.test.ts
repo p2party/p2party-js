@@ -1,7 +1,9 @@
 import "./support/environment";
 import { describe, expect, test } from "bun:test";
 import {
+  HELLO,
   MAX_RECORD,
+  START,
   Inbox,
   fingerprint,
   limitBytes,
@@ -81,5 +83,78 @@ describe("volunteer transport boundaries", () => {
     const pending = inbox.read(4, controller.signal);
     controller.abort(new Error("left"));
     await expect(pending).rejects.toThrow("left");
+  });
+});
+
+// A volunteer forwards each record to the other person's link at once. When
+// that link already holds as much unsent data as it may, the record cannot
+// go: the introduction ends with its own code, which a page words as
+// 0.24.1 did ("Your forwarding limit was reached."), not as any failure.
+describe("a volunteer that cannot forward a record", () => {
+  type Channel = {
+    label: string;
+    readyState: string;
+    bufferedAmount: number;
+    sent: number[];
+    onmessage?: (event: { data: ArrayBuffer }) => void;
+  };
+  const pin = Array.from({ length: 32 }, () => "AB").join(":");
+  const sdp = `v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 ${pin}\r\na=setup:actpass\r\na=candidate:1 1 udp 2122260223 192.168.1.10 50000 typ host\r\n`;
+
+  test("ends the introduction as `buffer` when the other link is full", async () => {
+    const channels: Channel[] = [];
+    const previous = globalThis.RTCPeerConnection;
+    globalThis.RTCPeerConnection = class extends EventTarget {
+      iceGatheringState = "complete";
+      iceConnectionState = "new";
+      connectionState = "new";
+      localDescription?: { type: string; sdp: string };
+      createDataChannel(label: string) {
+        const channel = {
+          label,
+          ordered: true,
+          maxPacketLifeTime: null,
+          maxRetransmits: null,
+          readyState: "open",
+          bufferedAmount: 0,
+          sent: [] as number[],
+          send(bytes: Uint8Array) {
+            this.sent.push(bytes[0]!);
+          },
+          close() {},
+        };
+        channels.push(channel);
+        return channel;
+      }
+      async createOffer() {
+        return { type: "offer", sdp };
+      }
+      async setLocalDescription(description: { type: string; sdp: string }) {
+        this.localDescription = description;
+      }
+      close() {}
+    } as unknown as typeof RTCPeerConnection;
+    try {
+      const problems: string[] = [];
+      const relay = createVolunteerRelay({
+        onError: (problem) => problems.push(problem),
+      });
+      await relay.createOffer("initiator");
+      await relay.createOffer("responder");
+      const [initiator, responder] = channels as [Channel, Channel];
+      const deliver = (channel: Channel, bytes: number[]) =>
+        channel.onmessage!({ data: Uint8Array.from(bytes).buffer });
+      deliver(initiator, [START, 0]);
+      deliver(responder, [START, 1]);
+      // Both started: the volunteer told each it forwards.
+      expect([initiator.sent, responder.sent]).toEqual([[1], [1]]);
+      responder.bufferedAmount = 4 * MAX_RECORD;
+      deliver(initiator, [HELLO, 1, 2, 3]);
+      expect(problems).toEqual(["buffer"]);
+      expect(responder.sent).toEqual([1]);
+      relay.close();
+    } finally {
+      globalThis.RTCPeerConnection = previous;
+    }
   });
 });

@@ -39,12 +39,13 @@ export type VolunteerEndpointStatus =
 /**
  * Why a volunteer's introduction ended: `expired` (its time ran out),
  * `unreachable` (an endpoint did not reach the volunteer within 20 s),
- * `limit` (the volunteer's byte or record limit was reached), `link` (the
- * guest's direct connection to the volunteer closed before it started),
- * or `failed` (anything else).
+ * `limit` (the volunteer's byte or record limit was reached), `buffer` (the
+ * volunteer could not forward a record: its connection to the other person
+ * held too much unsent data), `link` (the guest's direct connection to the
+ * volunteer closed before it started), or `failed` (anything else).
  */
 export type VolunteerProblem =
-  "expired" | "unreachable" | "limit" | "link" | "failed";
+  "expired" | "unreachable" | "limit" | "buffer" | "link" | "failed";
 
 export type VolunteerOptions<
   Status extends VolunteerEndpointStatus = VolunteerStatus,
@@ -219,9 +220,18 @@ export interface LinkOptions {
   relayServers?: RTCIceServer[];
   initiator: boolean;
   onRecord: (data: Uint8Array<ArrayBuffer>) => void;
-  onFailure: (message: string) => void;
+  /** The link failed. `problem` is `buffer` when handling a record sent one
+   * on a link whose buffer was full, as a volunteer forwarding it does. */
+  onFailure: (message: string, problem?: VolunteerProblem) => void;
   disconnectGraceMs?: () => number | undefined;
 }
+/** A record a link could not take: its unsent data was at the limit. */
+class BufferFull extends Error {
+  constructor() {
+    super("The peer connection reached its buffer limit.");
+  }
+}
+
 export class VolunteerLink {
   readonly pc: RTCPeerConnection;
   readonly opened = deferred<void>();
@@ -251,8 +261,8 @@ export class VolunteerLink {
       ],
       certificates: options.certificate ? [options.certificate] : undefined,
     });
-    const fail = (message: string) => {
-      if (!this.closed) options.onFailure(message);
+    const fail = (message: string, problem?: VolunteerProblem) => {
+      if (!this.closed) options.onFailure(message, problem);
     };
     const adopt = (channel: RTCDataChannel) => {
       if (
@@ -288,6 +298,7 @@ export class VolunteerLink {
             error instanceof Error
               ? error.message
               : "The peer sent an invalid record.",
+            error instanceof BufferFull ? "buffer" : undefined,
           );
         }
       };
@@ -334,7 +345,7 @@ export class VolunteerLink {
       bytes.byteLength > MAX_RECORD ||
       dc.bufferedAmount + bytes.byteLength > MAX_BUFFERED
     )
-      throw new Error("The peer connection reached its buffer limit.");
+      throw new BufferFull();
     dc.send(bytes);
   }
   async writable(bytes: number, signal: AbortSignal) {

@@ -3,7 +3,8 @@
 // @p2party/<name>`): it reads src/ and writes lib/.
 //
 // - Each entry becomes lib/<name>.mjs (ES modules only), with declarations
-//   beside it. Every other @p2party package, and every Node built-in, stays
+//   beside it; its export's `types` names lib/<entry>.d.mts, an ES module
+//   declaration that re-exports lib/<entry>.d.ts. Every other @p2party package, and every Node built-in, stays
 //   an import: a package never bundles another, so an application holds one
 //   copy of each and one WASM loader.
 // - The declarations are emitted against the other packages' built lib/, so
@@ -21,10 +22,12 @@
 //   fresh staging tree. The output folder is emptied first.
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import commonjs from "@rollup/plugin-commonjs";
@@ -73,6 +76,36 @@ const copyAssets = (assets) => ({
     for (const file of [...assets, ...declarationInputs()]) {
       mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
       copyFileSync(path.join("src", file), path.join(dir, file));
+    }
+  },
+});
+
+/**
+ * The declarations an export's `types` names: lib/<entry>.d.mts, which
+ * re-exports lib/<entry>.d.ts. The package has no "type": "module", so
+ * TypeScript under NodeNext reads its .d.ts files as CommonJS and accepts a
+ * default import that fails in Node; an .mts declaration is an ES module
+ * whatever the package says, so the default import is refused. The .d.ts
+ * files stay as they are: their extensionless imports resolve as CommonJS
+ * ones do.
+ */
+const moduleDeclaration = (entry) => `export * from "./${entry}.js";\n`;
+
+const moduleDeclarations = (inputs) => ({
+  name: "p2party-module-declarations",
+  writeBundle() {
+    for (const input of inputs) {
+      const entry = path
+        .relative("src", input)
+        .replace(/\.ts$/u, "")
+        .split(path.sep)
+        .join("/");
+      if (!existsSync(path.join(dir, `${entry}.d.ts`)))
+        throw new Error(`${input} emitted no lib/${entry}.d.ts`);
+      writeFileSync(
+        path.join(dir, `${entry}.d.mts`),
+        moduleDeclaration(path.basename(entry)),
+      );
     }
   },
 });
@@ -139,6 +172,7 @@ export const packageConfig = ({
       json({ compact: true, preferConst: true }),
       typescriptPlugin(),
       copyAssets(assets),
+      moduleDeclarations(Object.values(entries)),
     ],
     output: {
       dir,

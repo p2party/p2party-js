@@ -29,7 +29,7 @@
   "exports": {
     ".": {
       "p2party-source": "./src/index.ts",
-      "types": "./lib/index.d.ts",
+      "types": "./lib/index.d.mts",
       "default": "./lib/rendezvous.mjs"
     },
     "./package.json": "./package.json"
@@ -43,6 +43,7 @@
   "files": [
     "lib/*.mjs",
     "lib/**/*.d.ts",
+    "lib/*.d.mts",
     "CHANGELOG.md"
   ],
   "publishConfig": {

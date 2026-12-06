@@ -7,6 +7,7 @@ All notable changes to `@p2party/session` are listed here. Versions follow [Sema
 The first release as a package of its own. Nothing on the wire or in storage changes against `p2party` 0.24.1: an identity stored by 0.24.1 opens as it was.
 
 - `VERSION`, exported by the main entry `@p2party/session`, is this package's version.
+- ES modules, also to TypeScript: each entry's `types` is an `.d.mts` file, so under NodeNext resolution TypeScript refuses `import session from "@p2party/session"`, as Node does. No entry has a default export; import its names.
 - The session of the `p2party` SDK (`p2party/session` in 0.24.1), released on its own, with the former main entry `p2party` as `./identity` and the contact verifier as `./contact-verifier`.
 - What 0.24.1's `p2party/session` exported from other layers is now exported there only:
   - `@p2party/protocol`: `PROTOCOL_VERSION`, `WIRE_CHUNK_FRAME_LEN`, `DOOR_PROTOCOL_VERSION`, `readServerDescriptor`, `relayAddresses`, `canonicalIp`, and the types `ServerDescriptor` and `DirectoryRoles`;

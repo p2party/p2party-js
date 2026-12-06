@@ -8,8 +8,8 @@
 // - wrongs[name] holds one deliberate type error at line 2, column 14, and
 //   must fail with it.
 //
-// The main entries by name: under NodeNext a default export reads as a
-// CommonJS module's, because the packages are not "type": "module".
+// Every entry is imported by its names: no entry has a default export, and
+// checkConsumerTypes.mjs checks that a default import is refused.
 export const consumers = {
   crypto: `import {
   VERSION,

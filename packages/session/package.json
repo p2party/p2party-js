@@ -31,17 +31,17 @@
   "exports": {
     ".": {
       "p2party-source": "./src/index.ts",
-      "types": "./lib/index.d.ts",
+      "types": "./lib/index.d.mts",
       "default": "./lib/session.mjs"
     },
     "./identity": {
       "p2party-source": "./src/identity.ts",
-      "types": "./lib/identity.d.ts",
+      "types": "./lib/identity.d.mts",
       "default": "./lib/identity.mjs"
     },
     "./contact-verifier": {
       "p2party-source": "./src/contactVerifier.ts",
-      "types": "./lib/contactVerifier.d.ts",
+      "types": "./lib/contactVerifier.d.mts",
       "default": "./lib/contact-verifier.mjs"
     },
     "./db.worker.js": {
@@ -64,6 +64,7 @@
   "files": [
     "lib/*.mjs",
     "lib/**/*.d.ts",
+    "lib/*.d.mts",
     "lib/db.worker.js",
     "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md"

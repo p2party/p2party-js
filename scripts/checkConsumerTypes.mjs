@@ -2,9 +2,11 @@
 // (`npm run dist` in every workspace), stages it as its release tarball lays
 // it out (scripts/packageStage.mjs), packs it, installs every tarball into
 // two small consumer projects (moduleResolution "bundler" and "nodenext")
-// and runs tsc on each package's consumer and its deliberate error
-// (scripts/packageConsumers.mjs). It also holds the import map each README
-// shows to what the staged builds import (scripts/importMaps.mjs).
+// and runs tsc on each package's consumer, its deliberate error
+// (scripts/packageConsumers.mjs) and a default import of each entry, which
+// must be refused: no entry has a default export. It also holds the import
+// map each README shows to what the staged builds import
+// (scripts/importMaps.mjs).
 //
 //   node scripts/checkConsumerTypes.mjs [package…]
 import { execFileSync, spawnSync } from "node:child_process";
@@ -34,6 +36,24 @@ const projects = {
 
 const run = (command, args, options = {}) =>
   execFileSync(command, args, { stdio: "inherit", ...options });
+
+/** Each entry of a manifest that ships declarations, as an application
+ * imports it: "@p2party/session", "@p2party/session/identity"… */
+const typedEntries = (manifest) =>
+  Object.entries(manifest.exports)
+    .filter(([, target]) => typeof target === "object" && target.types)
+    .map(([subpath]) => `${manifest.name}${subpath.slice(1)}`);
+
+/** One default import per line, of each of `entries`. */
+const defaultImports = (entries) =>
+  `${entries
+    .map(
+      (entry, line) =>
+        `import entry${String(line)} from ${JSON.stringify(entry)};`,
+    )
+    .join("\n")}\nexport const entries = [${entries
+    .map((_, line) => `entry${String(line)}`)
+    .join(", ")}];\n`;
 
 const typecheck = (dir, file) =>
   spawnSync(process.execPath, [tsc, "-p", path.join(dir, file)], {
@@ -135,7 +155,15 @@ try {
       const label = `${resolution}: @p2party/${name} ${version}`;
       writeFileSync(path.join(dir, `consumer-${name}.ts`), consumers[name]);
       writeFileSync(path.join(dir, `wrong-${name}.ts`), wrongs[name]);
-      for (const file of [`consumer-${name}`, `wrong-${name}`])
+      writeFileSync(
+        path.join(dir, `default-${name}.ts`),
+        defaultImports(typedEntries(readManifest(name))),
+      );
+      for (const file of [
+        `consumer-${name}`,
+        `wrong-${name}`,
+        `default-${name}`,
+      ])
         writeFileSync(
           path.join(dir, `tsconfig.${file}.json`),
           JSON.stringify({ compilerOptions, files: [`${file}.ts`] }),
@@ -160,6 +188,27 @@ try {
           `${label}: the deliberate error was not reported\n${bad.stdout}${bad.stderr}`,
         );
       } else console.log(`${label}: the deliberate error is reported`);
+
+      // No entry has a default export: a default import that type-checks
+      // would fail in Node, so each one must be refused.
+      const entries = typedEntries(readManifest(name));
+      const refused = typecheck(dir, `tsconfig.default-${name}.json`);
+      const accepted = entries.filter(
+        (_, line) =>
+          !new RegExp(
+            `default-${name}\\.ts\\(${String(line + 1)},8\\): error TS1192`,
+            "u",
+          ).test(refused.stdout),
+      );
+      if (refused.status === 0 || accepted.length > 0) {
+        failed = true;
+        console.error(
+          `${label}: a default import of ${accepted.join(", ")} type-checks\n${refused.stdout}${refused.stderr}`,
+        );
+      } else
+        console.log(
+          `${label}: a default import of each of its ${String(entries.length)} entries is refused`,
+        );
     }
   }
   if (failed) process.exitCode = 1;

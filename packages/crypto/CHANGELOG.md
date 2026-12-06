@@ -7,6 +7,7 @@ All notable changes to `@p2party/crypto` are listed here. Versions follow [Seman
 The first release as a package of its own.
 
 - `VERSION`, exported by the main entry `@p2party/crypto`, is this package's version.
+- ES modules, also to TypeScript: each entry's `types` is an `.d.mts` file, so under NodeNext resolution TypeScript refuses `import crypto from "@p2party/crypto"`, as Node does. No entry has a default export; import its names.
 - The cryptographic module of the `p2party` SDK, released on its own: the WebAssembly build with its loader, its source pins and provenance, and the primitives over it. The WebAssembly is the same file as in `p2party` 0.24.1, byte for byte.
 - `./libcrypto.wasm` and `./libcrypto.provenance.json` were `p2party/libcrypto.wasm` and `p2party/libcrypto.provenance.json`.
 - The loader's default address is now `https://cdn.p2party.com/crypto@<version>/libcrypto.wasm`.

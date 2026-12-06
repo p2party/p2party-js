@@ -30,12 +30,12 @@
   "exports": {
     ".": {
       "p2party-source": "./src/index.ts",
-      "types": "./lib/index.d.ts",
+      "types": "./lib/index.d.mts",
       "default": "./lib/rooms.mjs"
     },
     "./words": {
       "p2party-source": "./src/words.ts",
-      "types": "./lib/words.d.ts",
+      "types": "./lib/words.d.mts",
       "default": "./lib/words.mjs"
     },
     "./package.json": "./package.json"
@@ -50,6 +50,7 @@
   "files": [
     "lib/**/*.mjs",
     "lib/**/*.d.ts",
+    "lib/*.d.mts",
     "CHANGELOG.md"
   ],
   "publishConfig": {

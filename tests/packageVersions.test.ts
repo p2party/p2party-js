@@ -97,3 +97,24 @@ describe("the published manifest", () => {
     },
   );
 });
+
+// Under NodeNext, TypeScript reads a .d.ts of a package without
+// "type": "module" as CommonJS, and accepts a default import that Node then
+// refuses. Each entry's types is an .d.mts, an ES module declaration that the
+// build writes beside the entry's .d.ts (scripts/rollupPackage.mjs).
+describe("the declarations an entry names", () => {
+  test.each(PACKAGES)("@p2party/%s names ES module declarations", (name) => {
+    const { exports } = JSON.parse(
+      readFileSync(join(ROOT, "packages", name, "package.json"), "utf8"),
+    ) as { exports: Record<string, unknown> };
+    for (const [subpath, target] of Object.entries(exports)) {
+      if (typeof target !== "object" || target === null) continue;
+      const { types } = target as { types?: string };
+      if (types === undefined) continue;
+      expect([subpath, types]).toEqual([
+        subpath,
+        expect.stringMatching(/^\.\/lib\/[\w/]+\.d\.mts$/u),
+      ]);
+    }
+  });
+});

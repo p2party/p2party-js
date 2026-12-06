@@ -34,7 +34,7 @@
   "exports": {
     ".": {
       "p2party-source": "./src/index.ts",
-      "types": "./lib/index.d.ts",
+      "types": "./lib/index.d.mts",
       "default": "./lib/crypto.mjs"
     },
     "./libcrypto.wasm": {
@@ -54,6 +54,7 @@
   "files": [
     "lib/*.mjs",
     "lib/**/*.d.ts",
+    "lib/*.d.mts",
     "lib/libcrypto.wasm",
     "lib/libcrypto.provenance.json",
     "lib/wordlist.json",

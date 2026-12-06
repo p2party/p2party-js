@@ -4,6 +4,7 @@ import {
   type BlindRendezvous,
   type BrowserPeer,
 } from "./environment";
+import { roomBlindRendezvous } from "./services";
 import { connectionAttempt } from "./connectionTimeline";
 import { type BlindChatInvite } from "./blindChatInvite";
 import { activateHosted } from "./hostedBlindChat";
@@ -20,8 +21,9 @@ const introductionProgress: Record<Exclude<Stage, "authenticated">, string> = {
 };
 type Options = {
   invite: BlindChatInvite;
-  /** The introduction module, loading since the seat was being reserved. */
-  loading: ReturnType<BlindRendezvous["load"]>;
+  /** The introduction module, when its loading began earlier (a room's
+   * introduction starts it while the seat is reserved). */
+  loading?: ReturnType<BlindRendezvous["load"]>;
   seat?: string;
   access?: Awaited<ReturnType<typeof activateHosted>>;
   lookup?: boolean;
@@ -43,7 +45,8 @@ type Options = {
 export async function connectBlindPeer(options: Options): Promise<BrowserPeer> {
   const { invite, signal } = options;
   const report = connectionAttempt();
-  const { module: sdk, wasm } = await options.loading;
+  const { module: sdk, wasm } = await (options.loading ??
+    roomBlindRendezvous().load());
   signal.throwIfAborted();
   if (!roomCryptoEnabled(sdk.trialRoomPolicy, undefined, "Ed25519"))
     throw Error(

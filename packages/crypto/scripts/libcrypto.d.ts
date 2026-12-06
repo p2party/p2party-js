@@ -1,7 +1,4 @@
-import type {
-  EmscriptenModule,
-  EmscriptenModuleFactory,
-} from "./emscripten.js";
+import type { EmscriptenModule, EmscriptenModuleFactory } from "./emscripten";
 
 export interface LibCrypto extends EmscriptenModule {
   wasmMemory: WebAssembly.Memory;

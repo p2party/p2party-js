@@ -1,5 +1,6 @@
 import { wasmBinary } from "./support/environment";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
+import * as sessionModule from "@p2party/session";
 import * as envelopes from "../src/groupEnvelopes";
 import {
   DoorKnockEnded,
@@ -33,16 +34,21 @@ import { randomHex } from "./support/rollingGroup";
 const pin = crypto.getRandomValues(new Uint8Array(32));
 const key = () => crypto.getRandomValues(new Uint8Array(32));
 const origin = "https://signal.example";
-/** The door's refusal window, counting the PIN handshakes it lets start:
- * a holder starts one for each place it reserves. */
-class CountingRefusals extends DoorRefusals {
-  handshakes = 0;
-  override reserve() {
-    const place = super.reserve();
-    if (place !== false) this.handshakes++;
-    return place;
-  }
-}
+/**
+ * The PIN handshakes door holders start, counted where a session is made,
+ * apart from the refusal window under test: each is a session the holder
+ * creates as the responder. Every call goes on to the session's own
+ * createSession, so the module behaves as it does without the count.
+ */
+const holderHandshakes = { count: 0 };
+const realSession = { ...sessionModule };
+mock.module("@p2party/session", () => ({
+  ...realSession,
+  createSession: (...args: Parameters<typeof realSession.createSession>) => {
+    if (args[0].role === "responder") holderHandshakes.count++;
+    return realSession.createSession(...args);
+  },
+}));
 const options = (guess = pin) => ({
   wasmBinary,
   origin,
@@ -180,7 +186,8 @@ describe("the door's PIN session", () => {
   test("50 concurrent wrong-PIN knocks start at most the window's handshakes; the rest are busy", async () => {
     let now = 5_000_000;
     const limit = 30;
-    const refusals = new CountingRefusals(limit, 300_000, () => now);
+    const refusals = new DoorRefusals(limit, 300_000, () => now);
+    holderHandshakes.count = 0;
     const knocks = Array.from({ length: 50 }, () => knockPair());
     const outcomes = await Promise.all(
       knocks.map(async ({ arrival, holder }) => {
@@ -196,14 +203,11 @@ describe("the door's PIN session", () => {
           : "refused";
       }),
     );
-    expect(refusals.handshakes).toBeLessThanOrEqual(limit);
-    expect(refusals.handshakes).toBeGreaterThan(0);
-    expect(outcomes.filter((r) => r === "busy").length).toBe(
-      50 - refusals.handshakes,
-    );
-    expect(outcomes.filter((r) => r === "refused").length).toBe(
-      refusals.handshakes,
-    );
+    const handshakes = holderHandshakes.count;
+    expect(handshakes).toBeLessThanOrEqual(limit);
+    expect(handshakes).toBeGreaterThan(0);
+    expect(outcomes.filter((r) => r === "busy").length).toBe(50 - handshakes);
+    expect(outcomes.filter((r) => r === "refused").length).toBe(handshakes);
     // After the window, a right PIN still gets in.
     now += 300_001;
     const { arrival, holder } = knockPair();

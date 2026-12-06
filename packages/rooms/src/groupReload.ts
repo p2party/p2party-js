@@ -1,6 +1,6 @@
-import { contactSuites, isContactPqSuite } from "./sdk";
+import { contactSuites, isContactPqSuite } from "@p2party/session";
 import type { GroupIdentity } from "./groupSigningIdentity";
-import type { GeneratedSessionIdentity } from "./sdk";
+import type { GeneratedSessionIdentity } from "@p2party/session";
 import {
   freshRoomReload,
   isDocumentReload,

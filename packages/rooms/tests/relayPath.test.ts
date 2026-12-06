@@ -1,7 +1,7 @@
 import "./support/environment";
 import { describe, expect, test } from "bun:test";
 import { DynamicGroupLink } from "../src/dynamicGroupLink";
-import { canonicalIp } from "../src/sdk";
+import { canonicalIp } from "@p2party/protocol";
 
 /** A getStats() report whose selected pair joins these two candidates. */
 function report(

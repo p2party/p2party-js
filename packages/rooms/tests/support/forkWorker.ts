@@ -6,7 +6,7 @@
  * as here.
  */
 import { wasmBinary } from "./environment";
-import { generateSessionIdentity } from "../../src/sdk";
+import { generateSessionIdentity } from "@p2party/session";
 import {
   createRollingSigner,
   createRollingVoter,

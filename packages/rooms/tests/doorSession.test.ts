@@ -1,6 +1,5 @@
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
-import * as session from "../src/sdk";
 import * as envelopes from "../src/groupEnvelopes";
 import {
   DoorKnockEnded,
@@ -34,20 +33,17 @@ import { randomHex } from "./support/rollingGroup";
 const pin = crypto.getRandomValues(new Uint8Array(32));
 const key = () => crypto.getRandomValues(new Uint8Array(32));
 const origin = "https://signal.example";
-/** The SDK, counting the PIN handshakes it starts. */
-function countingSdk() {
-  const counted = { handshakes: 0 };
-  const sdk = {
-    ...session,
-    createSession: (...args: Parameters<typeof session.createSession>) => {
-      counted.handshakes++;
-      return session.createSession(...args);
-    },
-  };
-  return { sdk, counted };
+/** The door's refusal window, counting the PIN handshakes it lets start:
+ * a holder starts one for each place it reserves. */
+class CountingRefusals extends DoorRefusals {
+  handshakes = 0;
+  override reserve() {
+    const place = super.reserve();
+    if (place !== false) this.handshakes++;
+    return place;
+  }
 }
-const options = (sdk = session, guess = pin) => ({
-  sdk,
+const options = (guess = pin) => ({
   wasmBinary,
   origin,
   pin: guess,
@@ -132,7 +128,7 @@ describe("the door's PIN session", () => {
     const { arrival, holder, accepted } = knockPair();
     const refusals = new DoorRefusals(1);
     const [a, h] = await Promise.allSettled([
-      openDoorSession(arrival, options(session, key())).then(async (c) => {
+      openDoorSession(arrival, options(key())).then(async (c) => {
         await c.receive();
       }),
       holdDoorSession(holder, { ...options(), refusals }),
@@ -184,16 +180,15 @@ describe("the door's PIN session", () => {
   test("50 concurrent wrong-PIN knocks start at most the window's handshakes; the rest are busy", async () => {
     let now = 5_000_000;
     const limit = 30;
-    const refusals = new DoorRefusals(limit, 300_000, () => now);
-    const { sdk, counted } = countingSdk();
+    const refusals = new CountingRefusals(limit, 300_000, () => now);
     const knocks = Array.from({ length: 50 }, () => knockPair());
     const outcomes = await Promise.all(
       knocks.map(async ({ arrival, holder }) => {
         const [a] = await Promise.allSettled([
-          openDoorSession(arrival, options(session, key())).then(async (c) => {
+          openDoorSession(arrival, options(key())).then(async (c) => {
             await c.receive();
           }),
-          holdDoorSession(holder, { ...options(sdk), refusals }),
+          holdDoorSession(holder, { ...options(), refusals }),
         ]);
         const reason = (a as PromiseRejectedResult).reason as Error;
         return reason instanceof DoorKnockEnded && reason.reason === "busy"
@@ -201,13 +196,13 @@ describe("the door's PIN session", () => {
           : "refused";
       }),
     );
-    expect(counted.handshakes).toBeLessThanOrEqual(limit);
-    expect(counted.handshakes).toBeGreaterThan(0);
+    expect(refusals.handshakes).toBeLessThanOrEqual(limit);
+    expect(refusals.handshakes).toBeGreaterThan(0);
     expect(outcomes.filter((r) => r === "busy").length).toBe(
-      50 - counted.handshakes,
+      50 - refusals.handshakes,
     );
     expect(outcomes.filter((r) => r === "refused").length).toBe(
-      counted.handshakes,
+      refusals.handshakes,
     );
     // After the window, a right PIN still gets in.
     now += 300_001;
@@ -396,7 +391,6 @@ describe("the holder's hello names who the arrival answers", () => {
       pair.holder,
       { loginKey: key() } as unknown as DoorSignaling,
       {
-        sdk: session,
         wasmBinary,
         origin,
         pin,
@@ -460,7 +454,6 @@ describe("a whole admission through a door session", () => {
       pair.holder,
       { loginKey: key() } as unknown as DoorSignaling,
       {
-        sdk: session,
         wasmBinary,
         origin,
         pin: room.words.pin,

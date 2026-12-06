@@ -1,4 +1,5 @@
-import type { AdmissionChallenge } from "./sdk";
+import { solveAdmissionWork } from "@p2party/net";
+import type { AdmissionChallenge } from "@p2party/net";
 import { roomPilot } from "./environment";
 import { connectionAttempt } from "./connectionTimeline";
 
@@ -260,7 +261,6 @@ export async function reserveHosted(
     } catch (error) {
       if (price !== 0 || !(error instanceof HostedServiceError)) throw error;
       if (error.status === 428 && error.challenge && ++challenges <= 3) {
-        const { solveAdmissionWork } = await import("./sdk");
         work = await solveAdmissionWork(error.challenge, { signal });
         continue;
       }

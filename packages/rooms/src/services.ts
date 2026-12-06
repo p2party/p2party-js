@@ -1,4 +1,7 @@
-import type { ContactSignatureProvider, IdentitySigningSuite } from "./sdk";
+import type {
+  ContactSignatureProvider,
+  IdentitySigningSuite,
+} from "@p2party/session";
 import {
   roomSetting,
   roomEnvironment,

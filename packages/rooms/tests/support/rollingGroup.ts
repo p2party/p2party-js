@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { readFileSync } from "node:fs";
-import { generateSessionIdentity } from "../../src/sdk";
+import { generateSessionIdentity } from "@p2party/session";
 import {
   applyRollingCertificate,
   authorizeRollingJoin,

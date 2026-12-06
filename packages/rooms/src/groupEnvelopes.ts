@@ -4,15 +4,14 @@ import {
   concatBytes,
   hkdfSha512Expand,
   hkdfSha512Extract,
-  loadSessionCrypto,
   selectMessageMlKem,
   sha512,
   type LibCrypto,
   type MlKemDecapsulation,
   type MlKemEncapsulation,
   type MlKemKeyPair,
-  type SessionCryptoOptions,
-} from "./sdk";
+} from "@p2party/crypto";
+import { loadSessionCrypto, type SessionCryptoOptions } from "@p2party/session";
 import { GROUP_ENVELOPE_SUITE } from "./groupEnvelopeApi";
 import { prepareWork, type PreparedWork } from "./preparedWork";
 
@@ -403,7 +402,7 @@ const newGeneration = (after?: Uint8Array): Uint8Array => {
 
 /**
  * Envelopes for one member of one group over an already-loaded WASM module.
- * `createGroupEnvelopes` in `p2party/session` loads the pinned module.
+ * `createGroupEnvelopes` loads the pinned module.
  */
 export async function openGroupEnvelopes(
   module: LibCrypto,

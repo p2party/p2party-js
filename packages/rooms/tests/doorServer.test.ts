@@ -16,7 +16,7 @@
 import "./support/environment";
 import { wasmBinary } from "./support/environment";
 import { afterAll, describe, expect, test } from "bun:test";
-import * as sdk from "../src/sdk";
+import { pickForRoom } from "@p2party/net";
 import { doorHolders } from "../src/rollingGroupMembership";
 import type { DoorInstance } from "../src/doorAdmission";
 import { DoorAbsent } from "../src/connectionProblems";
@@ -134,7 +134,6 @@ describe.skipIf(!SIGNAL)("the PIN door on signaling protocol 8", () => {
     const knock = socket.knock(room.words.locator);
     await expect(
       openDoorSession(knock, {
-        sdk,
         wasmBinary,
         origin,
         pin: crypto.getRandomValues(new Uint8Array(32)),
@@ -240,7 +239,7 @@ describe.skipIf(!SIGNAL)("the PIN door on signaling protocol 8", () => {
         instance(SIGNAL!, "https://door-a.test", "ed25519.a"),
         instance(SECOND!, "https://door-b.test", "ed25519.b"),
       ];
-      const ranked = sdk.pickForRoom(
+      const ranked = pickForRoom(
         instances,
         "signal",
         Uint8Array.from(Buffer.from(room.words.locator, "hex")),

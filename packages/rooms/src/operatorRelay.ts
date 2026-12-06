@@ -7,7 +7,7 @@ import {
   retryRelayReturn,
   type RelayIssuer,
   type TurnCredentials,
-} from "./sdk";
+} from "@p2party/net";
 
 /**
  * One relay grant of the operator whose door this browser came through,

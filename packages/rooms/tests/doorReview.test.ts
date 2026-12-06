@@ -5,8 +5,7 @@
  */
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
-import * as sdk from "../src/sdk";
-import * as envelopes from "../src/groupEnvelopes";
+import { pickForRoom } from "@p2party/net";
 import {
   authorizeRollingJoin,
   doorHolders,
@@ -58,13 +57,11 @@ const otherKey = () =>
   crypto.getRandomValues(new Uint8Array(32)).toBase64(BASE64URL);
 /** The directory ranked for this room's locator, best first. */
 const ranked = (room: Room) =>
-  sdk
-    .pickForRoom(
-      origins.map(instance),
-      "signal",
-      Buffer.from(room.words.locator, "hex"),
-    )
-    .map((i) => i.origin);
+  pickForRoom(
+    origins.map(instance),
+    "signal",
+    Buffer.from(room.words.locator, "hex"),
+  ).map((i) => i.origin);
 
 describe("finding 1: a door taken under another key is a squat at once", () => {
   test("doorReplaced naming another key: notice now, no 30 s wait", async () => {
@@ -205,8 +202,6 @@ describe("finding 2: squatters at lower ranks", () => {
     servers.answer.set(order[1], () => "gone");
     const arrival = await room.arrival("Arrival");
     const entry = enterThroughDoor({
-      sdk,
-      module: envelopes,
       wasmBinary,
       name: room.words.name,
       pin: room.words.words,
@@ -239,8 +234,6 @@ describe("finding 2: squatters at lower ranks", () => {
     const arrival = await room.arrival("Arrival");
     await expect(
       enterThroughDoor({
-        sdk,
-        module: envelopes,
         wasmBinary,
         name: room.words.name,
         pin: room.words.words,
@@ -262,8 +255,6 @@ describe("finding 2: squatters at lower ranks", () => {
     const arrival = await room.arrival("Arrival");
     await expect(
       enterThroughDoor({
-        sdk,
-        module: envelopes,
         wasmBinary,
         name: room.words.name,
         pin: room.words.words,

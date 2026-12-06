@@ -2,7 +2,7 @@
  * The PIN session between an arrival and a door holder (spec section 3.2),
  * carried in `doorFrame`s through the signaling server.
  *
- * - Session: `createSession` from p2party/session, `mode: "pin"` with the
+ * - Session: `createSession` from @p2party/session, `mode: "pin"` with the
  *   PIN key the words derive, `pqMode: "hybrid-mlkem1024"`. The arrival is
  *   the initiator. CPace inside the 3DH + ML-KEM-1024 handshake: a guess of
  *   the PIN that is wrong fails key confirmation, and the holder ends the
@@ -21,7 +21,9 @@
  *   successor's proof. The server sees the count, sizes and timing of both,
  *   never their content.
  */
-import type { P2PartySession } from "./sdk";
+import { WIRE_CHUNK_FRAME_LEN } from "@p2party/protocol";
+import { createSession, generateSessionIdentity } from "@p2party/session";
+import type { P2PartySession } from "@p2party/session";
 import {
   DOOR_FRAME_BYTES,
   DoorKnockEnded,
@@ -65,11 +67,6 @@ const SHORT_RESERVED_BYTES = 1024;
 const MAX_RECORD = 200 * 1024;
 const utf8 = new TextEncoder();
 const text = new TextDecoder("utf-8", { fatal: true });
-
-type SessionSdk = Pick<
-  typeof import("./sdk"),
-  "createSession" | "generateSessionIdentity" | "WIRE_CHUNK_FRAME_LEN"
->;
 
 /** Records over a knock: a kind byte, a continuation flag, then a piece. */
 class DoorPipe {
@@ -151,7 +148,6 @@ export const doorChannelId = (
 ) => utf8.encode(`p2party/door/v1\0${origin}\0${locator}${knockId}`);
 
 export type DoorSessionOptions = {
-  sdk: SessionSdk;
   wasmBinary?: ArrayBuffer | Uint8Array;
   /** The door's origin: the signaling instance's HTTPS origin. */
   origin: string;
@@ -194,7 +190,7 @@ export async function openDoorSession(
   ]);
   const pipe = new DoorPipe(knock, signal);
   const arrival = knock.role === "arrival";
-  const identity = await options.sdk.generateSessionIdentity({
+  const identity = await generateSessionIdentity({
     ...(options.wasmBinary && { wasmBinary: options.wasmBinary }),
   });
   let session: P2PartySession | undefined;
@@ -218,7 +214,7 @@ export async function openDoorSession(
       sha512(options.signalingKey),
       sha512(peerSignaling),
     ]);
-    session = await options.sdk.createSession({
+    session = await createSession({
       role: arrival ? "initiator" : "responder",
       identity,
       peerIdentityEd25519PublicKey: peerIdentity,
@@ -245,7 +241,7 @@ export async function openDoorSession(
       holderKey,
     );
     const live = session;
-    const frameLength = options.sdk.WIRE_CHUNK_FRAME_LEN;
+    const frameLength = WIRE_CHUNK_FRAME_LEN;
     const lane = await ControlLane.create(
       live,
       "p2party/door/short/v1/",

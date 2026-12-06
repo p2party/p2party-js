@@ -38,7 +38,7 @@ export const LINK_PRIVATE_MS = 6000;
 export type LinkStep =
   "introducing" | Parameters<NonNullable<DoorArrival["onStep"]>>[0];
 
-export type LinkArrival = Pick<DoorArrival, "sdk" | "module" | "connect"> & {
+export type LinkArrival = Pick<DoorArrival, "connect"> & {
   /** The link this browser opened, as `readGroupEntry` gives it. */
   entry: GroupEntry;
   /**
@@ -147,8 +147,6 @@ export async function joinByLink(options: LinkArrival): Promise<LinkJoin> {
           ]);
           if (introduced) return introduction;
           const entered = await enterThroughDoor({
-            sdk: options.sdk,
-            module: options.module,
             connect: options.connect,
             link: { ...entry, authority: authority! },
             instances: options.instances!,

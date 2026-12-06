@@ -6,7 +6,6 @@
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import * as sdk from "../src/sdk";
 import * as envelopes from "../src/groupEnvelopes";
 import {
   connectionProblemWords,
@@ -150,7 +149,6 @@ describe("no dead ends at the door", () => {
               loginKey: crypto.getRandomValues(new Uint8Array(32)),
             } as unknown as DoorSignaling,
             {
-              sdk,
               wasmBinary,
               origin,
               pin: room.words.pin,
@@ -186,8 +184,6 @@ describe("no dead ends at the door", () => {
     steps: [string, string | undefined][],
   ) =>
     enterThroughDoor({
-      sdk,
-      module: envelopes,
       wasmBinary,
       name: room.words.name,
       pin: room.words.words,

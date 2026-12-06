@@ -22,11 +22,15 @@
  * `from = SHA-512(knockId)`: the holder relays them but cannot read them
  * (R2).
  */
+import { pickForRoom } from "@p2party/net";
 import { admissionCharged, DoorUnanswered } from "./admissionLanes";
-import type { ServerDescriptor } from "./sdk";
+import type { ServerDescriptor } from "@p2party/protocol";
 import { deriveOneRoomDoor, type OneRoomDoorKeys } from "./oneRoomKeys";
 import type { DynamicGroup, DynamicGroupInvite } from "./dynamicGroupTransport";
-import type { GroupEnvelopeModule } from "./groupEnvelopeApi";
+import {
+  sdkGroupEnvelopes,
+  type GroupEnvelopeModule,
+} from "./groupEnvelopeApi";
 import { memberDigest } from "./groupEnvelopeSession";
 import { groupPolicyDigest } from "./groupMessagePolicy";
 import { readRollingInvite } from "./rollingGroupInvite";
@@ -942,7 +946,6 @@ export async function forwardAdmission(
 // ------------------------------------------------------------- holder
 
 export type DoorHolding = {
-  sdk: Parameters<typeof openDoorSession>[1]["sdk"];
   wasmBinary?: ArrayBuffer | Uint8Array;
   origin: string;
   pin: Uint8Array;
@@ -1005,7 +1008,6 @@ export async function serveKnock(
   const signal = AbortSignal.timeout(58_000);
   const busy = holding.refusals.busy;
   const channel = await holdDoorSession(knock, {
-    sdk: holding.sdk,
     wasmBinary: holding.wasmBinary,
     origin: holding.origin,
     pin: holding.pin,
@@ -1059,8 +1061,6 @@ export type LinkAddress = GroupEntry & {
   authority: NonNullable<GroupEntry["authority"]>;
 };
 export type DoorArrival = DoorAddress & {
-  sdk: typeof import("./sdk");
-  module: GroupEnvelopeModule;
   wasmBinary?: ArrayBuffer | Uint8Array;
   /** Signal-role entries of the signed directory. A link's door is looked
    * for only at the operator that runs the link's introductions. */
@@ -1162,7 +1162,7 @@ const BUSY_MAX_MS = 15_000;
 export async function enterThroughDoor(
   options: DoorArrival,
 ): Promise<DoorEntry> {
-  const { sdk, signal } = options;
+  const { signal } = options;
   options.onStep?.("finding");
   // The page's own pinned bytes, as the room's transport uses them.
   options = {
@@ -1223,14 +1223,12 @@ export async function enterThroughDoor(
   async function knocking(): Promise<DoorEntry> {
     for (;;) {
       signal.throwIfAborted();
-      const ranked = sdk
-        .pickForRoom(
-          instances,
-          "signal",
-          Uint8Array.fromHex(keys.locator),
-          down,
-        )
-        .slice(0, 3);
+      const ranked = pickForRoom(
+        instances,
+        "signal",
+        Uint8Array.fromHex(keys.locator),
+        down,
+      ).slice(0, 3);
       for (const instance of ranked) {
         let busy = 0;
         // Why the last attempt at this rank failed, for the final error.
@@ -1316,7 +1314,6 @@ async function knockOnce(
   try {
     options.onStep?.("checking");
     channel = await openDoorSession(knock, {
-      sdk: options.sdk,
       wasmBinary: options.wasmBinary,
       origin,
       pin: keys.pin,
@@ -1392,7 +1389,7 @@ async function knockOnce(
     const { group, invite } = await joinThroughCarrier(carrier, {
       group: async (invite) =>
         (made = await options.group(invite, origin, typed, await seat.own())),
-      module: options.module,
+      module: await sdkGroupEnvelopes(),
       room: stored
         ? {
             anchor: stored.anchor,

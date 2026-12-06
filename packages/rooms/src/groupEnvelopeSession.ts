@@ -3,7 +3,7 @@ import {
   generateContactSigningKey,
   readSigningIdentityId,
   type ContactSigningKey,
-} from "./sdk";
+} from "@p2party/session";
 import type {
   GroupContentKey,
   GroupEnvelopeModule,

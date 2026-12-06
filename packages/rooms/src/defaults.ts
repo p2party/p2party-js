@@ -2,7 +2,7 @@
  * The servers a browser uses until the application names others, for named
  * rooms and peer-hosted rooms alike, and the one way to hand a lookup list
  * to `RTCPeerConnection`. Small and free of side effects: a page imports it
- * from `p2party/room` without loading the room.
+ * from `@p2party/rooms` without loading the room.
  */
 
 /** The signaling server a browser uses until Settings names another. */

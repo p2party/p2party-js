@@ -1,8 +1,8 @@
 import type {
   ContactSignatureProvider,
   IdentitySigningSuite,
-  IceObservation,
-} from "./sdk";
+} from "@p2party/session";
+import type { IceObservation } from "@p2party/net";
 
 /**
  * What a peer-hosted room needs from the application that runs it.
@@ -141,7 +141,7 @@ export const roomSetting = <K extends keyof RoomEnvironment>(
 ): NonNullable<RoomEnvironment[K]> =>
   environment[key] ??
   ((): never => {
-    throw new Error(`p2party/room needs configureRoom({ ${key} }) first.`);
+    throw new Error(`@p2party/rooms needs configureRoom({ ${key} }) first.`);
   })();
 
 export const roomPublicOrigin = (): string =>

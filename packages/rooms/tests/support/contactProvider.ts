@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { contactSuites, type ContactSignatureProvider } from "../../src/sdk";
+import { contactSuites, type ContactSignatureProvider } from "@p2party/session";
 
 /**
  * A test double for the application's native ML-DSA and SLH-DSA signer.

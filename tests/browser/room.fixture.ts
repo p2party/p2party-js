@@ -1,7 +1,7 @@
 /**
  * The browser bundle of the room harness (tests/browser/roomHarness.mjs).
  *
- * It runs `p2party/room` from the sources with the SDK's own libcrypto.wasm,
+ * It runs `@p2party/rooms` from the sources with the SDK's own libcrypto.wasm,
  * served next to the bundle, and the test contact signer (./contactProvider)
  * in place of the application's native ML-DSA and SLH-DSA. Its keys and
  * signatures have the real suites' widths. The room uses the SDK's real
@@ -12,14 +12,9 @@ import { browserContactProvider } from "./contactProvider";
 import pilot from "../../packages/rooms/tests/fixtures/rendezvous-pilot.json";
 import profiles from "../../packages/rooms/tests/fixtures/blind-rendezvous-profiles.json";
 
-export * as session from "../../packages/rooms/src/sdk";
-// The envelope module a room takes as `module`: this bundle's namespace has
-// the three names it needs, as `p2party/room`'s does.
-export {
-  createGroupEnvelopes,
-  GroupEnvelopeUnknownKey,
-  GROUP_ENVELOPE_SUITE,
-} from "../../packages/rooms/src/index";
+export * as session from "@p2party/session";
+// The room's per-recipient envelopes, for a page that seals files itself.
+export { createGroupEnvelopes } from "../../packages/rooms/src/index";
 export {
   createDynamicGroup,
   enterThroughDoor,

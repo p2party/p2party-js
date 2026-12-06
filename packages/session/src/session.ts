@@ -192,8 +192,8 @@ export const SESSION_CELL_PLAINTEXT_BYTES = CHUNK_LEN;
  * case it never did. Do not acknowledge or stop retransmitting on it alone.
  *
  * `name` is always "SessionReplayError". Check it rather than `instanceof`
- * when the session may come from another bundle: the `p2party` and
- * `p2party/session` entry points each bundle their own copy of this class.
+ * when the session may come from another bundle: an application that bundles
+ * two copies of `@p2party/session` has two copies of this class.
  */
 export class SessionReplayError extends Error {
   override readonly name = "SessionReplayError";

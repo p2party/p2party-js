@@ -1,4 +1,8 @@
-import { ENGLISH_WORDLIST as wordlist, argon2, argon2Module } from "./sdk";
+import {
+  ENGLISH_WORDLIST as wordlist,
+  argon2,
+  argon2Module,
+} from "@p2party/crypto";
 
 /**
  * Keys of the one room's words-and-PIN door (research/plans/2026-12-02/

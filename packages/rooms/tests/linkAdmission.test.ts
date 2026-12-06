@@ -9,7 +9,10 @@
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { generateContactSigningKey, generateSessionIdentity } from "../src/sdk";
+import {
+  generateContactSigningKey,
+  generateSessionIdentity,
+} from "@p2party/session";
 import type { DynamicFrame } from "../src/dynamicGroupWire";
 import { nativeContactProvider } from "../src/signing";
 import {

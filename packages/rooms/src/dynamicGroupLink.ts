@@ -1,5 +1,8 @@
+import { WIRE_CHUNK_FRAME_LEN } from "@p2party/protocol";
+import { createSession } from "@p2party/session";
+import { observeIceConnection } from "@p2party/net";
 import { connectionAttempt } from "./connectionTimeline";
-import type { P2PartySession } from "./sdk";
+import type { P2PartySession } from "@p2party/session";
 import {
   groupPeerAuthentication,
   type GroupIdentity,
@@ -36,7 +39,7 @@ import {
 } from "./volunteerChannels";
 import { GROUP_SESSION_POLICY } from "./groupMessagePolicy";
 import { ControlLane } from "./controlLane";
-import { selectedIcePair, throughRelay } from "./sdk";
+import { selectedIcePair, throughRelay } from "@p2party/net";
 const encoder = new TextEncoder();
 /** How long a link that looks at its own candidates first waits for them. */
 const SCOUT_MS = 1500;
@@ -83,7 +86,6 @@ export async function scoutCandidates(
 export type { DynamicFrame } from "./dynamicGroupWire";
 
 type Runtime = {
-  sdk: typeof import("./sdk");
   identity: GroupIdentity;
   own: RollingMember;
   certificate: RTCCertificate;
@@ -207,7 +209,7 @@ export class DynamicGroupLink {
       onFailure: (why) => this.close(why),
     });
     if (!this.report.signal.aborted) {
-      this.sampleAuthenticatedPair = this.runtime.sdk.observeIceConnection(
+      this.sampleAuthenticatedPair = observeIceConnection(
         link.pc,
         ({ stage, detail }) => this.report.update(stage, detail),
         AbortSignal.any([this.report.signal, this.stopped.signal]),
@@ -306,7 +308,7 @@ export class DynamicGroupLink {
         () => this.close("The peer handshake timed out."),
         30_000,
       );
-      const session = await r.sdk.createSession({
+      const session = await createSession({
         role: this.offerer ? "initiator" : "responder",
         identity: r.identity,
         ...(await groupPeerAuthentication(r.identity, remote.identity)),
@@ -369,10 +371,7 @@ export class DynamicGroupLink {
     if (record[0] !== ROOT || record.length !== 65)
       throw new Error("Unexpected group record.");
     const frame = await this.inbox.next(signal);
-    if (
-      frame[0] !== CHUNK ||
-      frame.length !== 1 + this.runtime.sdk.WIRE_CHUNK_FRAME_LEN
-    )
+    if (frame[0] !== CHUNK || frame.length !== 1 + WIRE_CHUNK_FRAME_LEN)
       throw new Error("Invalid encrypted frame.");
     return this.session!.decrypt({
       protocolVersion: 4,
@@ -428,10 +427,7 @@ export class DynamicGroupLink {
             AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
           );
         }
-        await this.link.writable(
-          this.runtime.sdk.WIRE_CHUNK_FRAME_LEN + 128,
-          signal,
-        );
+        await this.link.writable(WIRE_CHUNK_FRAME_LEN + 128, signal);
         const seq = this.txSequence;
         this.txSequence = (seq + 1) >>> 0;
         this.credits.set(seq, deferred<void>());

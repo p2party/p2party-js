@@ -5,7 +5,7 @@ import {
   encodeGroupFrame,
   type DynamicFrame,
 } from "../src/dynamicGroupWire";
-import { generateContactSigningKey } from "../src/sdk";
+import { generateContactSigningKey } from "@p2party/session";
 import { nativeContactProvider } from "../src/signing";
 import { createRollingSigner } from "../src/rollingGroupKeys";
 import {

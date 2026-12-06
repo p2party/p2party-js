@@ -1,5 +1,7 @@
+import { readServerDescriptor } from "@p2party/protocol";
+import { loadDirectory } from "@p2party/net";
 import { LOOKUP_DIRECTORY_KEY } from "./browserStorage";
-import type { ServerDescriptor } from "./sdk";
+import type { ServerDescriptor } from "@p2party/protocol";
 import { operatorName, operatorOrigin } from "./roomOptions";
 import { roomPilot } from "./environment";
 import {
@@ -169,7 +171,6 @@ export async function verifyLookupDirectory(
   now = Date.now(),
 ) {
   if (!documents.length) return [];
-  const { readServerDescriptor } = await import("./sdk");
   const entries = await Promise.all(
     documents
       .slice(0, 32)
@@ -223,7 +224,6 @@ export function cacheCheckedOperators(entries: readonly ServerDescriptor[]) {
 export async function checkLookupOrigin(origin: string, signal: AbortSignal) {
   if (!operatorOrigin(origin))
     throw Error("Enter an HTTPS origin for the lookup operator.");
-  const { loadDirectory } = await import("./sdk");
   const [descriptor] = await loadDirectory([origin], signal);
   if (!descriptor?.roles.lookup)
     throw Error("The signed directory entry has no current lookup role.");
@@ -344,7 +344,6 @@ export async function confirmedIntroductionUrls(
   );
   const known = cached && introducedLookupUrls(preview, cached);
   if (known?.length) return known;
-  const { loadDirectory } = await import("./sdk");
   const [entry] = await loadDirectory([preview.origin], signal);
   if (!entry) return [];
   const urls = introducedLookupUrls(preview, entry);

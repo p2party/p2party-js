@@ -7,7 +7,6 @@
  * the one check at its head, then the arrival's own proof.
  */
 import { wasmBinary } from "./environment";
-import * as sdk from "../../src/sdk";
 import * as envelopes from "../../src/groupEnvelopes";
 import { createOneRoomDoor } from "../../src/oneRoomKeys";
 import {
@@ -585,7 +584,6 @@ export class Room {
   ) {
     const host: DoorKeeperHost = {
       self,
-      sdk,
       module: envelopes,
       wasmBinary,
       view: () => this.view,
@@ -627,8 +625,6 @@ export class Room {
     authority?: string,
   ) {
     return enterThroughDoor({
-      sdk,
-      module: envelopes,
       wasmBinary,
       name: this.words.name,
       pin,

@@ -1,8 +1,10 @@
+import { pickForRoom } from "@p2party/net";
 import { AdmissionLanes } from "./admissionLanes";
 import { DoorRefusals } from "./doorSession";
 import { isRollingDigest } from "./rollingGroupProtocol";
 import { connectionAttempt } from "./connectionTimeline";
-import { canonicalIp, type RoomFileProgress } from "./sdk";
+import { canonicalIp } from "@p2party/protocol";
+import type { RoomFileProgress } from "@p2party/session";
 import {
   createOneRoomDoor,
   deriveOneRoomDoor,
@@ -597,8 +599,7 @@ export async function createDynamicGroup(
   const saved = options.restored?.state;
   if (saved && saved.version !== ROLLING_VERSION)
     throw new Error("This saved group uses a retired room format.");
-  const [sdk, wasmBinary, certificate, envelopeModule] = await Promise.all([
-    import("./sdk"),
+  const [wasmBinary, certificate, envelopeModule] = await Promise.all([
     roomWasmBinary(),
     options.restored?.certificate ?? newLinkCertificate(),
     typeof options.envelopes === "function"
@@ -1513,13 +1514,11 @@ export async function createDynamicGroup(
     doorOperators.verify(directory);
     if (!secrets || rankedLocators.has(secrets.keys.locator)) return;
     rankedLocators.add(secrets.keys.locator);
-    for (const instance of sdk
-      .pickForRoom(
-        directory,
-        "signal",
-        Uint8Array.fromHex(secrets.keys.locator),
-      )
-      .slice(0, 3))
+    for (const instance of pickForRoom(
+      directory,
+      "signal",
+      Uint8Array.fromHex(secrets.keys.locator),
+    ).slice(0, 3))
       doorOperators.servedAt(instance.origin, directory);
   }
   async function onDoorHeld(
@@ -1869,7 +1868,6 @@ export async function createDynamicGroup(
   const keeper = options.door
     ? new DoorKeeper({
         self,
-        sdk,
         module: envelopeModule,
         wasmBinary,
         view: () => view,
@@ -1946,7 +1944,6 @@ export async function createDynamicGroup(
         if (closed || linkKeeper || view?.invitation !== wanted) return;
         const keeper = new DoorKeeper({
           self,
-          sdk,
           module: envelopeModule,
           wasmBinary,
           view: () => view,
@@ -2336,7 +2333,6 @@ export async function createDynamicGroup(
   ) {
     return new DynamicGroupLink(
       {
-        sdk,
         identity,
         own: contact,
         wasmBinary,

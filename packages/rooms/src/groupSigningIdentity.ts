@@ -8,8 +8,8 @@ import {
   type GeneratedSessionIdentity,
   type SessionAgreementKey,
   type SessionContactAuthentication,
-} from "./sdk";
-import { setAllowedIdentitySigningSuites } from "./sdk";
+} from "@p2party/session";
+import { setAllowedIdentitySigningSuites } from "@p2party/session";
 import {
   enabledSigningAlgorithms,
   requireSigningAlgorithm,

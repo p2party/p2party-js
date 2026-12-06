@@ -40,6 +40,7 @@
  *   good), and while the coordinator cannot admit (it keeps its address from
  *   other members, R2).
  */
+import { pickForRoom } from "@p2party/net";
 import type { OneRoomDoorKeys } from "./oneRoomKeys";
 import type { GroupEnvelopeModule } from "./groupEnvelopeApi";
 import type { DoorRecord, RollingView } from "./rollingGroupMembership";
@@ -106,7 +107,6 @@ export type KeptDoor = {
 
 export type DoorKeeperHost = {
   self: string;
-  sdk: typeof import("./sdk");
   module: GroupEnvelopeModule;
   wasmBinary?: ArrayBuffer | Uint8Array;
   view(): RollingView | undefined;
@@ -400,7 +400,7 @@ export class DoorKeeper {
     for (const [origin, until] of this.down)
       if (until <= now) this.down.delete(origin);
     const instances = await this.host.instances();
-    const ranked = this.host.sdk.pickForRoom(
+    const ranked = pickForRoom(
       instances,
       "signal",
       Uint8Array.fromHex(secrets.keys.locator),
@@ -533,7 +533,6 @@ export class DoorKeeper {
     const view = this.host.view()!;
     socket.onKnock((knock: DoorKnock) => {
       void serveKnock(knock, socket, {
-        sdk: this.host.sdk,
         wasmBinary: this.host.wasmBinary,
         origin,
         pin: secrets.keys.pin,
@@ -626,14 +625,12 @@ export class DoorKeeper {
     secrets: HeldSecrets,
   ): Promise<void> {
     const instances = await this.host.instances();
-    const ranked = this.host.sdk
-      .pickForRoom(
-        instances,
-        "signal",
-        Uint8Array.fromHex(secrets.keys.locator),
-        new Set(this.down.keys()),
-      )
-      .slice(0, 3);
+    const ranked = pickForRoom(
+      instances,
+      "signal",
+      Uint8Array.fromHex(secrets.keys.locator),
+      new Set(this.down.keys()),
+    ).slice(0, 3);
     for (const instance of ranked) {
       if (
         this.closed ||

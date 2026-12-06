@@ -1,7 +1,7 @@
 import "./support/environment";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { createSession, generateSessionIdentity } from "../src/sdk";
+import { createSession, generateSessionIdentity } from "@p2party/session";
 import { roomCryptoEnabled } from "../src/cryptoPolicy";
 import { GROUP_ENVELOPE_SUITE } from "../src/groupEnvelopeApi";
 import {

@@ -1,9 +1,9 @@
+import { hasRelayCandidate } from "@p2party/net";
 import {
-  hasRelayCandidate,
   MAX_SESSION_HANDSHAKE_FRAME_BYTES,
   readSigningIdentityId,
-} from "./sdk";
-import { type P2PartySession } from "./sdk";
+} from "@p2party/session";
+import type { P2PartySession } from "@p2party/session";
 import { iceConfig } from "./defaults";
 import {
   VOLUNTEER_DEFAULT_BYTES,

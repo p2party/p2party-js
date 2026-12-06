@@ -4,7 +4,7 @@ import {
   generateContactSigningKey,
   readSigningIdentityId,
   signingIdentityId,
-} from "./sdk";
+} from "@p2party/session";
 import { nativeContactProvider, requireSigningAlgorithm } from "./signing";
 import { connectBlindPeer } from "./blindConnection";
 import { roomBlindRendezvous } from "./services";

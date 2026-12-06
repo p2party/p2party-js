@@ -1,7 +1,4 @@
-import {
-  contactSuites,
-  type ContactSignatureProvider,
-} from "../../packages/rooms/src/sdk";
+import { contactSuites, type ContactSignatureProvider } from "@p2party/session";
 
 /**
  * The test contact signer of tests/rooms/support/contactProvider.ts, for the

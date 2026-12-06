@@ -66,7 +66,7 @@ The signer uses the SDK's `ContactSignatureProvider` interface and its suite reg
 - **Defaults:** `DEFAULT_SIGNALING_URL`, `DEFAULT_STUN_URLS` and `iceConfig(urls)`, the one home of the servers a browser uses until told otherwise. The module is small and imports nothing else.
 - **Diagnostics:** `connectionAttempt`, `subscribeTimeline` and `timelineReport` record a copyable connection report that names no peer.
 
-- **Envelopes and door keys:** `createGroupEnvelopes`, `GROUP_ENVELOPE_SUITE` and `GroupEnvelopeUnknownKey` ([End-to-end group envelopes](#end-to-end-group-envelopes)); `deriveOneRoomDoor`, `createOneRoomDoor`, `oneRoomLocator` and `oneRoomLocatorCommitment` ([The words-and-PIN door](#the-words-and-pin-door)). Pass this module, or `sdkGroupEnvelopes()`, where a room asks for the envelope `module`.
+- **Envelopes and door keys:** `createGroupEnvelopes`, `GROUP_ENVELOPE_SUITE` and `GroupEnvelopeUnknownKey` ([End-to-end group envelopes](#end-to-end-group-envelopes)); `deriveOneRoomDoor`, `createOneRoomDoor`, `oneRoomLocator` and `oneRoomLocatorCommitment` ([The words-and-PIN door](#the-words-and-pin-door)). A room loads its envelopes by itself; `createDynamicGroup({ envelopes })` replaces them, for tests only.
 
 The membership, delivery, liveness and envelope records (`rollingGroup*`, `groupEnvelope*`, `dynamicGroup*`) are exported for tests and tools.
 
@@ -80,12 +80,9 @@ Each source module is its own file under `lib/rooms/`, and the package marks the
 
 ```ts
 import { createDynamicGroup, joinByLink, readGroupEntry } from "p2party/room";
-import * as session from "p2party/session";
 
 const entry = readGroupEntry(location.hash);
 const joined = await joinByLink({
-  sdk: session,
-  module: session,
   entry,
   // Every attempt is the same identity: pass it on as `restored`.
   room: (restored) =>
@@ -119,7 +116,6 @@ A room may have a door that people enter by typing its two words and four PIN wo
 
 ```ts
 import { createDynamicGroup, enterThroughDoor } from "p2party/room";
-import * as session from "p2party/session";
 
 // The signal-role entries of the signed directory (loadDirectory). Load them
 // without contacting the operators, for example from the application's own
@@ -138,8 +134,6 @@ const room = await createDynamicGroup({
 
 // Someone types the words and the PIN.
 const entry = await enterThroughDoor({
-  sdk: session,
-  module: session,
   name,
   pin,
   instances: signalEntries,

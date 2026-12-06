@@ -6,7 +6,6 @@
 import "./support/environment";
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
-import * as sdk from "../src/sdk";
 import * as envelopes from "../src/groupEnvelopes";
 import {
   DoorAbsent,
@@ -164,7 +163,6 @@ function sockets(
             loginKey: crypto.getRandomValues(new Uint8Array(32)),
           } as unknown as DoorSignaling,
           {
-            sdk,
             wasmBinary,
             origin,
             pin: link.door.keys.pin,
@@ -191,8 +189,6 @@ const enter = (
   } = {},
 ) =>
   enterThroughDoor({
-    sdk,
-    module: envelopes,
     wasmBinary,
     link: options.entry ?? link.entry,
     instances: directory,
@@ -381,7 +377,6 @@ describe("the coordinator holds its link's door", () => {
     const self = room.view.host;
     return new DoorKeeper({
       self,
-      sdk,
       module: envelopes,
       wasmBinary,
       view: () => room.view,
@@ -619,8 +614,6 @@ describe("join by link: one entry, two ways in", () => {
     options: Partial<LinkArrival> & { knocks?: string[] } = {},
   ) =>
     joinByLink({
-      sdk,
-      module: envelopes,
       entry: link.entry,
       room: async () => group,
       seat: noSeat,

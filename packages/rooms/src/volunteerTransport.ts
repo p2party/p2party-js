@@ -1,5 +1,7 @@
+import { WIRE_CHUNK_FRAME_LEN } from "@p2party/protocol";
+import { createSession } from "@p2party/session";
 import { newLinkCertificate } from "./joinSeat";
-import { readSigningIdentityId } from "./sdk";
+import { readSigningIdentityId } from "@p2party/session";
 import type { SigningAlgorithm } from "./signing";
 import {
   freshGroupIdentity,
@@ -7,7 +9,7 @@ import {
   groupPeerAuthentication,
   wipeGroupIdentity,
 } from "./groupSigningIdentity";
-import type { P2PartySession } from "./sdk";
+import type { P2PartySession } from "@p2party/session";
 import { sendSdkMessage, readSdkMessage } from "./volunteerChannels";
 import { roomWasmBinary } from "./services";
 import { roomCryptoEnabled } from "./cryptoPolicy";
@@ -282,8 +284,7 @@ export async function createVolunteerEndpoint(
   const expires = deadline(options.expiresAt);
   if (!roomCryptoEnabled(PRIVATE_SESSION_POLICY))
     throw new Error("This introduction's cryptographic suite was retired.");
-  const [sdk, wasmBinary, certificate] = await Promise.all([
-    import("./sdk"),
+  const [wasmBinary, certificate] = await Promise.all([
     roomWasmBinary(),
     newLinkCertificate(),
   ]);
@@ -355,7 +356,7 @@ export async function createVolunteerEndpoint(
         role === "initiator"
           ? [contact.identity, contactPin.identity]
           : [contactPin.identity, contact.identity];
-      const established = await sdk.createSession({
+      const established = await createSession({
         role,
         identity,
         ...(await groupPeerAuthentication(identity, contactPin.identity)),
@@ -419,7 +420,7 @@ export async function createVolunteerEndpoint(
             established,
             routed,
             life.signal,
-            sdk.WIRE_CHUNK_FRAME_LEN,
+            WIRE_CHUNK_FRAME_LEN,
           );
           if (!bytes.length || bytes.length > MAX_GROUP_CODE + 100)
             throw Error("Invalid introduction message.");

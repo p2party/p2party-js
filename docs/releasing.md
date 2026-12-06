@@ -78,9 +78,9 @@ Needs Node 26, npm 12.2.3, Bun 1.4.5 and, for `@p2party/crypto`, Emscripten 7.0.
 
 The tagged workflow (`.github/workflows/release.yml`) runs steps 3 to 5 for a pushed tag when Actions are on, in three jobs, so that no token that can write and no secret is ever in a job where a dependency's code has run:
 
-- **build**, read-only: installs the dependencies, runs `release:pack` and `npm run check`, checks that the generated crypto files and README are unchanged, and hands on only the tarball and its `.sha512`;
-- **publish**, the only job that can write: no checkout, no install and no build. It checks the tarball against its `.sha512` and the tag against the package's name and version, then creates the release with `gh release create --verify-tag`;
-- **cdn**: installs the locked dependencies with `--ignore-scripts`, so none of their code runs before the upload, checks the tarball again, and uploads it; only the upload step is given the CDN credentials. The uploader uses `@aws-sdk/client-s3`, the one dependency whose code runs there.
+- **build**, read-only: installs the dependencies, compiles the WASM and checks that the generated crypto files, loader pin and README are unchanged, runs `npm run check`, and only then runs `release:pack`; the step that packs records the tarball's SHA-512 as a job output before anything else runs, and the job hands on only the tarball and its `.sha512`. No check runs after packing: a check runs dependency code (the test runner, linters, bundlers), which could otherwise replace the tarball and its `.sha512` together;
+- **publish**, the only job that can write: no checkout, no install and no build. It checks the tarball against the digest the build recorded and against its `.sha512`, and the tag against the package's name and version, then creates the release with `gh release create --verify-tag`;
+- **cdn**: installs the locked dependencies with `--ignore-scripts`, so none of their code runs before the upload, checks the tarball against the recorded digest and its `.sha512` again, and uploads it; only the upload step is given the CDN credentials. The uploader uses `@aws-sdk/client-s3`, the one dependency whose code runs there. `tests/scripts/releaseWorkflow.test.ts` reads the workflow and holds these properties; it runs the publish job's check against a swapped tarball.
 
 ## A dry run
 

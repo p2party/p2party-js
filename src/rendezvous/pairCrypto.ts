@@ -49,10 +49,7 @@ import {
   pairOuterPrebindingV1Schema,
   pairPlaintextV1Schema,
 } from "./schemas";
-import {
-  setupHpkePskRecipient,
-  setupHpkePskSender,
-} from "../crypto/hpke";
+import { setupHpkePskRecipient, setupHpkePskSender } from "../crypto/hpke";
 import { snapshotByteInput } from "../crypto/byteInput";
 import {
   xchacha20Poly1305Open,
@@ -61,7 +58,7 @@ import {
 import { HybridKemInvalidCiphertextError } from "../crypto/hybridKem";
 
 import type { LibCrypto } from "../crypto/libcrypto";
-import type { RoomPqMode } from "./roomPolicy";
+import type { PqMode } from "../session/pqMode";
 import type { OperationPayloadClassV1 } from "./operation";
 import type {
   PairBootstrapInfoV1,
@@ -296,7 +293,7 @@ export interface PairBootstrapSealOptionsV1 {
   readonly psk: Uint8Array;
   readonly bootstrapInfo: PairBootstrapInfoV1;
   readonly outerFields: PairBootstrapOuterFieldsV1;
-  readonly roomPqMode: RoomPqMode;
+  readonly roomPqMode: PqMode;
   /**
    * Called only after the HPKE header, one-use tag, and exact outer binding
    * exist, allowing the stable identity signature to cover that binding.
@@ -439,7 +436,7 @@ export interface PairBootstrapOpenOptionsV1 {
   readonly prebinding: PairOuterPrebindingV1;
   readonly envelope: PairStepEnvelopeV1;
   readonly operationPayloadClass: OperationPayloadClassV1;
-  readonly roomPqMode: RoomPqMode;
+  readonly roomPqMode: PqMode;
   /**
    * The trusted pair-state layer verifies the stable transcript signature,
    * identity/commitment binding, exact presences, and state-owned slot before
@@ -593,7 +590,7 @@ export interface SealPairStepOptionsV1 {
   readonly expectedSlot: PairFlightSlotV1;
   readonly prebinding: PairOuterPrebindingV1;
   readonly plaintext: PairPlaintextV1;
-  readonly roomPqMode: RoomPqMode;
+  readonly roomPqMode: PqMode;
 }
 
 export interface SealPairStepResultV1 {
@@ -685,7 +682,7 @@ export interface OpenPairStepOptionsV1 {
   readonly prebinding: PairOuterPrebindingV1;
   readonly envelope: PairStepEnvelopeV1;
   readonly operationPayloadClass: OperationPayloadClassV1;
-  readonly roomPqMode: RoomPqMode;
+  readonly roomPqMode: PqMode;
 }
 
 export interface OpenPairStepResultV1 {

@@ -29,7 +29,7 @@ import {
 
 import type { AdmissionGrantV1 } from "./operationPayload";
 import type { OperationPayloadClassV1 } from "./operation";
-import type { RoomPqMode } from "./roomPolicy";
+import type { PqMode } from "../session/pqMode";
 import type { HandshakeStep } from "../session/handshakeFrame";
 
 export type PairStepKindV1 =
@@ -403,7 +403,7 @@ const handshakeSteps = Object.values(
 
 const validateV4HandshakePayload = (
   payload: Uint8Array,
-  roomPqMode: RoomPqMode,
+  roomPqMode: PqMode,
 ): void => {
   const valid = handshakeSteps.some((step) =>
     isHandshakePayloadForStep(payload, step, roomPqMode),
@@ -414,7 +414,7 @@ const validateV4HandshakePayload = (
 
 const validateBody = async (
   body: PairStepBodyV1,
-  roomPqMode: RoomPqMode,
+  roomPqMode: PqMode,
 ): Promise<void> => {
   switch (body.kind) {
     case "IDENTITY_HELLO":
@@ -514,7 +514,7 @@ const validateInitialSlotStructure = (plaintext: PairPlaintextV1): void => {
 const validateCore = async (
   plaintext: PairPlaintextV1,
   bootstrapHeaderPresent: boolean,
-  roomPqMode: RoomPqMode,
+  roomPqMode: PqMode,
 ): Promise<void> => {
   validateClassifiableShape(plaintext, bootstrapHeaderPresent);
   await validateBody(plaintext.body, roomPqMode);
@@ -601,7 +601,7 @@ const validateOwnedPairPlaintext = async (
   plaintext: PairPlaintextV1,
   operationPayloadClass: OperationPayloadClassV1,
   bootstrapHeaderPresent: boolean,
-  roomPqMode: RoomPqMode,
+  roomPqMode: PqMode,
 ): Promise<void> => {
   const payloadClass = requirePayloadClass(operationPayloadClass);
   // Validate the signed outer class/header combination before reporting any
@@ -646,7 +646,7 @@ export const validatePairPlaintextV1 = async (
   plaintext: PairPlaintextV1,
   operationPayloadClass: OperationPayloadClassV1,
   bootstrapHeaderPresent: boolean,
-  roomPqMode: RoomPqMode,
+  roomPqMode: PqMode,
 ): Promise<void> => {
   const privatePlaintext = snapshotPairPlaintext(plaintext);
   await validateOwnedPairPlaintext(
@@ -664,7 +664,7 @@ export const validatePairPlaintextV1 = async (
 export const padPairPlaintextV1 = async (
   plaintextWithEmptyPadding: PairPlaintextV1,
   bootstrapHeaderPresent: boolean,
-  roomPqMode: RoomPqMode,
+  roomPqMode: PqMode,
 ): Promise<{
   readonly operationPayloadClass: OperationPayloadClassV1;
   readonly plaintext: PairPlaintextV1;
@@ -703,7 +703,7 @@ export const encodePairPlaintextV1 = async (
   plaintext: PairPlaintextV1,
   operationPayloadClass: OperationPayloadClassV1,
   bootstrapHeaderPresent: boolean,
-  roomPqMode: RoomPqMode,
+  roomPqMode: PqMode,
 ): Promise<Uint8Array> => {
   const encoded = encodeCanonical(pairPlaintextV1Schema, plaintext);
   const privatePlaintext = decodeCanonicalStrict(
@@ -724,7 +724,7 @@ export const decodePairPlaintextV1 = async (
   encoded: Uint8Array,
   operationPayloadClass: OperationPayloadClassV1,
   bootstrapHeaderPresent: boolean,
-  roomPqMode: RoomPqMode,
+  roomPqMode: PqMode,
 ): Promise<PairPlaintextV1> => {
   const plaintext = decodeCanonicalStrict(
     pairPlaintextV1Schema,

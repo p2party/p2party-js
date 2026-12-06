@@ -15,13 +15,13 @@ import {
   isHandshakePayloadForStep,
 } from "../../src/session/handshakeFrame";
 
-import type { RoomPqMode } from "../../src/rendezvous/roomPolicy";
+import type { PqMode } from "../../src/session/pqMode";
 
 const MODES = [
   ["hybrid-mlkem512", 1_761],
   ["hybrid-mlkem768", 2_465],
   ["hybrid-mlkem1024", 3_329],
-] as const satisfies ReadonlyArray<readonly [RoomPqMode, number]>;
+] as const satisfies ReadonlyArray<readonly [PqMode, number]>;
 
 const STEPS = [
   HANDSHAKE_STEP.HELLO,

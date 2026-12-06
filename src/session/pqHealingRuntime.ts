@@ -20,11 +20,7 @@ import {
   getMlKemSuite,
   type MlKemParameterSet,
 } from "../crypto/mlkem";
-import {
-  roomPqModeToParameterSet,
-  roomPqModeToRootSuite,
-  type RoomPqMode,
-} from "../rendezvous/roomPolicy";
+import { pqModeToParameterSet, pqModeToRootSuite, type PqMode } from "./pqMode";
 import { MAX_SKIP_SESSION } from "./ratchet";
 import { WIRE_CHUNK_FRAME_LEN, type RatchetRootSuite } from "../protocol/wire";
 
@@ -81,7 +77,7 @@ export interface PqHealingControlResult {
 
 export interface SparsePqHealingOptions {
   readonly module: LibCrypto;
-  readonly pqMode: RoomPqMode;
+  readonly pqMode: PqMode;
   readonly rootSuite: RatchetRootSuite;
   readonly binding: Uint8Array;
   readonly rootKey: Uint8Array;
@@ -92,7 +88,7 @@ export interface SparsePqHealingOptions {
 
 export interface RestoreSparsePqHealingOptions {
   readonly module: LibCrypto;
-  readonly pqMode: RoomPqMode;
+  readonly pqMode: PqMode;
   readonly rootSuite: RatchetRootSuite;
   readonly binding: Uint8Array;
   readonly amInitiator: boolean;
@@ -536,7 +532,7 @@ const copyMap = (
 
 export class SparsePqHealingState {
   readonly #module: LibCrypto;
-  readonly #pqMode: RoomPqMode;
+  readonly #pqMode: PqMode;
   readonly #rootSuite: RatchetRootSuite;
   readonly #suite: ReturnType<typeof getMlKemSuite>;
   readonly #backend: ReturnType<typeof createMlKemBackend>;
@@ -556,8 +552,8 @@ export class SparsePqHealingState {
   #destroyed = false;
 
   constructor(options: SparsePqHealingOptions) {
-    const parameterSet = roomPqModeToParameterSet(options.pqMode);
-    if (roomPqModeToRootSuite(options.pqMode) !== options.rootSuite)
+    const parameterSet = pqModeToParameterSet(options.pqMode);
+    if (pqModeToRootSuite(options.pqMode) !== options.rootSuite)
       fail("authenticated root suite and room PQ mode disagree");
     requireBytes(options.binding, "edge binding", 32);
     requireBytes(options.rootKey, "PQ root", 32);
@@ -588,7 +584,7 @@ export class SparsePqHealingState {
       : "initiator-to-responder";
   }
 
-  get pqMode(): RoomPqMode {
+  get pqMode(): PqMode {
     return this.#pqMode;
   }
 
@@ -1023,9 +1019,9 @@ export class SparsePqHealingState {
       if (reader.u8() !== EDGE_FORMAT_VERSION)
         fail("checkpoint version is unsupported");
       const parameterSet = tagSuite(reader.u8());
-      if (parameterSet !== roomPqModeToParameterSet(options.pqMode))
+      if (parameterSet !== pqModeToParameterSet(options.pqMode))
         fail("checkpoint suite disagrees with the authenticated room policy");
-      if (roomPqModeToRootSuite(options.pqMode) !== options.rootSuite)
+      if (pqModeToRootSuite(options.pqMode) !== options.rootSuite)
         fail("authenticated root suite and room PQ mode disagree");
       const directionTag = reader.u8();
       const expectedDirection = options.amInitiator ? 1 : 2;

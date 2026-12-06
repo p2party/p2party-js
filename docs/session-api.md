@@ -22,7 +22,7 @@ import {
   type HandshakeTransport,
   type LocalSessionIdentity,
   type P2PartySession,
-  type RoomPqMode,
+  type PqMode,
   type SessionAuth,
   type SessionChannelBinding,
   type SessionControlOutput,

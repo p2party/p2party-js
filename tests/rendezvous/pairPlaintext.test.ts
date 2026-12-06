@@ -28,21 +28,21 @@ import type {
   PairTransportCandidateV1,
   StableEdgeAttemptClaimV1,
 } from "../../src/rendezvous/pairPlaintext";
-import type { RoomPqMode } from "../../src/rendezvous/roomPolicy";
+import type { PqMode } from "../../src/session/pqMode";
 
-const TEST_ROOM_PQ_MODE: RoomPqMode = "hybrid-mlkem768";
+const TEST_ROOM_PQ_MODE: PqMode = "hybrid-mlkem768";
 
 const padPairPlaintextV1 = (
   plaintext: PairPlaintextV1,
   bootstrapHeaderPresent: boolean,
-  roomPqMode: RoomPqMode = TEST_ROOM_PQ_MODE,
+  roomPqMode: PqMode = TEST_ROOM_PQ_MODE,
 ) => padPairPlaintextV1ForMode(plaintext, bootstrapHeaderPresent, roomPqMode);
 
 const encodePairPlaintextV1 = (
   plaintext: PairPlaintextV1,
   operationPayloadClass: 0 | 1,
   bootstrapHeaderPresent: boolean,
-  roomPqMode: RoomPqMode = TEST_ROOM_PQ_MODE,
+  roomPqMode: PqMode = TEST_ROOM_PQ_MODE,
 ) =>
   encodePairPlaintextV1ForMode(
     plaintext,
@@ -55,7 +55,7 @@ const decodePairPlaintextV1 = (
   encoded: Uint8Array,
   operationPayloadClass: 0 | 1,
   bootstrapHeaderPresent: boolean,
-  roomPqMode: RoomPqMode = TEST_ROOM_PQ_MODE,
+  roomPqMode: PqMode = TEST_ROOM_PQ_MODE,
 ) =>
   decodePairPlaintextV1ForMode(
     encoded,

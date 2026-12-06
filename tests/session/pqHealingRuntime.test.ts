@@ -10,10 +10,7 @@ import {
 import { getPqHealingRecordLengths } from "../../src/session/pqHealing";
 import { ML_KEM_512_SUITE } from "../../src/crypto/mlkem";
 import { loadTestModule } from "../../src/crypto/testModule";
-import {
-  roomPqModeToRootSuite,
-  type RoomPqMode,
-} from "../../src/rendezvous/roomPolicy";
+import { pqModeToRootSuite, type PqMode } from "../../src/session/pqMode";
 import { WIRE_CHUNK_FRAME_LEN } from "../../src/protocol/wire";
 
 import type { LibCrypto } from "../../src/crypto/libcrypto";
@@ -39,13 +36,13 @@ const expectBytesEqual = (actual: Uint8Array, expected: Uint8Array): void => {
 
 const makeState = (
   amInitiator: boolean,
-  pqMode: RoomPqMode = "hybrid-mlkem512",
+  pqMode: PqMode = "hybrid-mlkem512",
   edgeBinding = binding(),
 ): SparsePqHealingState =>
   new SparsePqHealingState({
     module,
     pqMode,
-    rootSuite: roomPqModeToRootSuite(pqMode),
+    rootSuite: pqModeToRootSuite(pqMode),
     binding: edgeBinding,
     rootKey: root(),
     nextOfferer: amInitiator ? "local" : "remote",
@@ -54,7 +51,7 @@ const makeState = (
   });
 
 const makeEdge = (
-  pqMode: RoomPqMode = "hybrid-mlkem512",
+  pqMode: PqMode = "hybrid-mlkem512",
 ): {
   readonly initiator: SparsePqHealingState;
   readonly responder: SparsePqHealingState;
@@ -66,13 +63,13 @@ const makeEdge = (
 const restoreState = (
   bytes: Uint8Array,
   amInitiator: boolean,
-  pqMode: RoomPqMode = "hybrid-mlkem512",
+  pqMode: PqMode = "hybrid-mlkem512",
   edgeBinding = binding(),
 ): SparsePqHealingState =>
   SparsePqHealingState.restore(bytes, {
     module,
     pqMode,
-    rootSuite: roomPqModeToRootSuite(pqMode),
+    rootSuite: pqModeToRootSuite(pqMode),
     binding: edgeBinding,
     amInitiator,
   });
@@ -163,7 +160,7 @@ describe("sparse PQ healing runtime", () => {
       const responderContext = responder.currentMessageContext();
       expect(initiatorContext.epoch).toBe(1n);
       expect(responderContext.epoch).toBe(1n);
-      expect(initiatorContext.rootSuite).toBe(roomPqModeToRootSuite(pqMode));
+      expect(initiatorContext.rootSuite).toBe(pqModeToRootSuite(pqMode));
       expectBytesEqual(initiatorContext.rootKey, responderContext.rootKey);
       expectBytesEqual(initiatorContext.binding, responderContext.binding);
       expect(initiator.resolveMessageContext(0n)).toBeNull();
@@ -460,7 +457,7 @@ describe("sparse PQ healing runtime", () => {
         new SparsePqHealingState({
           module,
           pqMode: "hybrid-mlkem512",
-          rootSuite: roomPqModeToRootSuite("hybrid-mlkem768"),
+          rootSuite: pqModeToRootSuite("hybrid-mlkem768"),
           binding: binding(),
           rootKey: root(),
           nextOfferer: "local",

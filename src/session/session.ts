@@ -126,7 +126,7 @@ import {
   WIRE_CHUNK_FRAME_LEN,
 } from "../protocol/wire";
 import { MAX_SKIP_SESSION } from "./ratchet";
-import { rootSuiteToRoomPqMode } from "../rendezvous/roomPolicy";
+import { rootSuiteToPqMode } from "./pqMode";
 import { deserializeMetadata, serializeMetadata } from "../protocol/metadata";
 import { MessageType } from "../protocol/messageTypes";
 import { AsyncMutex } from "../crypto/mutex";
@@ -137,7 +137,7 @@ import type {
   RatchetSessionSecrets,
   RatchetState,
 } from "./ratchet";
-import type { RoomPqMode } from "../rendezvous/roomPolicy";
+import type { PqMode } from "./pqMode";
 import type { RatchetRootSuite } from "../protocol/wire";
 
 // Format version 4 is the protocol-v4 break: the snapshot carries the sparse
@@ -220,7 +220,7 @@ export {
 } from "./contactSignature";
 export type { HandshakeTransport };
 export { MAX_SESSION_HANDSHAKE_FRAME_BYTES } from "./handshakeFrame";
-export type { RoomPqMode } from "../rendezvous/roomPolicy";
+export type { PqMode } from "./pqMode";
 
 /**
  * The wire constants a caller needs to build its own outer framing. The
@@ -304,7 +304,7 @@ export type CreateSessionOptions = {
   contactAuthentication?: SessionContactAuthentication;
   channel: SessionChannelBinding;
   /** Exact suite chosen out-of-band for both peers; defaults to ML-KEM-768. */
-  pqMode?: RoomPqMode;
+  pqMode?: PqMode;
   crypto?: SessionCryptoOptions;
 } & SessionAuth;
 
@@ -328,7 +328,7 @@ export interface SessionControlOutput {
 
 export interface P2PartySession {
   readonly protocolVersion: 4;
-  readonly pqMode: RoomPqMode;
+  readonly pqMode: PqMode;
   /** True for either role after a successful handshake; false after destroy. */
   readonly canEncrypt: boolean;
   /** Current authenticated PQ epoch; 0 before any healing exchange. */
@@ -731,8 +731,8 @@ class Session implements P2PartySession {
     this.#previousReceiveChains = previousReceiveChains;
   }
 
-  get pqMode(): RoomPqMode {
-    return rootSuiteToRoomPqMode(this.#state.rootSuite);
+  get pqMode(): PqMode {
+    return rootSuiteToPqMode(this.#state.rootSuite);
   }
 
   get canEncrypt(): boolean {
@@ -1667,7 +1667,7 @@ export const restoreSession = async (
     try {
       pq = SparsePqHealingState.restore(decoded.pqCheckpoint, {
         module,
-        pqMode: rootSuiteToRoomPqMode(decoded.state.rootSuite),
+        pqMode: rootSuiteToPqMode(decoded.state.rootSuite),
         rootSuite: decoded.state.rootSuite,
         binding: expectedBinding,
         amInitiator: decoded.amInitiator,

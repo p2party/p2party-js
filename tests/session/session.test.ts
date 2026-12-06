@@ -21,7 +21,7 @@ import {
   type HandshakeTransport,
   type P2PartySession,
 } from "../../src/session/session";
-import type { RoomPqMode } from "../../src/rendezvous/roomPolicy";
+import type { PqMode } from "../../src/session/pqMode";
 import * as pqMessageKey from "../../src/session/pqMessageKey";
 import { MAX_ACTIVE_RECEIVE_KEYS } from "../../src/session/pqHealingRuntime";
 import {
@@ -75,7 +75,7 @@ const createPair = async (
   auth:
     | { mode?: "nopin" }
     | { mode: "pin"; alicePin: Uint8Array; bobPin: Uint8Array } = {},
-  pqMode: RoomPqMode = "hybrid-mlkem768",
+  pqMode: PqMode = "hybrid-mlkem768",
   contacts?: {
     initiator: SessionContactAuthentication;
     responder: SessionContactAuthentication;
@@ -276,7 +276,7 @@ const fixtureEnvelope = (message: FixtureMessage): EncryptedSessionMessage => ({
 
 describe("public store-free session API", () => {
   test("all room-selected ML-KEM suites handshake, persist provenance, and round-trip", async () => {
-    const modes: RoomPqMode[] = [
+    const modes: PqMode[] = [
       "hybrid-mlkem512",
       "hybrid-mlkem768",
       "hybrid-mlkem1024",

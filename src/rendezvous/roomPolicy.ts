@@ -1,11 +1,5 @@
-import {
-  PROTOCOL_VERSION,
-  RATCHET_ROOT_SUITE_MLKEM512,
-  RATCHET_ROOT_SUITE_MLKEM768,
-  RATCHET_ROOT_SUITE_MLKEM1024,
-} from "../protocol/wire";
-
-import type { RatchetRootSuite } from "../protocol/wire";
+import { PROTOCOL_VERSION } from "../protocol/wire";
+import type { PqMode } from "../session/pqMode";
 
 /**
  * Canonical, non-secret room policy descriptor.
@@ -15,46 +9,16 @@ import type { RatchetRootSuite } from "../protocol/wire";
  * exclusively in the transient roomPinVault module.
  */
 export type RoomAuthMode = "nopin" | "pin";
-/**
- * The room creator fixes one authenticated hybrid bootstrap suite for every
- * edge in the room. Peers never negotiate, downgrade, or fall back: a policy
- * mismatch changes the transcript and makes the handshake fail closed.
- */
-export type RoomPqMode =
-  "hybrid-mlkem512" | "hybrid-mlkem768" | "hybrid-mlkem1024";
 export type RoomRendezvousMode =
   "legacy-signaling" | "opaque-token" | "blind-meeting-point";
 export type RoomCoverMode = "immediate" | "scheduled";
-
-export const roomPqModeToParameterSet = (
-  mode: RoomPqMode,
-): 512 | 768 | 1024 => {
-  if (mode === "hybrid-mlkem512") return 512;
-  if (mode === "hybrid-mlkem768") return 768;
-  if (mode === "hybrid-mlkem1024") return 1024;
-  throw new Error("roomPolicy: unsupported PQ mode");
-};
-
-export const roomPqModeToRootSuite = (mode: RoomPqMode): RatchetRootSuite => {
-  if (mode === "hybrid-mlkem512") return RATCHET_ROOT_SUITE_MLKEM512;
-  if (mode === "hybrid-mlkem768") return RATCHET_ROOT_SUITE_MLKEM768;
-  if (mode === "hybrid-mlkem1024") return RATCHET_ROOT_SUITE_MLKEM1024;
-  throw new Error("roomPolicy: unsupported PQ mode");
-};
-
-export const rootSuiteToRoomPqMode = (suite: RatchetRootSuite): RoomPqMode => {
-  if (suite === RATCHET_ROOT_SUITE_MLKEM512) return "hybrid-mlkem512";
-  if (suite === RATCHET_ROOT_SUITE_MLKEM768) return "hybrid-mlkem768";
-  if (suite === RATCHET_ROOT_SUITE_MLKEM1024) return "hybrid-mlkem1024";
-  throw new Error("roomPolicy: unsupported ratchet root suite");
-};
 
 export interface RoomPolicyV1 {
   version: 1;
   revision: number;
   wireVersion: 4;
   authMode: RoomAuthMode;
-  pqMode: RoomPqMode;
+  pqMode: PqMode;
   rendezvousMode: RoomRendezvousMode;
   coverMode: RoomCoverMode;
   coverCadenceMs: number;
@@ -99,7 +63,7 @@ const AUTH_MODE_TO_BYTE: Record<RoomAuthMode, number> = {
   nopin: 0,
   pin: 1,
 };
-const PQ_MODE_TO_BYTE: Record<RoomPqMode, number> = {
+const PQ_MODE_TO_BYTE: Record<PqMode, number> = {
   "hybrid-mlkem768": 1,
   "hybrid-mlkem512": 2,
   "hybrid-mlkem1024": 3,
@@ -120,7 +84,7 @@ const byteToAuthMode = (value: number): RoomAuthMode => {
   throw new Error("roomPolicy: unsupported auth mode");
 };
 
-const byteToPqMode = (value: number): RoomPqMode => {
+const byteToPqMode = (value: number): PqMode => {
   if (value === 1) return "hybrid-mlkem768";
   if (value === 2) return "hybrid-mlkem512";
   if (value === 3) return "hybrid-mlkem1024";

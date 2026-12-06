@@ -60,7 +60,7 @@ import {
 } from "./webrtcProvider";
 
 import type { LibCrypto } from "../crypto/libcrypto";
-import type { RoomPqMode } from "./roomPolicy";
+import type { PqMode } from "../session/pqMode";
 import type {
   EncryptedSessionMessage,
   GeneratedSessionIdentity,
@@ -678,7 +678,7 @@ export interface RunParts {
   readonly runtime: CarrierRuntime;
   readonly transport: RunTransport;
   readonly identity: GeneratedSessionIdentity;
-  readonly pqMode: RoomPqMode;
+  readonly pqMode: PqMode;
   readonly wasmBinary: ArrayBuffer;
   /** The deadline `createSession` runs under once the transport is up. */
   readonly handshakeTimeoutMs: number;
@@ -710,7 +710,7 @@ export class BlindRendezvousRun implements PrototypeRun {
   readonly #transport: RunTransport;
   readonly #requireVerifiedCertificate: boolean;
   readonly #identity: LocalSessionIdentity;
-  readonly #pqMode: RoomPqMode;
+  readonly #pqMode: PqMode;
   readonly #wasmBinary: ArrayBuffer;
   readonly #handshakeTimeoutMs: number;
   readonly #clock: { nowMs(): bigint };

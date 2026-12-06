@@ -4,9 +4,9 @@ import {
   type ContactPqSuite,
 } from "./contactIdentity";
 import { getMlKemSuite } from "../crypto/mlkem";
-import { roomPqModeToParameterSet } from "../rendezvous/roomPolicy";
+import { pqModeToParameterSet } from "./pqMode";
 
-import type { RoomPqMode } from "../rendezvous/roomPolicy";
+import type { PqMode } from "./pqMode";
 
 /**
  * Internal handshake sub-frame tags carried inside FRAME_TYPE_HANDSHAKE.
@@ -26,9 +26,9 @@ const CONFIRM_BYTES = 1 + 32 + 64;
 const FINISH_BYTES = 1 + 64;
 
 const payloadLengthsForMode = (
-  pqMode: RoomPqMode,
+  pqMode: PqMode,
 ): Readonly<Record<HandshakeStep, number>> => {
-  const suite = getMlKemSuite(roomPqModeToParameterSet(pqMode));
+  const suite = getMlKemSuite(pqModeToParameterSet(pqMode));
   return Object.freeze({
     [HANDSHAKE_STEP.HELLO]:
       HELLO_FIXED_BYTES + suite.publicKeyBytes + suite.ciphertextBytes,
@@ -42,11 +42,11 @@ export const HANDSHAKE_PAYLOAD_LENGTHS = Object.freeze({
   "hybrid-mlkem512": payloadLengthsForMode("hybrid-mlkem512"),
   "hybrid-mlkem768": payloadLengthsForMode("hybrid-mlkem768"),
   "hybrid-mlkem1024": payloadLengthsForMode("hybrid-mlkem1024"),
-} satisfies Record<RoomPqMode, Readonly<Record<HandshakeStep, number>>>);
+} satisfies Record<PqMode, Readonly<Record<HandshakeStep, number>>>);
 
 export const handshakePayloadLengthForStep = (
   step: HandshakeStep,
-  pqMode: RoomPqMode = "hybrid-mlkem768",
+  pqMode: PqMode = "hybrid-mlkem768",
 ): number => HANDSHAKE_PAYLOAD_LENGTHS[pqMode][step];
 
 /** Source-derived upper bound across every step and supported room PQ mode. */
@@ -78,7 +78,7 @@ export const NAMED_PREKEY_HANDSHAKE_TAG_BASE = 0x10;
 export const isHandshakePayloadForStep = (
   payload: Uint8Array,
   step: HandshakeStep,
-  pqMode: RoomPqMode = "hybrid-mlkem768",
+  pqMode: PqMode = "hybrid-mlkem768",
   tagBase = 0,
 ): boolean =>
   payload.length === handshakePayloadLengthForStep(step, pqMode) &&

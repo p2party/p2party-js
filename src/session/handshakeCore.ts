@@ -20,10 +20,7 @@ import {
   type MlKemKeyPair,
   type MlKemSuiteDescriptor,
 } from "../crypto/mlkem";
-import {
-  roomPqModeToParameterSet,
-  roomPqModeToRootSuite,
-} from "../rendezvous/roomPolicy";
+import { pqModeToParameterSet, pqModeToRootSuite } from "./pqMode";
 import { zeroFree } from "../crypto/zeroFree";
 import { PQ_TAG } from "../protocol/wire";
 import { concatUint8Arrays, uint8ArraysAreEqual } from "../crypto/uint8array";
@@ -35,7 +32,7 @@ import {
 
 import type { LibCrypto } from "../crypto/libcrypto";
 import type { RatchetState } from "./ratchet";
-import type { RoomPqMode } from "../rendezvous/roomPolicy";
+import type { PqMode } from "./pqMode";
 
 export {
   HANDSHAKE_PAYLOAD_LENGTHS,
@@ -54,10 +51,10 @@ export interface ChannelInputParams {
   fpInitiator: Uint8Array;
   fpResponder: Uint8Array;
   /** Defaults to the 0.10 ML-KEM-768 suite for source compatibility. */
-  pqMode?: RoomPqMode;
+  pqMode?: PqMode;
 }
 
-const pqTranscriptTag = (mode: RoomPqMode): Uint8Array => {
+const pqTranscriptTag = (mode: PqMode): Uint8Array => {
   if (mode === "hybrid-mlkem768") return PQ_TAG;
   if (mode === "hybrid-mlkem512") return new Uint8Array([0x02]);
   if (mode === "hybrid-mlkem1024") return new Uint8Array([0x03]);
@@ -187,8 +184,8 @@ interface HelloLayout {
   length: number;
 }
 
-const helloLayout = (pqMode: RoomPqMode): HelloLayout => {
-  const suite = getMlKemSuite(roomPqModeToParameterSet(pqMode));
+const helloLayout = (pqMode: PqMode): HelloLayout => {
+  const suite = getMlKemSuite(pqModeToParameterSet(pqMode));
   const ciphertextOffset = HELLO_ML_KEM_PUBLIC_KEY_OFF + suite.publicKeyBytes;
   return {
     suite,
@@ -206,7 +203,7 @@ export interface HandshakeTransport {
 export interface HandshakeCoreParams {
   mode: "pin" | "nopin";
   /** Exact preselected suite; omission selects the documented 768 default. */
-  pqMode?: RoomPqMode;
+  pqMode?: PqMode;
   pin: Uint8Array | null;
   channelInput: Uint8Array;
   amInitiator: boolean;
@@ -398,7 +395,7 @@ export const performHandshakeCore = async (
   // exports cannot enter or emit a handshake, and no fallback is attempted.
   const layout = helloLayout(pqMode);
   const mlKem = createMlKemBackend(module, layout.suite);
-  const rootSuite = roomPqModeToRootSuite(pqMode);
+  const rootSuite = pqModeToRootSuite(pqMode);
 
   // R1: build our HELLO. Ephemeral X25519 EK is always generated and always
   // enters interactive 3DH, including PIN rooms: CPace proves PIN knowledge

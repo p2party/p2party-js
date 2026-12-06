@@ -133,7 +133,7 @@ import type {
 } from "./pairPlaintext";
 import type { RoomPolicyV4 } from "./roomPolicyV4";
 import type { LibCrypto } from "../crypto/libcrypto";
-import type { RoomPqMode } from "./roomPolicy";
+import type { PqMode } from "../session/pqMode";
 import type { ServiceWorkKindV1 } from "./workKinds";
 
 export class PairDriverError extends Error {
@@ -247,7 +247,7 @@ class HelloForDifferentEdge extends Error {}
 
 export interface IdentityHelloOpenPolicyPrototypeOptions {
   readonly module: LibCrypto;
-  readonly roomPqMode: RoomPqMode;
+  readonly roomPqMode: PqMode;
   readonly roomContextId: Uint8Array;
   readonly roomPolicy: RoomPolicyV4;
   readonly policyHash: Uint8Array;
@@ -529,7 +529,7 @@ export class PairDriver {
   private roomContextIdBytes: Uint8Array | null = null;
   private roomRootBytes: Uint8Array | null = null;
   private policyHashBytes: Uint8Array | null = null;
-  private roomPqModeValue: RoomPqMode | null = null;
+  private roomPqModeValue: PqMode | null = null;
 
   private authorPublicKey: Uint8Array | null = null;
   private authorSecretKey: Uint8Array | null = null;
@@ -1052,7 +1052,7 @@ export class PairDriver {
         this.knownOperations.delete(key);
   }
 
-  private get roomPqMode(): RoomPqMode {
+  private get roomPqMode(): PqMode {
     if (this.roomPqModeValue === null)
       return fail("room identity is not initialized yet");
     return this.roomPqModeValue;

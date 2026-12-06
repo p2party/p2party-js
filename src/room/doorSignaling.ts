@@ -19,12 +19,11 @@
  */
 import {
   createSignalingRelayIssuer,
+  DOOR_PROTOCOL_VERSION,
   handleRelayReply,
   type RelayIssuer,
   type RelayReply,
 } from "../session";
-
-import { DOOR_PROTOCOL_VERSION } from "../utils/constants";
 import { roomStepWords } from "./connectionProblems";
 export { DOOR_PROTOCOL_VERSION };
 /** Bytes one doorFrame may carry, decoded. */

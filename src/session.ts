@@ -117,6 +117,7 @@ import { hexToUint8Array } from "./utils/uint8array";
 import {
   CHUNK_LEN,
   DECRYPTED_LEN,
+  DOOR_PROTOCOL_VERSION,
   MAX_SKIP_SESSION,
   METADATA_LEN,
   PROOF_LEN,
@@ -229,7 +230,7 @@ export type { RoomPqMode } from "./roomPolicy";
  * these keeps it from hardcoding values that a wire break would silently
  * invalidate.
  */
-export { PROTOCOL_VERSION, WIRE_CHUNK_FRAME_LEN };
+export { DOOR_PROTOCOL_VERSION, PROTOCOL_VERSION, WIRE_CHUNK_FRAME_LEN };
 /** The plaintext one uniform cell carries: an `encrypt` of at most this
  * many bytes returns exactly one frame. */
 export const SESSION_CELL_PLAINTEXT_BYTES = CHUNK_LEN;

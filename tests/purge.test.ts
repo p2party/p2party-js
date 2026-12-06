@@ -206,18 +206,32 @@ describe("the account identity, kept and purged locally", () => {
   // Each form below is one an earlier release wrote under that name
   // (src/room/browserStorage.ts names the releases); every release wrote ""
   // on an identity reset.
+  const rsaBase64 =
+    "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA" + "q".repeat(300);
   const written: [string, string, string][] = [
-    ["publicKey", "an Ed25519 key, 0.2.9 to 0.23.0", "d7".repeat(32)],
+    [
+      "publicKey",
+      "an RSA key in PEM, 0.2.7",
+      `-----BEGIN PUBLIC KEY-----\n${rsaBase64}==\n-----END PUBLIC KEY-----`,
+    ],
+    ["publicKey", "an Ed25519 key, 0.4.13 to 0.23.0", "d7".repeat(32)],
     ["publicKey", "an ML-DSA-65 identity, 0.18.x", "01" + "a1".repeat(32)],
     ["publicKey", "an SLH-DSA identity, 0.18.x", "02" + "a2".repeat(32)],
     ["publicKey", "an ML-DSA-65 identity, 0.19.0 on", "01" + "b1".repeat(64)],
     ["publicKey", "an SLH-DSA identity, 0.19.0 on", "02" + "b2".repeat(64)],
-    ["secretKey", "the plaintext key, 0.2.9 to 0.9.2", "9d".repeat(64)],
+    [
+      "secretKey",
+      "an RSA key in PEM, 0.2.7",
+      `-----BEGIN PRIVATE KEY-----\n${rsaBase64}\n-----END PRIVATE KEY-----`,
+    ],
+    ["secretKey", "the Ed25519 key, 0.4.13 to 0.9.2", "9d".repeat(64)],
     ["peerId", "a UUID", "8f14e45f-ceea-467a-9ef5-c3a0e1c2d4b6"],
     ["challengeId", "a UUID", "C9F0F895-FB98-4B91-A6B4-2F4E8E9A7D10"],
     ["challenge", "64 hex", "c4".repeat(32)],
     ["challenge", "64 hex with 0x", "0x" + "c4".repeat(31)],
+    ["signature", "an RSA-PSS signature, 0.2.7", "4f".repeat(512)],
     ["signature", "an Ed25519 signature", "5e".repeat(64)],
+    ["signature", "an Ed25519 signature with 0x", "0x" + "5E".repeat(63)],
     [
       "signature",
       "an ML-DSA-65 proof, 0.18.0 on",
@@ -233,26 +247,54 @@ describe("the account identity, kept and purged locally", () => {
     ),
     ["signature", "a reset", ""],
   ];
-  test.each(written)(
-    "purge removes %s in the form a release wrote it: %s",
-    (key, _form, value) => {
-      const rows = new Map([[key, value]]);
-      forgetStoredRows(
-        () => pageStorage(rows),
-        () => pageStorage(new Map()),
-      );
-      expect([...rows.keys()]).toEqual([]);
-    },
-  );
+  // secretKey held the plaintext account key: whatever may be key material
+  // goes, in whichever form.
+  const keyMaterial: [string, string][] = [
+    ["hex in upper case", "9D".repeat(64)],
+    ["hex with 0x", "0x" + "9d".repeat(64)],
+    ["hex of another length", "9d".repeat(32)],
+    ["base64", "nZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ0="],
+    ["base64url", "nZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ0"],
+    ["a short token", "hunter2"],
+    [
+      "a PEM block in lines",
+      "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIA==\nAAAA\n-----END EC PRIVATE KEY-----\n",
+    ],
+    [
+      "an encrypted PEM block",
+      "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nAAAA\n-----END RSA PRIVATE KEY-----",
+    ],
+  ];
+  test.each([
+    ...written,
+    ...keyMaterial.map(([form, value]): [string, string, string] => [
+      "secretKey",
+      form,
+      value,
+    ]),
+  ])("purge removes %s in a form it may hold ours: %s", (key, _form, value) => {
+    const rows = new Map([[key, value]]);
+    forgetStoredRows(
+      () => pageStorage(rows),
+      () => pageStorage(new Map()),
+    );
+    expect([...rows.keys()]).toEqual([]);
+  });
 
-  // The same generic names, holding what no release wrote: the page's own.
+  // The same generic names, holding what no release wrote, and under
+  // secretKey nothing that could be a key: the page's own.
   const foreign: [string, string, string][] = [
-    ["publicKey", "a PEM key", "-----BEGIN PUBLIC KEY-----"],
+    ["publicKey", "a PEM header alone", "-----BEGIN PUBLIC KEY-----"],
+    [
+      "publicKey",
+      "a PEM key in lines",
+      `-----BEGIN PUBLIC KEY-----\n${"A".repeat(64)}\n${"A".repeat(20)}==\n-----END PUBLIC KEY-----`,
+    ],
     ["publicKey", "31 bytes of hex", "d7".repeat(31)],
     ["publicKey", "an unknown suite byte", "03" + "b1".repeat(64)],
     ["publicKey", "a JWK", '{"kty":"OKP","crv":"Ed25519"}'],
-    ["secretKey", "a password", "hunter2"],
-    ["secretKey", "32 bytes of hex", "9d".repeat(32)],
+    ["secretKey", "a sentence", "the page keeps its own note here"],
+    ["secretKey", "a JSON setting", '{"remember":true}'],
     ["peerId", "a name", "alice"],
     ["peerId", "a UUID without dashes", "8f14e45fceea467a9ef5c3a0e1c2d4b6"],
     ["challengeId", "a number", "42"],

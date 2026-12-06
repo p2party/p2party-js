@@ -38,50 +38,63 @@ export const RETIRED_HANDOFF_KEYS = [
 ] as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-/** Those releases' `isHexadecimal` (an optional 0x or 0h, either case) at
- * the length their guard required. */
-const guardedHex = (value: string, length: number) =>
-  value.length === length && /^(?:0[xh])?[0-9a-f]+$/iu.test(value);
-/** A post-quantum signing proof: suite byte, public key and signature, in
- * lower-case hex (ML-DSA-65: 1 + 1952 + 3309 bytes; SLH-DSA-SHA2-192s:
- * 1 + 48 + 16224). */
-const proofHex = (value: string) =>
-  ((value.startsWith("01") && value.length === 10_524) ||
-    (value.startsWith("02") && value.length === 32_546)) &&
-  /^[0-9a-f]+$/u.test(value);
+/** Hex as those releases' `isHexadecimal` read it (an optional 0x or 0h,
+ * either case), of one of `lengths` when any are given. */
+const hex = (value: string, ...lengths: number[]) =>
+  (!lengths.length || lengths.includes(value.length)) &&
+  /^(?:0[xh])?[0-9a-f]+$/iu.test(value);
+/** Base64 in either alphabet, padded or not. */
+const base64 = (value: string) => /^[A-Za-z0-9+/_-]+={0,2}$/u.test(value);
+/** A PEM block as 0.2.7 wrote one: its base64 on one line. */
+const pem = (value: string, label: string) =>
+  value.startsWith(`-----BEGIN ${label}-----\n`) &&
+  value.endsWith(`\n-----END ${label}-----`) &&
+  base64(value.slice(label.length + 17, -(label.length + 15)));
 
 /**
  * localStorage rows of releases before 0.24.0-room.7, under generic names an
- * application may use too: the signaling identity and its challenge
- * (`secretKey` is the plaintext account key of releases before July 2026).
- * A row is ours, and the purge removes it, only when its value has a form
- * one of those releases wrote: "" (every release's identity reset) or the
- * form below. An application's own row under the same name stays.
+ * application may use too: the signaling identity and its challenge.
+ * A row is ours, and the purge removes it, when its value has a form one of
+ * those releases wrote: "" (every release's identity reset) or the forms
+ * below. An application's own row under the same name stays, except under
+ * `secretKey`, which held the plaintext account key: there anything that
+ * may be key material goes (hex or base64 of any length, or a value with a
+ * PEM block), and only a value that is none of these stays.
  *
- * The forms are read from the writers' guards (`src/reducers/keyPairSlice.ts`
- * and `src/middleware/keyPairListenerMiddleware.ts`) of every release from
- * 0.2.9, the first with Ed25519 keys (October 2024), to 0.24.0-room.6: the
- * tags v0.14.10 to v0.23.0 (`git show v0.23.0:src/middleware/keyPairListenerMiddleware.ts`),
- * the commits of 0.2.9 to 0.14.9, and 0.24.0-room.0 to room.6, which wrote
- * what 0.23.0 did. Releases before 0.2.9 kept RSA keys in PEM, a form
- * common enough that a row holding one is left alone. The forms are
- * written out here rather than taken from today's validators: they
+ * The forms are read from the writers in `src/reducers/keyPairSlice.ts` and
+ * `src/middleware/keyPairListenerMiddleware.ts` of every release from 0.2.7,
+ * the first that kept anything there (September 2024), to 0.24.0-room.6:
+ * the tags v0.14.10 to v0.23.0 (`git show v0.23.0:src/middleware/keyPairListenerMiddleware.ts`),
+ * the commits of 0.2.7 to 0.14.9 (the first 0.2.7 kept an RSA-PSS key pair
+ * in PEM; the later 0.2.7 to 0.4.12 kept nothing; 0.4.13 on, Ed25519 keys
+ * in hex), and 0.24.0-room.0 to room.6, which wrote what 0.23.0 did. They
+ * are written out here rather than taken from today's validators: they
  * describe what was written then.
  */
 const RETIRED_LOCAL_ROWS: Readonly<Record<string, (value: string) => boolean>> =
   {
-    // Ed25519 (32 bytes) to 0.23.0; from 0.18.0 also a post-quantum signing
-    // identity, suite byte 01 or 02 and a fingerprint of 32 bytes (0.18.x)
-    // or 64 (0.19.0 on).
+    // 0.2.7: an RSA public key in PEM. 0.4.13 on: Ed25519 (32 bytes); from
+    // 0.18.0 also a post-quantum signing identity, suite byte 01 or 02 and
+    // a fingerprint of 32 bytes (0.18.x) or 64 (0.19.0 on).
     publicKey: (value) =>
-      /^(?:0[12])?[0-9a-f]{64}$|^0[12][0-9a-f]{128}$/u.test(value),
-    // The plaintext Ed25519 secret key of 0.2.9 to 0.9.2 (64 bytes).
-    secretKey: (value) => /^[0-9a-f]{128}$/u.test(value),
+      pem(value, "PUBLIC KEY") ||
+      hex(value, 64) ||
+      (/^0[12]/u.test(value) && hex(value, 66, 130)),
+    // 0.2.7: an RSA private key in PEM. 0.4.13 to 0.9.2: the Ed25519
+    // secret key in hex (64 bytes). Any other key material goes too.
+    secretKey: (value) =>
+      hex(value) || base64(value) || /-----BEGIN [^\r\n]*-----/u.test(value),
     peerId: (value) => UUID.test(value),
     challengeId: (value) => UUID.test(value),
-    challenge: (value) => guardedHex(value, 64),
-    // Ed25519 (64 bytes); from 0.18.0 also a post-quantum proof.
-    signature: (value) => guardedHex(value, 128) || proofHex(value),
+    challenge: (value) => hex(value, 64),
+    // 0.2.7: RSA-PSS (512 bytes). 0.4.13 on: Ed25519 (64 bytes); from
+    // 0.18.0 also a post-quantum proof: suite byte, public key and
+    // signature (ML-DSA-65: 1 + 1952 + 3309 bytes; SLH-DSA-SHA2-192s:
+    // 1 + 48 + 16224).
+    signature: (value) =>
+      hex(value, 128, 1024) ||
+      (value.startsWith("01") && hex(value, 10_524)) ||
+      (value.startsWith("02") && hex(value, 32_546)),
   };
 /** The same releases' "known peers only" preference of a named room, under
  * the room's 64-hex address: a name of the library's own, whatever its

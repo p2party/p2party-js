@@ -4,10 +4,12 @@ import {
   openNativeKey,
   verifyNativeSignature,
 } from "@p2party/ledger-client/crypto";
-import { hexToBytes, concatBytes } from "@noble/hashes/utils.js";
+import { concatBytes } from "@noble/hashes/utils.js";
 
-const ML_PREFIX = hexToBytes("020100300b0609608648016503040312");
-const SLH_PREFIX = hexToBytes("020100300b0609608648016503040316");
+const ML_PREFIX = Uint8Array.fromHex("020100300b0609608648016503040312");
+const SLH_PREFIX = Uint8Array.fromHex("020100300b0609608648016503040316");
+// Constant-time, as @p2party/crypto's bytesEqual: the wallet does not
+// depend on that package.
 function equal(a, b) {
   if (a.length !== b.length) return false;
   let difference = 0;
@@ -148,15 +150,15 @@ export async function generateNativeReceive(suite) {
     const der =
       suite === 1
         ? concatBytes(
-            hexToBytes("3034"),
+            Uint8Array.fromHex("3034"),
             ML_PREFIX,
-            hexToBytes("04228020"),
+            Uint8Array.fromHex("04228020"),
             seed,
           )
         : concatBytes(
-            hexToBytes("3072"),
+            Uint8Array.fromHex("3072"),
             SLH_PREFIX,
-            hexToBytes("0460"),
+            Uint8Array.fromHex("0460"),
             (expanded = key.expanded()),
           );
     return { der, publicKey: key.publicKey };

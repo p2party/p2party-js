@@ -1,6 +1,6 @@
-import { base64url } from "jose";
 import { receiveOwner } from "@p2party/ledger-client";
 import {
+  BASE64URL,
   CHAIN,
   GENESIS,
   MAX_RECORDS,
@@ -12,7 +12,7 @@ import {
 } from "../format.mjs";
 import { generateNativeReceive } from "./keys.mjs";
 
-const codeFor = (bytes) => "P2W1-" + base64url.encode(bytes);
+const codeFor = (bytes) => "P2W1-" + bytes.toBase64(BASE64URL);
 async function freshRecord(suite, rules) {
   requireActiveSuite(suite, "receive", rules);
   const { der, publicKey } = await generateNativeReceive(suite);
@@ -21,8 +21,8 @@ async function freshRecord(suite, rules) {
     const owner = receiveOwner({ suite, publicKey }, nonce);
     return {
       ...owner,
-      key: base64url.encode(der),
-      nonce: base64url.encode(nonce),
+      key: der.toBase64(BASE64URL),
+      nonce: nonce.toBase64(BASE64URL),
     };
   } finally {
     der.fill(0);

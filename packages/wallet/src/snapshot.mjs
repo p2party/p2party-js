@@ -1,5 +1,6 @@
-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { CHAIN, WalletError, exactFields } from "./format.mjs";
+
+const UTF8 = new TextEncoder();
 
 // The server's canonical decoded-genesis fingerprint differs from the downloadable file's byte checksum.
 export const CANONICAL_GENESIS =
@@ -83,12 +84,10 @@ export function canonicalSnapshot(snapshot) {
 }
 
 export async function snapshotFingerprint(snapshot) {
-  const bytes = utf8ToBytes(canonicalSnapshot(snapshot));
+  const bytes = UTF8.encode(canonicalSnapshot(snapshot));
   if (globalThis.Bun?.CryptoHasher)
     return new globalThis.Bun.CryptoHasher("sha512")
       .update(bytes)
       .digest("hex");
-  return bytesToHex(
-    new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)),
-  );
+  return new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)).toHex();
 }

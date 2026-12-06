@@ -1,4 +1,4 @@
-import { base64url, CompactEncrypt, compactDecrypt } from "jose";
+import { CompactEncrypt, compactDecrypt } from "jose";
 import {
   readHandle,
   signatureSuites,
@@ -12,9 +12,12 @@ export const PROOF_CHAIN =
   "0x672e21c7b187a36b7f61f219ceb1d3c34fbf3eb5d39ec9723a7ed168fd0fc7a1";
 export const MAX_ARCHIVE = 2 * 1024 * 1024;
 export const HEADER = { alg: "dir", enc: "A256GCM", typ: "p2party-wallet+jwe" };
-const PROTECTED = base64url.encode(
-  new TextEncoder().encode(JSON.stringify(HEADER)),
-);
+/** Byte fields: base64url without padding (RFC 4648 section 5), as the
+ * platform writes them. */
+export const BASE64URL = { alphabet: "base64url", omitPadding: true };
+const PROTECTED = new TextEncoder()
+  .encode(JSON.stringify(HEADER))
+  .toBase64(BASE64URL);
 // These are the two spending-key implementations the testnet wallet can restore.
 export const ALGORITHMS = new Map(
   signatureSuites
@@ -137,8 +140,13 @@ export function bytes(value, min, max) {
     !/^[A-Za-z0-9_-]+$/.test(value)
   )
     throw new Error("Invalid encoding");
-  const out = base64url.decode(value);
-  if (out.length < min || out.length > max || base64url.encode(out) !== value)
+  let out;
+  try {
+    out = Uint8Array.fromBase64(value, { alphabet: "base64url" });
+  } catch {
+    throw new Error("Invalid encoding");
+  }
+  if (out.length < min || out.length > max || out.toBase64(BASE64URL) !== value)
     throw new Error("Invalid encoding");
   return out;
 }

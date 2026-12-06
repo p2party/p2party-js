@@ -9,7 +9,6 @@ import {
   ledgerTransferIds,
   testnet1Upgrade,
 } from "@p2party/ledger-client";
-import { bytesToHex } from "@noble/hashes/utils.js";
 import {
   bytes,
   CHAIN,
@@ -217,7 +216,7 @@ function openedWallet(records, walletId, revision, base, rules) {
         signer,
         crypto.getRandomValues(new Uint8Array(32)),
       );
-      const id = "0x" + bytesToHex(crypto.getRandomValues(new Uint8Array(64)));
+      const id = "0x" + crypto.getRandomValues(new Uint8Array(64)).toHex();
       return signed(
         PROOF_CHAIN,
         {

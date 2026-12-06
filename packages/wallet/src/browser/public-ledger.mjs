@@ -10,18 +10,15 @@ import {
   verifyNativeSignature,
   nativePaymentBody,
 } from "@p2party/ledger-client/crypto";
-import {
-  bytesToHex,
-  concatBytes,
-  hexToBytes,
-  utf8ToBytes,
-} from "@noble/hashes/utils.js";
+import { concatBytes } from "@noble/hashes/utils.js";
 import { CHAIN, WalletError, exactFields } from "../format.mjs";
 import {
   CANONICAL_GENESIS,
   reportedBalance,
   canonicalSnapshot,
 } from "../snapshot.mjs";
+
+const UTF8 = new TextEncoder();
 
 const SUITES = new Map([
   [1, { key: 1952, signature: 3309 }],
@@ -32,12 +29,12 @@ const wireHexLengths = new Set(
 );
 const LIMIT_BYTES = 8 * 1024 * 1024;
 const MAX_MOVES = 256;
-const hex = (data) => "0x" + bytesToHex(data);
+const hex = (data) => "0x" + data.toHex();
 const sha512 = async (data) =>
   new Uint8Array(await crypto.subtle.digest("SHA-512", data));
 async function tag(name, ...data) {
   return sha512(
-    concatBytes(Uint8Array.of(name.length), utf8ToBytes(name), ...data),
+    concatBytes(Uint8Array.of(name.length), UTF8.encode(name), ...data),
   );
 }
 async function verified(suite, sig, msg, pk, context = new Uint8Array()) {
@@ -120,7 +117,7 @@ async function applyWire(state, wire, height, activationHeight) {
     !/^0x[0-9a-f]+$/.test(wire)
   )
     invalid();
-  const raw = hexToBytes(wire.slice(2));
+  const raw = Uint8Array.fromHex(wire.slice(2));
   const { id: moveId, inputId, outputId } = transferIds(wire, CHAIN);
   const input = state.unspent.get(inputId);
   const suite = SUITES.get(raw[114]);
@@ -181,7 +178,7 @@ async function applyUpgrade(state, wire, height, activationHeight) {
     !/^0x[0-9a-f]+$/.test(wire)
   )
     invalid();
-  const raw = hexToBytes(wire.slice(2)),
+  const raw = Uint8Array.fromHex(wire.slice(2)),
     move = parseUpgrade(raw, CHAIN),
     input = state.unspent.get(move.inputId);
   if (

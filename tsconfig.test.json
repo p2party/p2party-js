@@ -8,7 +8,10 @@
     // only typechecks, so widening the root emits nothing.
     "rootDir": "."
   },
+  // The store server (server/) runs under Bun, as the tests do; nothing else
+  // typechecks it.
   "include": [
+    "server/**/*.ts",
     "tests/**/*.test.ts",
     "tests/**/*.spec.ts",
     "tests/support/**/*.ts"

@@ -35,14 +35,26 @@ of how it was made. `purge()` deletes everything the library stores on the
 origin: the identity and its database, the rooms kept for a reload, the
 received files in the origin's private file system (the rooms' and those of
 older releases), the room rows in localStorage, and this tab's reload
-handoffs in sessionStorage. Close the page's rooms first: a room still open
-keeps writing. Every step runs even when an earlier one fails. A file the
-browser refuses to remove makes `purge()` reject with `StorageFailedError`
-(its `failures` give each entry's `path` and the browser's error) after
-everything else was done. Neither touches the network.
+handoffs in sessionStorage. Older releases kept rows in localStorage under
+generic names (`publicKey`, `secretKey`, `peerId`, `challengeId`,
+`challenge`, `signature`); `purge()` removes such a row only when its value
+has a form those releases wrote, so the page's own row under the same name
+stays. Under `secretKey`, which held the plaintext account key, it removes
+anything that may be key material: hex or base64 of any length, or a PEM
+block. Close the page's rooms first: a room still open keeps writing. Every
+step runs even when an earlier one fails. A file the browser refuses to
+remove makes `purge()` reject with `StorageFailedError` (its `failures` give
+each entry's `path` and the browser's error) after everything else was done.
+Neither touches the network.
 
 The identity survives an upgrade: a database an earlier release left keeps
 its identity rows, and loses everything else.
+
+An upgrade cannot be rolled back. Once a browser has opened the database with
+0.24.0-room.7 or later (schema 27), an older SDK cannot open it: the browser
+refuses to open a database at a lower version, so that SDK's identity calls
+fail. The identity is not lost, but it is unreadable until the newer SDK runs
+again.
 
 ## Package artifacts and WASM
 

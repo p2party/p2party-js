@@ -32,7 +32,7 @@ import {
 
 ## Introduction and relay admission
 
-The same entry point exports `solveAdmissionWork(challenge, { signal })`. It returns the signed challenge string and a 16-digit hexadecimal nonce. The solver uses native WebCrypto SHA-512 and accepts an abort signal while searching.
+The same entry point exports `solveAdmissionWork(challenge, { signal })`. It returns the signed challenge string and a 16-digit hexadecimal nonce. The solver uses native WebCrypto SHA-512 and accepts an abort signal while searching. It searches in a worker of its own (made from a blob URL, so a page's `worker-src` must allow `blob:`), which the signal terminates; where there is no worker (Node) or one cannot start, it searches on the calling thread and gives the event loop a turn every 8 ms. Chromium resolves a digest without such a turn, so a search on the page used to hold it for the whole search, up to 1.7 s at 19 bits on a desktop.
 
 `createSeatRelayIssuer({ storeOrigin, seat })` binds a relay grant to the primary store that issued this introduction. After direct ICE fails, call `requestRelay({ signal })` for TURN URLs and credentials. Keep the grant in memory and call `returnRelay(grant, { signal })` on that issuer once both peers confirm delivery over their direct path. The application supplies the authenticated channel for ICE renegotiation. A scheduled-cover session waits for direct connectivity.
 

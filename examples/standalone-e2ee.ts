@@ -1,5 +1,5 @@
 /**
- * Public standalone E2EE API — no WebRTC, signaling, Redux, IndexedDB, OPFS,
+ * Public standalone E2EE API — no WebRTC, signaling, IndexedDB, OPFS,
  * `window`, or `localStorage`.
  *
  * Run from this repository:
@@ -137,7 +137,7 @@ const main = async () => {
   console.log("bob → alice:", decoder.decode(receivedByAlice));
 
   // Snapshots are plaintext secrets: encrypt them at rest and protect against
-  // rollback. Restoration needs no Redux/DB and continues the same ratchet.
+  // rollback. Restoration needs no database and continues the same ratchet.
   const aliceSnapshot = await alice.serialize();
   const restoredAlice = await restoreSession(aliceSnapshot, cryptoOptions);
   await alice.destroy();

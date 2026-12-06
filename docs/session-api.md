@@ -1,6 +1,6 @@
 # Store-free session API
 
-`p2party/session` exposes protocol-v4 without Redux, IndexedDB, OPFS, WebRTC,
+`p2party/session` exposes protocol-v4 without IndexedDB, OPFS, WebRTC,
 signaling, `window`, or `localStorage`. It still requires WebCrypto,
 WebAssembly, secure identity storage, and a transport supplied by the
 application.

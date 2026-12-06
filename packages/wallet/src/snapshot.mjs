@@ -1,3 +1,4 @@
+import { sha512 } from "./bytes.mjs";
 import { CHAIN, WalletError, exactFields } from "./format.mjs";
 
 const UTF8 = new TextEncoder();
@@ -84,10 +85,5 @@ export function canonicalSnapshot(snapshot) {
 }
 
 export async function snapshotFingerprint(snapshot) {
-  const bytes = UTF8.encode(canonicalSnapshot(snapshot));
-  if (globalThis.Bun?.CryptoHasher)
-    return new globalThis.Bun.CryptoHasher("sha512")
-      .update(bytes)
-      .digest("hex");
-  return new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)).toHex();
+  return (await sha512(UTF8.encode(canonicalSnapshot(snapshot)))).toHex();
 }

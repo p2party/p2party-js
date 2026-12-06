@@ -1,7 +1,8 @@
 // The wallet reads and writes hex, UTF-8 and base64url with the platform's
 // own methods. These tests hold them to the helpers they replaced (jose's
-// base64url, @noble/hashes' hex and UTF-8), which stay installed for JWE and
-// for concatBytes, so the old answer is computed here, not recorded.
+// base64url, @noble/hashes' hex and UTF-8). jose stays for JWE and
+// @noble/hashes as a devDependency of these tests, so the old answer is
+// computed here, not recorded.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";

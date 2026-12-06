@@ -10,7 +10,7 @@ import {
   verifyNativeSignature,
   nativePaymentBody,
 } from "@p2party/ledger-client/crypto";
-import { concatBytes } from "@noble/hashes/utils.js";
+import { joinBytes, sha512 } from "../bytes.mjs";
 import { CHAIN, WalletError, exactFields } from "../format.mjs";
 import {
   CANONICAL_GENESIS,
@@ -30,11 +30,9 @@ const wireHexLengths = new Set(
 const LIMIT_BYTES = 8 * 1024 * 1024;
 const MAX_MOVES = 256;
 const hex = (data) => "0x" + data.toHex();
-const sha512 = async (data) =>
-  new Uint8Array(await crypto.subtle.digest("SHA-512", data));
 async function tag(name, ...data) {
   return sha512(
-    concatBytes(Uint8Array.of(name.length), UTF8.encode(name), ...data),
+    joinBytes(Uint8Array.of(name.length), UTF8.encode(name), ...data),
   );
 }
 async function verified(suite, sig, msg, pk, context = new Uint8Array()) {

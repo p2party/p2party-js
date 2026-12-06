@@ -4,18 +4,10 @@ import {
   openNativeKey,
   verifyNativeSignature,
 } from "@p2party/ledger-client/crypto";
-import { concatBytes } from "@noble/hashes/utils.js";
+import { bytesEqual, joinBytes } from "../bytes.mjs";
 
 const ML_PREFIX = Uint8Array.fromHex("020100300b0609608648016503040312");
 const SLH_PREFIX = Uint8Array.fromHex("020100300b0609608648016503040316");
-// Constant-time, as @p2party/crypto's bytesEqual: the wallet does not
-// depend on that package.
-function equal(a, b) {
-  if (a.length !== b.length) return false;
-  let difference = 0;
-  for (let i = 0; i < a.length; i++) difference |= a[i] ^ b[i];
-  return difference === 0;
-}
 // Return exactly one DER value, rejecting nonminimal lengths, extra objects and truncation.
 function single(input, tag) {
   if (input.length < 2 || input[0] !== tag)
@@ -36,7 +28,8 @@ function single(input, tag) {
 function checkedExpanded(key, expected) {
   const expanded = key.expanded();
   try {
-    if (!equal(expanded, expected)) throw new Error("Inconsistent native key");
+    if (!bytesEqual(expanded, expected))
+      throw new Error("Inconsistent native key");
     return key;
   } catch (error) {
     key.lock();
@@ -59,7 +52,7 @@ export function importSigner(der, suite) {
   const prefix = suite === 1 ? ML_PREFIX : SLH_PREFIX;
   if (
     (suite !== 1 && suite !== 2) ||
-    !equal(outer.subarray(0, prefix.length), prefix)
+    !bytesEqual(outer.subarray(0, prefix.length), prefix)
   )
     throw new Error("Wrong signing suite");
   const raw = single(outer.subarray(prefix.length), 0x04);
@@ -149,13 +142,13 @@ export async function generateNativeReceive(suite) {
     key = openNativeKey(suite, seed);
     const der =
       suite === 1
-        ? concatBytes(
+        ? joinBytes(
             Uint8Array.fromHex("3034"),
             ML_PREFIX,
             Uint8Array.fromHex("04228020"),
             seed,
           )
-        : concatBytes(
+        : joinBytes(
             Uint8Array.fromHex("3072"),
             SLH_PREFIX,
             Uint8Array.fromHex("0460"),

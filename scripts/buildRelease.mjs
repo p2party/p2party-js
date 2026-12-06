@@ -1,7 +1,43 @@
 #!/usr/bin/env node
-
+// Build, check and pack one @p2party package for its GitHub release:
+//
+//   npm run release:pack -w @p2party/<name>
+//   (cd packages/wallet && npm run release:pack)   the wallet, not a workspace
+//
+// It writes p2party-<name>-<version>.tgz and p2party-<name>-<version>.tgz.sha512
+// (sha512sum's format) to the repository root, for the release tagged
+// <name>-v<version>. It tags, releases and uploads nothing. docs/releasing.md
+// is the whole procedure.
+//
+// The package is built into a fresh staging tree and checked there:
+// - release order: each @p2party package it uses is released at the exact
+//   version it names (its tag exists here), and that package's folder has not
+//   changed since the tag, so the bytes a dependent installs are the ones it
+//   was tested against; a package of another repository is named by the URL
+//   of its release;
+// - the documentation names no other released version of this package;
+// - @p2party/crypto: Node 26, Emscripten 7.0.1 and every source pin; the
+//   production WASM is compiled, its SRI written into the loader and the
+//   README, and its provenance and glue checked;
+// - the runtime modules import only their own files, Node built-ins and the
+//   packages they declare; only @p2party/crypto embeds the WASM pin;
+// - an application installs the package's dependencies from their releases
+//   with allow-remote=root, and their SHA-512 matches each release's .sha512;
+//   every entry then loads by name, offline, and has its public names;
+//   @p2party/session also makes an identity offline and runs the standalone
+//   example;
+// - the tarball holds exactly the staged files, and its declarations
+//   type-check strictly in an application without the checkout's types.
+//
+// P2PARTY_RELEASE_ORIGIN replaces https://github.com in every release URL,
+// the ones the packed manifest names too, for a dry run against releases
+// served locally (docs/releasing.md). npm installs a URL a package names only
+// if the application lists the same URL, so a dry run cannot mix the two.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -11,829 +47,877 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import cryptoSourcePins from "../packages/crypto/scripts/cryptoSourcePins.js";
-import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
-import {
-  preparePackageDeclarations,
-  validatePackageDeclarations,
-} from "./packageDeclarations.mjs";
 
-const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
-const projectRoot = path.resolve(scriptDirectory, "..");
-const packageJsonPath = path.join(projectRoot, "package.json");
-const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8"));
+import { consumers } from "./packageConsumers.mjs";
+import { validatePackageDeclarations } from "./packageDeclarations.mjs";
+import {
+  PACKAGES,
+  RELEASABLE,
+  RELEASE_ORIGIN,
+  cdnDirectory,
+  isBuilt,
+  packageRoot,
+  projectRoot,
+  readManifest,
+  readReleaseUrl,
+  releaseTag,
+  releaseUrl,
+  shortName,
+  stagePackage,
+  tarballName,
+} from "./packageStage.mjs";
+
+const require = createRequire(import.meta.url);
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const bun = process.platform === "win32" ? "bun.exe" : "bun";
 const sourceDateEpoch = process.env.SOURCE_DATE_EPOCH ?? "0";
 const expectedNodeMajor = 26;
 const expectedEmscriptenVersion = "7.0.1";
-const {
-  LIBSODIUM_COMMIT: expectedLibsodiumCommit,
-  LIBSODIUM_TREE: expectedLibsodiumTree,
-  MLKEM_NATIVE_COMMIT: expectedMlkemNativeCommit,
-  MLKEM_NATIVE_SOURCE_TREE_SHA512: expectedMlkemNativeSourceTreeSha512,
-  MLKEM_WRAPPER_SHA512: expectedMlkemWrapperSha512,
-  assertSourcePins,
-} = cryptoSourcePins;
-const releaseRoot = mkdtempSync(
-  path.join(realpathSync(tmpdir()), "p2party-release-"),
-);
-const stageRoot = path.join(releaseRoot, "package");
-const stageLib = path.join(stageRoot, "lib");
-const packedRoot = path.join(releaseRoot, "packed");
-const npmCache = path.join(releaseRoot, "npm-cache");
-const emscriptenCache = path.join(releaseRoot, "emscripten-cache");
-const releaseBuildEnvironment = {
-  P2PARTY_ANALYZE: "false",
-  P2PARTY_OUTPUT_DIR: stageLib,
-};
-
-const run = (command, args, options = {}) =>
-  execFileSync(command, args, {
-    cwd: options.cwd ?? projectRoot,
-    env: {
-      ...process.env,
-      SOURCE_DATE_EPOCH: sourceDateEpoch,
-      ...options.env,
-    },
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: options.capture ? ["ignore", "pipe", "inherit"] : "inherit",
-    encoding: options.capture ? "utf8" : undefined,
-  });
-
-const sha = (algorithm, bytes) =>
-  createHash(algorithm).update(bytes).digest("hex");
-
-const sri = (bytes) =>
-  `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+const GITHUB = "https://github.com";
 
 const fail = (message) => {
   throw new Error(`release validation failed: ${message}`);
 };
 
-const requireFile = (relativePath) => {
-  const absolutePath = path.join(stageRoot, relativePath);
-  if (!existsSync(absolutePath)) fail(`missing ${relativePath}`);
-  return absolutePath;
-};
-
-const exportedTargets = (exportsField) => {
-  const targets = [];
-  const visit = (value) => {
-    if (typeof value === "string") {
-      targets.push(value);
-      return;
-    }
-    if (value && typeof value === "object")
-      for (const nested of Object.values(value)) visit(nested);
-  };
-  visit(exportsField);
-  return targets;
-};
-
-const validateWasmGlue = async (wasmBytes) => {
-  const require = createRequire(import.meta.url);
-  const gluePath = path.join(projectRoot, "src", "crypto", "libcrypto.js");
-  delete require.cache[require.resolve(gluePath)];
-  const factory = require(gluePath);
-  const cryptoModule = await factory({
-    wasmBinary: wasmBytes,
-    wasmMemory: new WebAssembly.Memory({
-      initial: 32,
-      maximum: 16_384,
-    }),
+const run = (command, args, options = {}) =>
+  execFileSync(command, args, {
+    cwd: options.cwd ?? projectRoot,
+    env: { ...process.env, SOURCE_DATE_EPOCH: sourceDateEpoch, ...options.env },
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: options.capture ? ["ignore", "pipe", "inherit"] : "inherit",
+    encoding: options.capture ? "utf8" : undefined,
   });
-  const requiredCryptoExports = [
-    "_crypto_init",
-    "_cpace_ristretto255_from_hash",
-    "_cpace_ristretto255_scalarmult",
-    "_cpace_ristretto255_scalar_random",
-    "_x25519_keypair",
-    "_x25519_dh",
-    "_hkdf_sha512_extract",
-    "_hkdf_sha512_expand",
-    "_encrypt_chachapoly_symmetric",
-    "_decrypt_chachapoly_symmetric",
-    "_receive_message_with_key",
-    "_mlkem512_keypair",
-    "_mlkem512_encaps",
-    "_mlkem512_decaps",
-    "_hqc5_keypair",
-    "_hqc5_encaps",
-    "_hqc5_decaps",
-    "_mlkem768_keypair",
-    "_mlkem768_encaps",
-    "_mlkem768_decaps",
-    "_mlkem1024_keypair",
-    "_mlkem1024_encaps",
-    "_mlkem1024_decaps",
-    "_fips202_shake256",
-    "_fips202_sha3_256",
-  ];
-  for (const name of requiredCryptoExports)
-    if (typeof cryptoModule[name] !== "function")
-      fail(`generated glue/WASM pair is missing ${name}`);
-  if (cryptoModule._crypto_init() !== 0)
-    fail("configured libsodium runtime did not initialize");
+const git = (...args) =>
+  execFileSync("git", args, { cwd: projectRoot, encoding: "utf8" }).trim();
+
+const sha512 = (bytes) => createHash("sha512").update(bytes).digest("hex");
+const sri = (bytes) =>
+  `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/gu, "\\$&");
+const exactVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
+/** A release URL as this run fetches it. */
+const fetched = (url) =>
+  url.startsWith(`${GITHUB}/`)
+    ? `${RELEASE_ORIGIN}${url.slice(GITHUB.length)}`
+    : url;
+
+// ------------------------------------------------------------- the package
+
+const manifestPath = path.resolve("package.json");
+const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+const name = shortName(manifest.name ?? "");
+if (
+  !manifest.name?.startsWith("@p2party/") ||
+  !RELEASABLE.includes(name) ||
+  path.dirname(manifestPath) !== packageRoot(name)
+)
+  fail(
+    `run this in a package: npm run release:pack -w @p2party/<name>, one of ${RELEASABLE.join(", ")}`,
+  );
+const { version } = manifest;
+const root = packageRoot(name);
+const tag = releaseTag(manifest.name, version);
+const built = isBuilt(manifest);
+const isCrypto = name === "crypto";
+
+// ----------------------------------------------------------- release order
+
+const tagExists = (candidate) => {
+  try {
+    git("rev-parse", "--quiet", "--verify", `refs/tags/${candidate}^{commit}`);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
-const validateCryptoProvenance = (provenance, wasmBytes) => {
-  if (provenance.schemaVersion !== 2)
-    fail("crypto provenance has an unsupported schema version");
-  if (provenance.sources?.libsodium?.commit !== expectedLibsodiumCommit)
-    fail("crypto provenance has an unexpected libsodium commit");
-  if (provenance.sources?.libsodium?.tree !== expectedLibsodiumTree)
-    fail("crypto provenance has an unexpected libsodium tree");
-  if (provenance.sources?.libsodium?.configuredBuild !== true)
-    fail("crypto provenance does not attest a configured libsodium build");
+/** Each runtime dependency, and for an @p2party one the release it names. */
+const dependencies = Object.entries(manifest.dependencies ?? {}).map(
+  ([dependency, wanted]) => {
+    if (!dependency.startsWith("@p2party/"))
+      return { name: dependency, version: wanted };
+    const short = shortName(dependency);
+    if (PACKAGES.includes(short))
+      return {
+        name: dependency,
+        version: wanted,
+        workspace: short,
+        url: releaseUrl(dependency, wanted),
+      };
+    const release = readReleaseUrl(wanted);
+    if (!release || release.name !== dependency)
+      fail(
+        `${manifest.name} names ${dependency} as ${wanted}, not as the URL of its GitHub release (https://github.com/p2party/<repository>/releases/download/<package>-v<version>/p2party-<package>-<version>.tgz)`,
+      );
+    return { name: dependency, version: release.version, url: wanted };
+  },
+);
+
+const assertReleaseOrder = () => {
+  for (const dependency of dependencies) {
+    if (!dependency.url && !exactVersion.test(dependency.version))
+      fail(
+        `${manifest.name} names ${dependency.name} ${dependency.version}; a release names each dependency exactly`,
+      );
+    if (!dependency.workspace) continue;
+    const workspaceVersion = readManifest(dependency.workspace).version;
+    if (workspaceVersion !== dependency.version)
+      fail(
+        `${manifest.name} names ${dependency.name} ${dependency.version}, but packages/${dependency.workspace} is ${workspaceVersion}`,
+      );
+    const dependencyTag = releaseTag(dependency.name, dependency.version);
+    if (!tagExists(dependencyTag))
+      fail(
+        `${dependency.name} ${dependency.version} is not released (no tag ${dependencyTag}); release it first`,
+      );
+    const changed = [
+      git(
+        "diff",
+        "--name-only",
+        dependencyTag,
+        "--",
+        `packages/${dependency.workspace}`,
+      ),
+      git("status", "--porcelain", "--", `packages/${dependency.workspace}`),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    if (changed)
+      fail(
+        `packages/${dependency.workspace} changed since ${dependencyTag}: release a new version of ${dependency.name} and move ${manifest.name} to it first\n${changed}`,
+      );
+  }
   if (
-    provenance.sources?.hqc?.version !== "v5.1.0" ||
-    provenance.sources?.hqc?.parameterSet !== "HQC-5" ||
-    provenance.sources?.hqc?.backend !== "portable-c" ||
-    provenance.sources?.hqc?.wasm32Patch !==
-      "BITMASK uses UINT64_C(1) to shift by 37 bits" ||
-    provenance.sources?.hqc?.commit !== cryptoSourcePins.HQC_COMMIT ||
-    provenance.sources?.hqc?.sourceTreeSha512 !==
-      cryptoSourcePins.HQC_SOURCE_TREE_SHA512 ||
-    provenance.sources?.hqc?.wrapperSha512 !==
-      cryptoSourcePins.HQC_WRAPPER_SHA512 ||
-    JSON.stringify(provenance.sources?.hqc?.replacedFiles) !==
-      JSON.stringify({
-        "src/ref/gf2x.c": {
-          file: "hqc5_gf2x.c",
-          sha512: cryptoSourcePins.HQC_GF2X_REPLACEMENT_SHA512,
-        },
-      })
+    tagExists(tag) &&
+    git("rev-parse", `${tag}^{commit}`) !== git("rev-parse", "HEAD")
   )
-    fail("crypto provenance has an unexpected HQC implementation or wrapper");
-  if (provenance.sources?.mlkemNative?.commit !== expectedMlkemNativeCommit)
-    fail("crypto provenance has an unexpected mlkem-native commit");
-  if (
-    provenance.sources?.mlkemNative?.sourceTreeSha512 !==
-    expectedMlkemNativeSourceTreeSha512
-  )
-    fail("crypto provenance has an unexpected mlkem-native source-tree digest");
-  if (
-    provenance.sources?.mlkemNative?.wrapperSha512 !==
-    expectedMlkemWrapperSha512
-  )
-    fail("crypto provenance has an unexpected ML-KEM wrapper digest");
-  if (
-    JSON.stringify(provenance.sources?.mlkemNative?.parameterSets) !==
-    JSON.stringify([512, 768, 1024])
-  )
-    fail("crypto provenance does not attest all ML-KEM parameter sets");
-  if (provenance.sources?.mlkemNative?.multilevel?.shared !== 768)
-    fail("crypto provenance has an unexpected shared ML-KEM build");
-  if (
-    JSON.stringify(provenance.sources?.mlkemNative?.multilevel?.noShared) !==
-    JSON.stringify([512, 1024])
-  )
-    fail("crypto provenance has unexpected no-shared ML-KEM builds");
-  if (provenance.build?.mode !== "production")
-    fail("crypto provenance is not for a production build");
-  if (provenance.build?.linkTimeOptimization !== false)
-    fail("crypto provenance does not attest that LTO is disabled");
-  if (provenance.build?.publicSodiumApi !== true)
-    fail("crypto provenance does not attest public libsodium API use");
-  // Exact equality, not a loose match. The old pattern also accepted
-  // "7.0.1-git" and anything else containing the version, so a provenance file
-  // generated by a differently-installed compiler passed here and only failed
-  // later, in CI, at the byte comparison.
-  if (provenance.toolchain?.emscripten !== expectedEmscriptenVersion)
-    fail(
-      `crypto provenance names Emscripten ${String(provenance.toolchain?.emscripten)}, expected exactly ${expectedEmscriptenVersion}`,
-    );
-  if (provenance.artifact?.bytes !== wasmBytes.byteLength)
-    fail("crypto provenance has an incorrect WASM byte length");
-  if (provenance.artifact?.sha512 !== sha("sha512", wasmBytes))
-    fail("crypto provenance has an incorrect WASM SHA-512");
-  if (provenance.artifact?.sri !== sri(wasmBytes))
-    fail("crypto provenance has an incorrect WASM SRI");
+    fail(`${tag} already names another commit`);
 };
+
+// ----------------------------------------------------------- documentation
 
 /**
- * Documentation must never name a version other than this release's.
- *
- * Every doc that prints an install command, a CDN path or a vendored directory
- * hardcodes the version, and each release they silently keep pointing at the
- * previous one — a reader then installs, or self-hosts, the wrong artifact. The
- * version in package.json is the single source of truth; this makes shipping a
- * doc that disagrees with it a release failure rather than a later bug report.
+ * The documentation names no released version of this package but this one.
+ * The released versions are the headings of the package's CHANGELOG, so a
+ * toolchain pin (Node 26.13.1, Emscripten 7.0.1) or another package's
+ * version cannot fire it: only a reference that names this package does
+ * (`@p2party/crypto 0.1.0`, `crypto@0.1.0`, `crypto-v0.1.0`,
+ * `p2party-crypto-0.1.0.tgz`). The files that record history are exempt.
  */
 const validateDocumentedVersions = () => {
-  const current = packageJson.version;
-
-  // Scanning for a bare \d+\.\d+\.\d+ is unusable here: the docs also pin Node
-  // 26.13.1, Bun 1.4.5, Emscripten 7.0.1 and a dozen dependency versions.
-  // Instead, take the set of versions this project has ever released — the
-  // CHANGELOG headings — and treat any of them except the current one as a
-  // stale reference. That cannot fire on a toolchain pin, and it needs no
-  // maintenance: a version becomes checkable the moment it is released.
+  const changelog = path.join(root, "CHANGELOG.md");
+  if (!existsSync(changelog)) fail(`packages/${name}/CHANGELOG.md is missing`);
   const released = new Set(
-    [
-      ...readFileSync(path.join(projectRoot, "CHANGELOG.md"), "utf8").matchAll(
-        /^## \[(\d+\.\d+\.\d+)\]/gm,
-      ),
-    ].map(([, version]) => version),
+    [...readFileSync(changelog, "utf8").matchAll(/^## \[([^\]]+)\]/gmu)].map(
+      ([, heading]) => heading,
+    ),
   );
-  released.delete(current);
+  if (!released.has(version))
+    fail(`packages/${name}/CHANGELOG.md has no heading for ${version}`);
+  released.delete(version);
   if (released.size === 0) return;
-
-  // A pre-release label (0.24.0-room.7) names its own version, not the
-  // release: a number followed by a hyphen is no stale reference.
+  const versions = [...released].map(escape).join("|");
   const stale = new RegExp(
-    `(?<![\\d.])(${[...released].map((v) => v.replaceAll(".", "\\.")).join("|")})(?![\\d.-])`,
-    "g",
+    `(?:@p2party\\/${escape(name)}\`?(?:@|\\s+|"\\s*:\\s*")|(?<![\\w-])${escape(name)}@|(?<![\\w-])${escape(name)}-v|p2party-${escape(name)}-)(${versions})(?!\\d|\\.\\d|-)`,
+    "gu",
   );
-
-  // Scan every tracked Markdown file rather than an allowlist: a doc added
-  // next release is then covered without anyone remembering to register it,
-  // which is exactly how ROADMAP.md drifted to a stale version unnoticed.
-  //
-  // The exemptions are the files whose purpose is to record history, where
-  // naming an old version is correct and rewriting it would be a lie:
-  // CHANGELOG.md, the two decision logs, and the browser results and original
-  // desync investigation. Their historical version labels must stay intact.
-  // The dated prior-art report also pins third-party package versions that
-  // happen to overlap our own release numbers.
-  // Vendored and submodule trees carry upstream's versions, not ours.
-  const documentation = execFileSync(
-    "git",
-    [
-      "ls-files",
-      "*.md",
-      ":!:CHANGELOG.md",
-      ":!:docs/design-decisions-and-security-findings.md",
-      ":!:docs/protocol-evolution-decision-log.md",
-      ":!:docs/e2e/README.md",
-      ":!:docs/e2e/release-*.md",
-      ":!:docs/e2e/desync-hunt-2026-09-07.md",
-      ":!:docs/e2e/desync-status-2026-09-08.md",
-      ":!:docs/rendezvous-prior-art-delta-2026-09.md",
-      ":!:docs/rendezvous-latency-2026-09/attack-privacy.md",
-      // This paired benchmark identifies the SDK release on which it ran.
-      ":!:docs/rendezvous-latency-2026-09/slot-order-study.md",
-      ":!:libsodium/**",
-      ":!:src/crypto/vendor/**",
-    ],
-    { cwd: projectRoot, encoding: "utf8" },
+  const documentation = git(
+    "ls-files",
+    "*.md",
+    ":!:CHANGELOG.md",
+    ":!:packages/*/CHANGELOG.md",
+    ":!:docs/design-decisions-and-security-findings.md",
+    ":!:docs/protocol-evolution-decision-log.md",
+    ":!:docs/HANDOFF.md",
+    ":!:docs/e2e/**",
+    ":!:docs/rendezvous-prior-art-delta-2026-09.md",
+    ":!:docs/rendezvous-latency-2026-09/**",
+    ":!:research/**",
+    ":!:packages/crypto/libsodium/**",
+    ":!:packages/crypto/src/vendor/**",
   )
     .split("\n")
     .filter(Boolean);
-
-  // The one line this scan must not judge is the line the build owns.
-  // syncDocumentedIntegrity rewrites the README's pasteable bundle `src` —
-  // version included, deliberately, so the pinned hash and the URL that names
-  // its build stay a matched pair. That rewrite happens after validation, so
-  // scanning it here fails every release on a reference the build is about to
-  // correct, and the only way through is to hand-edit the line the script
-  // exists to own. That is the manual step the sync was written to remove.
-  const autoSynced =
-    /src="https:\/\/cdn\.p2party\.com\/@[^"/]+\/p2party\.min\.js"/u;
-
-  for (const relativePath of documentation) {
-    const absolute = path.join(projectRoot, relativePath);
+  for (const relative of documentation) {
+    const absolute = path.join(projectRoot, relative);
     if (!existsSync(absolute)) continue;
     readFileSync(absolute, "utf8")
       .split("\n")
       .forEach((line, index) => {
-        if (autoSynced.test(line)) return;
-        // This benchmark pins liboqs independently of the SDK release.
-        const sdkReferences = line.replace(
-          /\bliboqs \d+\.\d+\.\d+\b/gu,
-          "liboqs",
-        );
-        for (const [version] of sdkReferences.matchAll(stale))
+        for (const [, stray] of line.matchAll(stale))
           fail(
-            `${relativePath}:${index + 1} names released version ${version}, but this release is ${current} — ${line.trim()}`,
+            `${relative}:${index + 1} names ${manifest.name} ${stray}, but this release is ${version}: ${line.trim()}`,
           );
       });
   }
 };
 
+// --------------------------------------------------------- @p2party/crypto
+
+const cryptoSourcePins = require(
+  path.join(packageRoot("crypto"), "scripts", "cryptoSourcePins.cjs"),
+);
+
+const validateCryptoProvenance = (provenance, wasmBytes) => {
+  const pins = cryptoSourcePins;
+  const sources = provenance.sources ?? {};
+  const checks = [
+    [provenance.schemaVersion === 2, "an unsupported schema version"],
+    [
+      sources.libsodium?.commit === pins.LIBSODIUM_COMMIT,
+      "an unexpected libsodium commit",
+    ],
+    [
+      sources.libsodium?.tree === pins.LIBSODIUM_TREE,
+      "an unexpected libsodium tree",
+    ],
+    [
+      sources.libsodium?.configuredBuild === true,
+      "no configured libsodium build",
+    ],
+    [
+      sources.hqc?.version === "v5.1.0" &&
+        sources.hqc?.parameterSet === "HQC-5" &&
+        sources.hqc?.backend === "portable-c" &&
+        sources.hqc?.wasm32Patch ===
+          "BITMASK uses UINT64_C(1) to shift by 37 bits" &&
+        sources.hqc?.commit === pins.HQC_COMMIT &&
+        sources.hqc?.sourceTreeSha512 === pins.HQC_SOURCE_TREE_SHA512 &&
+        sources.hqc?.wrapperSha512 === pins.HQC_WRAPPER_SHA512 &&
+        JSON.stringify(sources.hqc?.replacedFiles) ===
+          JSON.stringify({
+            "src/ref/gf2x.c": {
+              file: "hqc5_gf2x.c",
+              sha512: pins.HQC_GF2X_REPLACEMENT_SHA512,
+            },
+          }),
+      "an unexpected HQC implementation or wrapper",
+    ],
+    [
+      sources.mlkemNative?.commit === pins.MLKEM_NATIVE_COMMIT,
+      "an unexpected mlkem-native commit",
+    ],
+    [
+      sources.mlkemNative?.sourceTreeSha512 ===
+        pins.MLKEM_NATIVE_SOURCE_TREE_SHA512,
+      "an unexpected mlkem-native source-tree digest",
+    ],
+    [
+      sources.mlkemNative?.wrapperSha512 === pins.MLKEM_WRAPPER_SHA512,
+      "an unexpected ML-KEM wrapper digest",
+    ],
+    [
+      JSON.stringify(sources.mlkemNative?.parameterSets) ===
+        JSON.stringify([512, 768, 1024]),
+      "not every ML-KEM parameter set",
+    ],
+    [
+      sources.mlkemNative?.multilevel?.shared === 768,
+      "an unexpected shared ML-KEM build",
+    ],
+    [
+      JSON.stringify(sources.mlkemNative?.multilevel?.noShared) ===
+        JSON.stringify([512, 1024]),
+      "unexpected no-shared ML-KEM builds",
+    ],
+    [provenance.build?.mode === "production", "no production build"],
+    [provenance.build?.linkTimeOptimization === false, "LTO enabled"],
+    [provenance.build?.publicSodiumApi === true, "no public libsodium API use"],
+    // Exact: a provenance file made by a compiler installed another way
+    // ("7.0.1-git") would otherwise pass here and fail later, at the bytes.
+    [
+      provenance.toolchain?.emscripten === expectedEmscriptenVersion,
+      `Emscripten ${String(provenance.toolchain?.emscripten)}, not exactly ${expectedEmscriptenVersion}`,
+    ],
+    [
+      provenance.artifact?.bytes === wasmBytes.byteLength,
+      "a wrong WASM byte length",
+    ],
+    [provenance.artifact?.sha512 === sha512(wasmBytes), "a wrong WASM SHA-512"],
+    [provenance.artifact?.sri === sri(wasmBytes), "a wrong WASM SRI"],
+  ];
+  for (const [ok, problem] of checks)
+    if (!ok) fail(`the crypto provenance has ${problem}`);
+};
+
+/** The generated glue and the WASM are one pair, with every export. */
+const GLUE_EXPORTS = [
+  "_crypto_init",
+  "_cpace_ristretto255_from_hash",
+  "_cpace_ristretto255_scalarmult",
+  "_cpace_ristretto255_scalar_random",
+  "_x25519_keypair",
+  "_x25519_dh",
+  "_hkdf_sha512_extract",
+  "_hkdf_sha512_expand",
+  "_encrypt_chachapoly_symmetric",
+  "_decrypt_chachapoly_symmetric",
+  "_receive_message_with_key",
+  "_mlkem512_keypair",
+  "_mlkem512_encaps",
+  "_mlkem512_decaps",
+  "_hqc5_keypair",
+  "_hqc5_encaps",
+  "_hqc5_decaps",
+  "_mlkem768_keypair",
+  "_mlkem768_encaps",
+  "_mlkem768_decaps",
+  "_mlkem1024_keypair",
+  "_mlkem1024_encaps",
+  "_mlkem1024_decaps",
+  "_fips202_shake256",
+  "_fips202_sha3_256",
+];
+
+const validateWasmGlue = async (wasmBytes) => {
+  const gluePath = path.join(root, "src", "libcrypto.js");
+  delete require.cache[require.resolve(gluePath)];
+  const factory = require(gluePath);
+  const module = await factory({
+    wasmBinary: wasmBytes,
+    wasmMemory: new WebAssembly.Memory({ initial: 32, maximum: 16_384 }),
+  });
+  for (const exported of GLUE_EXPORTS)
+    if (typeof module[exported] !== "function")
+      fail(`the generated glue and WASM lack ${exported}`);
+  if (module._crypto_init() !== 0)
+    fail("the configured libsodium runtime did not initialize");
+};
+
 /**
- * The README hands readers a `<script integrity="...">` tag to paste. A stale
- * hash there is worse than none: the browser blocks the script outright, so
- * every copy of that snippet breaks the moment a release changes the bundle.
- *
- * Both digests are over the decoded bytes, which is what SRI compares — the
- * CDN stores these objects gzipped and serves them with Content-Encoding.
+ * The crypto README gives the WASM's CDN URL and SRI to a page that fetches
+ * it itself. Both name one build, so they are rewritten as a pair, the way
+ * updateWasmIntegrity rewrites the loader's pin: a stale SRI fails every load.
  */
-const syncDocumentedIntegrity = () => {
-  const readmePath = path.join(projectRoot, "README.md");
-  let readme = readFileSync(readmePath, "utf8");
-  const before = readme;
-
-  const bundleSri = sri(readFileSync(requireFile("lib/index.min.js")));
-  const workerSri = sri(readFileSync(requireFile("lib/db.worker.js")));
-
-  // The README hands readers a <script integrity="..."> tag to paste, and a
-  // stale hash there is worse than none: the browser blocks the script, so
-  // every copy of that snippet breaks the moment a release changes the bundle.
-  //
-  // Rewritten rather than merely checked, the same way updateWasmIntegrity
-  // rewrites the pinned WASM SRI. Failing the build instead just meant a
-  // manual copy-paste on every bundle change, which is the kind of step that
-  // eventually gets skipped.
-  readme = readme.replace(
-    /integrity="sha512-[A-Za-z0-9+/=]+"/u,
-    `integrity="${bundleSri}"`,
-  );
-  // The src and the integrity are only correct as a pair: a pinned hash names
-  // one build, so the version in that URL is rewritten here too rather than by
-  // hand. Every other CDN reference in the README is version-free on purpose.
-  readme = readme.replace(
-    /src="https:\/\/cdn\.p2party\.com\/@[^"/]+\/p2party\.min\.js"/u,
-    `src="https://cdn.p2party.com/@${packageJson.version}/p2party.min.js"`,
-  );
-  // Anchored on the integrity= prefix rather than "first backticked sha512
-  // followed by a period", which silently rewrote whichever such line came
-  // first in the document.
-  readme = readme.replace(
-    /`integrity=sha512-[A-Za-z0-9+/=]+`/u,
-    `\`integrity=${workerSri}\``,
-  );
-
-  if (!readme.includes(bundleSri))
-    fail("README has no <script integrity> tag to keep in sync");
-  if (!readme.includes(workerSri))
-    fail("README has no worker integrity value to keep in sync");
-  if (!readme.includes(`@${packageJson.version}/p2party.min.js`))
-    fail("README has no versioned bundle src to keep in sync");
-
-  if (readme !== before) {
-    writeFileSync(readmePath, readme);
-    console.log(`Updated README SRI -> ${bundleSri}`);
+const syncDocumentedWasm = (integrity) => {
+  const readmePath = path.join(root, "README.md");
+  const before = readFileSync(readmePath, "utf8");
+  const url = `${cdnDirectory(manifest.name, version)}libcrypto.wasm`;
+  const after = before
+    .replace(
+      /https:\/\/cdn\.p2party\.com\/crypto@[^/\s"'`)]+\/libcrypto\.wasm/gu,
+      url,
+    )
+    .replace(/sha512-[A-Za-z0-9+/]{86}==/gu, integrity);
+  if (!after.includes(url))
+    fail("the crypto README has no CDN URL of the WASM to keep in sync");
+  if (!after.includes(integrity))
+    fail("the crypto README has no WASM SRI to keep in sync");
+  if (after !== before) {
+    writeFileSync(readmePath, after);
+    console.log(`Updated the crypto README's WASM URL and SRI: ${integrity}`);
   }
 };
 
-const validateBundle = (
-  relativePath,
-  expectedIntegrity,
-  expectedPublicNames = [],
-) => {
-  const source = readFileSync(requireFile(relativePath), "utf8");
-  if (!source.includes(packageJson.version))
-    fail(
-      `${relativePath} does not embed package version ${packageJson.version}`,
-    );
-  if (!source.includes(expectedIntegrity))
-    fail(`${relativePath} does not embed the current WASM SRI`);
-  // The bundle builds its CDN URL by interpolating the version constant, so a
-  // hardcoded version should never appear. Reject any CDN reference that names
-  // a literal version other than this release's — a denylist of known-old
-  // versions cannot do this job, since it stops protecting the moment a
-  // release forgets to extend it.
-  for (const [, cdnVersion] of source.matchAll(
-    /cdn\.p2party\.com\/@([^/"'`\s]+)\/libcrypto\.wasm/g,
+// ----------------------------------------------------------------- modules
+
+/** Each file of a staged tree, with "/" separators, outside node_modules. */
+const stagedFiles = (stageRoot) =>
+  readdirSync(stageRoot, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      path
+        .relative(stageRoot, path.join(entry.parentPath, entry.name))
+        .split(path.sep)
+        .join("/"),
+    )
+    .filter((file) => !file.startsWith("node_modules/"))
+    .sort();
+
+const exportTargets = (value) =>
+  typeof value === "string"
+    ? [value]
+    : Object.values(value ?? {}).flatMap(exportTargets);
+
+const validateModules = (stageRoot, released, integrity) => {
+  for (const target of exportTargets(released.exports)) {
+    if (!target.startsWith("./")) fail(`the export ${target} is not relative`);
+    if (!existsSync(path.join(stageRoot, target)))
+      fail(`the export ${target} is missing`);
+  }
+  const declared = new Set(Object.keys(released.dependencies ?? {}));
+  for (const file of stagedFiles(stageRoot).filter((file) =>
+    /\.m?js$/u.test(file),
   )) {
-    if (cdnVersion.includes("${")) continue; // interpolated; covered above
-    if (cdnVersion !== packageJson.version)
-      fail(
-        `${relativePath} hardcodes CDN version ${cdnVersion}, expected ${packageJson.version}`,
-      );
+    const source = readFileSync(path.join(stageRoot, file), "utf8");
+    if (!isCrypto && integrity && source.includes(integrity))
+      fail(`${file} embeds the WASM pin, which only @p2party/crypto holds`);
+    const { importedFiles } = ts.preProcessFile(source, true, true);
+    // A worker starts from a blob URL and imports nothing.
+    if (/\.worker\.js$/u.test(file)) {
+      if (importedFiles.length > 0) fail(`${file} is a worker, and imports`);
+      continue;
+    }
+    for (const { fileName: specifier } of importedFiles) {
+      if (specifier.startsWith("./") || specifier.startsWith("../")) continue;
+      if (specifier.startsWith("node:") || specifier === "module") continue;
+      const dependency = specifier
+        .split("/")
+        .slice(0, specifier.startsWith("@") ? 2 : 1)
+        .join("/");
+      if (!declared.has(dependency))
+        fail(
+          `${file} imports ${specifier}, which ${manifest.name} does not declare`,
+        );
+    }
   }
-  for (const name of [
-    "_mlkem512_keypair",
-    "_mlkem512_encaps",
-    "_mlkem512_decaps",
-    "_hqc5_keypair",
-    "_hqc5_encaps",
-    "_hqc5_decaps",
-    "_mlkem768_keypair",
-    "_mlkem768_encaps",
-    "_mlkem768_decaps",
-    "_mlkem1024_keypair",
-    "_mlkem1024_encaps",
-    "_mlkem1024_decaps",
-    "_fips202_shake256",
-    "_fips202_sha3_256",
-  ])
-    if (!source.includes(name)) fail(`${relativePath} is missing ${name}`);
-  for (const name of expectedPublicNames)
-    if (!source.includes(name))
-      fail(`${relativePath} is missing public API ${name}`);
+  if (!isCrypto) return;
+  const bundle = readFileSync(
+    path.join(stageRoot, "lib", "crypto.mjs"),
+    "utf8",
+  );
+  if (!bundle.includes(version))
+    fail(`lib/crypto.mjs does not embed its version ${version}`);
+  if (!bundle.includes(integrity))
+    fail("lib/crypto.mjs does not embed the WASM SRI");
+  for (const exported of GLUE_EXPORTS)
+    if (!bundle.includes(exported)) fail(`lib/crypto.mjs lacks ${exported}`);
+  // The loader builds its CDN URL from the version constant, so no other
+  // version may appear in one.
+  for (const [, cdnVersion] of bundle.matchAll(
+    /cdn\.p2party\.com\/crypto@([^/"'`\s]+)\/libcrypto\.wasm/gu,
+  ))
+    if (!cdnVersion.includes("${") && cdnVersion !== version)
+      fail(`lib/crypto.mjs names CDN version ${cdnVersion}, not ${version}`);
 };
 
-const validateSessionSurface = async () => {
-  const wasmBinary = readFileSync(requireFile("lib/libcrypto.wasm"));
-  const esm = await import(
-    `${pathToFileURL(requireFile("lib/session.mjs")).href}?release=${Date.now()}`
-  );
-  const require = createRequire(import.meta.url);
-  const cjs = require(requireFile("lib/session.js"));
-  for (const [format, module] of [
-    ["ESM", esm],
-    ["CommonJS", cjs],
-  ])
-    for (const name of [
+// ----------------------------------------------------------------- loading
+
+/** The names each entry must export, by the subpath an application imports. */
+const PUBLIC_NAMES = {
+  crypto: { ".": ["libcrypto", "setWasmSourceUrl", "sha512", "newKeyPair"] },
+  protocol: {
+    ".": ["readServerDescriptor", "canonicalIp", "PROTOCOL_VERSION"],
+  },
+  session: {
+    ".": [
       "createSession",
       "restoreSession",
       "generateSessionIdentity",
       "createConfirmedFileSender",
       "openConfirmedFileReceiver",
       "SessionReplayError",
+    ],
+    "./identity": [
+      "createRecoverableIdentity",
+      "getIdentityBackupStatus",
+      "purgeIdentity",
+      "purgeStorage",
+    ],
+    "./contact-verifier": ["readSigningIdentityId"],
+  },
+  net: {
+    ".": [
+      "loadDirectory",
+      "readRelayGrant",
+      "solveAdmissionWork",
+      "pickForRoom",
+    ],
+  },
+  rendezvous: { ".": ["PrototypeStoreClient", "runBlindRendezvousPrototype"] },
+  rooms: {
+    ".": [
+      "configureRoom",
+      "createDynamicGroup",
+      "rollingInviteLink",
+      "readRollingInvite",
+      "enterGroup",
+      "enterThroughDoor",
+      "joinByLink",
+      "listenForGuest",
+      "createVolunteerRelay",
+      "GroupReload",
+      "connectionAttempt",
       "createGroupEnvelopes",
-      "GroupEnvelopeUnknownKey",
-    ])
-      if (typeof module[name] !== "function")
-        fail(`${format} session export is missing ${name}`);
-  for (const [format, module] of [
-    ["ESM", esm],
-    ["CommonJS", cjs],
-  ])
-    if (
-      module.GROUP_ENVELOPE_SUITE !== "x25519-mlkem1024-hqc5-v510-envelope-v1"
-    )
-      fail(`${format} session export has the wrong GROUP_ENVELOPE_SUITE`);
-
-  for (const [format, module] of [
-    ["ESM", esm],
-    ["CommonJS", cjs],
-  ]) {
-    const identity = await module.generateSessionIdentity({ wasmBinary });
-    if (
-      identity.ed25519PublicKey?.byteLength !== 32 ||
-      identity.ed25519SecretKey?.byteLength !== 64 ||
-      identity.x25519PublicKey?.byteLength !== 32 ||
-      identity.x25519SecretKey?.byteLength !== 32 ||
-      identity.x25519CrossSignature?.byteLength !== 64
-    )
-      fail(`${format} session identity smoke returned malformed key material`);
-    identity.ed25519SecretKey.fill(0);
-    identity.x25519SecretKey.fill(0);
-  }
-
-  // The zero-config path the README promises: no wasmBinary, no network. It
-  // must resolve the packaged WASM next to the bundle and verify it against
-  // the pinned SHA-512. Tested separately from the explicit-bytes calls above,
-  // because those would mask a broken local resolver by never exercising it.
-  //
-  // fetch is stubbed to throw so a silent CDN fallback fails the release
-  // instead of passing here and then breaking in an offline install.
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = () => {
-    throw new Error("zero-config session load must not reach the network");
-  };
-  try {
-    for (const [format, module] of [
-      ["ESM", esm],
-      ["CommonJS", cjs],
-    ]) {
-      const identity = await module.generateSessionIdentity();
-      if (identity.ed25519PublicKey?.byteLength !== 32)
-        fail(`${format} zero-config session identity is malformed`);
-      identity.ed25519SecretKey.fill(0);
-      identity.x25519SecretKey.fill(0);
-    }
-  } catch (error) {
-    fail(`zero-config session load failed: ${String(error)}`);
-  } finally {
-    globalThis.fetch = realFetch;
-  }
+      "purge",
+    ],
+    "./words": ["suggestRoomWords"],
+  },
+  wallet: {
+    "./format": ["WalletError", "packArchive", "unpackArchive"],
+    "./snapshot": ["snapshotFingerprint", "canonicalSnapshot"],
+    "./core": ["prepareNewWallet", "restoreWallet"],
+    "./keys": ["importSigner", "generateNativeReceive"],
+    "./catch-up": ["catchUpSession"],
+    "./reconcile": ["reconcileReceives"],
+    "./public-ledger": ["verifyPublicHistory", "createReplay"],
+    "./receive": ["parsePaymentRequest", "requestQrDataUrl"],
+    "./receive-kit": ["prepareKit"],
+  },
 };
-
-/** p2party/room ships one ES module per source file under lib/rooms/. */
-const roomModules = () =>
-  readdirSync(path.join(stageLib, "rooms"))
-    .filter((fileName) => fileName.endsWith(".mjs"))
-    .sort()
-    .map((fileName) => `rooms/${fileName}`);
 
 /**
- * The room entry must load in a non-browser runtime without touching a page,
- * must reach the session only through its public entry point, so a page keeps
- * one copy of it, and must embed no WASM pin.
+ * Install the package's dependencies the way an application does: every
+ * @p2party package by the URL of its release, allow-remote=root. Then check
+ * each release's bytes against its .sha512 asset.
  */
-const validateRoomSurface = async (expectedIntegrity) => {
-  const modules = roomModules();
-  if (modules.length < 40)
-    fail(`p2party/room has only ${modules.length} modules`);
-  for (const relativePath of ["room.mjs", ...modules]) {
-    const source = readFileSync(path.join(stageLib, relativePath), "utf8");
-    if (source.includes(expectedIntegrity))
-      fail(`lib/${relativePath} bundles its own WASM pin`);
-    for (const { fileName: specifier } of ts.preProcessFile(source, true, true)
-      .importedFiles)
-      if (!specifier.startsWith("./") && specifier !== "p2party/session")
-        fail(`lib/${relativePath} imports ${specifier}`);
-  }
-  const room = await import(
-    `${pathToFileURL(requireFile("lib/room.mjs")).href}?release=${Date.now()}`
+const installDependencies = async (consumerRoot, stageRoot) => {
+  writeFileSync(
+    path.join(consumerRoot, "package.json"),
+    `${JSON.stringify(
+      {
+        name: "release-consumer",
+        private: true,
+        type: "module",
+        dependencies: Object.fromEntries(
+          dependencies.map((dependency) => [
+            dependency.name,
+            dependency.url ? fetched(dependency.url) : dependency.version,
+          ]),
+        ),
+      },
+      null,
+      2,
+    )}\n`,
   );
-  for (const name of [
-    "configureRoom",
-    "createDynamicGroup",
-    "rollingInviteLink",
-    "readRollingInvite",
-    "enterGroup",
-    "listenForGuest",
-    "createVolunteerRelay",
-    "GroupReload",
-    "connectionAttempt",
-  ])
-    if (typeof room[name] !== "function")
-      fail(`p2party/room export is missing ${name}`);
+  writeFileSync(path.join(consumerRoot, ".npmrc"), "allow-remote=root\n");
+  if (dependencies.length > 0)
+    run(npm, ["install", "--ignore-scripts", "--no-audit", "--no-fund"], {
+      cwd: consumerRoot,
+      env: {
+        npm_config_cache: path.join(path.dirname(consumerRoot), "npm-cache"),
+      },
+    });
+  const lock = existsSync(path.join(consumerRoot, "package-lock.json"))
+    ? JSON.parse(
+        readFileSync(path.join(consumerRoot, "package-lock.json"), "utf8"),
+      )
+    : { packages: {} };
+  for (const dependency of dependencies.filter(({ url }) => url)) {
+    const locked = lock.packages[`node_modules/${dependency.name}`];
+    if (locked?.version !== dependency.version)
+      fail(
+        `${dependency.url} installed ${String(locked?.version)}, not ${dependency.version}`,
+      );
+    const response = await fetch(`${fetched(dependency.url)}.sha512`);
+    if (!response.ok)
+      fail(`${dependency.url}.sha512 answered HTTP ${String(response.status)}`);
+    const [published] = (await response.text()).trim().split(/\s+/u);
+    const installed = Buffer.from(
+      String(locked.integrity).replace(/^sha512-/u, ""),
+      "base64",
+    ).toString("hex");
+    if (installed !== published)
+      fail(`${dependency.url} does not match its .sha512`);
+  }
+  const installed = path.join(
+    consumerRoot,
+    "node_modules",
+    ...manifest.name.split("/"),
+  );
+  mkdirSync(path.dirname(installed), { recursive: true });
+  cpSync(stageRoot, installed, { recursive: true });
 };
 
-const validatePackList = (packResult, declarationPaths) => {
-  const paths = new Set(packResult.files.map(({ path: filePath }) => filePath));
+/** The installed dependencies by name, for the declaration check. */
+const installedDependencies = (consumerRoot) => {
+  const modules = path.join(consumerRoot, "node_modules");
+  if (!existsSync(modules)) return {};
+  return Object.fromEntries(
+    readdirSync(modules)
+      .filter((entry) => !entry.startsWith("."))
+      .flatMap((entry) =>
+        entry.startsWith("@")
+          ? readdirSync(path.join(modules, entry)).map(
+              (scoped) => `${entry}/${scoped}`,
+            )
+          : [entry],
+      )
+      .filter((dependency) => dependency !== manifest.name)
+      .map((dependency) => [
+        dependency,
+        path.join(modules, ...dependency.split("/")),
+      ]),
+  );
+};
+
+/**
+ * Import every entry by its name from the application, with the network
+ * shut: a WASM that is not read from beside @p2party/crypto fails here.
+ */
+const validateLoading = (consumerRoot, released) => {
+  const entries = Object.keys(
+    typeof released.exports === "string"
+      ? { ".": released.exports }
+      : released.exports,
+  ).filter((subpath) =>
+    // A worker starts from a blob URL; it is no module to import.
+    exportTargets(released.exports[subpath]).some(
+      (target) => /\.m?js$/u.test(target) && !/\.worker\.js$/u.test(target),
+    ),
+  );
+  const names = PUBLIC_NAMES[name] ?? {};
+  for (const subpath of entries)
+    if (!names[subpath])
+      fail(
+        `the release check names no public names for ${manifest.name}${subpath.slice(1)}`,
+      );
+  const probe = `
+globalThis.fetch = () => {
+  throw new Error("a package loaded in a release check reached the network");
+};
+const names = ${JSON.stringify(names)};
+for (const [subpath, expected] of Object.entries(names)) {
+  const module = await import(${JSON.stringify(manifest.name)} + subpath.slice(1));
+  for (const exported of expected)
+    if (module[exported] === undefined)
+      throw new Error(${JSON.stringify(manifest.name)} + subpath.slice(1) + " does not export " + exported);
+}
+${
+  isCrypto
+    ? `const { newKeyPair } = await import("@p2party/crypto");
+const pair = await newKeyPair();
+if (pair.publicKey.byteLength !== 32 || pair.secretKey.byteLength !== 64)
+  throw new Error("a key pair made offline is malformed");`
+    : ""
+}${
+    name === "session"
+      ? `const { readFile } = await import("node:fs/promises");
+const { createRequire } = await import("node:module");
+const session = await import("@p2party/session");
+const wasmBinary = await readFile(createRequire(import.meta.url).resolve("@p2party/crypto/libcrypto.wasm"));
+for (const options of [{ wasmBinary }, undefined]) {
+  const identity = await session.generateSessionIdentity(options);
+  if (
+    identity.ed25519PublicKey?.byteLength !== 32 ||
+    identity.ed25519SecretKey?.byteLength !== 64 ||
+    identity.x25519PublicKey?.byteLength !== 32 ||
+    identity.x25519SecretKey?.byteLength !== 32 ||
+    identity.x25519CrossSignature?.byteLength !== 64
+  )
+    throw new Error("a session identity made offline is malformed");
+  identity.ed25519SecretKey.fill(0);
+  identity.x25519SecretKey.fill(0);
+}`
+      : ""
+  }
+console.log("loaded");
+`;
+  writeFileSync(path.join(consumerRoot, "probe.mjs"), probe);
+  const output = run(process.execPath, ["probe.mjs"], {
+    cwd: consumerRoot,
+    capture: true,
+  });
+  if (!output.includes("loaded")) fail("the entries did not load");
+  if (name === "session") {
+    // The example a reader runs first, against the installed packages.
+    copyFileSync(
+      path.join(projectRoot, "examples", "standalone-e2ee.ts"),
+      path.join(consumerRoot, "standalone-e2ee.ts"),
+    );
+    const example = run(bun, ["--no-env-file", "run", "standalone-e2ee.ts"], {
+      cwd: consumerRoot,
+      capture: true,
+    });
+    if (!/^OK\b/mu.test(example))
+      fail("the standalone session example did not print OK");
+  }
+};
+
+// -------------------------------------------------------------------- pack
+
+const validatePackList = (packed, stageRoot, released, declarations) => {
+  const listed = new Set(packed.files.map(({ path: file }) => file));
+  const staged = stagedFiles(stageRoot);
   const required = [
     "package.json",
     "README.md",
     "LICENSE.md",
-    "THIRD_PARTY_NOTICES.md",
-    "docs/getting-started.md",
-    "docs/session-api.md",
-    "docs/protocol-v4-security.md",
-    "docs/references.md",
-    "docs/wire-format.md",
-    "docs/room-api.md",
-    "docs/one-room.md",
-    "docs/layers.md",
-    "docs/assets/p2party-cat.svg",
-    "examples/standalone-e2ee.ts",
-    "lib/index.js",
-    "lib/index.mjs",
-    "lib/index.min.js",
-    "lib/entries/index.d.ts",
-    "lib/session.js",
-    "lib/session.mjs",
-    "lib/contact-verifier.mjs",
-    "lib/room-words.mjs",
-    "lib/room.mjs",
-    ...roomModules().map((fileName) => `lib/${fileName}`),
-    "lib/entries/session.d.ts",
-    "lib/db.worker.js",
-    "lib/libcrypto.wasm",
-    "lib/libcrypto.provenance.json",
-    ...declarationPaths,
+    "CHANGELOG.md",
+    ...exportTargets(released.exports).map((target) => target.slice(2)),
+    ...(declarations?.retained ?? []),
   ];
-  for (const requiredPath of required)
-    if (!paths.has(requiredPath)) fail(`tarball is missing ${requiredPath}`);
-
-  const exactFiles = new Set(required);
-  for (const filePath of paths) {
-    if (exactFiles.has(filePath)) continue;
-    fail(`tarball unexpectedly contains ${filePath}`);
-  }
+  for (const file of required)
+    if (!listed.has(file)) fail(`the tarball is missing ${file}`);
+  for (const file of listed)
+    if (!staged.includes(file)) fail(`the tarball unexpectedly holds ${file}`);
+  for (const file of staged)
+    if (!listed.has(file)) fail(`the tarball leaves out the staged ${file}`);
 };
 
-const runtimeArtifacts = [
-  "db.worker.js",
-  "index.js",
-  "index.mjs",
-  "index.min.js",
-  "session.js",
-  "session.mjs",
-  "contact-verifier.mjs",
-  "room-words.mjs",
-  "room.mjs",
-  "libcrypto.wasm",
-  "libcrypto.provenance.json",
-];
+// --------------------------------------------------------------------- run
 
+const releaseRoot = realpathSync(
+  mkdtempSync(path.join(tmpdir(), `p2party-release-${name}-`)),
+);
 try {
-  mkdirSync(stageLib, { recursive: true });
-  mkdirSync(packedRoot, { recursive: true });
-  mkdirSync(path.join(stageRoot, "docs"), { recursive: true });
-  mkdirSync(path.join(stageRoot, "docs", "assets"), { recursive: true });
-  mkdirSync(path.join(stageRoot, "examples"), { recursive: true });
-
-  try {
-    assertSourcePins(projectRoot);
-  } catch (error) {
-    fail(error.message);
-  }
-
   const nodeMajor = Number.parseInt(process.versions.node, 10);
   if (nodeMajor !== expectedNodeMajor)
     fail(
       `Node ${expectedNodeMajor}.x is required; found ${process.versions.node}`,
     );
-  const emscriptenBanner = run("emcc", ["--version"], { capture: true });
-  if (
-    !new RegExp(
-      `\\b${expectedEmscriptenVersion.replaceAll(".", "\\.")}(?:-git)?\\b`,
-    ).test(emscriptenBanner)
-  )
-    fail(
-      `Emscripten ${expectedEmscriptenVersion} is required; found ${emscriptenBanner.split("\n", 1)[0]}`,
-    );
 
+  console.log(
+    `[1/7] ${manifest.name} ${version}: release order and documentation`,
+  );
+  assertReleaseOrder();
   validateDocumentedVersions();
 
-  console.log("[1/7] Compile production WASM and update its pinned SRI");
-  run(npm, ["run", "--silent", "predist"], {
-    env: { EM_CACHE: emscriptenCache },
+  const loaderPath = path.join(packageRoot("crypto"), "src", "wasmLoader.ts");
+  let integrity = readFileSync(loaderPath, "utf8").match(
+    /sha512-[A-Za-z0-9+/]{86}==/u,
+  )?.[0];
+  let wasm;
+  if (isCrypto) {
+    console.log("[2/7] Compile the production WASM and pin its SRI");
+    try {
+      cryptoSourcePins.assertSourcePins(root);
+    } catch (error) {
+      fail(error.message);
+    }
+    const banner = run("emcc", ["--version"], { capture: true });
+    if (
+      !new RegExp(
+        `\\b${escape(expectedEmscriptenVersion)}(?:-git)?\\b`,
+        "u",
+      ).test(banner)
+    )
+      fail(
+        `Emscripten ${expectedEmscriptenVersion} is required; found ${banner.split("\n", 1)[0]}`,
+      );
+    run(npm, ["run", "--silent", "dist:wasm"], {
+      cwd: root,
+      env: { EM_CACHE: path.join(releaseRoot, "emscripten-cache") },
+    });
+    wasm = readFileSync(path.join(root, "src", "libcrypto.wasm"));
+    validateCryptoProvenance(
+      JSON.parse(
+        readFileSync(
+          path.join(root, "src", "libcrypto.provenance.json"),
+          "utf8",
+        ),
+      ),
+      wasm,
+    );
+    integrity = sri(wasm);
+    if (!readFileSync(loaderPath, "utf8").includes(integrity))
+      fail("the loader's SRI does not match the WASM just compiled");
+    await validateWasmGlue(wasm);
+    syncDocumentedWasm(integrity);
+  } else console.log("[2/7] No WASM in this package");
+
+  console.log("[3/7] Build into a fresh staging tree");
+  const libDir = path.join(releaseRoot, "lib");
+  if (built) {
+    // The declarations are emitted against the built lib/ of the packages
+    // this one uses, the released sources (release order, above).
+    for (const dependency of dependencies.filter(({ workspace }) => workspace))
+      run(npm, ["run", "--silent", "dist"], {
+        cwd: packageRoot(dependency.workspace),
+      });
+    run(npm, ["run", "--silent", "dist"], {
+      cwd: root,
+      env: { P2PARTY_OUTPUT_DIR: libDir },
+    });
+  }
+  const stageRoot = path.join(releaseRoot, "package");
+  const { manifest: released, declarations } = stagePackage({
+    name: manifest.name,
+    stageRoot,
+    libDir,
   });
-
-  console.log("[2/7] Build the IndexedDB worker into a fresh staging tree");
-  run(npm, ["run", "--silent", "dist:worker"], {
-    env: releaseBuildEnvironment,
-  });
-
-  console.log("[3/7] Build root and store-free session packages");
-  run(npm, ["run", "--silent", "dist:package"], {
-    env: releaseBuildEnvironment,
-  });
-
-  console.log("[4/7] Copy and validate the exact WASM artifact");
-  const sourceWasmPath = path.join(
-    projectRoot,
-    "src",
-    "crypto",
-    "libcrypto.wasm",
-  );
-  const packagedWasmPath = path.join(stageLib, "libcrypto.wasm");
-  const sourceProvenancePath = path.join(
-    projectRoot,
-    "src",
-    "crypto",
-    "libcrypto.provenance.json",
-  );
-  const packagedProvenancePath = path.join(
-    stageLib,
-    "libcrypto.provenance.json",
-  );
-  const sourceWasm = readFileSync(sourceWasmPath);
-  const sourceProvenanceBytes = readFileSync(sourceProvenancePath);
-  const sourceProvenance = JSON.parse(sourceProvenanceBytes.toString("utf8"));
-  validateCryptoProvenance(sourceProvenance, sourceWasm);
-  copyFileSync(sourceWasmPath, packagedWasmPath);
-  copyFileSync(sourceProvenancePath, packagedProvenancePath);
-  const packagedWasm = readFileSync(packagedWasmPath);
-  if (!sourceWasm.equals(packagedWasm))
-    fail("packaged WASM differs from the just-compiled source artifact");
-
-  const expectedIntegrity = sri(sourceWasm);
-  const loaderSource = readFileSync(
-    path.join(projectRoot, "src", "crypto", "wasmLoader.ts"),
-    "utf8",
-  );
-  if (!loaderSource.includes(expectedIntegrity))
-    fail("wasmLoader.ts SRI does not match the just-compiled WASM");
-  await validateWasmGlue(sourceWasm);
-  // The README embeds digests of the freshly built staging bundles. Update the
-  // source before copying it into the package so the archived documentation
-  // and the project documentation describe the same exact artifacts.
-  syncDocumentedIntegrity();
-
-  for (const fileName of [
-    "package.json",
-    "README.md",
-    "LICENSE.md",
-    "THIRD_PARTY_NOTICES.md",
-  ])
-    copyFileSync(
-      path.join(projectRoot, fileName),
-      path.join(stageRoot, fileName),
+  if (declarations)
+    console.log(
+      `Public declarations: ${declarations.retained.length} kept, ${declarations.removed} unreachable removed (${declarations.removedBytes} bytes)`,
     );
 
-  // Derived from package.json `files` rather than restated: a hand-kept second
-  // list desynced once already, when a doc rename left protocol-v3-security.md
-  // here and every release died at this copy.
-  const packagedDocs = packageJson.files
-    .filter((entry) => entry.startsWith("docs/") && entry.endsWith(".md"))
-    .map((entry) => entry.slice("docs/".length));
+  console.log("[4/7] Check the runtime modules");
+  validateModules(stageRoot, released, integrity);
 
-  for (const fileName of packagedDocs)
-    copyFileSync(
-      path.join(projectRoot, "docs", fileName),
-      path.join(stageRoot, "docs", fileName),
-    );
-
-  copyFileSync(
-    path.join(projectRoot, "docs", "assets", "p2party-cat.svg"),
-    path.join(stageRoot, "docs", "assets", "p2party-cat.svg"),
-  );
-
-  copyFileSync(
-    path.join(projectRoot, "examples", "standalone-e2ee.ts"),
-    path.join(stageRoot, "examples", "standalone-e2ee.ts"),
-  );
-
-  const declarationResult = preparePackageDeclarations({
-    packageRoot: stageRoot,
-    sourceRoot: path.join(projectRoot, "src"),
-  });
   console.log(
-    `Public declarations: ${declarationResult.retained.length} retained, ` +
-      `${declarationResult.removed} unreachable files removed (${declarationResult.removedBytes} bytes)`,
+    "[5/7] Install the dependencies from their releases and load every entry",
   );
+  const consumerRoot = path.join(releaseRoot, "consumer");
+  mkdirSync(consumerRoot);
+  await installDependencies(consumerRoot, stageRoot);
+  validateLoading(consumerRoot, released);
 
-  for (const target of exportedTargets(packageJson.exports)) {
-    if (!target.startsWith("./"))
-      fail(`package export is not relative: ${target}`);
-    requireFile(target.slice(2));
+  console.log("[6/7] Pack the staging tree");
+  const packedRoot = path.join(releaseRoot, "packed");
+  mkdirSync(packedRoot);
+  // npm 12 reports each packed package under its name.
+  const { [manifest.name]: packed } = JSON.parse(
+    run(
+      npm,
+      ["pack", "--json", "--ignore-scripts", "--pack-destination", packedRoot],
+      {
+        cwd: stageRoot,
+        env: { npm_config_cache: path.join(releaseRoot, "npm-cache") },
+        capture: true,
+      },
+    ),
+  );
+  if (packed?.name !== manifest.name || packed.version !== version)
+    fail("npm pack reported another package or version");
+  if (packed.filename !== tarballName(manifest.name, version))
+    fail(`npm pack wrote ${packed.filename}`);
+  validatePackList(packed, stageRoot, released, declarations);
+
+  console.log("[7/7] Check the packed bytes");
+  const tarball = path.join(packedRoot, packed.filename);
+  const extracted = path.join(releaseRoot, "extracted");
+  mkdirSync(extracted);
+  run("tar", ["-xzf", tarball, "-C", extracted]);
+  if (declarations) {
+    validatePackageDeclarations({
+      packageRoot: path.join(extracted, "package"),
+      packageName: manifest.name,
+      dependencyRoots: installedDependencies(consumerRoot),
+      consumer: consumers[name],
+      projectRoot,
+      consumerRoot: path.join(releaseRoot, "type-consumer"),
+    });
+    console.log(
+      "Strict ES2022 and DOM consumer types pass, with and without ambient Emscripten types",
+    );
+  }
+  if (isCrypto) {
+    for (const file of ["libcrypto.wasm", "libcrypto.provenance.json"])
+      if (
+        !readFileSync(path.join(extracted, "package", "lib", file)).equals(
+          readFileSync(path.join(root, "src", file)),
+        )
+      )
+        fail(`lib/${file} changed while packing`);
+    const readme = readFileSync(
+      path.join(extracted, "package", "README.md"),
+      "utf8",
+    );
+    if (
+      !readme.includes(
+        `${cdnDirectory(manifest.name, version)}libcrypto.wasm`,
+      ) ||
+      !readme.includes(integrity)
+    )
+      fail("the packed README does not name this release's WASM");
   }
 
-  for (const bundle of ["lib/index.js", "lib/index.mjs", "lib/index.min.js"])
-    validateBundle(bundle, expectedIntegrity, ["setWasmSourceUrl"]);
-  for (const bundle of ["lib/session.js", "lib/session.mjs"])
-    validateBundle(bundle, expectedIntegrity);
-  await validateSessionSurface();
-  await validateRoomSurface(expectedIntegrity);
-
-  console.log("[5/7] Run the packaged standalone session example");
-  const exampleOutput = run(bun, ["run", "examples/standalone-e2ee.ts"], {
-    cwd: stageRoot,
-    capture: true,
-  });
-  if (!/^OK\b/mu.test(exampleOutput))
-    fail("packaged standalone session example did not print OK");
-
-  console.log("[6/7] Pack the validated staging tree");
-  const packJson = run(
-    npm,
-    ["pack", "--json", "--ignore-scripts", "--pack-destination", packedRoot],
-    {
-      cwd: stageRoot,
-      env: { npm_config_cache: npmCache },
-      capture: true,
-    },
-  );
-  const packResult = JSON.parse(packJson)[packageJson.name];
-  if (
-    packResult?.name !== packageJson.name ||
-    packResult.version !== packageJson.version
-  )
-    fail("npm pack reported an unexpected package version");
-  validatePackList(packResult, declarationResult.retained);
-
-  console.log(
-    "[7/7] Verify archived bytes and publish the validated artifacts",
-  );
-  const stagedTarball = path.join(packedRoot, packResult.filename);
-  const extractedRoot = path.join(releaseRoot, "extracted");
-  mkdirSync(extractedRoot);
-  run("tar", ["-xzf", stagedTarball, "-C", extractedRoot]);
-  validatePackageDeclarations({
-    packageRoot: path.join(extractedRoot, "package"),
-    projectRoot,
-    consumerRoot: path.join(releaseRoot, "type-consumer"),
-  });
-  console.log(
-    "Strict ES2022/DOM consumer types passed with and without ambient Emscripten types",
-  );
-  const archivedWasm = execFileSync(
-    "tar",
-    ["-xOf", stagedTarball, "package/lib/libcrypto.wasm"],
-    { maxBuffer: 8 * 1024 * 1024 },
-  );
-  if (!sourceWasm.equals(archivedWasm))
-    fail("WASM bytes changed while packing the tarball");
-  const archivedProvenance = execFileSync(
-    "tar",
-    ["-xOf", stagedTarball, "package/lib/libcrypto.provenance.json"],
-    { maxBuffer: 1024 * 1024 },
-  );
-  if (!sourceProvenanceBytes.equals(archivedProvenance))
-    fail("crypto provenance changed while packing the tarball");
-  const archivedReadme = execFileSync(
-    "tar",
-    ["-xOf", stagedTarball, "package/README.md"],
-    { encoding: "utf8", maxBuffer: 1024 * 1024 },
-  );
-  const bundleSri = sri(readFileSync(path.join(stageLib, "index.min.js")));
-  const workerSri = sri(readFileSync(path.join(stageLib, "db.worker.js")));
-  if (
-    !archivedReadme.includes(
-      `src="https://cdn.p2party.com/@${packageJson.version}/p2party.min.js"`,
-    ) ||
-    !archivedReadme.includes(`integrity="${bundleSri}"`) ||
-    !archivedReadme.includes(`integrity=${workerSri}`)
-  )
-    fail("archived README does not describe the packed release artifacts");
-
-  const projectLib = path.join(projectRoot, "lib");
-  mkdirSync(path.join(projectLib, "rooms"), { recursive: true });
-  for (const fileName of [...runtimeArtifacts, ...roomModules()])
-    copyFileSync(
-      path.join(stageLib, fileName),
-      path.join(projectLib, fileName),
-    );
-
-  const finalTarball = path.join(projectRoot, packResult.filename);
-  copyFileSync(stagedTarball, finalTarball);
-  const tarballBytes = readFileSync(finalTarball);
+  const finalTarball = path.join(projectRoot, packed.filename);
+  copyFileSync(tarball, finalTarball);
+  const digest = sha512(readFileSync(finalTarball));
+  writeFileSync(`${finalTarball}.sha512`, `${digest}  ${packed.filename}\n`);
 
   console.log("");
   console.log(`Release package: ${finalTarball}`);
-  console.log(`Package files: ${packResult.entryCount}`);
-  console.log(`WASM bytes: ${sourceWasm.byteLength}`);
-  console.log(`WASM SHA-512: ${sha("sha512", sourceWasm)}`);
-  console.log(`WASM SRI: ${expectedIntegrity}`);
-  console.log(`libsodium commit: ${expectedLibsodiumCommit}`);
-  console.log(`libsodium tree: ${expectedLibsodiumTree}`);
-  console.log(`Tarball SHA-512: ${sha("sha512", tarballBytes)}`);
+  console.log(`Tarball SHA-512: ${digest} (also in ${packed.filename}.sha512)`);
+  console.log(
+    `Package files: ${packed.entryCount}, ${packed.size} bytes packed, ${packed.unpackedSize} unpacked`,
+  );
+  console.log(`Tag: ${tag}`);
+  console.log(`Release URL: ${releaseUrl(manifest.name, version)}`);
+  if (built)
+    console.log(`CDN directory: ${cdnDirectory(manifest.name, version)}`);
+  if (isCrypto) {
+    console.log(`WASM bytes: ${wasm.byteLength}`);
+    console.log(`WASM SHA-512: ${sha512(wasm)}`);
+    console.log(`WASM SRI: ${integrity}`);
+    console.log(`libsodium commit: ${cryptoSourcePins.LIBSODIUM_COMMIT}`);
+    console.log(`libsodium tree: ${cryptoSourcePins.LIBSODIUM_TREE}`);
+  }
 } finally {
   rmSync(releaseRoot, { recursive: true, force: true });
 }

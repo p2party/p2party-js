@@ -1,7 +1,10 @@
+// Upload one @p2party package's release to the CDN, under
+// cdn.p2party.com/<package>@<version>/: every runtime file of lib/ in its
+// release tarball (scripts/releaseTarball.mjs), gzipped, immutable.
+//
+//   npm run uploadcdn -w @p2party/<name>
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 import {
   GetObjectCommand,
@@ -9,7 +12,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
-import pkg from "../package.json" with { type: "json" };
+import { readReleaseTarball } from "./releaseTarball.mjs";
 
 const sha512Hex = (bytes) => createHash("sha512").update(bytes).digest("hex");
 
@@ -54,26 +57,7 @@ const client = new S3Client({
     : {}),
 });
 
-const assets = [
-  {
-    source: path.join("lib", "p2party.min.js.gz"),
-    keyName: "p2party.min.js",
-    contentType: "application/javascript",
-    contentEncoding: "gzip",
-  },
-  {
-    source: path.join("lib", "db.worker.js.gz"),
-    keyName: "db.worker.js",
-    contentType: "application/javascript",
-    contentEncoding: "gzip",
-  },
-  {
-    source: path.join("lib", "libcrypto.wasm.gz"),
-    keyName: "libcrypto.wasm",
-    contentType: "application/wasm",
-    contentEncoding: "gzip",
-  },
-];
+const { manifest, assets } = readReleaseTarball();
 
 const isNotFound = (error) =>
   error?.name === "NotFound" ||
@@ -106,7 +90,7 @@ const headObject = async (key) => {
  * Fetching and decoding the object costs one GET per asset and answers the
  * question that matters: is the published artifact the one this build made?
  */
-const assertSameObject = async (key, head, compressedSha512, asset) => {
+const assertSameObject = async (key, head, compressedSha512, raw) => {
   if (head?.Metadata?.sha512 === compressedSha512) return "identical bytes";
 
   const published = await client.send(
@@ -124,7 +108,7 @@ const assertSameObject = async (key, head, compressedSha512, asset) => {
   const publishedBytes = decoded(
     Buffer.from(await published.Body.transformToByteArray()),
   );
-  const localBytes = decoded(await readFile(asset.source));
+  const localBytes = decoded(raw);
 
   if (!publishedBytes.equals(localBytes))
     throw new Error(
@@ -135,12 +119,13 @@ const assertSameObject = async (key, head, compressedSha512, asset) => {
 };
 
 for (const asset of assets) {
-  const body = await readFile(asset.source);
+  // Level 9 with no name or time in the header: the same bytes each run.
+  const body = gzipSync(asset.bytes, { level: 9 });
   const sha512 = createHash("sha512").update(body).digest("hex");
-  const key = path.posix.join(`@${pkg.version}`, asset.keyName);
+  const { key } = asset;
   const existing = await headObject(key);
   if (existing) {
-    const how = await assertSameObject(key, existing, sha512, asset);
+    const how = await assertSameObject(key, existing, sha512, asset.bytes);
     console.log(`Already published ${key} (${how})`);
     continue;
   }
@@ -153,21 +138,21 @@ for (const asset of assets) {
         Body: body,
         CacheControl: "public, max-age=31536000, immutable",
         ContentType: asset.contentType,
-        ...(asset.contentEncoding
-          ? { ContentEncoding: asset.contentEncoding }
-          : {}),
+        ContentEncoding: "gzip",
         Metadata: { sha512 },
         IfNoneMatch: "*",
       }),
     );
-    console.log(`Published ${asset.source} -> ${key} (${sha512})`);
+    console.log(`Published lib/${asset.file} -> ${key} (${sha512})`);
   } catch (error) {
     if (error?.$metadata?.httpStatusCode !== 412) throw error;
     const racedObject = await headObject(key);
     if (!racedObject) throw error;
-    const how = await assertSameObject(key, racedObject, sha512, asset);
+    const how = await assertSameObject(key, racedObject, sha512, asset.bytes);
     console.log(`Already published concurrently ${key} (${how})`);
   }
 }
 
-console.log(`Published immutable CDN assets for p2party ${pkg.version}`);
+console.log(
+  `Published immutable CDN assets for ${manifest.name} ${manifest.version}`,
+);

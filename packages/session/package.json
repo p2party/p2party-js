@@ -67,6 +67,9 @@
     "build": "rollup --config rollup.config.mjs",
     "dist": "cross-env NODE_ENV=production rollup --config rollup.config.mjs",
     "test": "bun --no-env-file test --conditions=p2party-source --preload ../../tests/support/timerAudit.preload.ts ./tests",
-    "release:pack": "node ../../scripts/buildRelease.mjs"
+    "release:pack": "node ../../scripts/buildRelease.mjs",
+    "uploadcdn": "node --env-file-if-exists=../../.env ../../scripts/uploadToCDN.mjs",
+    "verify:cdn": "node ../../scripts/verifyCDN.mjs",
+    "prepublishOnly": "node ../../scripts/refuseDirectPublish.mjs"
   }
 }

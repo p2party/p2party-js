@@ -52,6 +52,19 @@ const createFixture = () => {
   return { root, packageRoot, sourceRoot, put };
 };
 
+/** An application of the fixture package: every entry, and one deliberate
+ * error that must stay an error. */
+const consumer = `
+import p2party from "p2party";
+import * as session from "p2party/session";
+import * as room from "p2party/room";
+const status: Promise<{ publicKey: string }> = p2party.getIdentityBackupStatus();
+const environment: room.RoomEnvironment = { publicOrigin: "https://example.org" };
+void [p2party, session, room, environment, status];
+// @ts-expect-error The public API must retain real types, not any.
+void p2party.restoreIdentityFromMnemonic(42);
+`;
+
 afterEach(() => {
   for (const fixture of fixtures.splice(0))
     rmSync(fixture, { recursive: true, force: true });
@@ -160,7 +173,9 @@ export default p2party;
     expect(result.retained).toContain("lib/cryptography/emscripten.d.ts");
     expect(() =>
       validatePackageDeclarations({
-        ...fixture,
+        packageRoot: fixture.packageRoot,
+        packageName: "p2party",
+        consumer,
         projectRoot,
         consumerRoot: path.join(fixture.root, "consumer"),
       }),
@@ -175,7 +190,9 @@ export default p2party;
     );
     expect(() =>
       validatePackageDeclarations({
-        ...fixture,
+        packageRoot: fixture.packageRoot,
+        packageName: "p2party",
+        consumer,
         projectRoot,
         consumerRoot: path.join(fixture.root, "consumer"),
       }),

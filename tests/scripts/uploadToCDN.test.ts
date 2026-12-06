@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -35,15 +34,17 @@ const runUploader = (existing: "absent" | "raw" | "different" | "race") => {
       `
       import { mock } from "bun:test";
       import { createHash } from "node:crypto";
-      import { gzipSync, gunzipSync } from "node:zlib";
-      import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+      import { gunzipSync } from "node:zlib";
+      import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
       import { tmpdir } from "node:os";
       import { join } from "node:path";
 
+      import { execFileSync } from "node:child_process";
+
       const existing = ${JSON.stringify(existing)};
       const raw = {
-        "p2party.min.js": Buffer.from("globalThis.p2party = {};"),
-        "db.worker.js": Buffer.from("self.onmessage = () => {};"),
+        "crypto.mjs": Buffer.from("export const crypto = {};"),
+        "message-kem.worker.js": Buffer.from("self.onmessage = () => {};"),
         "libcrypto.wasm": Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
       };
       const hash = (body) => createHash("sha512").update(body).digest("hex");
@@ -93,9 +94,23 @@ const runUploader = (existing: "absent" | "raw" | "different" | "race") => {
       mock.module("@aws-sdk/client-s3", () => ({ S3Client, HeadObjectCommand, GetObjectCommand, PutObjectCommand }));
       const previousDirectory = process.cwd();
       const fixture = mkdtempSync(join(tmpdir(), "p2party-cdn-test-"));
-      mkdirSync(join(fixture, "lib"));
+      // A release tarball as release:pack writes it, with a declaration the
+      // CDN does not serve.
+      mkdirSync(join(fixture, "package", "lib"), { recursive: true });
+      writeFileSync(
+        join(fixture, "package", "package.json"),
+        JSON.stringify({ name: "@p2party/crypto", version: "0.1.0" }),
+      );
       for (const [name, bytes] of Object.entries(raw))
-        writeFileSync(join(fixture, "lib", name + ".gz"), gzipSync(bytes));
+        writeFileSync(join(fixture, "package", "lib", name), bytes);
+      writeFileSync(join(fixture, "package", "lib", "crypto.d.ts"), "export {};");
+      const tarball = join(fixture, "p2party-crypto-0.1.0.tgz");
+      execFileSync("tar", ["-czf", tarball, "-C", fixture, "package"]);
+      writeFileSync(
+        tarball + ".sha512",
+        hash(readFileSync(tarball)) + "  p2party-crypto-0.1.0.tgz\\n",
+      );
+      process.env.P2PARTY_RELEASE_TARBALL = tarball;
       process.chdir(fixture);
       let error;
       try { await import(${JSON.stringify(uploaderUrl)}); }
@@ -128,17 +143,14 @@ const runUploader = (existing: "absent" | "raw" | "different" | "race") => {
 };
 
 describe("immutable CDN gzip delivery", () => {
-  test("prepares WASM gzip before uploading and preserves decoded content and metadata", () => {
-    const pkg = JSON.parse(
-      readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
-    );
-    expect(pkg.scripts["prepare:uploadcdn"]).toContain("npm run gzip:wasm");
-    // Upload preparation must preserve the validated artifact already in lib/.
-    // Copying a local development WASM here could silently replace that release.
-    expect(pkg.scripts["prepare:uploadcdn"]).not.toContain("copy:wasm");
+  test("uploads each runtime file of the release tarball, gzipped, under <package>@<version>/", () => {
     const result = runUploader("absent");
     expect(result.error).toBeUndefined();
-    expect(result.puts).toHaveLength(3);
+    expect(result.puts.map(({ key }) => key).sort()).toEqual([
+      "crypto@0.1.0/crypto.mjs",
+      "crypto@0.1.0/libcrypto.wasm",
+      "crypto@0.1.0/message-kem.worker.js",
+    ]);
     for (const asset of result.puts) {
       expect(asset.contentEncoding).toBe("gzip");
       expect(asset.decodedMatches).toBe(true);

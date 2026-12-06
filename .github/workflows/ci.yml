@@ -61,14 +61,17 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Build and validate the release tarball
-        run: npm run release:pack
+      # @p2party/crypto uses no other package, so its release check runs on
+      # every change: it compiles the WASM from the pinned sources. The other
+      # packages are packed and type-checked by npm run check below.
+      - name: Build and validate the crypto release tarball
+        run: npm run release:pack -w @p2party/crypto
 
       - name: Retain the validated tarball for release comparison
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-tarball
-          path: p2party-*.tgz
+          path: p2party-crypto-*.tgz*
           if-no-files-found: error
           retention-days: 7
 

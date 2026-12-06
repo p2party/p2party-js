@@ -10,16 +10,22 @@ const verifier = fileURLToPath(
 );
 
 describe("public tag verification", () => {
-  for (const [version, tag, passes] of [
-    ["0.15.0", "v0.15.0", true],
-    ["0.15.0", "v0.14.10", false],
-    ["0.15.0-rc.0", "v0.15.0-rc.0", false],
-    ["0.15.0-rc.0", "v0.15.0", false],
+  for (const [name, version, tag, passes] of [
+    ["@p2party/crypto", "0.1.0", "crypto-v0.1.0", true],
+    ["@p2party/rooms", "0.2.0", "rooms-v0.2.0", true],
+    ["@p2party/crypto", "0.1.0", "v0.1.0", false],
+    ["@p2party/crypto", "0.1.0", "session-v0.1.0", false],
+    ["@p2party/crypto", "0.1.0", "crypto-v0.0.9", false],
+    ["@p2party/crypto", "0.1.0-rc.0", "crypto-v0.1.0-rc.0", false],
+    ["@p2party/crypto", "0.1.0-rc.0", "crypto-v0.1.0", false],
   ] as const) {
-    test(`${tag} with package ${version} ${passes ? "passes" : "fails"}`, () => {
+    test(`${tag} with ${name} ${version} ${passes ? "passes" : "fails"}`, () => {
       const cwd = mkdtempSync(join(tmpdir(), "p2party-tag-test-"));
       try {
-        writeFileSync(join(cwd, "package.json"), JSON.stringify({ version }));
+        writeFileSync(
+          join(cwd, "package.json"),
+          JSON.stringify({ name, version }),
+        );
         const result = spawnSync(process.execPath, [verifier], {
           cwd,
           env: { ...process.env, GITHUB_REF_NAME: tag },

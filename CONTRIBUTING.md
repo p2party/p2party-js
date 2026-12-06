@@ -61,16 +61,16 @@ than emit an artifact it cannot attest, so the toolchain is exact:
 ```sh
 git submodule update --init --recursive
 npm ci
-npm run release:pack
-npm install "./p2party-$(node -p "require('./package.json').version").tgz"
+npm run release:pack -w @p2party/crypto
 ```
 
-`src/crypto/libcrypto.wasm` is not checked in and the test suite loads it
-from disk, so build it once before the first test run:
+`packages/crypto/src/libcrypto.wasm` is not checked in and the test suite
+loads it from disk, so build it once before the first test run:
 
 ```sh
-npm run build          # compiles libcrypto.wasm via Emscripten, then bundles
-bun test               # the suite runs under bun, not npm
+npm run build:wasm     # compiles libcrypto.wasm via Emscripten
+npm run build          # builds every package into its lib/
+npm test               # the suite runs under bun
 ```
 
 Use only synthetic identities, room capabilities, PINs, snapshots, and files.
@@ -86,19 +86,18 @@ Before opening a pull request:
 - run `npm run check`;
 - do not commit generated tarballs, local WASM binaries, credentials, or
   editor state; and
-- use `npm run release:pack` only when validating a release candidate.
+- use `npm run release:pack -w @p2party/<name>` only when validating a
+  release candidate ([Releasing the packages](docs/releasing.md)).
 
 Security reports belong at `security@p2party.com`, not in a public issue.
 
 ## Public history
 
 `master` carries the public history. Publish from this repository root with
-`git push`; a separate export checkout is not needed. When ready, push the
-stable tag matching `package.json` (for example `vX.Y.Z`). The tagged workflow
-publishes the CDN assets and verifies the public WASM. npm publication is manual
-unless the maintainer enables the repository variable `P2PARTY_AUTO_PUBLISH_NPM`
-with the value `true`. Prerelease versions use `release:pack`
-for local testing.
+`git push`; a separate export checkout is not needed. Each package is released
+on its own, bottom up, with the tag `<package>-v<version>` and a GitHub release
+carrying its tarball and SHA-512; nothing goes to npm. The steps, the release
+order and the CDN are in [Releasing the packages](docs/releasing.md).
 
 Start public changes from `master`. Keep older private research histories on
 their existing branches, and bring reviewed changes across with selected

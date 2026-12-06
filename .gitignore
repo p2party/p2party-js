@@ -6,6 +6,7 @@ lib/
 dist/
 build/Release/
 *.tgz
+*.tgz.sha512
 *.map
 *.tsbuildinfo
 packages/crypto/src/libcrypto.wasm

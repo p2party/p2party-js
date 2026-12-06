@@ -135,12 +135,25 @@ export const preparePackageDeclarations = ({ packageRoot, sourceRoot }) => {
 };
 
 /**
- * Check an extracted npm package without access to the checkout's dev types.
- * Copy only locked runtime dependencies; even when the fixture lives below the
- * checkout, the compiler host cannot fall back to ancestor node_modules.
+ * Type-check `consumer`, an application's source, against an extracted
+ * package and the packages it installs, without access to the checkout's
+ * development types: the compiler reads only the consumer's folder and the
+ * standard library.
+ *
+ * @param {object} options
+ * @param {string} options.packageRoot the extracted package
+ * @param {string} options.packageName the name it is installed under
+ * @param {Record<string, string>} [options.dependencyRoots] each installed
+ *   dependency by name, as the release installs it
+ * @param {string} options.consumer the application's TypeScript source
+ * @param {string} options.projectRoot the checkout, for @types/emscripten
+ * @param {string} options.consumerRoot a folder to create for the check
  */
 export const validatePackageDeclarations = ({
   packageRoot,
+  packageName,
+  dependencyRoots = {},
+  consumer,
   projectRoot,
   consumerRoot,
 }) => {
@@ -148,48 +161,19 @@ export const validatePackageDeclarations = ({
   consumerRoot = realpathSync(consumerRoot);
   const modules = path.join(consumerRoot, "node_modules");
   mkdirSync(modules);
-  cpSync(packageRoot, path.join(modules, "p2party"), { recursive: true });
-  const lock = JSON.parse(
-    readFileSync(path.join(projectRoot, "package-lock.json"), "utf8"),
-  );
-  for (const [relative, metadata] of Object.entries(lock.packages)) {
-    // The workspaces (packages/*) and their links are not runtime
-    // dependencies of a package: each is a package of its own.
-    if (
-      !relative ||
-      metadata.dev === true ||
-      metadata.link === true ||
-      relative.startsWith("packages/")
-    )
-      continue;
-    if (
-      !relative.startsWith("node_modules/") ||
-      !inside(projectRoot, path.resolve(projectRoot, relative))
-    )
-      throw new Error(`Unsupported runtime dependency location: ${relative}`);
-    const destination = path.join(consumerRoot, relative);
-    mkdirSync(path.dirname(destination), { recursive: true });
-    cpSync(path.join(projectRoot, relative), destination, {
+  for (const [name, root] of [
+    [packageName, packageRoot],
+    ...Object.entries(dependencyRoots),
+  ])
+    cpSync(root, path.join(modules, ...name.split("/")), {
       recursive: true,
-      // Nested runtime dependencies have their own lock entries; copying an
-      // entire nested node_modules could accidentally expose development types.
-      filter: (source) => path.basename(source) !== "node_modules",
+      // An installed package's own node_modules could expose development
+      // types; each runtime dependency is passed by name instead.
+      filter: (source) =>
+        source === root || path.basename(source) !== "node_modules",
     });
-  }
   const fixture = path.join(consumerRoot, "consumer.ts");
-  writeFileSync(
-    fixture,
-    `
-import p2party from "p2party";
-import * as session from "p2party/session";
-import * as room from "p2party/room";
-const status: Promise<{ publicKey: string }> = p2party.getIdentityBackupStatus();
-const environment: room.RoomEnvironment = { publicOrigin: "https://example.org" };
-void [p2party, session, room, environment, status];
-// @ts-expect-error The public API must retain real types, not any.
-void p2party.restoreIdentityFromMnemonic(42);
-`,
-  );
+  writeFileSync(fixture, consumer);
   const standardLibRoot = path.dirname(
     ts.getDefaultLibFilePath(compilerOptions),
   );

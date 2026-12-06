@@ -8,8 +8,9 @@ if (typeof WebAssembly != "object") {
 }
 
 const wasmVersion = process.env.P2PARTY_VERSION ?? packageVersion;
+// The CDN directory of this release of @p2party/crypto.
 const defaultWasmUrl = new URL(
-  `https://cdn.p2party.com/@${wasmVersion}/libcrypto.wasm`,
+  `https://cdn.p2party.com/crypto@${wasmVersion}/libcrypto.wasm`,
 );
 let wasmUrl = defaultWasmUrl;
 let wasmLoadStarted = false;

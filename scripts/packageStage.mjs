@@ -3,6 +3,9 @@
 // `npm run check:consumer` (scripts/checkConsumerTypes.mjs), so the consumer
 // check reads exactly what a release ships.
 //
+// A package with a `dist` script ships its build (lib/); one without, such as
+// @p2party/wallet, ships the files its package.json lists, as they are.
+//
 // The staged package.json differs from the workspace's in three ways:
 // - the "p2party-source" condition is gone: it points at src/, which a
 //   tarball does not carry;
@@ -14,7 +17,9 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -32,7 +37,27 @@ export const PACKAGES = JSON.parse(
   readFileSync(path.join(projectRoot, "package.json"), "utf8"),
 ).workspaces.map((workspace) => path.basename(workspace));
 
-export const RELEASE_REPOSITORY = "https://github.com/p2party/p2party-js";
+/** Every package of packages/: the workspaces, then the others (the wallet,
+ * until the ledger client it installs is released). */
+export const RELEASABLE = [
+  ...PACKAGES,
+  ...readdirSync(path.join(projectRoot, "packages"))
+    .filter(
+      (name) =>
+        !PACKAGES.includes(name) &&
+        existsSync(path.join(projectRoot, "packages", name, "package.json")),
+    )
+    .sort(),
+];
+
+/**
+ * Where the releases are. P2PARTY_RELEASE_ORIGIN replaces https://github.com
+ * for a dry run against releases served locally (docs/releasing.md); the
+ * tarballs packed with it name those local URLs and are for that run only.
+ */
+export const RELEASE_ORIGIN =
+  process.env.P2PARTY_RELEASE_ORIGIN?.trim() || "https://github.com";
+export const RELEASE_REPOSITORY = `${RELEASE_ORIGIN}/p2party/p2party-js`;
 export const CDN_ORIGIN = "https://cdn.p2party.com";
 
 /** "crypto" for "@p2party/crypto". */
@@ -45,6 +70,23 @@ export const tarballName = (name, version) =>
 /** The release asset a dependent package names in its dependencies. */
 export const releaseUrl = (name, version) =>
   `${RELEASE_REPOSITORY}/releases/download/${releaseTag(name, version)}/${tarballName(name, version)}`;
+/**
+ * The release an @p2party URL names, in the form every p2party repository
+ * releases with: https://github.com/p2party/<repository>/releases/download/
+ * <package>-v<version>/p2party-<package>-<version>.tgz. Undefined for any
+ * other URL.
+ */
+export const readReleaseUrl = (url) => {
+  const match =
+    /^https:\/\/github\.com\/p2party\/([a-z0-9-]+)\/releases\/download\/([a-z0-9-]+)-v([0-9A-Za-z.+-]+)\/p2party-\2-\3\.tgz$/u.exec(
+      url,
+    );
+  return match
+    ? { repository: match[1], name: `@p2party/${match[2]}`, version: match[3] }
+    : undefined;
+};
+/** A package with a `dist` script ships lib/; another ships its sources. */
+export const isBuilt = (manifest) => typeof manifest.scripts?.dist === "string";
 /** The CDN directory of one package version. */
 export const cdnDirectory = (name, version) =>
   `${CDN_ORIGIN}/${shortName(name)}@${version}/`;
@@ -89,21 +131,49 @@ export const releaseManifest = (manifest) => {
 };
 
 /**
- * Lay `name` out in `stageRoot` from the built `libDir`: the release
- * package.json, lib/, the README, CHANGELOG, license and notices, and the
- * declarations an export reaches (the rest are removed).
+ * Lay `name` out in `stageRoot`: the release package.json; the built `libDir`
+ * as lib/, or for a package without a build the files its package.json
+ * lists; the README, CHANGELOG, license and notices; and the declarations an
+ * export reaches (the rest are removed).
  */
 export const stagePackage = ({ name, stageRoot, libDir }) => {
   const root = packageRoot(name);
-  const manifest = releaseManifest(readManifest(name));
+  const workspace = readManifest(name);
+  const manifest = releaseManifest(workspace);
   mkdirSync(stageRoot, { recursive: true });
   writeFileSync(
     path.join(stageRoot, "package.json"),
     `${JSON.stringify(manifest, null, 2)}\n`,
   );
+  if (!isBuilt(workspace)) {
+    for (const file of workspace.files ?? [])
+      cpSync(path.join(root, file), path.join(stageRoot, file), {
+        recursive: true,
+      });
+    for (const file of ["README.md", "THIRD_PARTY_NOTICES.md"])
+      if (existsSync(path.join(root, file)))
+        cpSync(path.join(root, file), path.join(stageRoot, file));
+    cpSync(
+      path.join(projectRoot, "LICENSE.md"),
+      path.join(stageRoot, "LICENSE.md"),
+    );
+    return { manifest, declarations: undefined };
+  }
+  // Only what package.json lists: a worker the entries inline, and the
+  // source maps, stay out.
+  const shipped = (workspace.files ?? []).filter((pattern) =>
+    pattern.startsWith("lib/"),
+  );
   cpSync(libDir, path.join(stageRoot, "lib"), {
     recursive: true,
-    filter: (source) => !source.endsWith(".map"),
+    filter: (source) => {
+      if (statSync(source).isDirectory()) return true;
+      const file = path
+        .join("lib", path.relative(libDir, source))
+        .split(path.sep)
+        .join("/");
+      return shipped.some((pattern) => path.matchesGlob(file, pattern));
+    },
   });
   for (const file of ["README.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md"])
     if (existsSync(path.join(root, file)))

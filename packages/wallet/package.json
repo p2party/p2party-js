@@ -48,7 +48,8 @@
   ],
   "scripts": {
     "test": "node --test tests/*.node.mjs",
-    "release:pack": "node ../../scripts/buildRelease.mjs"
+    "release:pack": "node ../../scripts/buildRelease.mjs",
+    "prepublishOnly": "node ../../scripts/refuseDirectPublish.mjs"
   },
   "dependencies": {
     "@noble/hashes": "2.4.0",

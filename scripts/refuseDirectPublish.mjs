@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
 console.error(
-  "Direct source-tree publishing is disabled. Run `npm run release:pack`, then publish the validated p2party-<version>.tgz with `--ignore-scripts`.",
+  "@p2party packages are not published to npm. Run `npm run release:pack -w @p2party/<name>`, then attach p2party-<name>-<version>.tgz and its .sha512 to the GitHub release <name>-v<version> (docs/releasing.md).",
 );
 process.exit(1);

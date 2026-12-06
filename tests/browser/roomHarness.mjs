@@ -16,11 +16,41 @@
  * Playwright is not an SDK dependency. Set PLAYWRIGHT_MODULE to an installed
  * copy's entry, for example `.../node_modules/playwright/index.mjs`.
  */
+import { readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { resolve } from "node:path";
 import process from "node:process";
 
 const root = resolve(import.meta.dir, "../..");
+
+/**
+ * A signaling server admits 10 knocks a minute from one address, in windows
+ * of a minute (p2party-server src/door/knockLimits.ts), and every page here
+ * knocks from 127.0.0.1. A run that starts within a minute of another's
+ * knocks shares that minute's budget: a knock past it is turned away
+ * (`doorBusy`) until the window ends, and a join measures the server's wait.
+ * Every page notes when it last knocked at a server, in a file per server
+ * that all runs of this harness share.
+ */
+const knockNote = (url) =>
+  resolve(
+    os.tmpdir(),
+    "p2party-harness-knock-" + new URL(url).host.replace(/[^\w.-]/gu, "_"),
+  );
+/** Wait until a minute after the last knock any run of this harness made at
+ * the signaling server `url`: this run's knocks then have the whole budget. */
+export async function knockWindow(url) {
+  let last = 0;
+  try {
+    last = Number(readFileSync(knockNote(url), "utf8")) || 0;
+  } catch {
+    // No knock yet.
+  }
+  const wait = last + 60_000 - Date.now();
+  if (wait <= 0) return;
+  console.error(`Waiting ${Math.ceil(wait / 1000)} s for the knock budget.`);
+  await Bun.sleep(wait);
+}
 
 /** The hosted stores of the fixture's pilot (tests/rooms/fixtures). */
 const STORES = [
@@ -286,6 +316,14 @@ export async function openHarness({ stores, mdns = false } = {}) {
             options.onRelayGrant?.(frame.result);
         } catch {
           entry.received.push("?");
+        }
+      });
+      socket.on("framesent", ({ payload }) => {
+        try {
+          if (JSON.parse(String(payload)).type === "doorKnock")
+            writeFileSync(knockNote(socket.url()), String(Date.now()));
+        } catch {
+          // Not a JSON frame.
         }
       });
       sockets.push(entry);

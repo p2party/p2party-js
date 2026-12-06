@@ -26,7 +26,13 @@
  */
 import assert from "node:assert/strict";
 import process from "node:process";
-import { cut, invite, openHarness, ready } from "./roomHarness.mjs";
+import {
+  cut,
+  invite,
+  knockWindow,
+  openHarness,
+  ready,
+} from "./roomHarness.mjs";
 
 const signal = process.env.P2PARTY_DOOR_SIGNAL ?? "ws://127.0.0.1:55601/ws";
 const operatorKey = "ed25519." + "A".repeat(43);
@@ -142,6 +148,12 @@ async function arrive(name, cpu, stall = false, shape = operatorLink) {
   const { id, host, hash } = await linkedRoom(undefined, shape);
   const guest = await guestOf(id, hash, { cpu, stall, shape });
   const result = await entered(guest);
+  // A knock the server turned away waits out the server's budget (see
+  // knockWindow): such a run measures that wait, not the join.
+  assert.ok(
+    guest.sockets.every((s) => !s.received.includes("doorBusy")),
+    `${name}: the server turned a knock away as busy`,
+  );
   assert.equal(result.entry, "admitted", String(result.detail));
   assert.equal(result.path, "link-door");
   guest.card = await guest.p.evaluate(() => window.room.contact);
@@ -172,6 +184,7 @@ async function revoked() {
   const guest = await guestOf(id, hash, { patienceMs: 3000 });
   const result = await entered(guest);
   assert.equal(result.entry, undefined);
+  assert.equal(result.error, "DoorAbsent");
   await Promise.all([host.context.close(), guest.context.close()]);
   return { error: result.error };
 }
@@ -221,6 +234,7 @@ async function withoutDoor() {
 }
 
 try {
+  await knockWindow(signal);
   report.withoutDoor = await withoutDoor();
   report.desktop = await arrive("desktop");
   report.production = await arrive(

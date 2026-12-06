@@ -7,7 +7,7 @@
 // `npm run release:pack` writes it (P2PARTY_RELEASE_TARBALL names another),
 // and must match its .sha512 file. A dry run's tarball (named
 // p2party-<package>-<version>.dry-run.tgz) is read only with --dry-run, and
-// so is one whose manifest names a URL outside https://github.com/p2party/.
+// so is one whose manifest names a dependency other than by exact version.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -16,9 +16,9 @@ import { fileURLToPath } from "node:url";
 
 import {
   DRY_RUN,
+  inexactDependencies,
   shortName,
   tarballName,
-  unreleasedUrls,
 } from "./releaseNames.mjs";
 
 const projectRoot = path.resolve(
@@ -66,13 +66,12 @@ export const readReleaseTarball = (tarball = releaseTarballPath()) => {
   const manifest = JSON.parse(
     readTarballFile(tarball, "package/package.json").toString("utf8"),
   );
-  const unreleased = unreleasedUrls(manifest);
-  if (
-    !DRY_RUN &&
-    (path.basename(tarball).endsWith(".dry-run.tgz") || unreleased.length > 0)
-  )
+  if (!DRY_RUN && path.basename(tarball).endsWith(".dry-run.tgz"))
+    throw new Error(`${tarball} was packed for a dry run: never uploaded`);
+  const inexact = inexactDependencies(manifest);
+  if (!DRY_RUN && inexact.length > 0)
     throw new Error(
-      `${tarball} was packed for a dry run${unreleased.length > 0 ? ` (it names ${unreleased.join(", ")})` : ""}: never uploaded`,
+      `${tarball} names ${inexact.join(", ")}, not by exact version: no release, never uploaded`,
     );
   const directory = `${shortName(manifest.name)}@${manifest.version}`;
   const assets = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" })

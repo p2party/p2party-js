@@ -42,10 +42,7 @@ export const PACKAGES = JSON.parse(
 // rules, live in releaseNames.mjs, which the CDN scripts read without the
 // build tooling.
 export * from "./releaseNames.mjs";
-import { shortName } from "./releaseNames.mjs";
-
-/** An exact version: 0.1.0 or 0.7.2-testnet.2, never a range. */
-export const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
+import { inexactDependencies, shortName } from "./releaseNames.mjs";
 
 /** A package with a `dist` script ships lib/; another ships its sources. */
 export const isBuilt = (manifest) => typeof manifest.scripts?.dist === "string";
@@ -103,17 +100,11 @@ export const releaseManifest = (manifest) => {
   delete released.scripts;
   delete released.devDependencies;
   released.exports = withoutSourceCondition(manifest.exports);
-  for (const [dependency, version] of Object.entries(
-    manifest.dependencies ?? {},
-  ))
-    if (
-      dependency.startsWith("@p2party/") &&
-      PACKAGES.includes(shortName(dependency)) &&
-      !EXACT_VERSION.test(version)
-    )
-      throw new Error(
-        `${manifest.name} names ${dependency} ${version}; a workspace dependency is an exact version`,
-      );
+  const inexact = inexactDependencies(manifest);
+  if (inexact.length > 0)
+    throw new Error(
+      `${manifest.name} names ${inexact.join(", ")}; a release names each dependency by its exact version`,
+    );
   return released;
 };
 

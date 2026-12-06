@@ -32,20 +32,7 @@ npm install @p2party/wallet
 
 Every version on npm is the tarball of its GitHub release (tag `wallet-v<version>`), byte for byte: npm's `dist.integrity` is the SHA-512 in the release's `.sha512` file, in base64 rather than hex.
 
-Until `@p2party/ledger-client` is on npm, the wallet names the GitHub release of its version 0.7.2-testnet.1 by URL. npm 12 installs a URL that a package names only when the application lists the same URL and its `.npmrc` sets `allow-remote=root`:
-
-```ini
-allow-remote=root
-```
-
-```json
-{
-  "dependencies": {
-    "@p2party/wallet": "0.1.0",
-    "@p2party/ledger-client": "https://github.com/p2party/p2party-server/releases/download/ledger-client-v0.7.2-testnet.1/p2party-ledger-client-0.7.2-testnet.1.tgz"
-  }
-}
-```
+The wallet names `@p2party/ledger-client` by its exact version on npm, 0.7.2-testnet.2, whose tarball is the one on its GitHub release in p2party-server (tag `ledger-client-v0.7.2-testnet.2`). npm installs it with the wallet.
 
 ## Size
 

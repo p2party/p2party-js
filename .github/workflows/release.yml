@@ -174,9 +174,9 @@ jobs:
           test -n "$PACKED_SHA512"
           test "$(sha512sum "$tarball" | cut -d ' ' -f 1)" = "$PACKED_SHA512"
           sha512sum --check --strict "${tarball}.sha512"
-          # A release names the packages it uses by version, and a URL only
-          # for a GitHub release of the p2party organization.
-          tar -xzOf "$tarball" package/package.json | jq -e '[.dependencies // {} | .[] | select(test("^[A-Za-z][A-Za-z0-9+.-]*:")) | select(startswith("https://github.com/p2party/") | not)] | length == 0' > /dev/null
+          # A release names each package it uses by its exact version:
+          # never a range, a URL or a dry run's local registry.
+          tar -xzOf "$tarball" package/package.json | jq -e '[.dependencies // {} | .[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$") | not)] | length == 0' > /dev/null
 
       # Releases are immutable: one that exists must hold exactly these two
       # files, and is never repaired.
@@ -248,6 +248,9 @@ jobs:
           test -n "$PACKED_SHA512"
           test "$(sha512sum "$tarball" | cut -d ' ' -f 1)" = "$PACKED_SHA512"
           sha512sum --check --strict "${tarball}.sha512"
+          # A release names each package it uses by its exact version:
+          # never a range, a URL or a dry run's local registry.
+          tar -xzOf "$tarball" package/package.json | jq -e '[.dependencies // {} | .[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$") | not)] | length == 0' > /dev/null
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

@@ -149,8 +149,8 @@ describe("the publish job", () => {
     }
   };
   const RELEASED = {
-    "@p2party/session":
-      "https://github.com/p2party/p2party-js/releases/download/session-v0.1.0/p2party-session-0.1.0.tgz",
+    "@p2party/session": "0.1.0",
+    "@p2party/ledger-client": "0.7.2-testnet.2",
   };
 
   const runCheck = (
@@ -199,7 +199,11 @@ describe("the publish job", () => {
     ).not.toBe(0);
   });
 
-  test("refuses a dry run's tarball, by its name or by its manifest", () => {
+  test("is the npm job's check, word for word", () => {
+    expect(named(npm, "Check the tarball and the tag")).toBe(check?.run ?? "");
+  });
+
+  test("refuses a dry run's tarball, and one naming a dependency inexactly", () => {
     expect(
       runCheck((dir) => {
         const digest = tarball(dir, RELEASED);
@@ -210,14 +214,16 @@ describe("the publish job", () => {
         return digest;
       }),
     ).not.toBe(0);
-    expect(
-      runCheck((dir) =>
-        tarball(dir, {
-          "@p2party/session":
-            "http://127.0.0.1:5873/p2party/p2party-js/releases/download/session-v0.1.0/p2party-session-0.1.0.tgz",
-        }),
-      ),
-    ).not.toBe(0);
+    for (const wanted of [
+      "http://127.0.0.1:5873/p2party/p2party-js/releases/download/session-v0.1.0/p2party-session-0.1.0.tgz",
+      "https://github.com/p2party/p2party-js/releases/download/session-v0.1.0/p2party-session-0.1.0.tgz",
+      "^0.1.0",
+      "0.1",
+      "latest",
+    ])
+      expect(
+        runCheck((dir) => tarball(dir, { "@p2party/session": wanted })),
+      ).not.toBe(0);
   });
 });
 

@@ -13,22 +13,24 @@
 //   package.json, lock, tsconfig.json, .npmrc or LICENSE.md differs from the
 //   commit or is untracked, before the build and again before packing; the
 //   staged files are the ones git tracks (packageStage.mjs);
-// - release order: each @p2party package it uses is released at the exact
-//   version it names (its tag exists here), and that package's folder has not
-//   changed since the tag, so the bytes a dependent installs are the ones it
-//   was tested against; a package of another repository not yet on npm is
-//   named by the URL of its GitHub release;
-// - each @p2party package it uses is on npm at that version, and npm's
-//   dist.integrity of it is the SHA-512 its GitHub release's .sha512 gives;
+// - release order: it names each package it uses by exact version; each
+//   @p2party package of this repository it uses is released at that version
+//   (its tag exists here), and that package's folder has not changed since
+//   the tag, so the bytes a dependent installs are the ones it was tested
+//   against;
+// - each @p2party package it uses, of this repository or of the one
+//   RELEASED_ELSEWHERE names, is on npm at that version, npm serves its
+//   tarball, and npm's dist.integrity of it is the SHA-512 its GitHub
+//   release's .sha512 gives;
 // - the documentation names no other released version of this package;
 // - @p2party/crypto: Node 26, Emscripten 7.0.1 and every source pin; the
 //   production WASM is compiled, its SRI written into the loader and the
 //   README, and its provenance and glue checked;
 // - the runtime modules import only their own files, Node built-ins and the
 //   packages they declare; only @p2party/crypto embeds the WASM pin;
-// - an application installs the package's dependencies from npm (a URL with
-//   allow-remote=root), each with that same SHA-512; every entry then loads by
-//   name, offline, and has its public names;
+// - an application installs the package's dependencies from npm, each
+//   @p2party one with that same SHA-512; every entry then loads by name,
+//   offline, and has its public names;
 //   @p2party/session also makes an identity offline and runs the standalone
 //   example;
 // - the tarball holds exactly the staged files, and its declarations
@@ -37,8 +39,8 @@
 // --dry-run rehearses a release: it writes p2party-<name>-<version>.dry-run.tgz
 // and its .sha512, which the release jobs and the CDN upload refuse. Only a
 // dry run may set P2PARTY_DRY_RUN_REGISTRY, a registry on this machine
-// (scripts/releaseMirror.mjs) that it reads in place of npm and of this
-// repository's GitHub release downloads (docs/releasing.md). The tarball
+// (scripts/releaseMirror.mjs) that it reads in place of npm and of the p2party
+// GitHub release downloads (docs/releasing.md). The tarball
 // itself is the same either way: it names its dependencies by version.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -65,9 +67,10 @@ import { validatePackageDeclarations } from "./packageDeclarations.mjs";
 import {
   DRY_RUN,
   EXACT_VERSION,
+  GITHUB,
   NPM_REGISTRY,
   PACKAGES,
-  RELEASE_REPOSITORY,
+  RELEASED_ELSEWHERE,
   cdnDirectory,
   dryRunRegistry,
   dryRunTarballName,
@@ -76,13 +79,11 @@ import {
   packageRoot,
   projectRoot,
   readManifest,
-  readReleaseUrl,
   releaseTag,
   releaseUrl,
   shortName,
   stagePackage,
   tarballName,
-  unreleasedUrls,
 } from "./packageStage.mjs";
 
 const require = createRequire(import.meta.url);
@@ -113,11 +114,11 @@ const sri = (bytes) =>
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\/]/gu, "\\$&");
 /** The registry this run reads: npm, or a dry run's on this machine. */
 const registry = dryRunRegistry() ?? NPM_REGISTRY;
-/** Where this run downloads a release asset: GitHub, or for this
- * repository's releases in a dry run, the dry run's registry. */
+/** Where this run downloads a release asset: GitHub, or in a dry run, the
+ * dry run's registry. */
 const downloaded = (url) =>
-  registry !== NPM_REGISTRY && url.startsWith(`${RELEASE_REPOSITORY}/`)
-    ? `${registry}${url.slice("https://github.com/".length)}`
+  registry !== NPM_REGISTRY && url.startsWith(`${GITHUB}/p2party/`)
+    ? `${registry}${url.slice(`${GITHUB}/`.length)}`
     : url;
 
 // ------------------------------------------------------------- the package
@@ -194,32 +195,25 @@ const dependencies = Object.entries(manifest.dependencies ?? {}).map(
     if (!dependency.startsWith("@p2party/"))
       return { name: dependency, version: wanted };
     const short = shortName(dependency);
-    if (PACKAGES.includes(short))
-      return {
-        name: dependency,
-        version: wanted,
-        workspace: short,
-        release: releaseUrl(dependency, wanted),
-      };
-    const release = readReleaseUrl(wanted);
-    if (!release || release.name !== dependency)
+    const workspace = PACKAGES.includes(short) ? short : undefined;
+    if (!workspace && !RELEASED_ELSEWHERE[short])
       fail(
-        `${manifest.name} names ${dependency} as ${wanted}, not as the URL of its GitHub release (https://github.com/p2party/<repository>/releases/download/<package>-v<version>/p2party-<package>-<version>.tgz)`,
+        `${manifest.name} uses ${dependency}, which neither this repository nor one RELEASED_ELSEWHERE names (scripts/releaseNames.mjs) releases`,
       );
     return {
       name: dependency,
-      version: release.version,
-      url: wanted,
-      release: wanted,
+      version: wanted,
+      workspace,
+      release: releaseUrl(dependency, wanted),
     };
   },
 );
 
 const assertReleaseOrder = () => {
   for (const dependency of dependencies) {
-    if (!dependency.url && !EXACT_VERSION.test(dependency.version))
+    if (!EXACT_VERSION.test(dependency.version))
       fail(
-        `${manifest.name} names ${dependency.name} ${dependency.version}; a release names each dependency exactly`,
+        `${manifest.name} names ${dependency.name} ${dependency.version}; a release names each dependency by its exact version`,
       );
     if (!dependency.workspace) continue;
     const workspaceVersion = readManifest(dependency.workspace).version;
@@ -323,7 +317,7 @@ const npmDist = (name, version) => {
  * the release's .sha512. Recorded for the install check.
  */
 const assertPublished = async () => {
-  const used = dependencies.filter(({ workspace }) => workspace);
+  const used = dependencies.filter(({ release }) => release);
   if (used.length > 0 && DRY_RUN && registry === NPM_REGISTRY)
     fail(
       "a dry run of a package that uses other @p2party packages reads them from a registry on this machine: set P2PARTY_DRY_RUN_REGISTRY (scripts/releaseMirror.mjs)",
@@ -711,9 +705,9 @@ const PUBLIC_NAMES = {
 
 /**
  * Install the package's dependencies the way an application does: from npm
- * by exact version (in a dry run, the @p2party ones from its registry), and
- * a URL with allow-remote=root. Each @p2party one must install as the
- * tarball checked against its GitHub release (assertPublished).
+ * by exact version (in a dry run, the @p2party ones from its registry). Each
+ * @p2party one must install as the tarball checked against its GitHub
+ * release (assertPublished).
  */
 const installDependencies = async (consumerRoot, stageRoot) => {
   writeFileSync(
@@ -726,7 +720,7 @@ const installDependencies = async (consumerRoot, stageRoot) => {
         dependencies: Object.fromEntries(
           dependencies.map((dependency) => [
             dependency.name,
-            dependency.url ?? dependency.version,
+            dependency.version,
           ]),
         ),
       },
@@ -736,12 +730,9 @@ const installDependencies = async (consumerRoot, stageRoot) => {
   );
   writeFileSync(
     path.join(consumerRoot, ".npmrc"),
-    [
-      `registry=${NPM_REGISTRY}`,
-      `@p2party:registry=${registry}`,
-      ...(dependencies.some(({ url }) => url) ? ["allow-remote=root"] : []),
-      "",
-    ].join("\n"),
+    [`registry=${NPM_REGISTRY}`, `@p2party:registry=${registry}`, ""].join(
+      "\n",
+    ),
   );
   if (dependencies.length > 0)
     run(npm, ["install", "--ignore-scripts", "--no-audit", "--no-fund"], {
@@ -1062,11 +1053,6 @@ try {
       fail("the packed README does not name this release's WASM");
   }
 
-  const unreleased = unreleasedUrls(released);
-  if (!DRY_RUN && unreleased.length > 0)
-    fail(
-      `the manifest names ${unreleased.join(", ")}, which no release can name`,
-    );
   const finalName = DRY_RUN
     ? dryRunTarballName(manifest.name, version)
     : packed.filename;

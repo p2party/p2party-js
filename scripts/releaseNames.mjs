@@ -14,7 +14,18 @@ export const GITHUB = "https://github.com";
 export const DRY_RUN = process.argv.includes("--dry-run");
 
 export const RELEASE_REPOSITORY = `${GITHUB}/p2party/p2party-js`;
+/**
+ * The repository whose GitHub releases carry each @p2party package that a
+ * package here uses and this repository does not hold. Its tags and assets
+ * are named as this repository's are.
+ */
+export const RELEASED_ELSEWHERE = {
+  "ledger-client": `${GITHUB}/p2party/p2party-server`,
+};
 export const NPM_REGISTRY = "https://registry.npmjs.org/";
+
+/** An exact version: 0.1.0 or 0.7.2-testnet.2, never a range or a URL. */
+export const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 
 /**
  * The local registry a dry run installs and looks up the @p2party packages
@@ -61,36 +72,19 @@ export const tarballName = (name, version) =>
 export const dryRunTarballName = (name, version) =>
   `p2party-${shortName(name)}-${version}.dry-run.tgz`;
 /**
- * The dependencies of a packed manifest that a release cannot name: a URL
- * other than a GitHub release of the p2party organization. The @p2party
- * packages of this repository are named by exact version; a URL names a
- * release of another p2party repository only until it is on npm.
+ * The dependencies of a manifest that a release cannot name, as "name
+ * wanted": a release names each package it uses by its exact version on npm,
+ * never a range or a URL.
  */
-export const unreleasedUrls = (manifest) =>
-  Object.values(manifest.dependencies ?? {}).filter(
-    (wanted) =>
-      /^[a-z][a-z0-9+.-]*:/iu.test(wanted) &&
-      !wanted.startsWith(`${GITHUB}/p2party/`),
-  );
-/** A package's GitHub release asset: its tarball (and, with .sha512 added,
- * the tarball's SHA-512). */
+export const inexactDependencies = (manifest) =>
+  Object.entries(manifest.dependencies ?? {})
+    .filter(([, wanted]) => !EXACT_VERSION.test(wanted))
+    .map(([dependency, wanted]) => `${dependency} ${wanted}`);
+/** A package's GitHub release asset, in this repository or the one
+ * RELEASED_ELSEWHERE names: its tarball (and, with .sha512 added, the
+ * tarball's SHA-512). */
 export const releaseUrl = (name, version) =>
-  `${RELEASE_REPOSITORY}/releases/download/${releaseTag(name, version)}/${tarballName(name, version)}`;
-/**
- * The release an @p2party URL names, in the form every p2party repository
- * releases with: https://github.com/p2party/<repository>/releases/download/
- * <package>-v<version>/p2party-<package>-<version>.tgz. Undefined for any
- * other URL.
- */
-export const readReleaseUrl = (url) => {
-  const match =
-    /^https:\/\/github\.com\/p2party\/([a-z0-9-]+)\/releases\/download\/([a-z0-9-]+)-v([0-9A-Za-z.+-]+)\/p2party-\2-\3\.tgz$/u.exec(
-      url,
-    );
-  return match
-    ? { repository: match[1], name: `@p2party/${match[2]}`, version: match[3] }
-    : undefined;
-};
+  `${RELEASED_ELSEWHERE[shortName(name)] ?? RELEASE_REPOSITORY}/releases/download/${releaseTag(name, version)}/${tarballName(name, version)}`;
 /** The CDN directory of one package version. */
 export const cdnDirectory = (name, version) =>
   `${CDN_ORIGIN}/${shortName(name)}@${version}/`;

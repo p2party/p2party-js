@@ -5,13 +5,14 @@
 //   node scripts/releaseMirror.mjs <folder> [port]
 //
 // <folder> holds the dry run's tarballs under their release names, as GitHub
-// serves them: <name>-v<version>/p2party-<name>-<version>.tgz and its .sha512.
-// On http://127.0.0.1:<port>/ (55870 by default, always above 5000) it
-// answers
+// serves them: <name>-v<version>/p2party-<name>-<version>.tgz and its .sha512,
+// for this repository's packages and for those of another p2party repository
+// (RELEASED_ELSEWHERE in releaseNames.mjs) alike. On
+// http://127.0.0.1:<port>/ (55870 by default, always above 5000) it answers
 // - GET /@p2party%2f<name>: the npm document of that package, one version
 //   per tarball, each with the dist.integrity of its bytes;
-// - GET /p2party/p2party-js/releases/download/<tag>/<file>: the release
-//   asset, the tarball or its .sha512;
+// - GET /p2party/<repository>/releases/download/<tag>/<file>: the release
+//   asset, the tarball or its .sha512, at the path of its GitHub release;
 // and nothing else. Point a dry run at it with
 // P2PARTY_DRY_RUN_REGISTRY=http://127.0.0.1:<port>/ and --dry-run.
 import { createHash } from "node:crypto";
@@ -19,11 +20,16 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 
+import {
+  GITHUB,
+  releaseTag,
+  releaseUrl,
+  tarballName,
+} from "./releaseNames.mjs";
 import { readTarballFile } from "./releaseTarball.mjs";
 
-const PATH_PREFIX = "/p2party/p2party-js/releases/download/";
-
-/** Each tarball of the folder: its tag, file name, manifest and bytes. */
+/** Each release tarball of the folder (one under its release tag and name):
+ * its manifest and bytes. */
 export const mirroredReleases = (folder) =>
   readdirSync(folder)
     .filter((tag) => statSync(path.join(folder, tag)).isDirectory())
@@ -40,18 +46,30 @@ export const mirroredReleases = (folder) =>
             ),
             bytes: readFileSync(tarball),
           };
-        }),
+        })
+        .filter(
+          ({ manifest, file }) =>
+            releaseTag(manifest.name, manifest.version) === tag &&
+            tarballName(manifest.name, manifest.version) === file,
+        ),
     );
+
+/** The release assets a GitHub path names: <tag>/<tarball>, and .sha512. */
+const RELEASE_PATH =
+  /^\/p2party\/[a-z0-9-]+\/releases\/download\/(([a-z0-9-]+)-v([0-9A-Za-z.+-]+))\/(p2party-\2-\3\.tgz(?:\.sha512)?)$/u;
 
 /** The npm document of `name`, with its tarballs served from `origin`. */
 export const packument = (folder, name, origin) => {
   const versions = {};
-  for (const { tag, file, manifest, bytes } of mirroredReleases(folder))
+  for (const { manifest, bytes } of mirroredReleases(folder))
     if (manifest.name === name)
       versions[manifest.version] = {
         ...manifest,
         dist: {
-          tarball: `${origin}${PATH_PREFIX}${tag}/${file}`,
+          tarball: releaseUrl(manifest.name, manifest.version).replace(
+            GITHUB,
+            origin,
+          ),
           integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`,
         },
       };
@@ -84,16 +102,14 @@ export const serveMirror = (folder, port) => {
         ? send(200, "application/json", JSON.stringify(document))
         : send(404, "application/json", '{"error":"Not found"}');
     }
-    if (pathname.startsWith(PATH_PREFIX)) {
-      const [tag, file, ...rest] = pathname
-        .slice(PATH_PREFIX.length)
-        .split("/");
-      const asset = path.join(folder, tag ?? "", file ?? "");
+    // Only at the path GitHub serves it from: a package's own repository.
+    const release = RELEASE_PATH.exec(pathname);
+    if (release) {
+      const [, tag, short, version, file] = release;
+      const asset = path.join(folder, tag, file);
       if (
-        rest.length === 0 &&
-        /^[a-z0-9-]+-v[0-9A-Za-z.+-]+$/u.test(tag ?? "") &&
-        /^p2party-[a-z0-9-]+-[0-9A-Za-z.+-]+\.tgz(?:\.sha512)?$/u.test(
-          file ?? "",
+        `${GITHUB}${pathname}`.startsWith(
+          releaseUrl(`@p2party/${short}`, version),
         ) &&
         existsSync(asset)
       )

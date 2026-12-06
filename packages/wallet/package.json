@@ -57,7 +57,7 @@
   },
   "dependencies": {
     "@noble/hashes": "2.4.0",
-    "@p2party/ledger-client": "https://github.com/p2party/p2party-server/releases/download/ledger-client-v0.7.2-testnet.1/p2party-ledger-client-0.7.2-testnet.1.tgz",
+    "@p2party/ledger-client": "0.7.2-testnet.2",
     "jose": "6.3.0",
     "qr": "0.7.2"
   },

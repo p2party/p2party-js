@@ -24,9 +24,9 @@ A package names each `@p2party` package it uses by its exact version on npm (`"@
 
 Only the packages that changed get a new version. When a package changes, every package that uses it moves to the new version and is released after it. In the repository npm links the workspaces.
 
-`npm run release:pack` refuses a package when a package it uses is not released at the version it names: no tag here, a folder changed since that tag, not on npm at that version, or on npm with other bytes than its GitHub release (npm's `dist.integrity` against the release's `.sha512`). The package would ship against bytes nobody tested.
+`npm run release:pack` refuses a package when a package it uses is not released at the version it names: no tag here, a folder changed since that tag, not on npm at that version, on npm with other bytes than its GitHub release (npm's `dist.integrity` against the release's `.sha512`), or listed on npm with its tarball not served yet. The package would ship against bytes nobody tested. It refuses a range or a URL for any dependency.
 
-The wallet names `@p2party/ledger-client` by the URL of its GitHub release (0.7.2-testnet.1) until that package's version 0.7.2-testnet.2 is on npm; npm 12 installs a URL only with `allow-remote=root`, which this repository's `.npmrc` sets for that reason alone.
+A package of another p2party repository is checked against that repository's GitHub release, named in `RELEASED_ELSEWHERE` in `scripts/releaseNames.mjs`: the wallet's `@p2party/ledger-client` 0.7.2-testnet.2 against the release `ledger-client-v0.7.2-testnet.2` of p2party-server.
 
 ## The repository's settings
 

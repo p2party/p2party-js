@@ -269,23 +269,26 @@ describe("release:pack reads the packages it uses from npm", () => {
   let folder: string;
   let server: { close: () => void };
 
-  /** A tarball of `name` 0.1.0 under its release name, with a .sha512 of
-   * `claimed` bytes (its own by default). */
-  const release = (name: string, claimed?: string) => {
-    const tag = join(folder, `${name}-v0.1.0`);
+  /** A tarball of `name` at `version` under its release name, with a
+   * .sha512 of `claimed` bytes (its own by default). */
+  const release = (name: string, claimed?: string, version = "0.1.0") => {
+    const tag = join(folder, `${name}-v${version}`);
     const tree = join(work, `tree-${name}`);
     mkdirSync(join(tree, "package"), { recursive: true });
     writeFileSync(
       join(tree, "package", "package.json"),
-      JSON.stringify({ name: `@p2party/${name}`, version: "0.1.0" }),
+      JSON.stringify({ name: `@p2party/${name}`, version }),
     );
     mkdirSync(tag, { recursive: true });
-    const file = join(tag, `p2party-${name}-0.1.0.tgz`);
+    const file = join(tag, `p2party-${name}-${version}.tgz`);
     execFileSync("tar", ["-czf", file, "-C", tree, "package"]);
     const digest = createHash("sha512")
       .update(claimed ?? readFileSync(file))
       .digest("hex");
-    writeFileSync(`${file}.sha512`, `${digest}  p2party-${name}-0.1.0.tgz\n`);
+    writeFileSync(
+      `${file}.sha512`,
+      `${digest}  p2party-${name}-${version}.tgz\n`,
+    );
   };
 
   beforeAll(async () => {
@@ -330,6 +333,34 @@ describe("release:pack reads the packages it uses from npm", () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toMatch(
       /holds @p2party\/protocol 0\.1\.0 as sha512-\S+, but its GitHub release's \.sha512 is sha512-/u,
+    );
+    expect(result.stdout).not.toContain("[3/7]");
+  });
+
+  test("a dependency of another repository is checked against that repository's release", async () => {
+    // The wallet uses @p2party/ledger-client, released from p2party-server:
+    // the mirror serves a release asset only at its own repository's path.
+    const wanted = (
+      JSON.parse(
+        readFileSync(join(clone, "packages/wallet/package.json"), "utf8"),
+      ) as { dependencies: Record<string, string> }
+    ).dependencies["@p2party/ledger-client"]!;
+    expect(wanted).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u);
+    release("ledger-client", "another tarball", wanted);
+    const asset = `releases/download/ledger-client-v${wanted}/p2party-ledger-client-${wanted}.tgz.sha512`;
+    expect(
+      (await fetch(`${registry}p2party/p2party-server/${asset}`)).status,
+    ).toBe(200);
+    expect((await fetch(`${registry}p2party/p2party-js/${asset}`)).status).toBe(
+      404,
+    );
+    const result = await releasePack("wallet", ["--dry-run"], registry);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(
+      new RegExp(
+        `holds @p2party/ledger-client ${wanted.replaceAll(".", "\\.")} as sha512-\\S+, but its GitHub release's \\.sha512 is sha512-`,
+        "u",
+      ),
     );
     expect(result.stdout).not.toContain("[3/7]");
   });

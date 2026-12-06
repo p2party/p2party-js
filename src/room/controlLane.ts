@@ -1,6 +1,26 @@
 import type { P2PartySession } from "../session";
 
 /**
+ * A control record carried another number than the next one. `got` above
+ * `expected`: records the sender numbered did not arrive before it (skipped,
+ * or reordered); below: a record arrived twice. `lastSent` is the number of
+ * the last record this end sealed on the lane, -1 before its first: what it
+ * had sent the other way when the order broke.
+ */
+export class ControlRecordOutOfOrder extends Error {
+  constructor(
+    readonly got: number,
+    readonly expected: number,
+    readonly lastSent: number,
+  ) {
+    super(
+      `A control record is out of order: got ${got}, expected ${expected}, last sent ${lastSent}.`,
+    );
+    this.name = "ControlRecordOutOfOrder";
+  }
+}
+
+/**
  * An unpadded lane beside a session's uniform cells: short records under
  * AES-256-GCM keys the session exports, one per direction, with the record's
  * sequence number as its nonce. The receiver accepts only the next number,
@@ -82,7 +102,8 @@ export class ControlLane {
     const seq = new DataView(record.buffer, record.byteOffset + 1, 4).getUint32(
       0,
     );
-    if (seq !== this.received) throw Error("A control record is out of order.");
+    if (seq !== this.received)
+      throw new ControlRecordOutOfOrder(seq, this.received, this.sent - 1);
     const plain = new Uint8Array(
       await crypto.subtle.decrypt(
         this.params(seq),

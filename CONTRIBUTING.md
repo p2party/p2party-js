@@ -12,9 +12,9 @@ TypeScript 7 compiler. Rollup and ESLint use the TypeScript 6 JavaScript API.
 ```sh
 git clone --recurse-submodules https://github.com/p2party/p2party-js.git
 cd p2party-js
-git -C libsodium fetch --depth=1 origin 05de1ce8088d4281a6264800070baf4ddf17b6a4
+git -C packages/crypto/libsodium fetch --depth=1 origin 05de1ce8088d4281a6264800070baf4ddf17b6a4
 npm ci
-npm run predist
+npm run build:wasm
 npm run check
 ```
 

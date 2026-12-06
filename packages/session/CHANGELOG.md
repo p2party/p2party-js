@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to `@p2party/session` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
+
+## [0.1.0]
+
+The first release as a package of its own. Nothing on the wire or in storage changes against `p2party` 0.24.1: an identity stored by 0.24.1 opens as it was.
+
+- The session of the `p2party` SDK (`p2party/session` in 0.24.1), released on its own, with the former main entry `p2party` as `./identity` and the contact verifier as `./contact-verifier`.
+- What 0.24.1's `p2party/session` exported from other layers is now exported there only:
+  - `@p2party/protocol`: `PROTOCOL_VERSION`, `WIRE_CHUNK_FRAME_LEN`, `DOOR_PROTOCOL_VERSION`, `readServerDescriptor`, `relayAddresses`, `canonicalIp`, and the types `ServerDescriptor` and `DirectoryRoles`;
+  - `@p2party/net`: `loadDirectory`, `pick`, `pickForRoom`, `roomInstanceScore`, `solveAdmissionWork`, the relay grants (`createSeatRelayIssuer`, `createSignalingRelayIssuer`, `handleRelayReply`, `readRelayGrant`, `relayElapsedMs`, `retryRelayReturn`, `RelayRefusal`, `HOSTED_RELAY_LIFETIME_MS`), the ICE helpers (`directIceConfiguration`, `hasRelayCandidate`, `observeIceConnection`, `selectedIcePair`, `throughRelay`) and their types;
+  - `@p2party/rooms`: the group envelopes (`createGroupEnvelopes`, `GroupEnvelopeUnknownKey`, `GROUP_ENVELOPE_SUITE`) and the words-and-PIN door keys (`createOneRoomDoor`, `deriveOneRoomDoor`, `oneRoomLocator`, `oneRoomLocatorCommitment`, `ONE_ROOM_KEY_DOMAIN`);
+  - `@p2party/crypto`: `setWasmSourceUrl`, which `./identity` also exports.
+- The type `RoomPqMode` is now `PqMode`. A session given an unknown post-quantum mode or ratchet root suite throws `pqMode: unsupported PQ mode` or `pqMode: unsupported ratchet root suite`, no longer `roomPolicy: …`.
+- `purge` moves to `@p2party/rooms`, which knows what the rooms store. `./identity` keeps `purgeIdentity` and adds `purgeStorage(targets)`, which deletes the identity and the stores a package names.
+- The identity database worker starts on the first database call. Importing `./identity` in Node threw `Worker is not defined`; it now loads, and each database call there rejects with `DatabaseWorkerError`, which takes an optional `{ cause }`. A page that never touches the identity starts no worker.
+- `p2party.VERSION` of `./identity` is this package's version.
+- ES modules only: the CommonJS builds of 0.24.1's `p2party` and `p2party/session`, and its script-tag bundle `p2party.min.js`, have no successor.

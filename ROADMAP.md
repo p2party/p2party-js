@@ -14,7 +14,7 @@ Citation numbers refer to [docs/references.md](docs/references.md).
 ## Where things stand
 
 In 0.24 the named-room mesh, which used signaling protocol 7, is
-removed: the signaling server's door release refuses protocol 7. Rooms are `p2party/room`,
+removed: the signaling server's door release refuses protocol 7. Rooms are `@p2party/rooms`,
 on signaling protocol 8, and the main `p2party` entry keeps only the account
 identity, its backup and the purges. The record below of the mesh's recovery
 and measurements describes that removed stack.
@@ -47,18 +47,18 @@ EVM execution and mainnet monetary rules remain separate design work. [Testnet g
   `3DH ‖ ML-KEM`, or `CPace-ISK ‖ 3DH ‖ ML-KEM` in a PIN room — expanded under
   a domain separator that names the mode and the ML-KEM parameter set. It is
   not an XOR, and it is deliberately not X-Wing: see the comment and
-  `hybridKdfDomain` in `src/session/handshakeCore.ts`. Three chained
+  `hybridKdfDomain` in `packages/session/src/handshakeCore.ts`. Three chained
   confirmation flights and a per-edge Double Ratchet follow;
 - identity anchoring — a session authenticates its peer against the identity
   key the caller supplies (`peerIdentityEd25519PublicKey` in
-  `p2party/session`). The SDK has no automatic trust-on-first-use store;
+  `@p2party/session`). The SDK has no automatic trust-on-first-use store;
 - sparse post-quantum healing — the OFFER/ADVANCE/ACK epoch exchange, with
   persist-before-dispatch and application traffic blocked mid-exchange;
-- rooms kept by their members (`p2party/room`): every text and file sealed for
+- rooms kept by their members (`@p2party/rooms`): every text and file sealed for
   one recipient, every file chunk checked against its author's signed root,
   and a words-and-PIN door on a signaling server that speaks protocol 8 (see
   [design and wire](docs/one-room.md));
-- a store-free `p2party/session` API for non-browser transports.
+- a store-free `@p2party/session` API for non-browser transports.
 
 ## Near term
 
@@ -135,15 +135,14 @@ covers the presence board, pairwise inboxes, tiers, and release gates. An
 annotated bibliography of the verified prior art behind it is maintained
 alongside the spec but is not published in this repository.
 
-It also has code. `src/rendezvous/` holds 31 modules and roughly 21,000
-lines with 29 test files behind them — the operation codec, admission policy,
-presence projection, carrier envelope and derivations. None of it is exported
-from `src/entries/index.ts`, and the package uses one helper of it, a bounded body
-reader (`boundedWindowBytes`). So: implemented components, unwired, held
-behind the spec's own release gates rather than behind missing code.
+It also has code. `packages/rendezvous/` holds the operation codec, admission
+policy, presence projection, carrier envelope and derivations, with their
+tests. It is its own package, `@p2party/rendezvous`, and no other package uses
+it. So: implemented components, unwired, held behind the spec's own release
+gates rather than behind missing code.
 
 Since September 2026 those components have also been shown to fit together. A
-flagged prototype in a further directory, `src/rendezvous/`, runs
+flagged prototype in the same package runs
 two headless browsers that share nothing but a 32-byte room capability against
 two store processes with no signaling server anywhere in the test: presence and
 the four pair flights are carried blind, a WebRTC edge opens from the exchanged

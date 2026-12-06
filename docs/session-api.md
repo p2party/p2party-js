@@ -1,6 +1,6 @@
 # Store-free session API
 
-`p2party/session` exposes protocol-v4 without IndexedDB, OPFS, WebRTC,
+`@p2party/session` exposes protocol-v4 without IndexedDB, OPFS, WebRTC,
 signaling, `window`, or `localStorage`. It still requires WebCrypto,
 WebAssembly, secure identity storage, and a transport supplied by the
 application.
@@ -12,9 +12,7 @@ import {
   createSession,
   generateSessionIdentity,
   restoreSession,
-  PROTOCOL_VERSION,
   SessionReplayError,
-  WIRE_CHUNK_FRAME_LEN,
   type CreateSessionOptions,
   type EncryptedSessionMessage,
   type GenerateSessionIdentityOptions,
@@ -27,22 +25,24 @@ import {
   type SessionChannelBinding,
   type SessionControlOutput,
   type SessionCryptoOptions,
-} from "p2party/session";
+} from "@p2party/session";
 ```
+
+The wire constants (`PROTOCOL_VERSION`, `WIRE_CHUNK_FRAME_LEN`) and the descriptor rules are in `@p2party/protocol`, and the network clients below in `@p2party/net`; in `p2party` 0.24.1 all three were part of `p2party/session`.
 
 ## Introduction and relay admission
 
-The same entry point exports `solveAdmissionWork(challenge, { signal })`. It returns the signed challenge string and a 16-digit hexadecimal nonce. The solver uses native WebCrypto SHA-512 and accepts an abort signal while searching. It searches in a worker of its own (made from a blob URL, so a page's `worker-src` must allow `blob:`), which the signal terminates; where there is no worker (Node) or one cannot start, it searches on the calling thread and gives the event loop a turn every 8 ms. Chromium resolves a digest without such a turn, so a search on the page used to hold it for the whole search, up to 1.7 s at 19 bits on a desktop.
+`@p2party/net` exports `solveAdmissionWork(challenge, { signal })`. It returns the signed challenge string and a 16-digit hexadecimal nonce. The solver uses native WebCrypto SHA-512 and accepts an abort signal while searching. It searches in a worker of its own (made from a blob URL, so a page's `worker-src` must allow `blob:`), which the signal terminates; where there is no worker (Node) or one cannot start, it searches on the calling thread and gives the event loop a turn every 8 ms. Chromium resolves a digest without such a turn, so a search on the page used to hold it for the whole search, up to 1.7 s at 19 bits on a desktop.
 
-`createSeatRelayIssuer({ storeOrigin, seat })` binds a relay grant to the primary store that issued this introduction. After direct ICE fails, call `requestRelay({ signal })` for TURN URLs and credentials. Keep the grant in memory and call `returnRelay(grant, { signal })` on that issuer once both peers confirm delivery over their direct path. The application supplies the authenticated channel for ICE renegotiation. A scheduled-cover session waits for direct connectivity.
+Its `createSeatRelayIssuer({ storeOrigin, seat })` binds a relay grant to the primary store that issued this introduction. After direct ICE fails, call `requestRelay({ signal })` for TURN URLs and credentials. Keep the grant in memory and call `returnRelay(grant, { signal })` on that issuer once both peers confirm delivery over their direct path. The application supplies the authenticated channel for ICE renegotiation. A scheduled-cover session waits for direct connectivity.
 
 ## Server directory
 
-`loadDirectory(origins, signal?)` fetches the signed descriptor from each selected HTTPS origin. It checks the origin, the operator’s Ed25519 signature, the protocol version and the issue time. Requests omit credentials and referrers. Entries with invalid signatures, expired timestamps or failed requests are skipped. The returned `peers` list contains suggestions that the caller can present for selection.
+`loadDirectory(origins, signal?)`, from `@p2party/net`, fetches the signed descriptor from each selected HTTPS origin. It checks the origin, the operator’s Ed25519 signature, the protocol version and the issue time. Requests omit credentials and referrers. Entries with invalid signatures, expired timestamps or failed requests are skipped. The returned `peers` list contains suggestions that the caller can present for selection.
 
 `pickForRoom(directory, "signal", locator, down?)` ranks the signal-role entries for one room by SHA-512 rendezvous hashing over the locator, each origin and its operator key, highest score first, once per origin and without the origins in `down`. Every member and arrival that knows the locator reaches the same instance; removing one instance moves only the rooms that ranked it first.
 
-`pick(directory, "introduce")` selects up to two origins offering introductions. It prefers different signing keys and sets `sameOperator` when every selected entry uses one key. An operator can control several keys. Other roles default to one result. Pass `{ distinctOperators, prefer }` to change the requested count and origin preference. `readServerDescriptor(value, origin, now?)` verifies an individual descriptor and returns `undefined` when it fails verification. A descriptor names signaling protocol 8, the door's (`DOOR_PROTOCOL_VERSION`), which is the only one p2party-server speaks. Its relay role names the relay's public addresses (`addresses`: one to four distinct IPs, IPv4 in dotted decimal, IPv6 in lower-case RFC 5952 form, with no brackets, zone or IPv4-mapped form); `relayAddresses(value)` is that rule, and a descriptor that breaks it is refused.
+`pick(directory, "introduce")` selects up to two origins offering introductions. It prefers different signing keys and sets `sameOperator` when every selected entry uses one key. An operator can control several keys. Other roles default to one result. Pass `{ distinctOperators, prefer }` to change the requested count and origin preference. `readServerDescriptor(value, origin, now?)`, from `@p2party/protocol`, verifies an individual descriptor and returns `undefined` when it fails verification. A descriptor names signaling protocol 8, the door's (`DOOR_PROTOCOL_VERSION`), which is the only one p2party-server speaks. Its relay role names the relay's public addresses (`addresses`: one to four distinct IPs, IPv4 in dotted decimal, IPv6 in lower-case RFC 5952 form, with no brackets, zone or IPv4-mapped form); `relayAddresses(value)` is that rule, and a descriptor that breaks it is refused.
 
 ## Confirmed messages and room controls
 
@@ -72,7 +72,7 @@ The codec checks the complete file’s SHA-512 and returns a browser `File` afte
 
 A live pair session's `exportSecret(label)` derives 64 bytes from its handshake exporter for records that travel beside the uniform cells; `SESSION_CELL_PLAINTEXT_BYTES` (61,912) is what one cell carries.
 
-Group envelopes, which a room seals each text and file key with, are part of `p2party/room`: [End-to-end group envelopes](room-api.md#end-to-end-group-envelopes).
+Group envelopes, which a room seals each text and file key with, are part of `@p2party/rooms`: [End-to-end group envelopes](room-api.md#end-to-end-group-envelopes).
 
 ## Complete Node/Bun example
 
@@ -87,11 +87,11 @@ import {
   generateSessionIdentity,
   restoreSession,
   type HandshakeTransport,
-} from "p2party/session";
+} from "@p2party/session";
 
 const require = createRequire(import.meta.url);
 const wasmBinary = Uint8Array.from(
-  await readFile(require.resolve("p2party/libcrypto.wasm")),
+  await readFile(require.resolve("@p2party/crypto/libcrypto.wasm")),
 );
 const cryptoOptions = { wasmBinary };
 
@@ -229,9 +229,8 @@ do not round-trip as bytes. One compact message-delimited codec is a 73-byte
 header followed by the fixed-size frames:
 
 ```ts
-import type { EncryptedSessionMessage } from "p2party/session";
-
-import { PROTOCOL_VERSION, WIRE_CHUNK_FRAME_LEN } from "p2party/session";
+import { PROTOCOL_VERSION, WIRE_CHUNK_FRAME_LEN } from "@p2party/protocol";
+import type { EncryptedSessionMessage } from "@p2party/session";
 
 const MAGIC = Uint8Array.of(0x50, 0x32, 0x50, 0x45); // "P2PE"
 const ROOT_BYTES = 64;
@@ -454,10 +453,10 @@ not acknowledge the message, stop retransmitting it, or mark it delivered
 because of this error. Use your own delivery record for that, and treat the
 error as a frame to drop.
 
-Check `error.name` rather than `instanceof`. The `p2party` and
-`p2party/session` entry points are separate bundles, each with its own copy of
-the class, so `instanceof` fails when the session came from the other entry
-point. `name` is always `"SessionReplayError"`.
+Check `error.name` rather than `instanceof`. An application that ends up with
+two versions of `@p2party/session` holds two copies of the class, and
+`instanceof` fails when the session came from the other one. `name` is always
+`"SessionReplayError"`.
 
 ```ts
 try {
@@ -482,7 +481,7 @@ The session owns the state machine; the caller owns scheduling and transport.
 The browser SDK separately coordinates queued scheduled producers with epoch
 changes, persists per-recipient chunk receipts, and implements WebRTC pause and
 CANCEL controls. Those transport/outbox services are not part of
-`p2party/session`. A session integrator must coordinate its own pending output
+`@p2party/session`. A session integrator must coordinate its own pending output
 and recovery when `pqEpoch` changes; the session does not selectively resend
 previously returned frames or interpret cover receipt subtypes. See the
 [wire format](wire-format.md#scheduled-control-cells--65490-bytes) for the browser
@@ -568,12 +567,12 @@ interface SessionCryptoOptions {
 ```
 
 Supplying bytes is the reproducible, offline-safe path. Resolve the exported
-`p2party/libcrypto.wasm` package subpath or pin a self-hosted copy from the same
-release.
+`@p2party/crypto/libcrypto.wasm` package subpath or pin a self-hosted copy from
+the same release.
 
 Omitting `wasmBinary` does not always mean a network call. On Node and Bun the
-loader reads this release's WASM from the installed package — the file next to
-the bundle — and hashes it against the build-pinned SHA-512 before use, so an
+loader reads its own release's WASM from the installed `@p2party/crypto` — the
+file next to its module — and hashes it against the build-pinned SHA-512 before use, so an
 offline or air-gapped install needs no configuration. It falls back to the
 immutable versioned p2party CDN artifact, under the same SRI, only when that
 read fails or the digest does not match. In a browser, where there is no

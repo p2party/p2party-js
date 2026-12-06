@@ -9,9 +9,10 @@ For the full research treatment — including a per-claim novelty assessment and
 
 ## 1. Cryptographic dependencies
 
-These are compiled into the shipped `libcrypto.wasm` or bundled into the
-package. Licences and notices are reproduced in
-[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+These are compiled into the `libcrypto.wasm` of `@p2party/crypto` or bundled
+into a package. Licences and notices are reproduced in the notices of
+[`@p2party/crypto`](../packages/crypto/THIRD_PARTY_NOTICES.md) and
+[`@p2party/session`](../packages/session/THIRD_PARTY_NOTICES.md).
 
 | Project                 | Used for                                                                                        | Link                                                                                       |
 | ----------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -20,9 +21,9 @@ package. Licences and notices are reproduced in
 | Emscripten              | Compiles the C cryptography to the pinned WASM module                                           | [emscripten.org](https://emscripten.org/)                                                  |
 | BIP-39 English wordlist | The 2,048 words only, shared by room invites and identity recovery phrases — see the note below | [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039/bip-0039-wordlists.md)       |
 
-`src/crypto/wordlist.json` is the BIP-39 English list, and that is the whole
+`packages/crypto/src/wordlist.json` is the BIP-39 English list, and that is the whole
 extent of the relationship. The identity recovery phrase
-(`src/crypto/mnemonic.ts`) draws its words from it but does **not** use
+(`packages/crypto/src/mnemonic.ts`) draws its words from it but does **not** use
 BIP-39 checksum semantics: it takes 128–512 bits of entropy (12–48 words),
 checksums with the leading bits of SHA-512, and derives its seed with argon2id
 rather than PBKDF2-HMAC-SHA512. This is the phrase

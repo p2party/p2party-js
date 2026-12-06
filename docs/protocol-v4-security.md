@@ -1,6 +1,6 @@
 # Protocol-v4 security boundary
 
-This document describes peer wire protocol 4: the handshake and message protection of `p2party/session`, which the rooms of `p2party/room` run on every link between two members. It records the implemented checks and their limits. What a room adds on top (per-recipient envelopes, signed file roots, the door) and what each party of a room learns are in [One room](one-room.md). Independent review of the combined message exchange remains open.
+This document describes peer wire protocol 4: the handshake and message protection of `@p2party/session`, which the rooms of `@p2party/rooms` run on every link between two members. It records the implemented checks and their limits. What a room adds on top (per-recipient envelopes, signed file roots, the door) and what each party of a room learns are in [One room](one-room.md). Independent review of the combined message exchange remains open.
 
 The named rooms of earlier releases, their WebRTC mesh on signaling protocol 5 to 7, their durable outbox and their scheduled cover were removed in 0.24.0.
 
@@ -56,7 +56,7 @@ A room keeps each link's ratchet roots, chain keys, skipped message keys and
 sparse-PQ state in memory. A reload or replacement link performs a fresh
 authenticated handshake. The browser database keeps only the account identity;
 its upgrade removes everything earlier releases stored. Applications using the
-store-free `p2party/session` API can export and restore a generic pair session until they adopt a confirmed message channel. A replacement confirmed channel requires fresh authentication.
+store-free `@p2party/session` API can export and restore a generic pair session until they adopt a confirmed message channel. A replacement confirmed channel requires fresh authentication.
 
 Each chunk frame is exactly 65,490 bytes:
 
@@ -150,12 +150,12 @@ sees the identities that connect and controls availability.
 | Status                    | Boundary in 0.24.1                                                                                                                                                                                                                                |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Shipped                   | Protocol-v4 hybrid 3DH + policy-fixed ML-KEM-512/768/1024 bootstrap; optional CPace PIN; chained triple confirmation; per-edge Double Ratchet; fixed message cells; sparse post-quantum healing; store-free `createSession()`/`restoreSession()`. |
-| Shipped, on top           | Rooms kept by their members (`p2party/room`): per-recipient envelopes, signed file roots, the words-and-PIN door and the link's door. See [One room](one-room.md).                                                                                |
+| Shipped, on top           | Rooms kept by their members (`@p2party/rooms`): per-recipient envelopes, signed file roots, the words-and-PIN door and the link's door. See [One room](one-room.md).                                                                              |
 | Research/design direction | Server-blind rendezvous beyond the two-store introduction; group state beyond pairwise links; machine-checked formal analysis comparable in scope to PQXDH work.                                                                                  |
 
 ## Deployment obligations
 
-Applications using `p2party/session` own several security-critical jobs:
+Applications using `@p2party/session` own several security-critical jobs:
 
 - authenticate or explicitly TOFU-pin peer Ed25519 keys;
 - bind the session to a real transport context and route handshake frames

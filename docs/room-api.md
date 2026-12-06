@@ -1,6 +1,6 @@
-# Peer-hosted rooms: `p2party/room`
+# Peer-hosted rooms: `@p2party/rooms`
 
-`p2party/room` is the room that its members keep. It holds a certified rolling member list, seats that pause on an observed disconnect, per-recipient envelopes, recovery through members and a send window. Doors into a room are carriers: an invitation link, an introduction through hosted or operator stores, a volunteer, or a manual exchange of codes.
+`@p2party/rooms` is the room that its members keep. It holds a certified rolling member list, seats that pause on an observed disconnect, per-recipient envelopes, recovery through members and a send window. Doors into a room are carriers: an invitation link, an introduction through hosted or operator stores, a volunteer, or a manual exchange of codes.
 
 The module runs in browsers. It uses `RTCPeerConnection`, `localStorage`, `sessionStorage` and IndexedDB, and it imports nothing from React or from a ledger.
 
@@ -9,7 +9,7 @@ The module runs in browsers. It uses `RTCPeerConnection`, `localStorage`, `sessi
 The application supplies what belongs to it. Call `configureRoom` once at startup, before a transport, invitation or introduction is used. The module reads each value when it needs it, so import order does not matter. Later calls merge into the earlier configuration.
 
 ```ts
-import { configureRoom } from "p2party/room";
+import { configureRoom } from "@p2party/rooms";
 
 configureRoom({
   // The libcrypto.wasm bytes, integrity-checked by the application.
@@ -72,14 +72,14 @@ The membership, delivery, liveness and envelope records (`rollingGroup*`, `group
 
 ## Bundling
 
-Each source module is its own file under `lib/rooms/`, and the package marks them free of side effects. A bundler can therefore split the room the way it splits the application's code. For example, a page that only parses an invitation does not load the transport. The room imports every layer under it (the session, the network clients, the wire formats and the cryptography) through `p2party/session`, so a page holds one copy of them and one WASM loader. [Source layers](layers.md)
+Each source module is its own file under the package's `lib/`, and the package marks them free of side effects. A bundler can therefore split the room the way it splits the application's code. For example, a page that only parses an invitation does not load the transport. The room imports the packages under it (`@p2party/session`, `@p2party/net`, `@p2party/protocol` and `@p2party/crypto`) by name and never bundles them, so a page holds one copy of each and one WASM loader. An application lists all five, by the URLs `@p2party/rooms` names ([Install](../README.md#install)). [Source layers](layers.md)
 
 ## Join by link
 
 `joinByLink` is the one entry for a person who opened an invitation link. It needs nothing typed and asks nothing: the private introduction through the link's stores runs first, and the door of the same link at the operator of those stores is tried as well after a head start, or at once when the introduction fails. Whichever admits first wins; the other stops. [Design](one-room.md#the-door-of-an-invitation-link)
 
 ```ts
-import { createDynamicGroup, joinByLink, readGroupEntry } from "p2party/room";
+import { createDynamicGroup, joinByLink, readGroupEntry } from "@p2party/rooms";
 
 const entry = readGroupEntry(location.hash);
 const joined = await joinByLink({
@@ -115,7 +115,7 @@ A room cannot know that a guest received its admission. A guest therefore keeps 
 A room may have a door that people enter by typing its two words and four PIN words. It is off by default. One member holds it at a signaling server that speaks protocol 8; the server keeps that member's socket and relays the PIN session between it and an arrival. It never sees the member list. [Design and wire](one-room.md)
 
 ```ts
-import { createDynamicGroup, enterThroughDoor } from "p2party/room";
+import { createDynamicGroup, enterThroughDoor } from "@p2party/rooms";
 
 // The signal-role entries of the signed directory (loadDirectory). Load them
 // without contacting the operators, for example from the application's own

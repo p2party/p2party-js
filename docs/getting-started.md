@@ -1,18 +1,27 @@
 # Getting started with p2party
 
-p2party has these entry points:
+p2party is a set of packages under `@p2party/`, each with its own version:
 
-- `p2party/room` — rooms kept by their members: invitations, the
-  words-and-PIN door, per-recipient encryption, files and recovery. See
+- `@p2party/rooms` — rooms kept by their members: invitations, the
+  words-and-PIN door, per-recipient encryption, files and recovery, and
+  `purge()`. `@p2party/rooms/words` is the room words list. See
   [Room API](room-api.md).
-- `p2party/session` — the protocol-v4 handshake and message cryptography,
+- `@p2party/session` — the protocol-v4 handshake and message cryptography,
   without WebRTC, storage or `window`. Use it with Node, Bun, a native shell,
   tests, or your own transport. See [Store-free session API](session-api.md).
-- `p2party` — the account identity this browser keeps in IndexedDB, its
-  recovery phrase, and the purges that delete it and everything the library
-  stores. It opens no connection.
-- `p2party/room-words` and `p2party/contact-verifier` — the room words list
-  and the contact signature verifier, each on its own.
+- `@p2party/session/identity` — the account identity this browser keeps in
+  IndexedDB, its recovery phrase, and the purge that deletes it. It opens no
+  connection.
+- `@p2party/session/contact-verifier` — the contact signature verifier on its
+  own.
+- `@p2party/crypto`, `@p2party/protocol`, `@p2party/net` and
+  `@p2party/rendezvous` — the cryptography, the wire constants, the network
+  clients and the blind rendezvous client that the others are built on.
+  [Source layers](layers.md)
+
+These were the entries `p2party/room`, `p2party/session`, `p2party`,
+`p2party/room-words` and `p2party/contact-verifier` of the `p2party` package,
+which stops at 0.24.1.
 
 Install is in the [README](../README.md#install). This guide assumes you have
 the package and picks up from there.
@@ -30,9 +39,9 @@ generated randomly cannot be exported to a phrase. The full contract is in the
 
 ## Purge
 
-`purgeIdentity()` deletes the stored identity: its signing key and the record
-of how it was made. `purge()` deletes everything the library stores on the
-origin: the identity and its database, the rooms kept for a reload, the
+`purgeIdentity()`, from `@p2party/session/identity`, deletes the stored
+identity: its signing key and the record of how it was made. `purge()`, from
+`@p2party/rooms`, deletes everything the packages store on the origin: the identity and its database, the rooms kept for a reload, the
 received files in the origin's private file system (the rooms' and those of
 older releases), the room rows in localStorage, and this tab's reload
 handoffs in sessionStorage. Older releases kept rows in localStorage under
@@ -51,38 +60,28 @@ The identity survives an upgrade: a database an earlier release left keeps
 its identity rows, and loses everything else.
 
 An upgrade cannot be rolled back. Once a browser has opened the database with
-0.24 or later, or with its pre-releases from 0.24.0-room.7 (schema 27), an
-older SDK cannot open it: the browser
+0.24 or later, or with its pre-releases from 0.24.0-room.7 (schema 27), or
+with `@p2party/session`, an older SDK cannot open it: the browser
 refuses to open a database at a lower version, so that SDK's identity calls
 fail. The identity is not lost, but it is unreadable until the newer SDK runs
 again.
 
 ## Package artifacts and WASM
 
-The package exports:
+Each package ships ES modules with declarations, its README, CHANGELOG and
+license. Beyond the entries above:
 
-- `p2party` — browser ESM/CJS root with declarations;
-- `p2party/room`, `p2party/room-words` and `p2party/contact-verifier` —
-  browser ESM with declarations;
-- `p2party/session` — store-free ESM/CJS session API with declarations;
-- `p2party/libcrypto.wasm` — the exact compiled cryptographic module;
-- `p2party/libcrypto.provenance.json` — source/toolchain/digest provenance;
-- `p2party/docs/getting-started.md`, `p2party/docs/session-api.md`,
-  `p2party/docs/room-api.md`, `p2party/docs/one-room.md`,
-  `p2party/docs/wire-format.md`, `p2party/docs/references.md` and
-  `p2party/docs/protocol-v4-security.md` — installed developer and
-  threat-model documentation;
-- `p2party/examples/standalone-e2ee.ts` — a runnable source-checkout and
-  installed-package session example;
-- `p2party/THIRD_PARTY_NOTICES.md`; and
-- `p2party/package.json`.
+- `@p2party/crypto/libcrypto.wasm` — the exact compiled cryptographic module;
+- `@p2party/crypto/libcrypto.provenance.json` — source, toolchain and digest
+  provenance;
+- `@p2party/crypto/wordlist.json` — the recovery phrase wordlist;
+- `@p2party/session/db.worker.js` — the identity database worker. The
+  identity entry embeds its source, so an application does not construct its
+  URL; the page's CSP must allow `worker-src blob:`.
 
-The tarball also contains the UMD browser build and the generated database
-worker. The root bundle embeds the worker source; package consumers do not
-construct its URL.
-
-The browser root fetches the exact versioned CDN WASM under a build-pinned
-SHA-512 Subresource Integrity value. JavaScript and WASM are one release unit:
-never pair this JavaScript with another release's WASM. Self-hosting those
-bytes, and passing them directly to `p2party/session`, are both covered in the
+In a browser, `@p2party/crypto` fetches the WASM of its own version from the
+CDN under a build-pinned SHA-512 Subresource Integrity value. Its JavaScript
+and WASM are one release unit: never pair them across versions. Self-hosting
+those bytes, and passing them directly to `@p2party/session`, are both covered
+in the
 [README](../README.md#local-self-hosted-or-release-pinned-wasm).

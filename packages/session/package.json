@@ -68,6 +68,9 @@
     "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "rollup --config rollup.config.mjs",
     "dist": "cross-env NODE_ENV=production rollup --config rollup.config.mjs",

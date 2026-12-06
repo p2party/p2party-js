@@ -40,6 +40,9 @@
     "lib/**/*.d.ts",
     "CHANGELOG.md"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "rollup --config rollup.config.mjs",
     "dist": "cross-env NODE_ENV=production rollup --config rollup.config.mjs",

@@ -47,6 +47,9 @@
     "src",
     "CHANGELOG.md"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "test": "node --test tests/*.node.mjs",
     "release:pack": "node ../../scripts/buildRelease.mjs",

@@ -60,6 +60,9 @@
     "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build:wasm": "node scripts/emscripten.cjs && node scripts/updateWasmIntegrity.mjs",
     "dist:wasm": "cross-env NODE_ENV=production node scripts/emscripten.cjs && node scripts/updateWasmIntegrity.mjs",

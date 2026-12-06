@@ -151,7 +151,7 @@ by size. Byte layouts, the handshake ladder and the healing exchange are in
 `@p2party/session/identity` keeps the account identity in IndexedDB, in a database that holds nothing else. The account secret stays on the device. Ed25519 is the default. ML-DSA-65 and SLH-DSA-SHA2-192s use a native signing provider. Record the algorithm, recovery phrase and optional password. Choosing a different algorithm produces a different contact.
 
 ```ts
-import p2party from "@p2party/session/identity";
+import { p2party } from "@p2party/session/identity";
 
 p2party.setContactSignatureProvider(
   () => import("@p2party/ledger-client/crypto"),

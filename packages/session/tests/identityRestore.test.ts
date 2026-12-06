@@ -240,7 +240,7 @@ describe("creating a recoverable identity", () => {
 
 describe("the public identity backup surface", () => {
   test("is exported from the identity entry point", async () => {
-    const p2party = (await import("../src/identity")).default;
+    const { p2party } = await import("../src/identity");
 
     expect(p2party.restoreIdentityFromMnemonic).toBeFunction();
     expect(p2party.createRecoverableIdentity).toBeFunction();

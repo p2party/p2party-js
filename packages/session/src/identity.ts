@@ -284,5 +284,3 @@ export type {
 export type { FileRemovalFailure } from "./db/dbErrors";
 // The kinds of file a room message can carry, for a page that shows them.
 export type { MimeType, FileExtension } from "@p2party/protocol";
-
-export default p2party;

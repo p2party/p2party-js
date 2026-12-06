@@ -61,11 +61,8 @@ globals.postMessage = (reply: unknown) => {
 };
 const db = await import("../../session/src/db/api");
 const restoreClient = db.useDatabaseWorkerForTests(port);
-const {
-  default: p2party,
-  StorageFailedError,
-  purgeStorage,
-} = await import("../../session/src/identity");
+const { p2party, StorageFailedError, purgeStorage } =
+  await import("../../session/src/identity");
 const { purge } = await import("../src/purge");
 
 const installOpfs = (

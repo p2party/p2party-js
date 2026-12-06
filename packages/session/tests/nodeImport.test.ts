@@ -21,8 +21,9 @@ const NODE_MAJOR = Number(/\d+/u.exec(packageJson.engines.node)?.[0]);
 const probe = `
 const result = { node: process.versions.node, worker: typeof Worker };
 const identity = await import("./identity.mjs");
-result.identity = typeof identity.default.getIdentityBackupStatus;
-result.firstCall = await identity.default.getIdentityBackupStatus().then(
+result.identity = typeof identity.getIdentityBackupStatus;
+result.default = "default" in identity;
+result.firstCall = await identity.getIdentityBackupStatus().then(
   () => "resolved",
   (error) => error.name,
 );
@@ -76,6 +77,9 @@ describe("Node import", () => {
     expect(result).toMatchObject({
       worker: "undefined",
       identity: "function",
+      // No entry has a default export: TypeScript refuses a default import
+      // of each (scripts/checkConsumerTypes.mjs), so Node must too.
+      default: false,
       firstCall: "DatabaseWorkerError",
       session: "function",
     });

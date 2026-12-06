@@ -21,6 +21,38 @@ describe("VERSION", () => {
   });
 });
 
+// release:pack imports every entry of a package as an application does and
+// checks the names it must export (scripts/packageConsumers.mjs): an entry
+// the table leaves out would stop the release.
+const { publicNames } = (await import(
+  // @ts-expect-error: a script of the repository, not a typed module
+  "../scripts/packageConsumers.mjs"
+)) as { publicNames: Record<string, Record<string, string[]>> };
+describe("the release check's public names", () => {
+  const targets = (value: unknown): string[] =>
+    typeof value === "string"
+      ? [value]
+      : Object.values(value ?? {}).flatMap(targets);
+
+  test.each(PACKAGES)(
+    "every JavaScript entry of @p2party/%s is listed, its main entry with VERSION",
+    (name) => {
+      const { exports } = JSON.parse(
+        readFileSync(join(ROOT, "packages", name, "package.json"), "utf8"),
+      ) as { exports: Record<string, unknown> };
+      const entries = Object.keys(exports).filter((subpath) =>
+        targets(exports[subpath]).some(
+          (target) => /\.m?js$/u.test(target) && !/\.worker\.js$/u.test(target),
+        ),
+      );
+      expect(Object.keys(publicNames[name] ?? {}).sort()).toEqual(
+        entries.sort(),
+      );
+      expect(publicNames[name]?.["."]).toContain("VERSION");
+    },
+  );
+});
+
 // Each package is published to npm from its release tarball: public, from
 // this repository's folder of it, naming the packages it uses by the exact
 // version npm holds.

@@ -62,7 +62,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import ts from "typescript";
 
-import { consumers } from "./packageConsumers.mjs";
+import { consumers, publicNames } from "./packageConsumers.mjs";
 import { validatePackageDeclarations } from "./packageDeclarations.mjs";
 import {
   DRY_RUN,
@@ -640,69 +640,6 @@ const validateModules = (stageRoot, released, integrity) => {
 
 // ----------------------------------------------------------------- loading
 
-/** The names each entry must export, by the subpath an application imports. */
-const PUBLIC_NAMES = {
-  crypto: { ".": ["libcrypto", "setWasmSourceUrl", "sha512", "newKeyPair"] },
-  protocol: {
-    ".": ["readServerDescriptor", "canonicalIp", "PROTOCOL_VERSION"],
-  },
-  session: {
-    ".": [
-      "createSession",
-      "restoreSession",
-      "generateSessionIdentity",
-      "createConfirmedFileSender",
-      "openConfirmedFileReceiver",
-      "SessionReplayError",
-    ],
-    "./identity": [
-      "createRecoverableIdentity",
-      "getIdentityBackupStatus",
-      "purgeIdentity",
-      "purgeStorage",
-    ],
-    "./contact-verifier": ["readSigningIdentityId"],
-  },
-  net: {
-    ".": [
-      "loadDirectory",
-      "readRelayGrant",
-      "solveAdmissionWork",
-      "pickForRoom",
-    ],
-  },
-  rendezvous: { ".": ["PrototypeStoreClient", "runBlindRendezvousPrototype"] },
-  rooms: {
-    ".": [
-      "configureRoom",
-      "createDynamicGroup",
-      "rollingInviteLink",
-      "readRollingInvite",
-      "enterGroup",
-      "enterThroughDoor",
-      "joinByLink",
-      "listenForGuest",
-      "createVolunteerRelay",
-      "GroupReload",
-      "connectionAttempt",
-      "createGroupEnvelopes",
-      "purge",
-    ],
-    "./words": ["suggestRoomWords"],
-  },
-  wallet: {
-    "./format": ["WalletError", "packArchive", "unpackArchive"],
-    "./snapshot": ["snapshotFingerprint", "canonicalSnapshot"],
-    "./core": ["prepareNewWallet", "restoreWallet"],
-    "./keys": ["importSigner", "generateNativeReceive"],
-    "./catch-up": ["catchUpSession"],
-    "./reconcile": ["reconcileReceives"],
-    "./public-ledger": ["verifyPublicHistory", "createReplay"],
-    "./receive": ["parsePaymentRequest", "requestQrDataUrl"],
-    "./receive-kit": ["prepareKit"],
-  },
-};
-
 /**
  * Install the package's dependencies the way an application does: from npm
  * by exact version (in a dry run, the @p2party ones from its registry). Each
@@ -806,7 +743,7 @@ const validateLoading = (consumerRoot, released) => {
       (target) => /\.m?js$/u.test(target) && !/\.worker\.js$/u.test(target),
     ),
   );
-  const names = PUBLIC_NAMES[name] ?? {};
+  const names = publicNames[name] ?? {};
   for (const subpath of entries)
     if (!names[subpath])
       fail(

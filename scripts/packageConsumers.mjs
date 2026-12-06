@@ -210,3 +210,79 @@ export const wrongs = {
   rendezvous: `import type { StoreDescriptorV1 } from "@p2party/rendezvous";\nexport const notADescriptor: StoreDescriptorV1 = 42;\n`,
   rooms: `import type { DynamicGroupState } from "@p2party/rooms";\nexport const notAState: DynamicGroupState = 42;\n`,
 };
+
+/**
+ * The names each entry must export, by the subpath an application imports:
+ * `npm run release:pack` imports every entry of the installed package and
+ * checks it exports these. Every JavaScript entry is listed, and every main
+ * entry exports its package's VERSION (tests/packageVersions.test.ts).
+ */
+export const publicNames = {
+  crypto: {
+    ".": ["VERSION", "libcrypto", "setWasmSourceUrl", "sha512", "newKeyPair"],
+  },
+  protocol: {
+    ".": ["VERSION", "readServerDescriptor", "canonicalIp", "PROTOCOL_VERSION"],
+  },
+  session: {
+    ".": [
+      "VERSION",
+      "createSession",
+      "restoreSession",
+      "generateSessionIdentity",
+      "createConfirmedFileSender",
+      "openConfirmedFileReceiver",
+      "SessionReplayError",
+    ],
+    "./identity": [
+      "createRecoverableIdentity",
+      "getIdentityBackupStatus",
+      "purgeIdentity",
+      "purgeStorage",
+    ],
+    "./contact-verifier": ["readSigningIdentityId"],
+  },
+  net: {
+    ".": [
+      "VERSION",
+      "loadDirectory",
+      "readRelayGrant",
+      "solveAdmissionWork",
+      "pickForRoom",
+    ],
+  },
+  rendezvous: {
+    ".": ["VERSION", "PrototypeStoreClient", "runBlindRendezvousPrototype"],
+  },
+  rooms: {
+    ".": [
+      "VERSION",
+      "configureRoom",
+      "createDynamicGroup",
+      "rollingInviteLink",
+      "readRollingInvite",
+      "enterGroup",
+      "enterThroughDoor",
+      "joinByLink",
+      "listenForGuest",
+      "createVolunteerRelay",
+      "GroupReload",
+      "connectionAttempt",
+      "createGroupEnvelopes",
+      "purge",
+    ],
+    "./words": ["suggestRoomWords"],
+  },
+  wallet: {
+    ".": ["VERSION"],
+    "./format": ["WalletError", "packArchive", "unpackArchive"],
+    "./snapshot": ["snapshotFingerprint", "canonicalSnapshot"],
+    "./core": ["prepareNewWallet", "restoreWallet"],
+    "./keys": ["importSigner", "generateNativeReceive"],
+    "./catch-up": ["catchUpSession"],
+    "./reconcile": ["reconcileReceives"],
+    "./public-ledger": ["verifyPublicHistory", "createReplay"],
+    "./receive": ["parsePaymentRequest", "requestQrDataUrl"],
+    "./receive-kit": ["prepareKit"],
+  },
+};

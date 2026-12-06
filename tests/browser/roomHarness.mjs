@@ -677,7 +677,7 @@ async function start(a) {
     void api
       .enterThroughDoor({
         sdk: api.session,
-        module: api.session,
+        module: api,
         name: a.arrive.name,
         pin: a.arrive.words,
         instances: a.door.instances,
@@ -719,7 +719,7 @@ async function start(a) {
     void api
       .joinByLink({
         sdk: api.session,
-        module: api.session,
+        module: api,
         entry: api.readGroupEntry(a.link.hash),
         room: async (restored) =>
           (window.room = await open(a.link.groupId, undefined, restored)),

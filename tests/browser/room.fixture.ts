@@ -13,6 +13,13 @@ import pilot from "../rooms/fixtures/rendezvous-pilot.json";
 import profiles from "../rooms/fixtures/blind-rendezvous-profiles.json";
 
 export * as session from "../../src/entries/session";
+// The envelope module a room takes as `module`: this bundle's namespace has
+// the three names it needs, as `p2party/room`'s does.
+export {
+  createGroupEnvelopes,
+  GroupEnvelopeUnknownKey,
+  GROUP_ENVELOPE_SUITE,
+} from "../../src/entries/room";
 export {
   createDynamicGroup,
   enterThroughDoor,

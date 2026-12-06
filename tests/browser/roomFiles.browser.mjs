@@ -86,7 +86,7 @@ async function install() {
   const policyDigest = random(64);
   const endpoint = async () => {
     const self = random(64);
-    const envelopes = await api.session.createGroupEnvelopes(
+    const envelopes = await api.createGroupEnvelopes(
       {
         groupAnchor: Uint8Array.fromHex(anchor),
         policyDigest,

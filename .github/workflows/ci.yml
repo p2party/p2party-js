@@ -26,6 +26,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: "true"
+          persist-credentials: false
 
       - name: Fetch the exact libsodium release object
         run: git -C packages/crypto/libsodium fetch --depth=1 origin 05de1ce8088d4281a6264800070baf4ddf17b6a4

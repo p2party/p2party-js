@@ -2,31 +2,47 @@ name: tagged-release
 
 # One tag per package release: <package>-v<version>, such as crypto-v0.1.0.
 # Release the packages in the order of the root workspaces (docs/releasing.md).
+#
+# Three jobs, so that no token that can write and no secret is ever in a job
+# where dependency code has run:
+# - build (read-only): installs the dependencies, builds and checks the
+#   package, and hands on only the validated tarball and its .sha512;
+# - publish (contents: write): no checkout, no install, no build; checks the
+#   tarball against its .sha512 and the tag, then creates the GitHub release;
+# - cdn: installs the lock file's packages with --ignore-scripts, so no
+#   dependency code runs before the upload step, the only step given the
+#   CDN secrets; the uploader needs @aws-sdk/client-s3.
 on:
   push:
     tags:
       - "*-v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  tagged-release:
-    name: Tagged release
+  build:
+    name: Build and check
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
     env:
       SOURCE_DATE_EPOCH: "0"
+    outputs:
+      package: ${{ steps.package.outputs.package }}
+      version: ${{ steps.package.outputs.version }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: "true"
+          persist-credentials: false
           # release:pack checks that the packages this one uses are tagged.
           fetch-depth: 0
           fetch-tags: true
@@ -56,7 +72,15 @@ jobs:
         run: npm install --global npm@12.2.3
 
       - name: Name the package
-        run: echo "P2PARTY_PACKAGE=${GITHUB_REF_NAME%-v*}" >> "$GITHUB_ENV"
+        id: package
+        run: |
+          set -euo pipefail
+          package="${GITHUB_REF_NAME%-v*}"
+          test -f "packages/${package}/package.json"
+          version="$(node -p "require('./packages/${package}/package.json').version")"
+          echo "package=${package}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "P2PARTY_PACKAGE=${package}" >> "$GITHUB_ENV"
 
       - name: Verify tag and toolchain
         run: |
@@ -73,28 +97,110 @@ jobs:
         run: npm run release:pack -w "@p2party/${P2PARTY_PACKAGE}"
 
       - name: Verify generated crypto sources are reproducible
-        run: git diff --exit-code -- packages/crypto/src/libcrypto.js packages/crypto/src/libcrypto.d.ts packages/crypto/src/libcrypto.provenance.json packages/crypto/src/wasmLoader.ts
+        run: git diff --exit-code -- packages/crypto/src/libcrypto.js packages/crypto/src/libcrypto.d.ts packages/crypto/src/libcrypto.provenance.json packages/crypto/src/wasmLoader.ts packages/crypto/README.md
 
       - name: Verify source and standalone API
         run: npm run check
 
-      - name: Create the GitHub release
+      - name: Hand on the validated tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            p2party-${{ steps.package.outputs.package }}-${{ steps.package.outputs.version }}.tgz
+            p2party-${{ steps.package.outputs.package }}-${{ steps.package.outputs.version }}.tgz.sha512
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      PACKAGE: ${{ needs.build.outputs.package }}
+      VERSION: ${{ needs.build.outputs.version }}
+
+    steps:
+      - name: Download the validated tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Check the tarball and the tag
+        working-directory: release
         run: |
           set -euo pipefail
-          version="$(node -p "require('./packages/${P2PARTY_PACKAGE}/package.json').version")"
-          tarball="p2party-${P2PARTY_PACKAGE}-${version}.tgz"
-          gh release create "$GITHUB_REF_NAME" "$tarball" "${tarball}.sha512" \
-            --title "@p2party/${P2PARTY_PACKAGE} ${version}" \
-            --notes "See packages/${P2PARTY_PACKAGE}/CHANGELOG.md."
+          tarball="p2party-${PACKAGE}-${VERSION}.tgz"
+          test "$GITHUB_REF_NAME" = "${PACKAGE}-v${VERSION}"
+          test "$(ls -A | sort | tr '\n' ' ')" = "${tarball} ${tarball}.sha512 "
+          sha512sum --check --strict "${tarball}.sha512"
+
+      - name: Create the GitHub release
+        working-directory: release
+        run: |
+          set -euo pipefail
+          tarball="p2party-${PACKAGE}-${VERSION}.tgz"
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "@p2party/${PACKAGE} ${VERSION}" \
+            --notes "See packages/${PACKAGE}/CHANGELOG.md." \
+            "$tarball" "${tarball}.sha512"
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
 
-      # The CDN serves the bytes of the tarball just released, read from it
-      # rather than rebuilt: a page fetches the WASM under the SRI pinned in
-      # that build.
+  # The CDN serves the bytes of the tarball just released, read from it rather
+  # than rebuilt: a page fetches the WASM under the SRI pinned in that build.
+  cdn:
+    name: CDN
+    needs: [build, publish]
+    if: needs.build.outputs.package != 'wallet'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PACKAGE: ${{ needs.build.outputs.package }}
+      VERSION: ${{ needs.build.outputs.version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26.13.1"
+
+      - name: Install pinned npm
+        run: npm install --global npm@12.2.3
+
+      # Every package at the lock file's integrity, and none of their install
+      # scripts: no dependency code runs in this job before the upload.
+      - name: Install locked dependencies without their scripts
+        run: npm ci --ignore-scripts
+
+      - name: Download the validated tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Check the tarball
+        working-directory: release
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "${PACKAGE}-v${VERSION}"
+          sha512sum --check --strict "p2party-${PACKAGE}-${VERSION}.tgz.sha512"
+          echo "P2PARTY_RELEASE_TARBALL=${PWD}/p2party-${PACKAGE}-${VERSION}.tgz" >> "$GITHUB_ENV"
+
       - name: Publish immutable CDN assets
-        if: env.P2PARTY_PACKAGE != 'wallet'
-        run: npm run uploadcdn -w "@p2party/${P2PARTY_PACKAGE}"
+        run: node scripts/uploadToCDN.mjs
         env:
           AWS_S3_REGION: ${{ secrets.AWS_S3_REGION }}
           AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
@@ -104,5 +210,4 @@ jobs:
           AWS_S3_FORCE_PATH_STYLE: ${{ secrets.AWS_S3_FORCE_PATH_STYLE }}
 
       - name: Verify the public CDN bytes
-        if: env.P2PARTY_PACKAGE != 'wallet'
-        run: npm run verify:cdn -w "@p2party/${P2PARTY_PACKAGE}"
+        run: node scripts/verifyCDN.mjs

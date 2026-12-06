@@ -9,6 +9,10 @@
 // is the whole procedure.
 //
 // The package is built into a fresh staging tree and checked there:
+// - committed bytes: nothing in the package's folder, scripts/, the root
+//   package.json, lock, tsconfig.json, .npmrc or LICENSE.md differs from the
+//   commit or is untracked, before the build and again before packing; the
+//   staged files are the ones git tracks (packageStage.mjs);
 // - release order: each @p2party package it uses is released at the exact
 //   version it names (its tag exists here), and that package's folder has not
 //   changed since the tag, so the bytes a dependent installs are the ones it
@@ -121,6 +125,44 @@ const root = packageRoot(name);
 const tag = releaseTag(manifest.name, version);
 const built = isBuilt(manifest);
 const isCrypto = name === "crypto";
+
+// --------------------------------------------------------- committed bytes
+
+/**
+ * What a release is built from besides the folders of the packages it uses
+ * (assertReleaseOrder): the package's own folder, the release tooling, the
+ * root manifest, lock and TypeScript settings, and the license every
+ * tarball carries.
+ */
+const RELEASE_INPUTS = [
+  `packages/${name}`,
+  "scripts",
+  "package.json",
+  "package-lock.json",
+  "tsconfig.json",
+  ".npmrc",
+  "LICENSE.md",
+];
+
+/**
+ * A release ships committed bytes only: nothing modified, staged or
+ * untracked in its inputs. Checked before the build and again before
+ * packing, since the crypto build rewrites tracked files when its WASM
+ * changes. A file .gitignore hides is never staged (packageStage.mjs).
+ */
+const assertCommitted = (when) => {
+  const dirty = git(
+    "status",
+    "--porcelain",
+    "--untracked-files=all",
+    "--",
+    ...RELEASE_INPUTS,
+  );
+  if (dirty)
+    fail(
+      `${when}, these release inputs differ from the commit; commit them, or remove them, and run release:pack again:\n${dirty}`,
+    );
+};
 
 // ----------------------------------------------------------- release order
 
@@ -405,6 +447,8 @@ const syncDocumentedWasm = (integrity) => {
     fail("the crypto README has no CDN URL of the WASM to keep in sync");
   if (!after.includes(integrity))
     fail("the crypto README has no WASM SRI to keep in sync");
+  // A rewrite stops the run before packing (assertCommitted): commit it and
+  // run release:pack again.
   if (after !== before) {
     writeFileSync(readmePath, after);
     console.log(`Updated the crypto README's WASM URL and SRI: ${integrity}`);
@@ -750,8 +794,9 @@ try {
     );
 
   console.log(
-    `[1/7] ${manifest.name} ${version}: release order and documentation`,
+    `[1/7] ${manifest.name} ${version}: committed sources, release order and documentation`,
   );
+  assertCommitted("Before the build");
   assertReleaseOrder();
   validateDocumentedVersions();
 
@@ -835,6 +880,7 @@ try {
   validateLoading(consumerRoot, released);
 
   console.log("[6/7] Pack the staging tree");
+  assertCommitted("After the build");
   const packedRoot = path.join(releaseRoot, "packed");
   mkdirSync(packedRoot);
   // npm 12 reports each packed package under its name.

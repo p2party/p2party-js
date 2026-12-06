@@ -49,13 +49,14 @@ Needs Node 26, npm 12.2.3, Bun 1.4.5 and, for `@p2party/crypto`, Emscripten 7.0.
    ```
 
    It builds the package into a fresh staging tree and checks it there:
+   - that it ships committed bytes: nothing in the package's folder, `scripts/`, the root `package.json`, `package-lock.json`, `tsconfig.json`, `.npmrc` or `LICENSE.md` is modified, staged or untracked, before the build and again before packing; the files it copies from the package's folder are the ones git tracks, so a file `.gitignore` hides (a `src/.env.local`) never ships;
    - the release order above, and that the documentation names no other released version of this package (the CHANGELOG headings are the released versions);
    - for `@p2party/crypto`: Node 26, Emscripten 7.0.1 and every source pin; it compiles the production WASM, writes its SRI into `src/wasmLoader.ts` and into the crypto README with the CDN URL, and checks the provenance and the generated glue;
    - that the runtime modules import only their own files, Node built-ins and the packages they declare, and that only `@p2party/crypto` holds the WASM pin;
    - that an application installs the dependencies from their releases with `allow-remote=root`, that each release matches its `.sha512`, and that every entry loads by name with the network shut; `@p2party/session` also makes an identity offline and runs `examples/standalone-e2ee.ts`;
    - that the tarball holds exactly the staged files, and that its declarations type-check strictly in an application without the checkout's types.
 
-   It writes `p2party-<name>-<version>.tgz` and its `.sha512` to the repository root. For `@p2party/crypto` it may rewrite `packages/crypto/src/wasmLoader.ts` and `packages/crypto/README.md`; commit them.
+   It writes `p2party-<name>-<version>.tgz` and its `.sha512` to the repository root. When the compiled WASM differs from the committed one, `@p2party/crypto`'s run rewrites `packages/crypto/src/wasmLoader.ts`, `packages/crypto/README.md` and the generated glue, and stops before packing: commit them and run it again.
 
 4. Tag the commit `<name>-v<version>`, push the tag, and create the GitHub release with both files:
 

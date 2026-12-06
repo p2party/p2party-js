@@ -270,17 +270,6 @@ jobs:
           tarball="p2party-${PACKAGE}-${VERSION}.tgz"
           spec="@p2party/${PACKAGE}@${VERSION}"
           expected="sha512-$(node -e 'process.stdout.write(Uint8Array.fromHex(process.argv[1]).toBase64())' "$PACKED_SHA512")"
-          # latest for a release; for a prerelease, its first identifier
-          # (0.7.2-testnet.2 is tagged testnet).
-          tag=latest
-          if [[ "$VERSION" == *-* ]]; then
-            tag="${VERSION#*-}"
-            tag="${tag%%.*}"
-          fi
-          if ! [[ "$tag" =~ ^[a-z][a-z0-9-]*$ ]]; then
-            echo "::error::No npm dist-tag can be named from ${VERSION}."
-            exit 1
-          fi
           answer="$(mktemp)"
           status=0
           npm view "$spec" dist.integrity --json > "$answer" 2> /dev/null || status=$?
@@ -301,8 +290,8 @@ jobs:
           first=no
           npm view "@p2party/${PACKAGE}" name --json > /dev/null 2>&1 || first=yes
           staging="$(mktemp)"
-          if npm stage publish "./${tarball}" --tag "$tag" --access public 2>&1 | tee "$staging"; then
-            echo "Staged ${spec} under ${tag}: approve it on npmjs.com."
+          if npm stage publish "./${tarball}" --tag latest --access public 2>&1 | tee "$staging"; then
+            echo "Staged ${spec} under latest: approve it on npmjs.com."
             exit 0
           fi
           if grep -q "E409" "$staging"; then

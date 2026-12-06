@@ -6,8 +6,8 @@ const { name, version } = JSON.parse(readFileSync("package.json", "utf8"));
 const tag = process.env.GITHUB_REF_NAME;
 const expected = `${String(name).replace(/^@p2party\//u, "")}-v${version}`;
 
-// The workflow publishes immutable CDN assets and a GitHub release; a
-// candidate version is packed and checked locally with release:pack.
+// A release is x.y.z, staged on npm under latest: the workflow names no
+// other dist-tag, so it releases no prerelease.
 if (!/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u.test(version))
   throw new Error(
     `The release workflow requires a stable package version, received ${version}`,

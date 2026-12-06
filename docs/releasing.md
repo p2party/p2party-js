@@ -8,6 +8,8 @@ Each package of `packages/` is released on its own, with its own version. One re
 
 For example, `@p2party/crypto` 0.1.0 is tagged `crypto-v0.1.0`, and its tarball is `https://github.com/p2party/p2party-js/releases/download/crypto-v0.1.0/p2party-crypto-0.1.0.tgz`. The `.sha512` file holds one line in `sha512sum`'s format: the hex digest, two spaces, the file name. npm's `dist.integrity` of the same version is that digest in base64, after `sha512-`: npm and GitHub hold the same bytes.
 
+A version is three numbers, `x.y.z`. The tagged workflow refuses any other (`scripts/verifyReleaseTag.mjs`), so no package has a prerelease, and npm serves each version under `latest`.
+
 The umbrella package `p2party` stops at 0.24.1. Its tags (`v0.14.10` to `v0.24.1`) and GitHub releases stay as they are; nothing is released under that name again.
 
 ## Release order
@@ -46,7 +48,7 @@ Needs Node 26, npm 12.2.3, Bun 1.4.5 and, for `@p2party/crypto`, Emscripten 7.0.
 2. Run `npm run check`, and, to see the release's checks pass before tagging, `npm run release:pack -w @p2party/<name>` (below). Commit, and push `master`.
 3. The owner tags the commit `<name>-v<version>` and pushes the tag.
 4. The tag runs `.github/workflows/release.yml`: it builds and checks the package, creates the GitHub release, stages the tarball on npm, and uploads its files to the CDN.
-5. The owner approves the staged version on npmjs.com, with two-factor authentication. npm then serves it under `latest`, or, for a prerelease such as `0.7.2-testnet.2`, under the prerelease's first identifier (`testnet`).
+5. The owner approves the staged version on npmjs.com, with two-factor authentication. npm then serves it under `latest`.
 6. Check that npm holds the GitHub release's bytes: `npm view @p2party/<name>@<version> dist.integrity` is `sha512-` and the base64 of the hex digest in the release's `.sha512`.
 
 npm lists a new version some seconds before it serves its tarball, and a new package's first tarball can answer 404 for several minutes more. A check that installs, and the release of a package that uses this one, wait until the tarball is served, not only until `npm view` shows the version: `release:pack` checks it and stops, saying so, when npm lists a dependency it does not serve yet.

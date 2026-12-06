@@ -18,6 +18,7 @@ describe("public tag verification", () => {
     ["@p2party/crypto", "0.1.0", "crypto-v0.0.9", false],
     ["@p2party/crypto", "0.1.0-rc.0", "crypto-v0.1.0-rc.0", false],
     ["@p2party/crypto", "0.1.0-rc.0", "crypto-v0.1.0", false],
+    ["@p2party/wallet", "0.1.0-testnet.1", "wallet-v0.1.0-testnet.1", false],
   ] as const) {
     test(`${tag} with ${name} ${version} ${passes ? "passes" : "fails"}`, () => {
       const cwd = mkdtempSync(join(tmpdir(), "p2party-tag-test-"));

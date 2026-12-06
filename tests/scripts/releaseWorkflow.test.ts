@@ -425,13 +425,18 @@ exit 99`,
     expect(staged).toBe("");
   });
 
-  test("stages a version npm lacks: latest, or a prerelease's identifier", () => {
+  test("stages a version npm lacks, under latest", () => {
     expect(runStage("missing").staged).toBe(
       "stage publish ./p2party-rooms-0.1.0.tgz --tag latest --access public",
     );
-    expect(runStage("missing", { version: "0.7.2-testnet.2" }).staged).toBe(
-      "stage publish ./p2party-rooms-0.7.2-testnet.2.tgz --tag testnet --access public",
-    );
+  });
+
+  test("names no dist-tag but latest: a release is x.y.z", () => {
+    // verifyReleaseTag.mjs refuses a prerelease before anything is built,
+    // so the job has no other dist-tag to name.
+    expect(
+      [...stage.matchAll(/--tag\s+(\S+)/gu)].map(([, tag]) => tag),
+    ).toEqual(["latest"]);
   });
 
   test("a first version that cannot be staged fails, saying why and what next", () => {

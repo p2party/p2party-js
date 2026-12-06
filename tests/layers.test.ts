@@ -90,6 +90,7 @@ describe("package rule", () => {
     ["packages/session/src/x.ts", 'import "@p2party/session";'],
     ["packages/rooms/src/x.ts", 'import "@p2party/rooms/words";'],
     ["packages/rooms/src/x.ts", 'import "@p2party/ledger";'],
+    ["packages/wallet/src/x.mjs", 'import "@p2party/crypto";'],
     ["packages/session/src/x.ts", 'import "p2party/room";'],
     // Files and imports outside the known packages.
     ["packages/extra/src/x.ts", "export const x = 1;"],
@@ -131,6 +132,12 @@ describe("package rule", () => {
     ["packages/session/src/db/x.ts", 'import "./api";'],
     ["packages/session/src/x.mts", 'import "@p2party/protocol";'],
     ["packages/rendezvous/src/x.ts", 'import "@p2party/net";'],
+    // An @p2party package released from another repository, declared.
+    [
+      "packages/wallet/src/x.mjs",
+      'import { readHandle } from "@p2party/ledger-client";',
+    ],
+    ["packages/wallet/src/x.mjs", 'import "@p2party/ledger-client/crypto";'],
     [
       "packages/rooms/src/x.ts",
       'import { purgeStorage } from "@p2party/session/identity";',

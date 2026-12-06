@@ -1,0 +1,62 @@
+{
+  "name": "@p2party/wallet",
+  "version": "0.1.0",
+  "description": "The p2party testnet wallet without its page: encrypted backups, keys, receive requests, public ledger replay and balance catch-up",
+  "keywords": [
+    "wallet",
+    "testnet",
+    "ledger",
+    "ml-dsa",
+    "slh-dsa"
+  ],
+  "homepage": "https://github.com/p2party/p2party-js/tree/master/packages/wallet#readme",
+  "bugs": {
+    "url": "https://github.com/p2party/p2party-js/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/p2party/p2party-js.git",
+    "directory": "packages/wallet"
+  },
+  "license": "Apache-2.0",
+  "author": {
+    "name": "p2party contributors",
+    "email": "security@p2party.com",
+    "url": "https://p2party.com"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=26.13.1"
+  },
+  "exports": {
+    "./format": "./src/format.mjs",
+    "./snapshot": "./src/snapshot.mjs",
+    "./core": "./src/browser/core.mjs",
+    "./keys": "./src/browser/keys.mjs",
+    "./catch-up": "./src/browser/catch-up.mjs",
+    "./reconcile": "./src/browser/reconcile.mjs",
+    "./public-ledger": "./src/browser/public-ledger.mjs",
+    "./receive": "./src/browser/receive.mjs",
+    "./receive-kit": "./src/browser/receive-kit.mjs",
+    "./checkpoint-history.json": "./src/browser/checkpoint-history.json",
+    "./package.json": "./package.json"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.node.mjs",
+    "release:pack": "node ../../scripts/buildRelease.mjs"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "@p2party/ledger-client": "https://github.com/p2party/p2party-server/releases/download/ledger-client-v0.7.2-testnet.1/p2party-ledger-client-0.7.2-testnet.1.tgz",
+    "jose": "6.3.0",
+    "qr": "0.7.2"
+  },
+  "devDependencies": {
+    "@noble/post-quantum": "0.7.1"
+  }
+}

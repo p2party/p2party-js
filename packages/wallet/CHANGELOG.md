@@ -1,0 +1,11 @@
+# Changelog
+
+All notable changes to `@p2party/wallet` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
+
+## [0.1.0]
+
+The first release of the wallet as a package of its own, for the testnet.
+
+- The wallet's logic moves out of the website (p2party.com, commit `e22e2ce`) unchanged: the encrypted backup, the spending and receiving keys, the public ledger reader with its checkpoints, catch-up, the matching of payment requests, payment requests with their QR codes, and receive kits. The pages that show a wallet stay with the website.
+- It uses `@p2party/ledger-client` 0.7.2-testnet.1, from its GitHub release in p2party-server, for the ledger's formats, hashes and signatures.
+- Its tests run in Node 26 with `npm test`, against backups made by an independent Node producer.

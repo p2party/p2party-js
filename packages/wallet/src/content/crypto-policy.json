@@ -1,0 +1,13 @@
+{
+  "room": {
+    "identity": ["Ed25519", "ML-DSA-65", "SLH-DSA-SHA2-192s"],
+    "keyAgreement": ["X25519"],
+    "pinAuthentication": ["CPace"],
+    "hybridSuites": ["hybrid-mlkem512", "hybrid-mlkem768", "hybrid-mlkem1024"]
+  },
+  "namedMessageSuites": ["mlkem1024-hqc5-v510-v1"],
+  "wallet": {
+    "retiredReceives": [],
+    "retiredSignatures": []
+  }
+}

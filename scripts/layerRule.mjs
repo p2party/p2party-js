@@ -15,7 +15,8 @@
 //   in server/ and the tests stay out of every bundle;
 // - any other import names a Node built-in ("node:…") or a package that the
 //   package's package.json declares, never a path alias, which would reach a
-//   package unseen;
+//   package unseen; an @p2party package released from another repository
+//   (the wallet's @p2party/ledger-client) is such a package;
 // - a relative import names a file, never a folder;
 // - a path separates its parts with "/" only: TypeScript and rollup also
 //   take a backslash as a separator, and path.resolve here would not.
@@ -143,8 +144,13 @@ const rule = {
             return report(
               `@p2party/${home} never imports itself by name; '${specifier}' does`,
             );
-          if (!Object.hasOwn(LAYERS, target))
-            return report(`'${specifier}' is not a package of packages/`);
+          if (!Object.hasOwn(LAYERS, target)) {
+            if (!declared(home).has(name))
+              return report(
+                `'${specifier}' is neither a package of packages/ nor one that @p2party/${home}'s package.json declares`,
+              );
+            return;
+          }
           if (!LAYERS[home].includes(target))
             return report(
               `@p2party/${home} may import only ${LAYERS[home].map((layer) => `@p2party/${layer}`).join(", ") || "no other @p2party package"}; '${specifier}' is not one`,

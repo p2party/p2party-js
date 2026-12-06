@@ -46,6 +46,8 @@ export default [
       "scripts/**/*.{js,mjs,cjs}",
       "packages/*/scripts/**/*.{js,mjs,cjs}",
       "packages/*/rollup.config.mjs",
+      // The wallet's tests run in Node (node --test).
+      "packages/wallet/tests/**/*.mjs",
     ],
     ...tseslint.configs.disableTypeChecked,
     languageOptions: { globals: globals.node },

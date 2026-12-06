@@ -1,5 +1,5 @@
 import { newLinkCertificate } from "./joinSeat";
-import { readSigningIdentityId } from "../session/session";
+import { readSigningIdentityId } from "./sdk";
 import type { SigningAlgorithm } from "./signing";
 import {
   freshGroupIdentity,
@@ -7,7 +7,7 @@ import {
   groupPeerAuthentication,
   wipeGroupIdentity,
 } from "./groupSigningIdentity";
-import type { P2PartySession } from "../session/session";
+import type { P2PartySession } from "./sdk";
 import { sendSdkMessage, readSdkMessage } from "./volunteerChannels";
 import { roomWasmBinary } from "./services";
 import { roomCryptoEnabled } from "./cryptoPolicy";
@@ -283,7 +283,7 @@ export async function createVolunteerEndpoint(
   if (!roomCryptoEnabled(PRIVATE_SESSION_POLICY))
     throw new Error("This introduction's cryptographic suite was retired.");
   const [sdk, wasmBinary, certificate] = await Promise.all([
-    import("../session/session"),
+    import("./sdk"),
     roomWasmBinary(),
     newLinkCertificate(),
   ]);

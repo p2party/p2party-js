@@ -1,9 +1,9 @@
 import { keyPairFromSeed } from "./ed25519";
 import memory from "./memory";
-import { fillRandomBytesInto } from "./random";
+import { fillRandomBytesInto, secureRandomUint32 } from "./random";
 import { zeroFree } from "./zeroFree";
 
-// import libcrypto from "./libcrypto";
+import libcrypto from "./libcrypto";
 import { wasmLoader } from "./wasmLoader";
 
 import wordlist from "./wordlist.json";
@@ -15,6 +15,9 @@ import {
 } from "./interfaces";
 
 import type { LibCrypto } from "./libcrypto";
+
+/** The BIP39 English wordlist of mnemonics and of room words. */
+export const ENGLISH_WORDLIST: readonly string[] = wordlist;
 
 /** 128 bits of entropy plus its checksum. */
 const MIN_MNEMONIC_WORDS = 12;
@@ -419,3 +422,22 @@ export const keyPairFromMnemonic = async (
     salt.fill(0);
   }
 };
+
+/** A libcrypto instance with Argon2id's 64 MiB, built from given bytes. */
+export async function argon2Module(
+  wasmBinary: ArrayBuffer | Uint8Array,
+  password: string,
+): Promise<LibCrypto> {
+  const bytes =
+    wasmBinary instanceof ArrayBuffer
+      ? wasmBinary.slice(0)
+      : wasmBinary.buffer.slice(
+          wasmBinary.byteOffset,
+          wasmBinary.byteOffset + wasmBinary.byteLength,
+        );
+  return (await libcrypto({
+    wasmBinary: bytes as ArrayBuffer,
+    wasmMemory: memory.argon2Memory(new TextEncoder().encode(password).length),
+    getRandomValue: secureRandomUint32,
+  })) as LibCrypto;
+}

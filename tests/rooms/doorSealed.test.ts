@@ -6,7 +6,7 @@
  */
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
-import * as sdk from "../../src/session/session";
+import * as envelopes from "../../src/rooms/groupEnvelopes";
 import {
   admissionPrekey,
   sealAdmission,
@@ -45,7 +45,7 @@ async function knock(meddle?: Meddle) {
     anchor: room.view.anchor,
     coordinator: room.view.host,
   };
-  const made = await admissionPrekey(sdk, {
+  const made = await admissionPrekey(envelopes, {
     ...bound,
     signer: room.founder.signer,
     wasmBinary,
@@ -86,7 +86,7 @@ async function knock(meddle?: Meddle) {
     bound,
   );
   const arrival = sealedAnswering(between(rawArrival, "arrival"), {
-    module: sdk,
+    module: envelopes,
     knockId,
     wasmBinary,
   });
@@ -208,7 +208,7 @@ describe("a door's channel is sealed both ways", () => {
       injected = true;
       return [another, message];
     });
-    const other = await sealAdmission(sdk, {
+    const other = await sealAdmission(envelopes, {
       ...second.bound,
       advert: second.made.advert,
       wasmBinary,
@@ -316,7 +316,7 @@ test("an arrival takes no confirmation of an offer it was not shown, even from t
   // prekey, opens the arrival's capsule, and confirms another offer.
   const [coordinatorEnd, arrivalEnd] = memoryCarriers();
   const arrival = sealedAnswering(arrivalEnd, {
-    module: sdk,
+    module: envelopes,
     knockId: k.bound.knockId,
     wasmBinary,
   });

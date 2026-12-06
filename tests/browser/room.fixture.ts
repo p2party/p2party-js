@@ -12,7 +12,7 @@ import { browserContactProvider } from "./contactProvider";
 import pilot from "../rooms/fixtures/rendezvous-pilot.json";
 import profiles from "../rooms/fixtures/blind-rendezvous-profiles.json";
 
-export * as session from "../../src/session/session";
+export * as session from "../../src/entries/session";
 export {
   createDynamicGroup,
   enterThroughDoor,

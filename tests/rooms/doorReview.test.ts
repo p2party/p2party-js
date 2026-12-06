@@ -5,7 +5,8 @@
  */
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
-import * as sdk from "../../src/session/session";
+import * as sdk from "../../src/entries/session";
+import * as envelopes from "../../src/rooms/groupEnvelopes";
 import {
   authorizeRollingJoin,
   doorHolders,
@@ -209,7 +210,7 @@ describe("finding 2: squatters at lower ranks", () => {
     const arrival = await room.arrival("Arrival");
     const entry = enterThroughDoor({
       sdk,
-      module: sdk,
+      module: envelopes,
       wasmBinary,
       name: room.words.name,
       pin: room.words.words,
@@ -243,7 +244,7 @@ describe("finding 2: squatters at lower ranks", () => {
     await expect(
       enterThroughDoor({
         sdk,
-        module: sdk,
+        module: envelopes,
         wasmBinary,
         name: room.words.name,
         pin: room.words.words,
@@ -266,7 +267,7 @@ describe("finding 2: squatters at lower ranks", () => {
     await expect(
       enterThroughDoor({
         sdk,
-        module: sdk,
+        module: envelopes,
         wasmBinary,
         name: room.words.name,
         pin: room.words.words,

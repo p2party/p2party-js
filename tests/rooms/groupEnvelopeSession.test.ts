@@ -5,7 +5,7 @@ import {
   encodeGroupFrame,
   type DynamicFrame,
 } from "../../src/rooms/dynamicGroupWire";
-import { generateContactSigningKey } from "../../src/session/session";
+import { generateContactSigningKey } from "../../src/entries/session";
 import { nativeContactProvider } from "../../src/rooms/signing";
 import { createRollingSigner } from "../../src/rooms/rollingGroupKeys";
 import {

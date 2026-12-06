@@ -2,7 +2,12 @@ import { AdmissionLanes } from "./admissionLanes";
 import { DoorRefusals } from "./doorSession";
 import { isRollingDigest } from "./rollingGroupProtocol";
 import { connectionAttempt } from "./connectionTimeline";
-import { canonicalIp, type RoomFileProgress } from "../session/session";
+import { canonicalIp, type RoomFileProgress } from "./sdk";
+import {
+  createOneRoomDoor,
+  deriveOneRoomDoor,
+  type OneRoomDoorKeys,
+} from "./oneRoomKeys";
 import { GroupTextQueue } from "./groupTextQueue";
 import {
   freshGroupIdentity,
@@ -293,7 +298,7 @@ export type DynamicGroupDoorOptions = {
     origin: string;
     name: string;
     words: string;
-    keys?: import("../session/session").OneRoomDoorKeys;
+    keys?: OneRoomDoorKeys;
     holdDoor: boolean;
   };
   onNotice?(notice: DoorNotice): void;
@@ -593,7 +598,7 @@ export async function createDynamicGroup(
   if (saved && saved.version !== ROLLING_VERSION)
     throw new Error("This saved group uses a retired room format.");
   const [sdk, wasmBinary, certificate, envelopeModule] = await Promise.all([
-    import("../session/session"),
+    import("./sdk"),
     roomWasmBinary(),
     options.restored?.certificate ?? newLinkCertificate(),
     typeof options.envelopes === "function"
@@ -629,13 +634,13 @@ export async function createDynamicGroup(
     | {
         name: string;
         words: string;
-        keys: import("../session/session").OneRoomDoorKeys;
+        keys: OneRoomDoorKeys;
       }
     | undefined;
   let doorKey: { epoch: number; key: DoorSigningKey; seed: string } | undefined;
   let founding: import("./rollingGroupMembership").DoorRecord | undefined;
   if (options.founder && !saved && options.door?.open) {
-    const fresh = await sdk.createOneRoomDoor({ wasmBinary });
+    const fresh = await createOneRoomDoor({ wasmBinary });
     const key = await newDoorSigningKey();
     doorWords = { name: fresh.name, words: fresh.words, keys: fresh };
     doorKey = { epoch: 1, key, seed: await exportDoorKey(key) };
@@ -672,18 +677,14 @@ export async function createDynamicGroup(
       words: entered.words,
       keys:
         entered.keys ??
-        (await sdk.deriveOneRoomDoor(entered.name, entered.words, {
+        (await deriveOneRoomDoor(entered.name, entered.words, {
           wasmBinary,
         })),
     };
   if (saved?.door && view?.door?.state === "on") {
-    const keys = await sdk.deriveOneRoomDoor(
-      saved.door.name,
-      saved.door.words,
-      {
-        wasmBinary,
-      },
-    );
+    const keys = await deriveOneRoomDoor(saved.door.name, saved.door.words, {
+      wasmBinary,
+    });
     if (keys.locatorCommitment === view.door.locatorCommitment) {
       doorWords = { name: keys.name, words: saved.door.words, keys };
       if (saved.door.seed && saved.door.epoch === view.door.epoch)
@@ -1709,7 +1710,7 @@ export async function createDynamicGroup(
       ]),
       secret.signature,
     );
-    const keys = await sdk.deriveOneRoomDoor(secret.name, secret.words, {
+    const keys = await deriveOneRoomDoor(secret.name, secret.words, {
       wasmBinary,
     });
     if (keys.locatorCommitment !== door.locatorCommitment || view !== current)
@@ -5825,7 +5826,7 @@ export async function createDynamicGroup(
           await proposeDoor(v, { state: "off" });
           return null;
         }
-        const fresh = await sdk.createOneRoomDoor({ wasmBinary });
+        const fresh = await createOneRoomDoor({ wasmBinary });
         const key = await newDoorSigningKey();
         const fields = {
           state: "on" as const,

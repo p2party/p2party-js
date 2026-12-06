@@ -12,7 +12,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import {
   generateContactSigningKey,
   generateSessionIdentity,
-} from "../../src/session/session";
+} from "../../src/entries/session";
 import type { DynamicFrame } from "../../src/rooms/dynamicGroupWire";
 import { nativeContactProvider } from "../../src/rooms/signing";
 import {

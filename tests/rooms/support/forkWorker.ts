@@ -6,7 +6,7 @@
  * as here.
  */
 import { wasmBinary } from "./environment";
-import { generateSessionIdentity } from "../../../src/session/session";
+import { generateSessionIdentity } from "../../../src/entries/session";
 import {
   createRollingSigner,
   createRollingVoter,

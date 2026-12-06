@@ -6,7 +6,8 @@
 import "./support/environment";
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
-import * as sdk from "../../src/session/session";
+import * as sdk from "../../src/entries/session";
+import * as envelopes from "../../src/rooms/groupEnvelopes";
 import {
   DoorAbsent,
   DoorCoordinatorUnproven,
@@ -118,7 +119,7 @@ const admit =
   (request, carrier, knockId, signal) =>
     admitThroughCarrier(carrier, request, {
       group: room.group,
-      module: sdk,
+      module: envelopes,
       anchor: room.view.anchor,
       coordinator: room.view.host,
       signer: room.devices.get(room.view.host)!.signer,
@@ -191,7 +192,7 @@ const enter = (
 ) =>
   enterThroughDoor({
     sdk,
-    module: sdk,
+    module: envelopes,
     wasmBinary,
     link: options.entry ?? link.entry,
     instances: directory,
@@ -381,7 +382,7 @@ describe("the coordinator holds its link's door", () => {
     return new DoorKeeper({
       self,
       sdk,
-      module: sdk,
+      module: envelopes,
       wasmBinary,
       view: () => room.view,
       door: () =>
@@ -619,7 +620,7 @@ describe("join by link: one entry, two ways in", () => {
   ) =>
     joinByLink({
       sdk,
-      module: sdk,
+      module: envelopes,
       entry: link.entry,
       room: async () => group,
       seat: noSeat,

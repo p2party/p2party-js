@@ -4,7 +4,7 @@ import {
   createGroupEnvelopes,
   type GroupContentKey,
   type GroupEnvelopes,
-} from "../../src/session/session";
+} from "../../src/rooms/groupEnvelopes";
 import { member } from "./support/rollingGroup";
 import {
   merkleProof,

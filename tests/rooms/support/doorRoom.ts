@@ -7,7 +7,9 @@
  * the one check at its head, then the arrival's own proof.
  */
 import { wasmBinary } from "./environment";
-import * as sdk from "../../../src/session/session";
+import * as sdk from "../../../src/entries/session";
+import * as envelopes from "../../../src/rooms/groupEnvelopes";
+import { createOneRoomDoor } from "../../../src/rooms/oneRoomKeys";
 import {
   authorizeRollingJoin,
   certifyRollingChange,
@@ -172,7 +174,7 @@ export class Room {
   view!: RollingView;
   chain!: RollingChain;
   founder!: Device;
-  words!: Awaited<ReturnType<typeof sdk.createOneRoomDoor>>;
+  words!: Awaited<ReturnType<typeof createOneRoomDoor>>;
   doorKey!: DoorSigningKey;
   seed!: string;
   readonly devices = new Map<string, Device>();
@@ -198,7 +200,7 @@ export class Room {
   static async create(founder?: Device) {
     const room = new Room();
     room.founder = founder ?? (await member("Founder"));
-    room.words = await sdk.createOneRoomDoor();
+    room.words = await createOneRoomDoor();
     room.doorKey = await newDoorSigningKey();
     room.seed = await exportDoorKey(room.doorKey);
     room.chain = await createRollingGenesis(
@@ -345,7 +347,7 @@ export class Room {
     const [admitted, joined] = await Promise.allSettled([
       admitThroughCarrier(host, request, {
         group: this.group,
-        module: sdk,
+        module: envelopes,
         anchor: this.view.anchor,
         coordinator: coordinator.card.identity,
         signer: coordinator.signer,
@@ -358,7 +360,7 @@ export class Room {
       }),
       joinThroughCarrier(guest, {
         group: async () => arrival.group,
-        module: sdk,
+        module: envelopes,
         room: options.room ?? { anchor: this.view.anchor },
         knockId,
         returning: request.kind === "return",
@@ -590,7 +592,7 @@ export class Room {
     const host: DoorKeeperHost = {
       self,
       sdk,
-      module: sdk,
+      module: envelopes,
       wasmBinary,
       view: () => this.view,
       door: () =>
@@ -606,7 +608,7 @@ export class Room {
       admit: (request, carrier, knockId, signal) =>
         admitThroughCarrier(carrier, request, {
           group: this.group,
-          module: sdk,
+          module: envelopes,
           anchor: this.view.anchor,
           coordinator: this.founder.card.identity,
           signer: this.founder.signer,
@@ -632,7 +634,7 @@ export class Room {
   ) {
     return enterThroughDoor({
       sdk,
-      module: sdk,
+      module: envelopes,
       wasmBinary,
       name: this.words.name,
       pin,

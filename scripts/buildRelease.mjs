@@ -572,7 +572,7 @@ const validatePackList = (packResult, declarationPaths) => {
     "lib/room-words.mjs",
     "lib/room.mjs",
     ...roomModules().map((fileName) => `lib/${fileName}`),
-    "lib/session/session.d.ts",
+    "lib/entries/session.d.ts",
     "lib/db.worker.js",
     "lib/libcrypto.wasm",
     "lib/libcrypto.provenance.json",

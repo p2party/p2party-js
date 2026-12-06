@@ -21,7 +21,7 @@
  *   successor's proof. The server sees the count, sizes and timing of both,
  *   never their content.
  */
-import type { P2PartySession } from "../session/session";
+import type { P2PartySession } from "./sdk";
 import {
   DOOR_FRAME_BYTES,
   DoorKnockEnded,
@@ -67,7 +67,7 @@ const utf8 = new TextEncoder();
 const text = new TextDecoder("utf-8", { fatal: true });
 
 type SessionSdk = Pick<
-  typeof import("../session/session"),
+  typeof import("./sdk"),
   "createSession" | "generateSessionIdentity" | "WIRE_CHUNK_FRAME_LEN"
 >;
 

@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { readFileSync } from "node:fs";
-import { generateSessionIdentity } from "../../../src/session/session";
+import { generateSessionIdentity } from "../../../src/entries/session";
 import {
   applyRollingCertificate,
   authorizeRollingJoin,

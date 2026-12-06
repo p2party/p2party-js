@@ -1,13 +1,13 @@
-import { isSigningProofHex } from "../session/session";
+import { isSigningProofHex } from "./sdk";
 import {
   readSigningIdentityId,
   signingIdentityId,
   signContactDigest,
   verifyContactDigest,
   type ContactSigningKey,
-} from "../session/session";
+} from "./sdk";
 import { nativeContactProvider, requireSigningAlgorithm } from "./signing";
-import type { GeneratedSessionIdentity } from "../session/session";
+import type { GeneratedSessionIdentity } from "./sdk";
 import { hex, unhex } from "./volunteerChannels";
 import { ROLLING_VERSION } from "./rollingGroupProtocol";
 import { ed25519PrivateKey } from "./ed25519Seed";

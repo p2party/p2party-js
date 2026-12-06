@@ -21,7 +21,7 @@ import {
   oneRoomLocator,
   oneRoomLocatorCommitment,
   type OneRoomDoorKeys,
-} from "../session/session";
+} from "./oneRoomKeys";
 import { blindSecretBytes } from "./blindChatInvite";
 import { ed25519PrivateKey } from "./ed25519Seed";
 import { fromBase64Url, type DoorSigningKey } from "./doorSignaling";

@@ -1,6 +1,6 @@
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
-import * as sdk from "../../src/session/session";
+import * as envelopes from "../../src/rooms/groupEnvelopes";
 import {
   admitThroughCarrier,
   forwardAdmission,
@@ -25,7 +25,7 @@ const knockId = () =>
 const signal = () => AbortSignal.timeout(30_000);
 const coordinate = (room: Room, knock: string) => ({
   group: room.group,
-  module: sdk,
+  module: envelopes,
   anchor: room.view.anchor,
   coordinator: room.founder.card.identity,
   signer: room.founder.signer,
@@ -72,7 +72,7 @@ describe("the door as an introduction carrier", () => {
       joinThroughCarrier(guest2, {
         group: async () => arrival.group,
         door: room.door(),
-        module: sdk,
+        module: envelopes,
         room: { anchor: room.view.anchor },
         knockId: knock2,
         wasmBinary,
@@ -108,7 +108,7 @@ describe("the door as an introduction carrier", () => {
       joinThroughCarrier(guest, {
         group: async () => arrival.group,
         door: room.door(),
-        module: sdk,
+        module: envelopes,
         room: { anchor: room.view.anchor },
         knockId: knock,
         wasmBinary,
@@ -222,7 +222,7 @@ describe("the door as an introduction carrier", () => {
       joinThroughCarrier(arrivalEnd, {
         group: async () => arrival.group,
         door: room.door(),
-        module: sdk,
+        module: envelopes,
         room: { anchor: room.view.anchor },
         knockId: knock,
         wasmBinary,
@@ -275,7 +275,7 @@ describe("the door as an introduction carrier", () => {
       joinThroughCarrier(guest, {
         group: async () => arrival.group,
         door: room.door(),
-        module: sdk,
+        module: envelopes,
         room: { anchor: room.view.anchor },
         knockId: knock,
         wasmBinary,

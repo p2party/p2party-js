@@ -61,7 +61,7 @@
       "import": "./lib/contact-verifier.mjs"
     },
     "./session": {
-      "types": "./lib/session/session.d.ts",
+      "types": "./lib/entries/session.d.ts",
       "import": "./lib/session.mjs",
       "require": "./lib/session.js",
       "default": "./lib/session.mjs"

@@ -11,7 +11,7 @@ import {
 import { messageKemWorkerBytes } from "../../src/crypto/messageKemWorkerBytes";
 import { createHqc5Backend } from "../../src/crypto/mlkem";
 import { secureRandomUint32 } from "../../src/crypto/random";
-import * as session from "../../src/session/session";
+import * as envelopes from "../../src/rooms/groupEnvelopes";
 
 import type { LibCrypto } from "../../src/crypto/libcrypto";
 
@@ -169,8 +169,9 @@ describe("HQC worker pool", () => {
       fetched++;
       throw new Error("no network in this test");
     }) as unknown as typeof fetch;
-    const created: Awaited<ReturnType<typeof session.createGroupEnvelopes>>[] =
-      [];
+    const created: Awaited<
+      ReturnType<typeof envelopes.createGroupEnvelopes>
+    >[] = [];
     try {
       const text = new TextEncoder();
       const member = async (name: string) => {
@@ -183,7 +184,7 @@ describe("HQC worker pool", () => {
           await crypto.subtle.digest("SHA-512", text.encode(name)),
         );
         const env = await withCores(5, () =>
-          session.createGroupEnvelopes(
+          envelopes.createGroupEnvelopes(
             {
               groupAnchor: new Uint8Array(64).fill(1),
               policyDigest: new Uint8Array(64).fill(2),

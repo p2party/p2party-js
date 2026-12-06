@@ -1,4 +1,4 @@
-import type { P2PartySession } from "../session/session";
+import type { P2PartySession } from "./sdk";
 
 /**
  * A control record carried another number than the next one. `got` above

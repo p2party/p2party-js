@@ -1,4 +1,4 @@
-import { readSigningIdentityId } from "../session/session";
+import { readSigningIdentityId } from "./sdk";
 export const PRIVATE_GROUP_SEATS = ["host", "guest1", "guest2"] as const;
 export type PrivateGroupSeat = (typeof PRIVATE_GROUP_SEATS)[number];
 export type PrivateGroupGuestSeat = Exclude<PrivateGroupSeat, "host">;

@@ -12,7 +12,7 @@ import {
   createGroupEnvelopes,
   type GroupContentKey,
   type GroupEnvelopes,
-} from "../../src/session/session";
+} from "../../src/rooms/groupEnvelopes";
 import { member, type Device } from "./support/rollingGroup";
 import {
   prepareFile,

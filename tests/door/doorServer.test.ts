@@ -16,7 +16,7 @@
 import "../rooms/support/environment";
 import { wasmBinary } from "../rooms/support/environment";
 import { afterAll, describe, expect, test } from "bun:test";
-import * as sdk from "../../src/session/session";
+import * as sdk from "../../src/entries/session";
 import { doorHolders } from "../../src/rooms/rollingGroupMembership";
 import type { DoorInstance } from "../../src/rooms/doorAdmission";
 import { DoorAbsent } from "../../src/rooms/connectionProblems";

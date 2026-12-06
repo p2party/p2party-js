@@ -6,7 +6,8 @@
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import * as sdk from "../../src/session/session";
+import * as sdk from "../../src/entries/session";
+import * as envelopes from "../../src/rooms/groupEnvelopes";
 import {
   connectionProblemWords,
   describeProblem,
@@ -161,7 +162,7 @@ describe("no dead ends at the door", () => {
               admit: (request, carrier, knockId, signal) =>
                 admitThroughCarrier(carrier, request, {
                   group: room.group,
-                  module: sdk,
+                  module: envelopes,
                   anchor: room.view.anchor,
                   coordinator: room.view.host,
                   signer: room.founder.signer,
@@ -186,7 +187,7 @@ describe("no dead ends at the door", () => {
   ) =>
     enterThroughDoor({
       sdk,
-      module: sdk,
+      module: envelopes,
       wasmBinary,
       name: room.words.name,
       pin: room.words.words,

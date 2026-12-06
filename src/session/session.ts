@@ -1,16 +1,4 @@
 import { messageKemWorkerBytes } from "../crypto/messageKemWorkerBytes";
-export {
-  loadDirectory,
-  pick,
-  pickForRoom,
-  roomInstanceScore,
-} from "../net/directory";
-export {
-  readServerDescriptor,
-  relayAddresses,
-  type DirectoryRoles,
-  type ServerDescriptor,
-} from "../protocol/serverDescriptor";
 import libcrypto from "../crypto/libcrypto";
 import {
   openConfirmedMessageChannel,
@@ -36,39 +24,7 @@ import {
   hkdfSha512Expand,
   hkdfSha512Extract,
 } from "../crypto/webCryptoSha512";
-export {
-  solveAdmissionWork,
-  type AdmissionChallenge,
-} from "../net/admissionWork";
-export {
-  createSeatRelayIssuer,
-  HOSTED_RELAY_LIFETIME_MS,
-  readRelayGrant,
-  relayElapsedMs,
-  RelayRefusal,
-  retryRelayReturn,
-  type RelayIssuer,
-} from "../net/relayIssuer";
-export {
-  createSignalingRelayIssuer,
-  handleRelayReply,
-  type RelayReply,
-  type RelaySignaling,
-} from "../net/signalingRelayIssuer";
-export type { TurnCredentials } from "../net/turnCredentials";
-export { canonicalIp } from "../protocol/ip";
-export {
-  observeIceConnection,
-  selectedIcePair,
-  throughRelay,
-  type IceObservation,
-} from "../net/iceObservation";
 import { wasmLoader } from "../crypto/wasmLoader";
-import {
-  openGroupEnvelopes,
-  type GroupEnvelopes,
-  type GroupEnvelopeScope,
-} from "../rooms/groupEnvelopes";
 import { roomFileCodec } from "./fileCodec";
 export { MAX_ROOM_FILE_WRITE, type RoomFileProgress } from "./fileCodec";
 import { secureRandomUint32 } from "../crypto/random";
@@ -116,7 +72,6 @@ import { hexToUint8Array } from "../crypto/uint8array";
 import {
   CHUNK_LEN,
   DECRYPTED_LEN,
-  DOOR_PROTOCOL_VERSION,
   METADATA_LEN,
   PROOF_LEN,
   PROTOCOL_VERSION,
@@ -222,14 +177,6 @@ export type { HandshakeTransport };
 export { MAX_SESSION_HANDSHAKE_FRAME_BYTES } from "./handshakeFrame";
 export type { PqMode } from "./pqMode";
 
-/**
- * The wire constants a caller needs to build its own outer framing. The
- * session hands back opaque fixed-size frames and expects the same back, so an
- * adapter has to length-check and version-check records itself; re-exporting
- * these keeps it from hardcoding values that a wire break would silently
- * invalidate.
- */
-export { DOOR_PROTOCOL_VERSION, PROTOCOL_VERSION, WIRE_CHUNK_FRAME_LEN };
 /** The plaintext one uniform cell carries: an `encrypt` of at most this
  * many bytes returns exactly one frame. */
 export const SESSION_CELL_PLAINTEXT_BYTES = CHUNK_LEN;
@@ -424,7 +371,11 @@ const sha512 = async (value: Uint8Array): Promise<Uint8Array> =>
     await globalThis.crypto.subtle.digest("SHA-512", value.slice().buffer),
   );
 
-const loadSessionCrypto = async (
+/**
+ * The session's cryptography module: built from `wasmBinary` when given (and
+ * those bytes handed to the HQC worker), otherwise from the loader.
+ */
+export const loadSessionCrypto = async (
   options?: SessionCryptoOptions,
 ): Promise<LibCrypto> => {
   const wasmMemory = new WebAssembly.Memory({
@@ -1697,37 +1648,3 @@ export const restoreSession = async (
     decoded.pqCheckpoint.fill(0);
   }
 };
-
-export {
-  ONE_ROOM_KEY_DOMAIN,
-  createOneRoomDoor,
-  deriveOneRoomDoor,
-  oneRoomLocator,
-  oneRoomLocatorCommitment,
-  type OneRoomDoorKeys,
-} from "../rooms/oneRoomKeys";
-export { setWasmSourceUrl } from "../crypto/wasmLoader";
-
-/**
- * End-to-end envelopes for peer-hosted groups: a fresh X25519 + ML-KEM-1024 +
- * HQC-5 secret per message and recipient, under single-use prekeys each
- * member advertises in batches signed with its certified group identity.
- */
-export const createGroupEnvelopes = async (
-  scope: GroupEnvelopeScope,
-  // `wasmBinary` makes it work offline: those bytes build the module and the
-  // HQC worker, and no loader or network is used.
-  options?: SessionCryptoOptions,
-): Promise<GroupEnvelopes> =>
-  openGroupEnvelopes(await loadSessionCrypto(options), scope);
-export {
-  GROUP_ENVELOPE_SUITE,
-  GroupEnvelopeUnknownKey,
-} from "../rooms/groupEnvelopes";
-export type {
-  GroupContentKey,
-  GroupEnvelopes,
-  GroupEnvelopeScope,
-} from "../rooms/groupEnvelopes";
-
-export { directIceConfiguration, hasRelayCandidate } from "../net/directIce";

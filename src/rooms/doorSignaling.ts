@@ -23,7 +23,7 @@ import {
   handleRelayReply,
   type RelayIssuer,
   type RelayReply,
-} from "../session/session";
+} from "./sdk";
 import { roomStepWords } from "./connectionProblems";
 export { DOOR_PROTOCOL_VERSION };
 /** Bytes one doorFrame may carry, decoded. */

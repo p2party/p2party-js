@@ -2,7 +2,7 @@ import type {
   ContactSignatureProvider,
   IdentitySigningSuite,
   IceObservation,
-} from "../session/session";
+} from "./sdk";
 
 /**
  * What a peer-hosted room needs from the application that runs it.

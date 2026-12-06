@@ -1,7 +1,4 @@
-import type {
-  ContactSignatureProvider,
-  IdentitySigningSuite,
-} from "../session/session";
+import type { ContactSignatureProvider, IdentitySigningSuite } from "./sdk";
 import {
   roomSetting,
   roomEnvironment,

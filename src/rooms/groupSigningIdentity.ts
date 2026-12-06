@@ -8,8 +8,8 @@ import {
   type GeneratedSessionIdentity,
   type SessionAgreementKey,
   type SessionContactAuthentication,
-} from "../session/session";
-import { setAllowedIdentitySigningSuites } from "../session/session";
+} from "./sdk";
+import { setAllowedIdentitySigningSuites } from "./sdk";
 import {
   enabledSigningAlgorithms,
   requireSigningAlgorithm,

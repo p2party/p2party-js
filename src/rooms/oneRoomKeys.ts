@@ -1,9 +1,4 @@
-import wordlist from "../crypto/wordlist.json";
-import { argon2 } from "../crypto/mnemonic";
-import libcrypto from "../crypto/libcrypto";
-import memory from "../crypto/memory";
-import { secureRandomUint32 } from "../crypto/random";
-import type { LibCrypto } from "../crypto/libcrypto";
+import { ENGLISH_WORDLIST as wordlist, argon2, argon2Module } from "./sdk";
 
 /**
  * Keys of the one room's words-and-PIN door (research/plans/2026-12-02/
@@ -147,25 +142,6 @@ async function deriveRoomWords(
     secret?.fill(0);
     checkInput.fill(0);
   }
-}
-
-/** A libcrypto instance with Argon2id's 64 MiB, built from given bytes. */
-async function argon2Module(
-  wasmBinary: ArrayBuffer | Uint8Array,
-  password: string,
-): Promise<LibCrypto> {
-  const bytes =
-    wasmBinary instanceof ArrayBuffer
-      ? wasmBinary.slice(0)
-      : wasmBinary.buffer.slice(
-          wasmBinary.byteOffset,
-          wasmBinary.byteOffset + wasmBinary.byteLength,
-        );
-  return (await libcrypto({
-    wasmBinary: bytes as ArrayBuffer,
-    wasmMemory: memory.argon2Memory(new TextEncoder().encode(password).length),
-    getRandomValue: secureRandomUint32,
-  })) as LibCrypto;
 }
 
 /** The door's locator for a capability (64 lowercase hex). */

@@ -1,4 +1,4 @@
-import type { AdmissionChallenge } from "../session/session";
+import type { AdmissionChallenge } from "./sdk";
 import { roomPilot } from "./environment";
 import { connectionAttempt } from "./connectionTimeline";
 
@@ -260,7 +260,7 @@ export async function reserveHosted(
     } catch (error) {
       if (price !== 0 || !(error instanceof HostedServiceError)) throw error;
       if (error.status === 428 && error.challenge && ++challenges <= 3) {
-        const { solveAdmissionWork } = await import("../session/session");
+        const { solveAdmissionWork } = await import("./sdk");
         work = await solveAdmissionWork(error.challenge, { signal });
         continue;
       }

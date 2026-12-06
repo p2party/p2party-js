@@ -2,7 +2,7 @@ import {
   contactSuites,
   isContactPqSuite,
   type IdentitySigningSuite,
-} from "../session/session";
+} from "./sdk";
 import { signingAlgorithmEnabled } from "./cryptoPolicy";
 import { roomContactProvider } from "./services";
 

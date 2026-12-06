@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import {
   createSession,
   generateSessionIdentity,
-} from "../../src/session/session";
+} from "../../src/entries/session";
 import { roomCryptoEnabled } from "../../src/rooms/cryptoPolicy";
 import { GROUP_ENVELOPE_SUITE } from "../../src/rooms/groupEnvelopeApi";
 import {

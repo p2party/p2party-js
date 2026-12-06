@@ -3,7 +3,7 @@ import {
   generateContactSigningKey,
   readSigningIdentityId,
   type ContactSigningKey,
-} from "../session/session";
+} from "./sdk";
 import type {
   GroupContentKey,
   GroupEnvelopeModule,

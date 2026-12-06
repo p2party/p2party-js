@@ -1,20 +1,20 @@
-import { selectMessageMlKem } from "../crypto/nativeMessageMlKem";
-import { acquireMessageHqc } from "../crypto/messageKemWorker";
-import { prepareWork, type PreparedWork } from "./preparedWork";
 import {
+  AsyncMutex,
+  acquireMessageHqc,
   concatBytes,
   hkdfSha512Expand,
   hkdfSha512Extract,
+  loadSessionCrypto,
+  selectMessageMlKem,
   sha512,
-} from "../crypto/webCryptoSha512";
-import { AsyncMutex } from "../crypto/mutex";
-
-import type { LibCrypto } from "../crypto/libcrypto";
-import type {
-  MlKemDecapsulation,
-  MlKemEncapsulation,
-  MlKemKeyPair,
-} from "../crypto/mlkem";
+  type LibCrypto,
+  type MlKemDecapsulation,
+  type MlKemEncapsulation,
+  type MlKemKeyPair,
+  type SessionCryptoOptions,
+} from "./sdk";
+import { GROUP_ENVELOPE_SUITE } from "./groupEnvelopeApi";
+import { prepareWork, type PreparedWork } from "./preparedWork";
 
 /** The narrow KEM surface a prekey uses. Tests may wrap real backends. */
 export interface PrekeyKem {
@@ -65,7 +65,7 @@ export interface PrekeyKem {
  * newer generation from a peer wipes this member's prekeys toward it, except
  * the first one after this member dropped it, which answers the drop.
  */
-export const GROUP_ENVELOPE_SUITE = "x25519-mlkem1024-hqc5-v510-envelope-v1";
+export { GROUP_ENVELOPE_SUITE };
 
 export interface GroupEnvelopeScope {
   /** 64 bytes: the certified genesis anchor. */
@@ -1089,3 +1089,16 @@ export async function openGroupEnvelopes(
     },
   };
 }
+
+/**
+ * End-to-end envelopes for peer-hosted groups: a fresh X25519 + ML-KEM-1024 +
+ * HQC-5 secret per message and recipient, under single-use prekeys each
+ * member advertises in batches signed with its certified group identity.
+ */
+export const createGroupEnvelopes = async (
+  scope: GroupEnvelopeScope,
+  // `wasmBinary` makes it work offline: those bytes build the module and the
+  // HQC worker, and no loader or network is used.
+  options?: SessionCryptoOptions,
+): Promise<GroupEnvelopes> =>
+  openGroupEnvelopes(await loadSessionCrypto(options), scope);

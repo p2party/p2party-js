@@ -23,7 +23,8 @@
  * (R2).
  */
 import { admissionCharged, DoorUnanswered } from "./admissionLanes";
-import type { OneRoomDoorKeys, ServerDescriptor } from "../session/session";
+import type { ServerDescriptor } from "./sdk";
+import { deriveOneRoomDoor, type OneRoomDoorKeys } from "./oneRoomKeys";
 import type { DynamicGroup, DynamicGroupInvite } from "./dynamicGroupTransport";
 import type { GroupEnvelopeModule } from "./groupEnvelopeApi";
 import { memberDigest } from "./groupEnvelopeSession";
@@ -1058,7 +1059,7 @@ export type LinkAddress = GroupEntry & {
   authority: NonNullable<GroupEntry["authority"]>;
 };
 export type DoorArrival = DoorAddress & {
-  sdk: typeof import("../session/session");
+  sdk: typeof import("./sdk");
   module: GroupEnvelopeModule;
   wasmBinary?: ArrayBuffer | Uint8Array;
   /** Signal-role entries of the signed directory. A link's door is looked
@@ -1171,7 +1172,7 @@ export async function enterThroughDoor(
   const { link } = options;
   const typed = link
     ? undefined
-    : await sdk.deriveOneRoomDoor(options.name, options.pin, {
+    : await deriveOneRoomDoor(options.name, options.pin, {
         wasmBinary: options.wasmBinary,
       });
   const ownSeat = options.seatFor ? undefined : memorySeat(options.wasmBinary);

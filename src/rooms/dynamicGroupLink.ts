@@ -1,5 +1,5 @@
 import { connectionAttempt } from "./connectionTimeline";
-import type { P2PartySession } from "../session/session";
+import type { P2PartySession } from "./sdk";
 import {
   groupPeerAuthentication,
   type GroupIdentity,
@@ -36,7 +36,7 @@ import {
 } from "./volunteerChannels";
 import { GROUP_SESSION_POLICY } from "./groupMessagePolicy";
 import { ControlLane } from "./controlLane";
-import { selectedIcePair, throughRelay } from "../session/session";
+import { selectedIcePair, throughRelay } from "./sdk";
 const encoder = new TextEncoder();
 /** How long a link that looks at its own candidates first waits for them. */
 const SCOUT_MS = 1500;
@@ -83,7 +83,7 @@ export async function scoutCandidates(
 export type { DynamicFrame } from "./dynamicGroupWire";
 
 type Runtime = {
-  sdk: typeof import("../session/session");
+  sdk: typeof import("./sdk");
   identity: GroupIdentity;
   own: RollingMember;
   certificate: RTCCertificate;

@@ -15,7 +15,7 @@ import {
   type GroupEnvelopes,
   type PrekeyKem,
 } from "../../src/rooms/groupEnvelopes";
-import * as session from "../../src/session/session";
+import * as envelopes from "../../src/rooms/groupEnvelopes";
 
 import type { LibCrypto } from "../../src/crypto/libcrypto";
 import type { MlKemEncapsulation, MlKemKeyPair } from "../../src/crypto/mlkem";
@@ -170,13 +170,13 @@ const rejection = async (promise: Promise<unknown>): Promise<unknown> =>
 
 describe("group envelopes", () => {
   test("the session entry exports the specified surface", async () => {
-    expect(session.GROUP_ENVELOPE_SUITE).toBe(
+    expect(envelopes.GROUP_ENVELOPE_SUITE).toBe(
       "x25519-mlkem1024-hqc5-v510-envelope-v1",
     );
-    expect(GROUP_ENVELOPE_SUITE).toBe(session.GROUP_ENVELOPE_SUITE);
-    expect(new session.GroupEnvelopeUnknownKey()).toBeInstanceOf(Error);
-    expect(typeof session.createGroupEnvelopes).toBe("function");
-    const env = await session.createGroupEnvelopes({
+    expect(GROUP_ENVELOPE_SUITE).toBe(envelopes.GROUP_ENVELOPE_SUITE);
+    expect(new envelopes.GroupEnvelopeUnknownKey()).toBeInstanceOf(Error);
+    expect(typeof envelopes.createGroupEnvelopes).toBe("function");
+    const env = await envelopes.createGroupEnvelopes({
       groupAnchor: ANCHOR,
       policyDigest: POLICY,
       self: filled(0x31),
@@ -208,7 +208,7 @@ describe("group envelopes", () => {
       };
       // The bytes are really used: other bytes fail to build a module.
       await expect(
-        session.createGroupEnvelopes(scope, {
+        envelopes.createGroupEnvelopes(scope, {
           wasmBinary: new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 9]),
         }),
       ).rejects.toThrow();
@@ -216,7 +216,7 @@ describe("group envelopes", () => {
         Uint8Array.from(wasmBinary),
         Uint8Array.from(wasmBinary).buffer,
       ]) {
-        const env = await session.createGroupEnvelopes(scope, {
+        const env = await envelopes.createGroupEnvelopes(scope, {
           wasmBinary: bytes,
         });
         created.push(env);

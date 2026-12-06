@@ -1,6 +1,7 @@
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
-import * as session from "../../src/session/session";
+import * as session from "../../src/entries/session";
+import * as envelopes from "../../src/rooms/groupEnvelopes";
 import {
   DoorKnockEnded,
   newDoorSigningKey,
@@ -471,7 +472,7 @@ describe("a whole admission through a door session", () => {
         admit: (request, carrier, knockId, signal) =>
           admitThroughCarrier(carrier, request, {
             group: room.group,
-            module: session,
+            module: envelopes,
             anchor: room.view.anchor,
             coordinator: room.view.host,
             signer: room.founder.signer,
@@ -498,7 +499,7 @@ describe("a whole admission through a door session", () => {
     const arrival = await room.arrival("Arrival");
     await joinThroughCarrier(channelCarrier(channel, hello.offer), {
       group: async () => arrival.group,
-      module: session,
+      module: envelopes,
       room: { anchor: hello.invite.anchor },
       knockId: pair.knockId,
       door: {

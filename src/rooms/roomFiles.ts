@@ -18,7 +18,7 @@
  * carries the author's signature: the path a later swarm needs, where a
  * member that holds chunk i re-seals it for another recipient.
  */
-import type { RoomFileProgress } from "../session/session";
+import type { RoomFileProgress } from "./sdk";
 import type { GroupContentKey } from "./groupEnvelopeApi";
 import {
   fileLevels,

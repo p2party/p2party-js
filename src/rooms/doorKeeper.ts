@@ -40,7 +40,7 @@
  *   good), and while the coordinator cannot admit (it keeps its address from
  *   other members, R2).
  */
-import type { OneRoomDoorKeys } from "../session/session";
+import type { OneRoomDoorKeys } from "./oneRoomKeys";
 import type { GroupEnvelopeModule } from "./groupEnvelopeApi";
 import type { DoorRecord, RollingView } from "./rollingGroupMembership";
 import {
@@ -106,7 +106,7 @@ export type KeptDoor = {
 
 export type DoorKeeperHost = {
   self: string;
-  sdk: typeof import("../session/session");
+  sdk: typeof import("./sdk");
   module: GroupEnvelopeModule;
   wasmBinary?: ArrayBuffer | Uint8Array;
   view(): RollingView | undefined;

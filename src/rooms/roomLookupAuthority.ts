@@ -10,7 +10,7 @@ import {
   type RoomLookupPolicy,
   type SignedRoomLookup,
 } from "./roomLookup";
-import { readSigningIdentityId, contactProofBytes } from "../session/session";
+import { readSigningIdentityId, contactProofBytes } from "./sdk";
 import { hex, unhex } from "./volunteerChannels";
 import { encodePass } from "./hostedBlindChat";
 

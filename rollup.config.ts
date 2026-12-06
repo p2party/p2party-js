@@ -10,7 +10,7 @@ import analyzer from "rollup-plugin-analyzer";
 
 const dir = process.env.P2PARTY_OUTPUT_DIR ?? "lib";
 const rootInput = "src/entries/index.ts";
-const sessionInput = "src/session/session.ts";
+const sessionInput = "src/entries/session.ts";
 const packageJson = JSON.parse(fs.readFileSync("package.json", "utf-8"));
 
 const isDist = process.env.NODE_ENV === "production";
@@ -123,9 +123,12 @@ const wordSuggestionsConfig = {
 // that only parses an invitation link does not load the room transport.
 // It imports the store-free session through its public entry point, so a page
 // holds one copy of it and one WASM loader.
-const roomExternals = new Map([
-  [path.resolve("src/session/session"), "p2party/session"],
-]);
+const roomExternals = new Map(
+  ["crypto", "protocol", "session", "net"].map((layer) => [
+    path.resolve("src", layer),
+    "p2party/session",
+  ]),
+);
 const roomEntryPoints = {
   name: "room-entry-points",
   resolveId(source, importer) {

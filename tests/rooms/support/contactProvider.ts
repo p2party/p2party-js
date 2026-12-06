@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import {
   contactSuites,
   type ContactSignatureProvider,
-} from "../../../src/session/session";
+} from "../../../src/entries/session";
 
 /**
  * A test double for the application's native ML-DSA and SLH-DSA signer.

@@ -19,8 +19,8 @@ import { uint8ArraysAreEqual } from "@p2party/crypto";
 const cellBytes = METADATA_LEN + CHUNK_LEN;
 // Several standard SDK cells can share one authenticated carrier write and receipt.
 const cellsPerWrite = 8;
-export const MAX_ROOM_FILE_WRITE = cellsPerWrite * cellBytes;
-export interface RoomFileProgress {
+export const MAX_FILE_WRITE = cellsPerWrite * cellBytes;
+export interface FileProgress {
   filename: string;
   mimeType: string;
   savedSize: number;
@@ -31,7 +31,7 @@ export interface RoomFileProgress {
 /** The carrier authenticates, orders and deduplicates writes. The SDK owns the
  * same v1 file cells, receive geometry and SHA-512 used by named rooms. A
  * receiver belongs to one sender and transfer. It holds browser-managed Blobs. */
-export function roomFileCodec(module: LibCrypto) {
+export function fileCodec(module: LibCrypto) {
   return {
     async *encode(file: File, signal: AbortSignal) {
       const plan = await planRoomPayload(file);
@@ -61,12 +61,12 @@ export function roomFileCodec(module: LibCrypto) {
       return async (
         write: Uint8Array<ArrayBuffer>,
         signal: AbortSignal,
-      ): Promise<RoomFileProgress> => {
+      ): Promise<FileProgress> => {
         signal.throwIfAborted();
         if (
           finished ||
           !write.length ||
-          write.length > MAX_ROOM_FILE_WRITE ||
+          write.length > MAX_FILE_WRITE ||
           write.length % cellBytes
         )
           throw Error("Invalid room file write.");

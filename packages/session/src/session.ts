@@ -25,8 +25,8 @@ import {
   hkdfSha512Extract,
 } from "@p2party/crypto";
 import { wasmLoader } from "@p2party/crypto";
-import { roomFileCodec } from "./fileCodec";
-export { MAX_ROOM_FILE_WRITE, type RoomFileProgress } from "./fileCodec";
+import { fileCodec } from "./fileCodec";
+export { MAX_FILE_WRITE, type FileProgress } from "./fileCodec";
 import { secureRandomUint32 } from "@p2party/crypto";
 import { newKeyPair } from "@p2party/crypto";
 import { newX25519KeyPair, x25519PublicFromSecret } from "@p2party/crypto";
@@ -396,8 +396,8 @@ export const loadSessionCrypto = async (
 };
 
 /** Use room file cells on an application-supplied authenticated ordered carrier. */
-export const createRoomFileCodec = async (options?: SessionCryptoOptions) =>
-  roomFileCodec(await loadSessionCrypto(options));
+export const createFileCodec = async (options?: SessionCryptoOptions) =>
+  fileCodec(await loadSessionCrypto(options));
 
 const validateAgreement = (identity: SessionAgreementKey): void => {
   if (!identity || typeof identity !== "object")

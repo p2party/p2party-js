@@ -1,8 +1,5 @@
 import { hashFileStreaming } from "@p2party/crypto";
-import {
-  randomBytesToString,
-  randomNumberInRange,
-} from "@p2party/crypto";
+import { randomBytesToString, randomNumberInRange } from "@p2party/crypto";
 import type { LibCrypto } from "@p2party/crypto";
 import {
   CHUNK_LEN,

@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import {
-  createRoomFileCodec,
+  createFileCodec,
   createSession,
   generateSessionIdentity,
   generateSessionAgreementKey,
@@ -1380,7 +1380,7 @@ describe("session PQ combiner", () => {
 describe("room files on an authenticated session carrier", () => {
   const signal = new AbortController().signal;
   test("multiple writes deliver the exact binary and report only verified completion", async () => {
-    const codec = await createRoomFileCodec(cryptoOptions);
+    const codec = await createFileCodec(cryptoOptions);
     const data = new Uint8Array(1_200_003);
     for (let n = 0; n < data.length; n++) data[n] = (n * 17) & 255;
     const source = new File([data], "test.bin");
@@ -1403,7 +1403,7 @@ describe("room files on an authenticated session carrier", () => {
     expect(result?.type).toBe("application/octet-stream");
   });
   test("truncation, cancellation and a changed content hash never finish a file", async () => {
-    const codec = await createRoomFileCodec(cryptoOptions);
+    const codec = await createFileCodec(cryptoOptions);
     const receive = codec.receiver();
     const file = new File(["voice bytes"], "recording.webm");
     for await (const { bytes } of codec.encode(file, signal)) {

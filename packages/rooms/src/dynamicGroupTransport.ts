@@ -4,7 +4,7 @@ import { DoorRefusals } from "./doorSession";
 import { isRollingDigest } from "./rollingGroupProtocol";
 import { connectionAttempt } from "./connectionTimeline";
 import { canonicalIp } from "@p2party/protocol";
-import type { RoomFileProgress } from "@p2party/session";
+import type { FileProgress } from "@p2party/session";
 import {
   createOneRoomDoor,
   deriveOneRoomDoor,
@@ -362,7 +362,7 @@ export type DynamicGroupOptions = {
   }) => void | Promise<void>;
   onFile?: (
     from: string,
-    progress: RoomFileProgress | null,
+    progress: FileProgress | null,
     transferId?: string,
   ) => void | Promise<void>;
   /** A failure to show: plain wording, and its stable code

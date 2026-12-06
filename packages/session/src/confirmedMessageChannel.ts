@@ -1,7 +1,7 @@
 import { aesSeal, aesOpen, importAes, importMac } from "./messageControlAead";
 import { selectMessageMlKem } from "@p2party/crypto";
 import { acquireMessageHqc } from "@p2party/crypto";
-import { MAX_ROOM_FILE_WRITE } from "./fileCodec";
+import { MAX_FILE_WRITE } from "./fileCodec";
 import { AsyncMutex } from "@p2party/crypto";
 import { snapshotByteInput } from "@p2party/crypto";
 import type { LibCrypto } from "@p2party/crypto";
@@ -604,7 +604,7 @@ export async function createConfirmedFileSender(
         if (index !== next)
           throw Error("Expected the next confirmed file write");
         const plain = snapshotByteInput(write, "padded file write", {
-          maximumLength: MAX_ROOM_FILE_WRITE,
+          maximumLength: MAX_FILE_WRITE,
         });
         if (!plain.length) throw Error("Empty confirmed file write");
         next++;
@@ -641,7 +641,7 @@ export async function openConfirmedFileReceiver(
         const aes = key.active();
         const aad = fileAad(id, index);
         const wire = snapshotByteInput(packet, "encrypted file write", {
-          maximumLength: MAX_ROOM_FILE_WRITE + CONFIRMED_FILE_WRITE_OVERHEAD,
+          maximumLength: MAX_FILE_WRITE + CONFIRMED_FILE_WRITE_OVERHEAD,
         });
         if (wire.length <= CONFIRMED_FILE_WRITE_OVERHEAD)
           throw Error("Empty confirmed file write");

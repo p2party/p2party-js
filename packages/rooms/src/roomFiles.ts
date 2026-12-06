@@ -18,7 +18,7 @@
  * carries the author's signature: the path a later swarm needs, where a
  * member that holds chunk i re-seals it for another recipient.
  */
-import type { RoomFileProgress } from "@p2party/session";
+import type { FileProgress } from "@p2party/session";
 import type { GroupContentKey } from "./groupEnvelopeApi";
 import {
   fileLevels,
@@ -629,7 +629,7 @@ export type FileReceiverHost = {
    */
   deliver(
     author: string,
-    progress: RoomFileProgress,
+    progress: FileProgress,
     transferId: string,
   ): void | Promise<void>;
   /** This room's directory in the origin-private file system, when it may

@@ -38,7 +38,7 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 ### API
 
 - `@p2party/rooms`: `enterThroughDoor` and `joinByLink` no longer take `sdk` or `module`.
-- `@p2party/session`: the type `RoomPqMode` is now `PqMode`. A session given an unknown post-quantum mode or ratchet root suite throws `pqMode: unsupported PQ mode` or `pqMode: unsupported ratchet root suite`, no longer `roomPolicy: …`. Decoding a room policy still throws `roomPolicy: unsupported PQ mode`.
+- `@p2party/session`: `createRoomFileCodec`, `MAX_ROOM_FILE_WRITE` and `RoomFileProgress` are `createFileCodec`, `MAX_FILE_WRITE` and `FileProgress`, with no alias. The type `RoomPqMode` is now `PqMode`. A session given an unknown post-quantum mode or ratchet root suite throws `pqMode: unsupported PQ mode` or `pqMode: unsupported ratchet root suite`, no longer `roomPolicy: …`. Decoding a room policy still throws `roomPolicy: unsupported PQ mode`.
 - `@p2party/session/identity`: `purgeStorage(targets, forget)` is new, for a package with stores of its own; `purge` is in `@p2party/rooms`. `DatabaseWorkerError` takes an optional `{ cause }`. When the worker cannot start, its object URL is revoked.
 
 ## [0.24.1] - 2026-12-06

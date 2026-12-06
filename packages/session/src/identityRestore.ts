@@ -11,10 +11,7 @@ import type { IdentitySigningSuite } from "./contactIdentity";
  * makes it assertable without a socket, a WebRTC stack or IndexedDB.
  */
 
-import {
-  generateMnemonic,
-  validateMnemonicPhrase,
-} from "@p2party/crypto";
+import { generateMnemonic, validateMnemonicPhrase } from "@p2party/crypto";
 import { uint8ArrayToHex } from "@p2party/crypto";
 
 import type { TerminalSettlementStep } from "./terminalSettlement";

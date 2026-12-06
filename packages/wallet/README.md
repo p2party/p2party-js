@@ -50,15 +50,14 @@ A page that only shows a balance it saved earlier needs none of this package. A 
 
 ## Tests
 
+From the repository root:
+
 ```sh
-cd packages/wallet
-npm install
-npm test
+npm ci
+npm test -w @p2party/wallet
 ```
 
-The tests restore backups made by an independent Node producer (`tests/companion/`), across both signing suites, and check that wrong recovery codes, headers, roots and edited files fail. Set `P2PARTY_WALLET_VERIFIER` to a native verifier to cross-check signed transfers against the C implementation.
-
-The wallet is not one of the repository's npm workspaces yet: the root install would fetch the ledger client from a release that must exist first. It joins them once that release is published.
+The tests restore backups made by an independent Node producer (`tests/companion/`), across both signing suites, and check that wrong recovery codes, headers, roots and edited files fail. Set `P2PARTY_WALLET_VERIFIER` to a native verifier to cross-check signed transfers against the C implementation. The root `npm test` runs them too.
 
 ## License
 

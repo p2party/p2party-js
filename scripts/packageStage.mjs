@@ -17,7 +17,6 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   statSync,
   writeFileSync,
@@ -36,19 +35,6 @@ export const projectRoot = path.resolve(
 export const PACKAGES = JSON.parse(
   readFileSync(path.join(projectRoot, "package.json"), "utf8"),
 ).workspaces.map((workspace) => path.basename(workspace));
-
-/** Every package of packages/: the workspaces, then the others (the wallet,
- * until the ledger client it installs is released). */
-export const RELEASABLE = [
-  ...PACKAGES,
-  ...readdirSync(path.join(projectRoot, "packages"))
-    .filter(
-      (name) =>
-        !PACKAGES.includes(name) &&
-        existsSync(path.join(projectRoot, "packages", name, "package.json")),
-    )
-    .sort(),
-];
 
 /**
  * Where the releases are. P2PARTY_RELEASE_ORIGIN replaces https://github.com

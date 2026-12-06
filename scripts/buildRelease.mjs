@@ -2,7 +2,6 @@
 // Build, check and pack one @p2party package for its GitHub release:
 //
 //   npm run release:pack -w @p2party/<name>
-//   (cd packages/wallet && npm run release:pack)   the wallet, not a workspace
 //
 // It writes p2party-<name>-<version>.tgz and p2party-<name>-<version>.tgz.sha512
 // (sha512sum's format) to the repository root, for the release tagged
@@ -56,7 +55,6 @@ import { consumers } from "./packageConsumers.mjs";
 import { validatePackageDeclarations } from "./packageDeclarations.mjs";
 import {
   PACKAGES,
-  RELEASABLE,
   RELEASE_ORIGIN,
   cdnDirectory,
   isBuilt,
@@ -112,11 +110,11 @@ const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 const name = shortName(manifest.name ?? "");
 if (
   !manifest.name?.startsWith("@p2party/") ||
-  !RELEASABLE.includes(name) ||
+  !PACKAGES.includes(name) ||
   path.dirname(manifestPath) !== packageRoot(name)
 )
   fail(
-    `run this in a package: npm run release:pack -w @p2party/<name>, one of ${RELEASABLE.join(", ")}`,
+    `run this in a package: npm run release:pack -w @p2party/<name>, one of ${PACKAGES.join(", ")}`,
   );
 const { version } = manifest;
 const root = packageRoot(name);

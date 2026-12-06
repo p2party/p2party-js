@@ -15,6 +15,7 @@ import process from "node:process";
 import { consumers, wrongs } from "./packageConsumers.mjs";
 import {
   PACKAGES,
+  isBuilt,
   packageRoot,
   projectRoot,
   readManifest,
@@ -37,10 +38,13 @@ const typecheck = (dir, file) =>
     encoding: "utf8",
   });
 
+// The packages that ship declarations: the wallet ships its JavaScript
+// sources as they are.
+const TYPED = PACKAGES.filter((name) => isBuilt(readManifest(name)));
 const selected = process.argv.slice(2);
 for (const name of selected)
-  if (!PACKAGES.includes(name)) throw new Error(`No package named ${name}`);
-const checked = selected.length > 0 ? selected : PACKAGES;
+  if (!TYPED.includes(name)) throw new Error(`No typed package named ${name}`);
+const checked = selected.length > 0 ? selected : TYPED;
 for (const name of checked)
   if (!consumers[name]) throw new Error(`No consumer for @p2party/${name}`);
 
@@ -48,18 +52,22 @@ const work = mkdtempSync(path.join(tmpdir(), "p2party-consumer-types-"));
 try {
   // Every package, as its release lays it out: a consumer of one package
   // installs the packages it uses too.
-  const build = spawnSync(npm, ["run", "--silent", "dist", "--workspaces"], {
-    cwd: projectRoot,
-    env: { ...process.env, NODE_ENV: "production" },
-    encoding: "utf8",
-  });
+  const build = spawnSync(
+    npm,
+    ["run", "--silent", "dist", "--workspaces", "--if-present"],
+    {
+      cwd: projectRoot,
+      env: { ...process.env, NODE_ENV: "production" },
+      encoding: "utf8",
+    },
+  );
   if (build.status !== 0)
     throw new Error(
       `The package builds failed\n${build.stdout}${build.stderr}`,
     );
   mkdirSync(path.join(work, "packed"));
   const tarballs = {};
-  for (const name of PACKAGES) {
+  for (const name of TYPED) {
     const stageRoot = path.join(work, "stage", name);
     stagePackage({
       name: `@p2party/${name}`,
@@ -90,7 +98,7 @@ try {
   let failed = false;
   for (const [resolution, options] of Object.entries(projects)) {
     const dir = path.join(work, resolution);
-    for (const name of PACKAGES) {
+    for (const name of TYPED) {
       const installed = path.join(dir, "node_modules", "@p2party", name);
       mkdirSync(installed, { recursive: true });
       run("tar", [

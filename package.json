@@ -33,17 +33,18 @@
     "packages/session",
     "packages/net",
     "packages/rendezvous",
-    "packages/rooms"
+    "packages/rooms",
+    "packages/wallet"
   ],
   "scripts": {
-    "build": "npm run build --workspaces",
-    "dist": "npm run dist --workspaces",
+    "build": "npm run build --workspaces --if-present",
+    "dist": "npm run dist --workspaces --if-present",
     "build:wasm": "npm run build:wasm -w @p2party/crypto",
     "dist:wasm": "npm run dist:wasm -w @p2party/crypto",
     "format": "bun prettier --write '.github/**/*.{yml,yaml}' 'scripts/**/*.{js,mjs,ts,json}' 'examples/**/*.ts' '*.{json,mjs,ts}' README.md ROADMAP.md CHANGELOG.md SECURITY.md CONTRIBUTING.md 'docs/{getting-started.md,session-api.md,protocol-v4-security.md,references.md,room-api.md,layers.md,releasing.md}' 'packages/*/{package.json,rollup.config.mjs,tsconfig.build.json,README.md,CHANGELOG.md,THIRD_PARTY_NOTICES.md}' 'packages/crypto/scripts/*.{cjs,mjs,ts}' 'packages/*/src/index.ts' 'packages/crypto/src/{mnemonic.ts,random.ts,testModule.ts,wasmLoader.ts}' 'packages/crypto/tests/pake_ratchet.test.ts' packages/session/src/identity.ts packages/session/src/session.ts 'packages/rooms/src/*.ts' 'packages/rooms/tests/**/*.ts' tests/layers.test.ts && clang-format -i packages/crypto/src/mlkem*.[ch]",
     "format:check": "bun prettier --check '.github/**/*.{yml,yaml}' 'scripts/**/*.{js,mjs,ts,json}' 'examples/**/*.ts' '*.{json,mjs,ts}' README.md ROADMAP.md CHANGELOG.md SECURITY.md CONTRIBUTING.md 'docs/{getting-started.md,session-api.md,protocol-v4-security.md,references.md,room-api.md,layers.md,releasing.md}' 'packages/*/{package.json,rollup.config.mjs,tsconfig.build.json,README.md,CHANGELOG.md,THIRD_PARTY_NOTICES.md}' 'packages/crypto/scripts/*.{cjs,mjs,ts}' 'packages/*/src/index.ts' 'packages/crypto/src/{mnemonic.ts,random.ts,testModule.ts,wasmLoader.ts}' 'packages/crypto/tests/pake_ratchet.test.ts' packages/session/src/identity.ts packages/session/src/session.ts 'packages/rooms/src/*.ts' 'packages/rooms/tests/**/*.ts' tests/layers.test.ts && clang-format --dry-run --Werror packages/crypto/src/mlkem*.[ch]",
     "lint": "eslint --config eslint.config.mjs .",
-    "test": "bun --no-env-file test --conditions=p2party-source ./packages ./tests",
+    "test": "bun --no-env-file test --conditions=p2party-source ./packages ./tests && npm run --silent test -w @p2party/wallet",
     "test:reverse": "node scripts/testOrder.mjs --reverse",
     "test:shuffle": "node scripts/testOrder.mjs --seed",
     "typecheck": "node node_modules/typescript-native7/bin/tsc --noEmit -p tsconfig.json && node node_modules/typescript-native7/bin/tsc --noEmit -p tsconfig.test.json",

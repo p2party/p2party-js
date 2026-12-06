@@ -39,7 +39,7 @@ and use the same backup for their next payment. Rooms work independently of the 
 
 Applications with a peer-coordinated group can send attachments and voice recordings using the same padded file cells and streaming SHA-512 as `p2party/room`. [Files over an existing group connection](docs/session-api.md#files-over-an-existing-group-connection)
 
-Peer-hosted groups can encrypt each message end to end with `createGroupEnvelopes` from `p2party/session`. Each recipient gets a fresh X25519 + ML-KEM-1024 + HQC-5 secret for every message under a single-use prekey it advertised, so a forwarding member that is not a recipient cannot read what it relays. The envelope provides confidentiality and binds each capsule to the sender digest, the recipient, the prekey's generation and identifier and the message ID. It does not authenticate the sender or the body: sign the plaintext and verify that signature after opening, before using the data. Detecting a truncated multi-part message is also the caller's job, for example with a hash of the whole object. A relay that knows a recipient's public prekeys can spend them with bogus capsules; that amounts to dropping the messages, and the caller's re-seal path recovers. [Group envelopes](docs/session-api.md#end-to-end-group-envelopes)
+Peer-hosted groups can encrypt each message end to end with `createGroupEnvelopes` from `p2party/room`. Each recipient gets a fresh X25519 + ML-KEM-1024 + HQC-5 secret for every message under a single-use prekey it advertised, so a forwarding member that is not a recipient cannot read what it relays. The envelope provides confidentiality and binds each capsule to the sender digest, the recipient, the prekey's generation and identifier and the message ID. It does not authenticate the sender or the body: sign the plaintext and verify that signature after opening, before using the data. Detecting a truncated multi-part message is also the caller's job, for example with a hash of the whole object. A relay that knows a recipient's public prekeys can spend them with bogus capsules; that amounts to dropping the messages, and the caller's re-seal path recovers. [Group envelopes](docs/room-api.md#end-to-end-group-envelopes)
 
 **SDK 0.24.1.** In `p2party/room` a member holds the door on a signaling server that speaks protocol 8, which keeps that member's socket and never the member list, and an arrival types two words and a PIN to be admitted by the room. Every text and file is sealed for one recipient alone, and every file chunk is checked against its author's signed root. A browser that reached the door's operator for a room may use that operator's address lookup when the person agreed to it (`confirmContactedLookup`), so a phone on a mobile network reaches a computer behind NAT. The identity database is at schema 27: opening it keeps the identity, and an SDK before 0.24 can no longer open it. [Release notes](CHANGELOG.md) · [Room API](docs/room-api.md) · [Design and wire](docs/one-room.md)
 
@@ -660,6 +660,15 @@ npm ci
 npm run predist
 npm run check
 ```
+
+### Source layout
+
+The sources are in layers, and each imports only the ones under it:
+`src/crypto` and `src/protocol`, then `src/session`, then `src/net` and
+`src/rendezvous`, then `src/rooms`. `src/entries` holds the package entry
+points. The rendezvous store server is in `server/store`, out of reach of
+every client entry. `npm run lint` refuses an import that points up.
+[Source layers](docs/layers.md)
 
 `npm run release:pack` is the only supported package build. It rebuilds and
 validates the cryptographic artifacts in a fresh staging tree, checks the

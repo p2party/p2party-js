@@ -4,6 +4,25 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+The sources are in layers, and the lint refuses an import that points up. No wire, storage or invitation change: the identity database and every stored record open as before. **API:** the group envelopes and the words-and-PIN door keys move from `p2party/session` to `p2party/room`. [Source layers](docs/layers.md)
+
+### Changed
+
+- **Layers.** `src/` is `crypto` and `protocol`, then `session`, then `net` and `rendezvous`, then `rooms`, and `entries` for the package entry points. Each imports only its own layer and the ones under it. Rooms reach the layers under them only through `src/rooms/sdk.ts`, which the room build replaces with `p2party/session`. `eslint.config.mjs` checks static imports, `export … from`, dynamic `import()` and `import()` types; `tests/layers.test.ts` checks the rule.
+- **The wrong-way imports are gone, by moving code, not copying it.** The cryptography no longer imports protocol constants or session modules; the wire constants no longer import the cryptography (a test checks that the hash and tag lengths agree); the session no longer imports the rooms or the rendezvous room policy (`PqMode` is the session's); the network clients no longer import the rendezvous window reader; the identity database worker no longer imports the rooms' storage names.
+- **A purge is told what to delete.** The database worker deletes the identity database and the databases and directories its caller names; `purge()` names the rooms' (`ROOM_PURGE_TARGETS`), in the same order as before.
+- **The database worker starts on the first database call.** Importing `p2party` in Node threw `Worker is not defined`; it now loads, and the first database call rejects there. A page that never touches the identity starts no worker. `tests/entries/nodeImport.test.ts` bundles the main, session and contact-verifier entries for Node and imports them.
+- **The store server is out of every client bundle.** It is in `server/store/`. The browser discovery example's one-tab trial, which runs both stores in the page, is `examples/browser-rendezvous/localTrial.ts`; `trial.mjs`, for a page that reaches real stores, no longer contains a store and is 34 KB smaller (10 KB gzipped).
+- **`room-testing` is test code** (`tests/support/roomTesting.ts`), no longer a package entry.
+
+### API
+
+- `p2party/room` exports `createGroupEnvelopes`, `GroupEnvelopeUnknownKey`, `createOneRoomDoor`, `deriveOneRoomDoor`, `oneRoomLocator`, `oneRoomLocatorCommitment` and `ONE_ROOM_KEY_DOMAIN`; `p2party/session` no longer does. A room's envelope `module` option takes this module or `sdkGroupEnvelopes()`, no longer the `p2party/session` namespace.
+- `p2party/session` adds `loadSessionCrypto` and the cryptography the rooms use: `sha512`, `concatBytes`, `hkdfSha512Extract`, `hkdfSha512Expand`, `selectMessageMlKem`, `acquireMessageHqc`, `AsyncMutex`, `argon2`, `argon2Module` and `ENGLISH_WORDLIST`.
+- `p2party/room` modules are under `lib/rooms/`.
+
 ## [0.24.1] - 2026-12-06
 
 A guest that joins by words and a PIN, or by a link's backup way in, can now connect from a phone on a mobile network to a computer behind NAT: the room's links may use the address lookup of the operator whose door the browser reached, when the person agreed to it. No wire, storage or invitation change against 0.24.0. **API:** rooms take `confirmContactedLookup`; `p2party/room` exports `consentedLookupUrls`; `DoorInstance.operator` carries `name` (a type change for an application that builds directory entries by hand). Needs p2party-server 0.13.0, as 0.24.0 does.

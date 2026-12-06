@@ -84,7 +84,17 @@ no amount of internal testing substitutes for it.
 
 **Untangle the module graph.** The import cycles lived in the named-room
 stack: `store.ts`, the RTK Query layer (`api/signalingServerApi.ts`,
-`api/webrtc/*`) and the handlers. That stack was removed in 0.24.0.
+`api/webrtc/*`) and the handlers. That stack was removed in 0.24.0. The
+sources are now in layers (crypto and protocol, then session, then net and
+rendezvous, then rooms), and the lint refuses an import that points up.
+[Source layers](docs/layers.md)
+
+**Packages per layer.** Next, each layer becomes its own package under
+`@p2party/` with its own version: `crypto`, `protocol`, `session`, `net`,
+`rendezvous` and `rooms`, built from workspaces in this repository. A developer
+who wants only the cryptography, or a session over their own transport, then
+installs only that. p2party-server is to use `@p2party/protocol` for the
+operator descriptor rules it shares with the SDK.
 
 **Identity backup and restore.** The SDK flow now exists:
 `createRecoverableIdentity()`, `restoreIdentityFromMnemonic()` and

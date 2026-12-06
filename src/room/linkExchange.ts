@@ -474,7 +474,11 @@ async function answer(
   })();
   try {
     if (options.returning) {
-      if (!(await outcome)) throw Error("The introduction ended.");
+      if (!(await outcome))
+        throw new AdmissionEnded(
+          "introduction-ended",
+          Error("The carrier ended before the room took this member back."),
+        );
     } else {
       const refused = outcome.then(() => new Promise<never>(() => {}));
       const admitted = group.waitForAdmission(invite, active);

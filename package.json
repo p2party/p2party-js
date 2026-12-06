@@ -147,7 +147,8 @@
     "typecheck": "node node_modules/typescript-native7/bin/tsc --noEmit -p tsconfig.json && node node_modules/typescript-native7/bin/tsc --noEmit -p tsconfig.test.json",
     "example:standalone": "bun run examples/standalone-e2ee.ts",
     "store:prototype": "bun run server/store/storeServer.ts",
-    "check": "npm run lint && npm run format:check && npm run typecheck && npm run test && npm run example:standalone",
+    "check:consumer": "node scripts/checkConsumerTypes.mjs",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm run test && npm run example:standalone && npm run check:consumer",
     "copy:wasm": "cp src/crypto/libcrypto.wasm src/crypto/libcrypto.provenance.json lib/",
     "gzip:js": "gzip -9 -n < lib/index.min.js > lib/p2party.min.js.gz",
     "gzip:worker": "gzip -9 -n < lib/db.worker.js > lib/db.worker.js.gz",
@@ -165,7 +166,7 @@
     "cleanup:uploadcdn": "npm run gzip:cleanup && npm run integrity:cleanup",
     "uploadcdn": "npm run prepare:uploadcdn && npm run actual:uploadcdn && npm run cleanup:uploadcdn",
     "prepublishOnly": "node scripts/refuseDirectPublish.mjs",
-    "preversion": "npm run lint && npm run format:check && npm run typecheck && npm run test && npm run example:standalone"
+    "preversion": "npm run check"
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "^3.1185.0",

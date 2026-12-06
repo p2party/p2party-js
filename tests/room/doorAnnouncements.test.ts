@@ -75,7 +75,7 @@ const listed = new Set([origin]);
 const directory = [
   {
     origin,
-    operator: { key: "ed25519.k" },
+    operator: { key: "ed25519.k", name: "door" },
     roles: {
       signal: { url: "wss://signal.door.example/ws" },
       lookup: { urls: ["stun:stun.door.example:3478"] },
@@ -253,7 +253,7 @@ describe("door announcements", () => {
     const lookup = ["stun:stun.door.example:3478", "stun:stun.other.example"];
     const second = {
       origin: "https://door-b.example",
-      operator: { key: "ed25519.b" },
+      operator: { key: "ed25519.b", name: "door b" },
       roles: {
         signal: { url: "wss://signal.door-b.example/ws" },
         lookup: { urls: ["stun:stun.door-b.example"] },
@@ -398,10 +398,10 @@ describe("door announcements", () => {
 
   describe("D26: who reached the link's operator keeps its lookup servers", () => {
     const [stores] = hostedStores();
-    const operator = { key: "ed25519.p2party" };
+    const operator = { key: "ed25519.p2party", name: "p2party" };
     const other: DoorInstance = {
       origin: "https://other.example",
-      operator: { key: "ed25519.other" },
+      operator: { key: "ed25519.other", name: "other" },
       roles: { lookup: { urls: ["stun:stun.other.example"] } },
     };
     const shapes: Record<string, DoorInstance[]> = {
@@ -474,5 +474,90 @@ describe("door announcements", () => {
         );
         expect(restored.lookup(urls)).toEqual(urls);
       });
+  });
+
+  describe("the directory entries of the operators this browser contacted", () => {
+    // As production lists one operator: its signaling at one origin, its
+    // lookup and relay at another, under one key; another operator beside.
+    const key = "ed25519.door";
+    const signaling: DoorInstance = {
+      origin: "https://signaling.door.example",
+      operator: { key, name: "door" },
+      roles: { signal: { url: "wss://signaling.door.example/ws" } },
+    };
+    const validator: DoorInstance = {
+      origin: "https://validator.door.example",
+      operator: { key, name: "door" },
+      roles: {
+        lookup: { urls: ["stun:stun.door.example:3478"] },
+        relay: {
+          url: "https://validator.door.example/service/relay-grant",
+          urls: ["turn:turn.door.example:3478?transport=udp"],
+          addresses: ["192.0.2.1"],
+          bytesPerSecond: 32_000,
+          grantSeconds: 900,
+          grants: ["account"],
+        },
+      },
+    };
+    const other: DoorInstance = {
+      origin: "https://other.example",
+      operator: { key: "ed25519.other", name: "other" },
+      roles: {
+        signal: { url: "wss://other.example/ws" },
+        lookup: { urls: ["stun:stun.other.example"] },
+      },
+    };
+    const listed = [signaling, validator, other];
+    const doorStun = "stun:stun.door.example:3478";
+    const otherStun = "stun:stun.other.example";
+
+    test("after contact: every entry under that operator's key", () => {
+      // A guest that knocked, counted before the directory came: it waits.
+      const early = new DoorOperators();
+      early.contactedAt(signaling.origin);
+      expect(early.contactedEntries()).toBeUndefined();
+      expect(early.contactedEntries(listed)).toEqual([signaling, validator]);
+      // A holder, counted with the directory.
+      const holder = new DoorOperators();
+      holder.contactedAt(signaling.origin, listed);
+      holder.servedAt(signaling.origin, listed);
+      expect(holder.contactedEntries(listed)).toEqual([signaling, validator]);
+      // R1 lets that operator's lookup through: this browser contacted it.
+      expect(holder.lookup([doorStun])).toEqual([doorStun]);
+      // And across a reload.
+      const restored = new DoorOperators(
+        JSON.parse(JSON.stringify(holder.checkpoint())),
+      );
+      expect(restored.contactedEntries(listed)).toEqual([signaling, validator]);
+    });
+
+    test("before contact: none", () => {
+      const ops = new DoorOperators();
+      expect(ops.contactedEntries()).toEqual([]);
+      expect(ops.contactedEntries(listed)).toEqual([]);
+      // The operator served the door; this browser never reached it.
+      ops.servedAt(signaling.origin, listed);
+      expect(ops.contactedEntries(listed)).toEqual([]);
+    });
+
+    test("a served operator this browser did not contact stays out", () => {
+      const ops = new DoorOperators();
+      ops.servedAt(signaling.origin, listed);
+      // This browser entered through the other operator.
+      ops.contactedAt(other.origin, listed);
+      expect(ops.contactedEntries(listed)).toEqual([other]);
+      expect(ops.lookup([doorStun, otherStun])).toEqual([otherStun]);
+    });
+
+    test("contact with one operator names no other operator's entries", () => {
+      const ops = new DoorOperators();
+      ops.contactedAt(signaling.origin, listed);
+      expect(ops.contactedEntries(listed)).toEqual([signaling, validator]);
+      // An origin the directory does not list names no operator at all.
+      const unlisted = new DoorOperators();
+      unlisted.contactedAt("https://unlisted.example", listed);
+      expect(unlisted.contactedEntries(listed)).toEqual([]);
+    });
   });
 });

@@ -315,6 +315,16 @@ export type DynamicGroupOptions = {
     stores: readonly string[],
     signal: AbortSignal,
   ) => Promise<string[]>;
+  /**
+   * With the lookup on: which lookup servers of the operators this browser
+   * contacted for this room (the door it knocked at or held) its links may
+   * use, given those operators' signed directory entries. Return only what
+   * the person agreed to, such as `consentedLookupUrls` of their
+   * introduction lookup consent. Without it, none.
+   */
+  confirmContactedLookup?: (
+    entries: readonly DoorInstance[],
+  ) => readonly string[];
   groupId: string;
   founder?: boolean;
   allowDirect?: boolean;
@@ -1472,6 +1482,8 @@ export async function createDynamicGroup(
         },
       )
     : undefined;
+  // A guest that knocked contacted the door's operator (above).
+  if (entered) prepareContactedLookup();
   // door-held frames waiting for the signed directory, or for this
   // browser's own seat.
   const pendingHeld = new PendingHeld<DynamicGroupLink>();
@@ -1797,8 +1809,9 @@ export async function createDynamicGroup(
     options.door?.onNotice?.(again ? "rotated" : "closed");
   }
   /** R1: ICE servers without the door operator's hosts unless this browser
-   * contacted that operator for this room. */
-  function iceUrls(urls: readonly string[] = lookupUrls) {
+   * contacted that operator for this room. Without `urls`, the room's own
+   * (roomLookup). */
+  function iceUrls(urls?: readonly string[]) {
     // A room whose door is on has an operator to keep out; until the signed
     // directory names its hosts, use no lookup server at all.
     if (
@@ -1811,12 +1824,41 @@ export async function createDynamicGroup(
       return [];
     }
     rankDoorOperators();
-    return doorOperators.lookup(urls);
+    return doorOperators.lookup(urls ?? roomLookup());
+  }
+  /**
+   * The room's lookup servers: those it was given and, with the lookup on,
+   * those of the operators this browser contacted for this room (a guest
+   * reached the door's operator to knock, a holder to hold the door) that
+   * confirmContactedLookup allows: a lookup server the person agreed to, of
+   * an operator this browser already reached for this room. That STUN
+   * server sees this browser's public address, which may differ from the
+   * one its connection to the operator came from (through a proxy, or a VPN
+   * that carries only some traffic). None until the signed directory names
+   * those operators' entries, and it loads.
+   */
+  function roomLookup(): string[] {
+    const confirm = options.useStun
+      ? options.confirmContactedLookup
+      : undefined;
+    if (!confirm) return lookupUrls;
+    const entries = doorOperators.contactedEntries(doorDirectory?.value);
+    if (!entries) doorDirectory?.ensure();
+    if (!entries?.length) return lookupUrls;
+    return [...new Set([...lookupUrls, ...confirm(entries)])];
+  }
+  /** This browser contacted an operator for this room: a link may soon ask
+   * roomLookup for its lookup servers, so the signed directory that names
+   * them loads now. */
+  function prepareContactedLookup() {
+    if (options.useStun && options.confirmContactedLookup)
+      doorDirectory?.ensure();
   }
   /** This browser reached the door's operator at `origin` for this room.
    * The keeper's instances come from the signed directory. */
   function contactedOperator(origin: string) {
     const changedNow = doorOperators.contactedAt(origin);
+    prepareContactedLookup();
     void options.door?.instances().then((directory) => {
       const contacted = doorOperators.contactedAt(origin, directory);
       if (doorOperators.servedAt(origin, directory) || contacted) changed();
@@ -2301,7 +2343,7 @@ export async function createDynamicGroup(
         groupId,
         anchor,
         useStun: ice,
-        lookupUrls: iceUrls(),
+        lookupUrls: () => iceUrls(),
         scouted: () =>
           scouted && performance.now() - scouted.at < SCOUT_FRESH_MS
             ? scouted.lookup

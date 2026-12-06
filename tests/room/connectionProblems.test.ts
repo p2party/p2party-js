@@ -131,7 +131,7 @@ describe("no dead ends at the door", () => {
   const instances: DoorInstance[] = [
     {
       origin,
-      operator: { key: "ed25519.door" },
+      operator: { key: "ed25519.door", name: "door" },
       roles: { signal: { url: "wss://door.test/ws" } },
     },
   ];

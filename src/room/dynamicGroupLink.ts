@@ -91,7 +91,10 @@ type Runtime = {
   groupId: string;
   anchor: string;
   useStun: boolean | "auto";
-  lookupUrls: string[];
+  /** The room's lookup servers, read each time this link builds a
+   * connection: one that turns to a lookup after looking at its own
+   * candidates takes the list as it is then. */
+  lookupUrls: () => string[];
   /** With `useStun: "auto"`: what a scout begun earlier saw, while it holds
    * (SCOUT_FRESH_MS), or undefined. */
   scouted?: () => boolean | undefined;
@@ -176,7 +179,7 @@ export class DynamicGroupLink {
     const link = new VolunteerLink({
       label: "p2party-incremental-group-v" + ROLLING_VERSION,
       useStun,
-      lookupUrls: this.runtime.lookupUrls,
+      lookupUrls: this.runtime.lookupUrls(),
       certificate: this.runtime.certificate,
       allowRelay: this.path.allowRelay,
       relayServers: this.path.relay,

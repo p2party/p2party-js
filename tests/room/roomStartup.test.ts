@@ -7,6 +7,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { configureRoom } from "../../src/room/environment";
 import "../../src/room/groupSigningIdentity";
 import { requireAllowedSigningSuite } from "../../src/contactIdentity";
+import type { DoorInstance } from "../../src/room/doorAdmission";
+import { consentedLookupUrls } from "../../src/room/roomLookup";
 
 describe("finding 14: the crypto policy applies after configureRoom", () => {
   test("a policy configured after the room's modules loaded reaches the session layer", () => {
@@ -92,29 +94,288 @@ describe("finding 9: every ICE configuration of a room passes R1", () => {
   });
 });
 
-/** A peer connection that only shows a certificate, enough to open a room
- * in Bun; it never connects. */
-async function withFakePeers<T>(run: () => Promise<T>): Promise<T> {
+/**
+ * Peer connections enough to open a room and make its links in Bun; they
+ * never connect. Each shows a certificate in its descriptions, whose one
+ * candidate is a private address (so a link with `useStun: "auto"` turns to
+ * a lookup), finishes gathering `gatherMs` after its local description, and
+ * records the ICE server URLs it was made with in `made`.
+ */
+async function withFakePeers<T>(
+  run: (made: string[][]) => Promise<T>,
+  gatherMs = 0,
+): Promise<T> {
   await import("./support/environment");
   const pin = Array.from({ length: 32 }, () => "AB").join(":");
+  const sdp = (type: "offer" | "answer") => ({
+    type,
+    sdp: `v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 ${pin}\r\na=setup:${type === "offer" ? "actpass" : "active"}\r\na=candidate:1 1 udp 2122260223 192.168.1.10 50000 typ host\r\n`,
+  });
+  const made: string[][] = [];
   const previous = globalThis.RTCPeerConnection;
-  globalThis.RTCPeerConnection = class {
+  globalThis.RTCPeerConnection = class extends EventTarget {
     static generateCertificate = async () => ({}) as RTCCertificate;
-    createDataChannel() {}
-    async createOffer() {
+    iceGatheringState = "new";
+    iceConnectionState = "new";
+    connectionState = "new";
+    localDescription?: { type: string; sdp: string };
+    constructor(config?: RTCConfiguration) {
+      super();
+      made.push(
+        (config?.iceServers ?? []).flatMap((server) => [server.urls].flat()),
+      );
+    }
+    createDataChannel(label: string) {
       return {
-        type: "offer",
-        sdp: `v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 ${pin}\r\na=setup:actpass\r\n`,
+        label,
+        ordered: true,
+        maxPacketLifeTime: null,
+        maxRetransmits: null,
+        close() {},
       };
+    }
+    async createOffer() {
+      return sdp("offer");
+    }
+    async createAnswer() {
+      return sdp("answer");
+    }
+    async setLocalDescription(description: { type: string; sdp: string }) {
+      this.localDescription = description;
+      this.iceGatheringState = "gathering";
+      setTimeout(() => {
+        this.iceGatheringState = "complete";
+        this.dispatchEvent(new Event("icegatheringstatechange"));
+      }, gatherMs);
+    }
+    async setRemoteDescription() {}
+    async addIceCandidate() {}
+    async getStats() {
+      return new Map();
     }
     close() {}
   } as unknown as typeof RTCPeerConnection;
   try {
-    return await run();
+    return await run(made);
   } finally {
     globalThis.RTCPeerConnection = previous;
   }
 }
+
+describe("a browser that contacted the door's operator, and agreed to its lookup server", () => {
+  // As production lists one operator: its signaling at one origin, its
+  // lookup and relay at another, under one key; another operator beside.
+  const key = "ed25519.door";
+  const signaling: DoorInstance = {
+    origin: "https://signaling.door.example",
+    operator: { key, name: "door" },
+    roles: { signal: { url: "wss://signaling.door.example/ws" } },
+  };
+  const validator: DoorInstance = {
+    origin: "https://validator.door.example",
+    operator: { key, name: "door" },
+    roles: {
+      lookup: { urls: ["stun:stun.door.example:3478"] },
+      relay: {
+        url: "https://validator.door.example/service/relay-grant",
+        urls: ["turn:turn.door.example:3478?transport=udp"],
+        addresses: ["192.0.2.1"],
+        bytesPerSecond: 32_000,
+        grantSeconds: 900,
+        grants: ["account"],
+      },
+    },
+  };
+  const other: DoorInstance = {
+    origin: "https://other.example",
+    operator: { key: "ed25519.other", name: "other" },
+    roles: {
+      signal: { url: "wss://other.example/ws" },
+      lookup: { urls: ["stun:stun.other.example"] },
+    },
+  };
+  const directory = [signaling, validator, other];
+  const doorStun = "stun:stun.door.example:3478";
+  const chosen = "stun:stun.chosen.example";
+  // What the person agreed to: the door's operator's lookup after an
+  // introduction (introductionLookupConsent), as the site's default service.
+  const agreed = {
+    origin: validator.origin,
+    store: validator.origin,
+    name: "door",
+    url: doorStun,
+  };
+  const asAgreed = (entries: readonly DoorInstance[]) =>
+    consentedLookupUrls(agreed, entries);
+
+  /** The ICE server URLs of a coordinator's link to a newcomer (the
+   * coordinator's answer to a door arrival takes the same path), made
+   * after the room contacted the operators at `contacted`. */
+  async function coordinatorLink(
+    useStun: boolean | "auto",
+    contacted: string[],
+    confirm?: (entries: readonly DoorInstance[]) => readonly string[],
+    listed: DoorInstance[] = directory,
+  ) {
+    return withFakePeers(async (made) => {
+      const { createDynamicGroup, newDynamicGroupId } =
+        await import("../../src/room/dynamicGroupTransport");
+      const room = await createDynamicGroup({
+        groupId: newDynamicGroupId(),
+        founder: true,
+        useStun,
+        confirmLookup: async () => [chosen],
+        ...(confirm && { confirmContactedLookup: confirm }),
+        door: { instances: async () => listed },
+      });
+      try {
+        // As the door's keeper reports holding the door there.
+        for (const origin of contacted) room.enteredThrough(origin);
+        await Bun.sleep(20);
+        made.length = 0;
+        await room.createInvite();
+        return made.filter((urls) => urls.length);
+      } finally {
+        room.close();
+      }
+    });
+  }
+
+  test("without the option, nothing is added", async () => {
+    expect(await coordinatorLink(true, [signaling.origin])).toEqual([[chosen]]);
+  });
+
+  test("a callback that returns nothing adds nothing; it is given the contacted operator's entries", async () => {
+    const given: (readonly DoorInstance[])[] = [];
+    expect(
+      await coordinatorLink(true, [signaling.origin], (entries) => {
+        given.push(entries);
+        return [];
+      }),
+    ).toEqual([[chosen]]);
+    expect(given.at(-1)).toEqual([signaling, validator]);
+  });
+
+  test("the agreed operator's lookup URL is added once this browser contacted it, and no relay", async () => {
+    expect(await coordinatorLink(true, [], asAgreed)).toEqual([[chosen]]);
+    expect(await coordinatorLink(true, [signaling.origin], asAgreed)).toEqual([
+      [chosen, doorStun],
+    ]);
+  });
+
+  test("another contacted operator's lookup is not added, even one at the agreed host", async () => {
+    // Both contacted: only the agreed operator's.
+    expect(
+      await coordinatorLink(true, [signaling.origin, other.origin], asAgreed),
+    ).toEqual([[chosen, doorStun]]);
+    // Only the other contacted, and it lists the agreed operator's lookup:
+    // it is not the operator the person agreed to.
+    const posing: DoorInstance = {
+      ...other,
+      roles: { ...other.roles, lookup: { urls: [doorStun] } },
+    };
+    expect(
+      await coordinatorLink(true, [other.origin], asAgreed, [
+        signaling,
+        validator,
+        posing,
+      ]),
+    ).toEqual([[chosen]]);
+  });
+
+  test("with useStun false, the callback is never asked", async () => {
+    let asked = 0;
+    expect(
+      await coordinatorLink(false, [signaling.origin], (entries) => {
+        asked++;
+        return asAgreed(entries);
+      }),
+    ).toEqual([]);
+    expect(asked).toBe(0);
+  });
+
+  /**
+   * The ICE server URLs of a guest's first link into the room, after it
+   * knocked at the door: the directory arrives `directoryMs` after it is
+   * asked for, each connection gathers for `gatherMs`, and the coordinator's
+   * offer comes `offerMs` after the guest's room was made.
+   */
+  async function guestLink(
+    useStun: boolean | "auto",
+    { directoryMs = 0, gatherMs = 0, offerMs = 0 },
+  ) {
+    const { member } = await import("./support/rollingGroup");
+    const { fakeSdp } = await import("./support/doorRoom");
+    const coordinator = await member("Coordinator");
+    return withFakePeers(async (made) => {
+      const { createDynamicGroup, newDynamicGroupId } =
+        await import("../../src/room/dynamicGroupTransport");
+      const { ROLLING_VERSION } =
+        await import("../../src/room/rollingGroupProtocol");
+      const groupId = newDynamicGroupId();
+      const room = await createDynamicGroup({
+        groupId,
+        useStun,
+        confirmContactedLookup: asAgreed,
+        door: {
+          instances: () => Bun.sleep(directoryMs).then(() => directory),
+          entered: {
+            origin: signaling.origin,
+            name: "quiet harbor",
+            words: "one two three four",
+            keys: {
+              name: "quiet harbor",
+              capability: new Uint8Array(32),
+              pin: new Uint8Array(32),
+              checkWord: "one",
+              locator: "ab".repeat(64),
+              locatorCommitment: "cd".repeat(64),
+            },
+            holdDoor: false,
+          },
+        },
+      });
+      try {
+        await Bun.sleep(offerMs);
+        made.length = 0;
+        await room.answerInvite(
+          {
+            version: ROLLING_VERSION,
+            groupId,
+            id: newDynamicGroupId(),
+            expiresAt: Date.now() + 60_000,
+            anchor: "a".repeat(128),
+            head: "b".repeat(128),
+            coordinator: coordinator.card,
+            description: {
+              type: "offer",
+              sdp: fakeSdp(coordinator.card.fingerprint, "actpass"),
+            },
+            // The coordinator names where the door was served (R1).
+            served: [signaling.origin],
+          },
+          coordinator.card,
+        );
+        return made.filter((urls) => urls.length);
+      } finally {
+        room.close();
+      }
+    }, gatherMs);
+  }
+
+  test("a guest that knocked: its first link turns to the agreed lookup, though the directory came after the link was made", async () => {
+    // The link's first connection and its scout use no ICE server; once its
+    // candidates show no public address, 200 ms later, it turns to the
+    // lookup, and reads the room's list then.
+    expect(await guestLink("auto", { directoryMs: 50, gatherMs: 200 })).toEqual(
+      [[doorStun]],
+    );
+  });
+
+  test("a guest that knocked, with useStun true: the directory loads when its room is made, before its first link", async () => {
+    expect(await guestLink(true, { offerMs: 20 })).toEqual([[doorStun]]);
+  });
+});
 
 describe("finding 5: a coordinator that keeps its address from others", () => {
   test("admits nobody new", async () => {

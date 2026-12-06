@@ -1,10 +1,10 @@
 import {
   contactSuites,
   type ContactSignatureProvider,
-} from "../../src/session";
+} from "../../src/session/session";
 
 /**
- * The test contact signer of tests/room/support/contactProvider.ts, for the
+ * The test contact signer of tests/rooms/support/contactProvider.ts, for the
  * browser: the same keys and the same signatures, byte for byte. It is not a
  * signature scheme; read that file before relying on it.
  *
@@ -139,7 +139,7 @@ export function sha512(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-// The rest follows tests/room/support/contactProvider.ts.
+// The rest follows tests/rooms/support/contactProvider.ts.
 const suites = new Map<
   number,
   (typeof contactSuites)[keyof typeof contactSuites]

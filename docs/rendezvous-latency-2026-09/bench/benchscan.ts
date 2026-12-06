@@ -2,7 +2,7 @@
 // Client-side cost of one window's whole scan: decode + trial-open of all 40
 // carrier objects of the pinned profile, every open failing (which is what
 // 39 of 40 objects in a real window are). Runs under bun, not Chromium.
-import { loadTestModule } from "../../../src/cryptography/testModule";
+import { loadTestModule } from "../../../src/crypto/testModule";
 import {
   CARRIER_AEAD_SUITE_1_NONCE_BYTES,
   buildCarrierPlaintext,
@@ -11,8 +11,8 @@ import {
   encodeCarrierEnvelope,
   openCarrierEnvelope,
   sealCarrierEnvelope,
-} from "../../../src/blindRendezvous/carrierEnvelope";
-import { PROTOTYPE_DELIVERY_PROFILE_V0 as P } from "../../../src/blindRendezvous/prototype/profile";
+} from "../../../src/rendezvous/carrierEnvelope";
+import { PROTOTYPE_DELIVERY_PROFILE_V0 as P } from "../../../src/rendezvous/profile";
 
 const module = await loadTestModule();
 const aead = createCarrierAeadProvider(module);

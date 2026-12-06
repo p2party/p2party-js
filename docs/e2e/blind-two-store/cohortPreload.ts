@@ -4,7 +4,7 @@
  *
  * `run.mjs --cohort=<n>` measures how the fixed per-window scan trades against
  * the window length. `cohortAllocationsPerWindow` is a field of the *pinned*
- * profile (`src/blindRendezvous/prototype/profile.ts`), which is deliberately
+ * profile (`src/rendezvous/profile.ts`), which is deliberately
  * frozen and has no runtime override: the client's
  * `runBlindRendezvousPrototype` accepts `deliveryWindowMs` and nothing else,
  * and the store reads `P2PARTY_STORE_WINDOW_MS` and nothing else. Both sides
@@ -44,7 +44,7 @@ const PROFILE_ANCHOR =
 
 const BASE_NAME = "HARNESS_PINNED_PROFILE";
 
-/** Matches only `src/blindRendezvous/prototype/profile.ts`. */
+/** Matches only `src/rendezvous/profile.ts`. */
 export const PROFILE_MODULE_FILTER =
   /blindRendezvous[/\\]prototype[/\\]profile\.ts$/;
 

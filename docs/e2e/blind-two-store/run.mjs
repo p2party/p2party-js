@@ -153,7 +153,7 @@ const EXPECTED_TRANSPORT_PAYLOAD_CLASS = SDP_PADDING ? 1 : 0;
  * Which of design §5's routes a store request went to, from its URL.
  *
  * The prefixes are `PROTOTYPE_STORE_ROUTES` in
- * `src/blindRendezvous/prototype/storeRoutes.ts`; they are repeated here
+ * `src/rendezvous/storeRoutes.ts`; they are repeated here
  * because this file is plain Node ESM and cannot import TypeScript. `token`
  * must be tested before `allocation`: `/allocation-token` starts with
  * `/allocation`.
@@ -333,7 +333,7 @@ const searchBodies = (bodies, needles) => {
  * Stores
  * ------------------------------------------------------------------ */
 
-const STORE_SERVER = "src/blindRendezvous/prototype/store/storeServer.ts";
+const STORE_SERVER = "server/store/storeServer.ts";
 const COHORT_PRELOAD = path.join(dir, "cohortPreload.ts");
 
 const startStore = (workspace, name, port, options, onError) => {

@@ -16,7 +16,7 @@ checkable. This document records what executes, not what is claimed.
 
 ## What exists
 
-The blind-specific modules are in `p2party-js/src/blindRendezvous/`, none
+The blind-specific modules are in `p2party-js/src/rendezvous/`, none
 exported from the package barrel:
 
 | Module                | Owns                                                                                                            |
@@ -42,11 +42,11 @@ That table names the modules documented at the 2026-07-28 snapshot; the
 directory has grown since and now holds thirty-two release-candidate modules
 alongside the prototype directory below.
 
-### `src/blindRendezvous/prototype/` — the flagged prototype (2026-09-08)
+### `src/rendezvous/` — the flagged prototype (2026-09-08)
 
 Fifteen further modules, 10,508 lines, added on the branch
 `feat/blind-two-store-prototype`. **The directory boundary is the flag.**
-Nothing here is exported from `src/index.ts`, nothing outside the directory
+Nothing here is exported from `src/entries/index.ts`, nothing outside the directory
 imports it, and the store process refuses to start without two environment
 flags. Every route and media type it defines says `prototype-v1`; those bytes
 are not the frozen §4.6 route family and are not a proposal for it. The whole
@@ -73,7 +73,7 @@ which states at length what it does not claim.
 | `index.ts`                    | The composition and the run's event vocabulary.                                                                          |
 
 The shared protocol-v4 frame-length/tag geometry lives in
-`src/handlers/handshakeFrame.ts`; both `pairPlaintext.ts` and the existing
+`src/session/handshakeFrame.ts`; both `pairPlaintext.ts` and the existing
 semantic/cryptographic parser in `handshakeCore.ts` consume it.
 
 Two of the specification's own published constants were re-derived rather than
@@ -142,7 +142,7 @@ SHA-256 SDP fingerprint parsing are also state/integration gates, not
 implemented by the intrinsic candidate shape/order checks.
 
 Verification, re-run on 2026-09-08 on the prototype branch:
-`bun test tests/blindRendezvous` — **580 pass, 0 fail, 3,390 assertions across
+`bun test tests/rendezvous` — **580 pass, 0 fail, 3,390 assertions across
 40 files**, of which nine files are the prototype's own. Both TypeScript
 configurations, targeted ESLint, and `git diff --check` also pass. (The
 2026-07-28 snapshot this document was first written against reported 259 pass
@@ -154,7 +154,7 @@ across 17 files.)
 
 The specification freezes the carrier AEAD as XChaCha20-Poly1305
 (`draft-irtf-cfrg-xchacha-03`, 32-byte key, 24-byte nonce, 16-byte tag), which
-the WASM module did not export. It now does: `src/cryptography/carrierAead.c`
+the WASM module did not export. It now does: `src/crypto/carrierAead.c`
 wraps libsodium's construction from the same pinned commit the module already
 builds, and `createCarrierAeadProvider` binds it to the envelope.
 
@@ -191,7 +191,7 @@ its only entrypoint is the legacy WebSocket signaling server. Nothing about the
 deployed server has changed.
 
 What now exists is a **prototype store under `prototype-v1`**, entirely inside
-`src/blindRendezvous/prototype/store/`: a window machine, `bun:sqlite`
+`server/store/`: a window machine, `bun:sqlite`
 persistence, a `Bun.serve` handler and an entrypoint that refuses to start
 without `P2PARTY_STORE_PROTOTYPE=1` and `P2PARTY_STORE_OPEN_ALLOCATION=1`. Two
 such processes have been driven end to end by two headless browsers against a

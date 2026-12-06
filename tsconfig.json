@@ -42,7 +42,7 @@
     "preserveConstEnums": true,
 
     "paths": {
-      "@libcrypto": ["./src/cryptography"]
+      "@libcrypto": ["./src/crypto"]
     },
 
     "types": ["@types/node"]

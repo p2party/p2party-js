@@ -47,7 +47,7 @@ EVM execution and mainnet monetary rules remain separate design work. [Testnet g
   `3DH ‖ ML-KEM`, or `CPace-ISK ‖ 3DH ‖ ML-KEM` in a PIN room — expanded under
   a domain separator that names the mode and the ML-KEM parameter set. It is
   not an XOR, and it is deliberately not X-Wing: see the comment and
-  `hybridKdfDomain` in `src/handlers/handshakeCore.ts`. Three chained
+  `hybridKdfDomain` in `src/session/handshakeCore.ts`. Three chained
   confirmation flights and a per-edge Double Ratchet follow;
 - identity anchoring — a session authenticates its peer against the identity
   key the caller supplies (`peerIdentityEd25519PublicKey` in
@@ -125,15 +125,15 @@ covers the presence board, pairwise inboxes, tiers, and release gates. An
 annotated bibliography of the verified prior art behind it is maintained
 alongside the spec but is not published in this repository.
 
-It also has code. `src/blindRendezvous/` holds 31 modules and roughly 21,000
+It also has code. `src/rendezvous/` holds 31 modules and roughly 21,000
 lines with 29 test files behind them — the operation codec, admission policy,
 presence projection, carrier envelope and derivations. None of it is exported
-from `src/index.ts`, and the package uses one helper of it, a bounded body
+from `src/entries/index.ts`, and the package uses one helper of it, a bounded body
 reader (`boundedWindowBytes`). So: implemented components, unwired, held
 behind the spec's own release gates rather than behind missing code.
 
 Since September 2026 those components have also been shown to fit together. A
-flagged prototype in a further directory, `src/blindRendezvous/prototype/`, runs
+flagged prototype in a further directory, `src/rendezvous/`, runs
 two headless browsers that share nothing but a 32-byte room capability against
 two store processes with no signaling server anywhere in the test: presence and
 the four pair flights are carried blind, a WebRTC edge opens from the exchanged

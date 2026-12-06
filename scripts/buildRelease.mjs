@@ -102,12 +102,7 @@ const exportedTargets = (exportsField) => {
 
 const validateWasmGlue = async (wasmBytes) => {
   const require = createRequire(import.meta.url);
-  const gluePath = path.join(
-    projectRoot,
-    "src",
-    "cryptography",
-    "libcrypto.js",
-  );
+  const gluePath = path.join(projectRoot, "src", "crypto", "libcrypto.js");
   delete require.cache[require.resolve(gluePath)];
   const factory = require(gluePath);
   const cryptoModule = await factory({
@@ -287,7 +282,7 @@ const validateDocumentedVersions = () => {
       // This paired benchmark identifies the SDK release on which it ran.
       ":!:docs/rendezvous-latency-2026-09/slot-order-study.md",
       ":!:libsodium/**",
-      ":!:src/cryptography/vendor/**",
+      ":!:src/crypto/vendor/**",
     ],
     { cwd: projectRoot, encoding: "utf8" },
   )
@@ -506,12 +501,12 @@ const validateSessionSurface = async () => {
   }
 };
 
-/** p2party/room ships one ES module per source file under lib/room/. */
+/** p2party/room ships one ES module per source file under lib/rooms/. */
 const roomModules = () =>
-  readdirSync(path.join(stageLib, "room"))
+  readdirSync(path.join(stageLib, "rooms"))
     .filter((fileName) => fileName.endsWith(".mjs"))
     .sort()
-    .map((fileName) => `room/${fileName}`);
+    .map((fileName) => `rooms/${fileName}`);
 
 /**
  * The room entry must load in a non-browser runtime without touching a page,
@@ -568,15 +563,14 @@ const validatePackList = (packResult, declarationPaths) => {
     "lib/index.js",
     "lib/index.mjs",
     "lib/index.min.js",
-    "lib/index.d.ts",
+    "lib/entries/index.d.ts",
     "lib/session.js",
     "lib/session.mjs",
     "lib/contact-verifier.mjs",
     "lib/room-words.mjs",
     "lib/room.mjs",
-    "lib/room-testing.mjs",
     ...roomModules().map((fileName) => `lib/${fileName}`),
-    "lib/session.d.ts",
+    "lib/session/session.d.ts",
     "lib/db.worker.js",
     "lib/libcrypto.wasm",
     "lib/libcrypto.provenance.json",
@@ -602,7 +596,6 @@ const runtimeArtifacts = [
   "contact-verifier.mjs",
   "room-words.mjs",
   "room.mjs",
-  "room-testing.mjs",
   "libcrypto.wasm",
   "libcrypto.provenance.json",
 ];
@@ -617,7 +610,7 @@ try {
   const mlkemSourceRoot = path.join(
     projectRoot,
     "src",
-    "cryptography",
+    "crypto",
     "vendor",
     "mlkem-native",
     "mlkem",
@@ -627,7 +620,7 @@ try {
     expectedMlkemNativeSourceTreeSha512
   )
     fail("the vendored mlkem-native source tree does not match its pin");
-  const mlkemBuildRoot = path.join(projectRoot, "src", "cryptography");
+  const mlkemBuildRoot = path.join(projectRoot, "src", "crypto");
   const mlkemWrapperFiles = [512, 768, 1024]
     .flatMap((parameterSet) => [
       `mlkem${parameterSet}.c`,
@@ -642,7 +635,7 @@ try {
   if (
     sha(
       "sha512",
-      readFileSync(path.join(projectRoot, "src", "utils", "wordlist.json")),
+      readFileSync(path.join(projectRoot, "src", "crypto", "wordlist.json")),
     ) !== expectedRoomWordlistSha512
   )
     fail("the BIP39 English room wordlist does not match its pin");
@@ -683,14 +676,14 @@ try {
   const sourceWasmPath = path.join(
     projectRoot,
     "src",
-    "cryptography",
+    "crypto",
     "libcrypto.wasm",
   );
   const packagedWasmPath = path.join(stageLib, "libcrypto.wasm");
   const sourceProvenancePath = path.join(
     projectRoot,
     "src",
-    "cryptography",
+    "crypto",
     "libcrypto.provenance.json",
   );
   const packagedProvenancePath = path.join(
@@ -709,7 +702,7 @@ try {
 
   const expectedIntegrity = sri(sourceWasm);
   const loaderSource = readFileSync(
-    path.join(projectRoot, "src", "cryptography", "wasmLoader.ts"),
+    path.join(projectRoot, "src", "crypto", "wasmLoader.ts"),
     "utf8",
   );
   if (!loaderSource.includes(expectedIntegrity))
@@ -848,7 +841,7 @@ try {
     fail("archived README does not describe the packed release artifacts");
 
   const projectLib = path.join(projectRoot, "lib");
-  mkdirSync(path.join(projectLib, "room"), { recursive: true });
+  mkdirSync(path.join(projectLib, "rooms"), { recursive: true });
   for (const fileName of [...runtimeArtifacts, ...roomModules()])
     copyFileSync(
       path.join(stageLib, fileName),

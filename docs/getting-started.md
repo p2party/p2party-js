@@ -62,8 +62,8 @@ again.
 The package exports:
 
 - `p2party` — browser ESM/CJS root with declarations;
-- `p2party/room`, `p2party/room-words`, `p2party/room-testing` and
-  `p2party/contact-verifier` — browser ESM with declarations;
+- `p2party/room`, `p2party/room-words` and `p2party/contact-verifier` —
+  browser ESM with declarations;
 - `p2party/session` — store-free ESM/CJS session API with declarations;
 - `p2party/libcrypto.wasm` — the exact compiled cryptographic module;
 - `p2party/libcrypto.provenance.json` — source/toolchain/digest provenance;

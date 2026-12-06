@@ -1,7 +1,7 @@
 # Blind two-store rendezvous — browser harnesses
 
 Headless-Chromium harnesses for the **flagged prototype** of the two-store
-blind rendezvous (`src/blindRendezvous/prototype/`, design:
+blind rendezvous (`src/rendezvous/`, design:
 `docs/blind-rendezvous-two-store-prototype-design.md`). Nothing here is a v0.4
 release byte.
 
@@ -9,7 +9,7 @@ As with the other harnesses in `docs/e2e/`, these reference absolute paths on
 the author's machine (`playwright-core` and the cached Chromium under
 `p2party.com/node_modules` and `~/Library/Caches/ms-playwright`); adjust if the
 tree moves. Run the browser bundle build after `npm run release:pack` to test the
-production WASM. The script copies `src/cryptography/libcrypto.wasm` next to
+production WASM. The script copies `src/crypto/libcrypto.wasm` next to
 the page and bundles the loader from the same checkout.
 
 ## Three members discovering one another
@@ -47,7 +47,7 @@ These are individual laptop runs with the compact 500 ms store interval and host
 
 A conversation among all three still needs a session and transcript per selected edge, a single serialized room author chain across those edges, and room-wide admission and resource accounting. Starting a new pair driver per contact would publish extra presences and duplicate the cover schedule. [Sparse topology, limits and admission](../../../spec/spec-architecture-l2-blind-rendezvous.md#410-local-connection-planner-and-sparse-default)
 
-For that implementation, open each candidate HELLO once per eligible local receiver key under the room's shared open budget. Dispatch the authenticated endpoint tuple to its edge and let the existing admission service check the contact, planner and replay evidence. An edge failure must release only that edge's transport and keys. The participant keeps its fixed store schedule until the introduction lease ends. [Open budget](../../../src/blindRendezvous/pairOpenBudget.ts) · [Admission preparation](../../../src/blindRendezvous/identityHelloAdmission.ts)
+For that implementation, open each candidate HELLO once per eligible local receiver key under the room's shared open budget. Dispatch the authenticated endpoint tuple to its edge and let the existing admission service check the contact, planner and replay evidence. An edge failure must release only that edge's transport and keys. The participant keeps its fixed store schedule until the introduction lease ends. [Open budget](../../../src/rendezvous/pairOpenBudget.ts) · [Admission preparation](../../../src/rendezvous/identityHelloAdmission.ts)
 
 ```sh
 bash docs/e2e/blind-two-store/build.sh
@@ -58,7 +58,7 @@ P2PARTY_PLAYWRIGHT=/path/to/p2party.com/node_modules/playwright-core/index.js \
 
 ## `provider-smoke.*` — the WebRTC transport provider on its own
 
-Proves `src/blindRendezvous/prototype/webrtcProvider.ts` in isolation: no store,
+Proves `src/rendezvous/webrtcProvider.ts` in isolation: no store,
 no carrier runtime, no pair driver. Two providers in **one page** hand each
 other offer and answer by direct call (there is no signaling server anywhere in
 this test), and everything downstream of that is real.
@@ -71,7 +71,7 @@ What one run asserts:
    gathering, exchanged as the exact UTF-8 SDP bytes;
 3. both data channels `open` and both `connectionState === "connected"`;
 4. the SHA-256 DTLS fingerprint parsed out of each side's exact SDP bytes
-   (`src/utils/sdpFingerprint.ts`) matches the live certificate `getStats()`
+   (`src/net/sdpFingerprint.ts`) matches the live certificate `getStats()`
    reports — `verifyCertificates` returns `"verified"` on both sides
    (`"unsupported"` is also accepted, for engines that report no certificate
    stats: that is Firefox, not Chromium);
@@ -92,7 +92,7 @@ From the SDK root:
 bun build docs/e2e/blind-two-store/provider-smoke.ts --target=browser \
   --outfile=docs/e2e/blind-two-store/provider-smoke-bundle.js \
   --define:process.env.NODE_ENV='"production"'
-cp src/cryptography/libcrypto.wasm docs/e2e/blind-two-store/
+cp src/crypto/libcrypto.wasm docs/e2e/blind-two-store/
 PLAYWRIGHT_BROWSERS_PATH=~/Library/Caches/ms-playwright \
   node docs/e2e/blind-two-store/provider-smoke.mjs
 ```
@@ -113,7 +113,7 @@ non-zero on any failure.
   the flag, ICE connects in under 500 ms; without it, never.
   `docs/e2e/desync/probe-ice.mjs` carries the same flag for the same reason.
 - **`<script type="module">` in `provider-smoke.html`.** A browser-target
-  `bun build` emits ESM, and the bundled `src/cryptography/wasmLoader.ts`
+  `bun build` emits ESM, and the bundled `src/crypto/wasmLoader.ts`
   contains `import.meta.url` inside a Node-only branch this page never takes — a
   classic script cannot even parse it. The `process` shim stays a classic inline
   script so it still runs before the deferred module.
@@ -153,7 +153,7 @@ session role from key order rather than from who dialled.
 
 ## `entry.ts` / `index.html` / `build.sh` / `run.mjs` — the whole rendezvous
 
-The composition harness: `src/blindRendezvous/prototype/index.ts` wired into a
+The composition harness: `src/rendezvous/client.ts` wired into a
 page, driven against two real store processes. Nothing here is stubbed — two
 `bun` store servers with fresh SQLite databases and fresh identity keys, two
 headless-Chromium pages that share nothing but a 32-byte room capability, and
@@ -341,9 +341,9 @@ about what a store could infer, and nothing about independence.
   on a two-store design, because the client's union read joins both stores
   under one `Promise.all`. That path is now bounded in the library (every
   request carries a deadline of one delivery window,
-  `src/blindRendezvous/prototype/storeClient.ts`, `requestDeadlineMs`) and
+  `src/rendezvous/storeClient.ts`, `requestDeadlineMs`) and
   covered by a unit test in
-  `tests/blindRendezvous/prototype/carrierRuntime.test.ts` — and by **no
+  `tests/rendezvous/carrierRuntime.test.ts` — and by **no
   scenario in this harness**. A `stall-a` scenario is follow-up work.
 - **The per-window trace is thirteen fixed requests plus a conditional pair.**
   Per client, per store, per window: one allocation-token POST, one allocation
@@ -363,7 +363,7 @@ about what a store could infer, and nothing about independence.
 - **The DTLS tripwire is fail-closed here and fail-open in the library.** A
   genuine fingerprint mismatch throws and ends the run wherever it happens, but
   an engine that reports no certificate statistics yields `unsupported`, and
-  `src/blindRendezvous/prototype/index.ts` emits `dtls-unsupported` and goes on
+  `src/rendezvous/client.ts` emits `dtls-unsupported` and goes on
   to `createSession`. It is `run.mjs` that turns that into a failed run. "DTLS
   verified on both sides" is therefore a statement about these runs, not an
   unconditional one about the composition.
@@ -850,7 +850,7 @@ protocol constant.
   unresolvable remote candidate is simply dropped and both connections sit at
   `new` forever.
 - **`<script type="module">` in `index.html`.** A browser-target `bun build`
-  emits ESM, and the bundled `src/cryptography/wasmLoader.ts` contains
+  emits ESM, and the bundled `src/crypto/wasmLoader.ts` contains
   `import.meta.url` inside a Node-only branch this page never takes — a classic
   script cannot even parse it. The `process` shim stays a classic inline script
   so it still runs before the deferred module.
@@ -865,7 +865,7 @@ protocol constant.
   profile literal and re-exports it with the cohort and the derived chunk counts
   substituted; `profileTool.ts` applies the same rewrite through `Bun.build` for
   the page bundle and prints the geometry `run.mjs` needs. Neither
-  `src/blindRendezvous/prototype/index.ts` nor the store server was changed to
+  `src/rendezvous/client.ts` nor the store server was changed to
   make the measurement possible — if a cohort override is ever wanted outside a
   measurement, it belongs in `PrototypeRunOptions` and in a
   `P2PARTY_STORE_COHORT` variable, not here.

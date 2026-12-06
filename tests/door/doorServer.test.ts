@@ -13,14 +13,14 @@
  * WebRTC in Bun); its member list is real: genesis with the door on, a
  * certified admission through the door, the arrival's own check of it.
  */
-import "../room/support/environment";
-import { wasmBinary } from "../room/support/environment";
+import "../rooms/support/environment";
+import { wasmBinary } from "../rooms/support/environment";
 import { afterAll, describe, expect, test } from "bun:test";
-import * as sdk from "../../src/session";
-import { doorHolders } from "../../src/room/rollingGroupMembership";
-import type { DoorInstance } from "../../src/room/doorAdmission";
-import { DoorAbsent } from "../../src/room/connectionProblems";
-import { DoorKeeper, doorRank } from "../../src/room/doorKeeper";
+import * as sdk from "../../src/session/session";
+import { doorHolders } from "../../src/rooms/rollingGroupMembership";
+import type { DoorInstance } from "../../src/rooms/doorAdmission";
+import { DoorAbsent } from "../../src/rooms/connectionProblems";
+import { DoorKeeper, doorRank } from "../../src/rooms/doorKeeper";
 import {
   DoorKnockEnded,
   DoorSignaling,
@@ -28,9 +28,9 @@ import {
   importDoorKey,
   newDoorSigningKey,
   BASE64URL,
-} from "../../src/room/doorSignaling";
-import { openDoorSession } from "../../src/room/doorSession";
-import { Room as MemoryRoom } from "../room/support/doorRoom";
+} from "../../src/rooms/doorSignaling";
+import { openDoorSession } from "../../src/rooms/doorSession";
+import { Room as MemoryRoom } from "../rooms/support/doorRoom";
 
 const SIGNAL = process.env.P2PARTY_DOOR_SIGNAL;
 const WORKERS = process.env.P2PARTY_DOOR_WORKERS?.split(",");

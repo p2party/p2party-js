@@ -1,7 +1,7 @@
 # Wire format
 
 Chunk geometry is defined in
-[`src/utils/constants.ts`](../src/utils/constants.ts) and byte-matched in
+[`src/protocol/wire.ts`](../src/protocol/wire.ts) and byte-matched in
 `utils.h`. For what these frames do and do not protect, read the
 [protocol-v4 security boundary](protocol-v4-security.md).
 
@@ -93,7 +93,7 @@ which rejects non-canonical spellings so the final sextet's unused bits cannot
 carry a watermark.
 
 Scheduled cover has a hard floor: `cadence / (lanes × frames) >= 25 ms`,
-checked by `validateRoomPolicyV1` in `src/roomPolicy.ts` before a policy is
+checked by `validateRoomPolicyV1` in `src/rendezvous/roomPolicy.ts` before a policy is
 encoded.
 
 ## Peer-hosted room hops
@@ -192,7 +192,7 @@ certifies. The arrival's request is `{t: "request", kind: "join", knows}`
 with the coordinator and head the link names; the coordinator's grant names
 no door.
 
-Known answer (`tests/room/linkDoor.test.ts`): for `S` = bytes `00…1f`, the
+Known answer (`tests/rooms/linkDoor.test.ts`): for `S` = bytes `00…1f`, the
 PIN secret is `1e2441b1…81e65d5c`, the locator `2b9b5c92…5304ac16`, its
 commitment `a9047217…f402893f`, and the door key's public key
 `629142b7…5c85b6b7`.

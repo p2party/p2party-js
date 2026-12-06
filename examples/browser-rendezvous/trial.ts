@@ -2,30 +2,30 @@ import { pairedStoreClock } from "./storeClock";
 import {
   observeIceConnection,
   type IceObservation,
-} from "../../src/utils/iceObservation";
-import { PROTOTYPE_STORE_ROUTES } from "../../src/blindRendezvous/prototype/storeRoutes";
-import { directIceConfiguration } from "../../src/utils/directIce";
-export { DEFAULT_BLIND_SESSION_POLICY_V1 as trialRoomPolicy } from "../../src/blindRendezvous/roomPolicyV4";
+} from "../../src/net/iceObservation";
+import { PROTOTYPE_STORE_ROUTES } from "../../src/rendezvous/storeRoutes";
+import { directIceConfiguration } from "../../src/net/directIce";
+export { DEFAULT_BLIND_SESSION_POLICY_V1 as trialRoomPolicy } from "../../src/rendezvous/roomPolicyV4";
 // Both clients use the normal prototype WebRTC and v4 session implementations.
 // Only the store HTTP transport is local. Each store signs with its own key.
 import {
   loadPrototypeCrypto,
   runBlindRendezvousPrototype,
-} from "../../src/blindRendezvous/prototype";
-import type { PrototypeRun } from "../../src/blindRendezvous/prototype";
+} from "../../src/rendezvous/client";
+import type { PrototypeRun } from "../../src/rendezvous/client";
 import {
   PROTOTYPE_ROUTE_PREFIX,
   selectPrototypeDeliveryProfile,
   storeFinalizationIntervalMs,
-} from "../../src/blindRendezvous/prototype/profile";
-import type { PrototypeDeliveryProfileName } from "../../src/blindRendezvous/prototype/profile";
-import { PrototypeStoreCore } from "../../src/blindRendezvous/prototype/store/storeCore";
-import { MemoryStorePersistence } from "../../src/blindRendezvous/prototype/store/storePersistence";
-import { createPrototypeStoreHandler } from "../../src/blindRendezvous/prototype/store/storeHttp";
-import { ingressWindow } from "../../src/blindRendezvous/publicWindow";
-import { PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS } from "../../src/utils/constants";
+} from "../../src/rendezvous/profile";
+import type { PrototypeDeliveryProfileName } from "../../src/rendezvous/profile";
+import { PrototypeStoreCore } from "../../server/store/storeCore";
+import { MemoryStorePersistence } from "../../server/store/storePersistence";
+import { createPrototypeStoreHandler } from "../../server/store/storeHttp";
+import { ingressWindow } from "../../src/rendezvous/publicWindow";
+import { PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS } from "../../src/protocol/wire";
 import { browserChatProfiles, compactChatWindows } from "./browserProfiles";
-import { PrototypeStoreClient } from "../../src/blindRendezvous/prototype/storeClient";
+import { PrototypeStoreClient } from "../../src/rendezvous/storeClient";
 
 const participantFetch =
   (

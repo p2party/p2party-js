@@ -16,6 +16,6 @@ bun build docs/e2e/blind-two-store/entry.ts \
   --target=browser \
   --outfile=docs/e2e/blind-two-store/bundle.js \
   --define:process.env.NODE_ENV='"production"'
-cp src/cryptography/libcrypto.wasm docs/e2e/blind-two-store/libcrypto.wasm
+cp src/crypto/libcrypto.wasm docs/e2e/blind-two-store/libcrypto.wasm
 
 echo "built docs/e2e/blind-two-store/bundle.js (+ libcrypto.wasm)"

@@ -14,36 +14,36 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { newKeyPair } from "../../../src/cryptography/ed25519";
-import { loadTestModule } from "../../../src/cryptography/testModule";
-import { deliveryProfileHash } from "../../../src/blindRendezvous/derivations";
-import { ingressWindowStartMs } from "../../../src/blindRendezvous/publicWindow";
-import { PrototypeStoreCore } from "../../../src/blindRendezvous/prototype/store/storeCore";
-import { createPrototypeStoreHandler } from "../../../src/blindRendezvous/prototype/store/storeHttp";
-import { SqliteStorePersistence } from "../../../src/blindRendezvous/prototype/store/storeSqlite";
+import { newKeyPair } from "../../../src/crypto/ed25519";
+import { loadTestModule } from "../../../src/crypto/testModule";
+import { deliveryProfileHash } from "../../../src/rendezvous/derivations";
+import { ingressWindowStartMs } from "../../../src/rendezvous/publicWindow";
+import { PrototypeStoreCore } from "../../../server/store/storeCore";
+import { createPrototypeStoreHandler } from "../../../server/store/storeHttp";
+import { SqliteStorePersistence } from "../../../server/store/storeSqlite";
 import {
   PROTOTYPE_DELIVERY_PROFILE_V0 as P,
   carrierObjectWireBytes,
-} from "../../../src/blindRendezvous/prototype/profile";
-import { buildAppendAdmission } from "../../../src/blindRendezvous/prototype/storeClient";
+} from "../../../src/rendezvous/profile";
+import { buildAppendAdmission } from "../../../src/rendezvous/storeClient";
 import {
   PROTOTYPE_STORE_MEDIA_TYPES,
   PROTOTYPE_STORE_ROUTES,
-} from "../../../src/blindRendezvous/prototype/storeRoutes";
+} from "../../../src/rendezvous/storeRoutes";
 import {
   decodePublicAllocationResultV1,
   encodePublicAllocationRequestV1,
   encodePublicAppendRequestV1,
-} from "../../../src/blindRendezvous/prototype/storeWire";
+} from "../../../src/rendezvous/storeWire";
 
 import type {
   StoreWindowState,
   StoreAllocationRecord,
-} from "../../../src/blindRendezvous/prototype/store/storePersistence";
+} from "../../../server/store/storePersistence";
 import type {
   PublicChunkV1,
   PublicStoreCheckpointV1,
-} from "../../../src/blindRendezvous/publicWindow";
+} from "../../../src/rendezvous/publicWindow";
 
 const flag = (name: string): string | undefined =>
   Bun.argv

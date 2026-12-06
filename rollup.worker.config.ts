@@ -37,9 +37,6 @@ const workerConfig = (input, output) => ({
   external: [],
 });
 export default [
-  workerConfig("src/db/db.worker.ts", "db.worker.js"),
-  workerConfig(
-    "src/cryptography/messageKem.worker.ts",
-    "message-kem.worker.js",
-  ),
+  workerConfig("src/session/db/db.worker.ts", "db.worker.js"),
+  workerConfig("src/crypto/messageKem.worker.ts", "message-kem.worker.js"),
 ];

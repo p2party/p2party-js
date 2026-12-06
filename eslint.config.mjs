@@ -28,7 +28,7 @@ export default [
       // "emsdk" only matched a file of that exact name, so it never applied.
       "emsdk/**",
       "emsdk-cache/**",
-      "src/cryptography/libcrypto.js",
+      "src/crypto/libcrypto.js",
     ],
   },
   {

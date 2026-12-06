@@ -7,7 +7,7 @@ import {
   type P2PartySession,
   type GeneratedSessionIdentity,
   type HandshakeTransport,
-} from "../../../src/session";
+} from "../../../src/session/session";
 
 const te = new TextEncoder();
 const td = new TextDecoder();

@@ -47,21 +47,21 @@
   "homepage": "https://github.com/p2party/p2party-js#readme",
   "main": "lib/index.js",
   "module": "lib/index.mjs",
-  "types": "lib/index.d.ts",
-  "typings": "lib/index.d.ts",
+  "types": "lib/entries/index.d.ts",
+  "typings": "lib/entries/index.d.ts",
   "exports": {
     ".": {
-      "types": "./lib/index.d.ts",
+      "types": "./lib/entries/index.d.ts",
       "import": "./lib/index.mjs",
       "require": "./lib/index.js",
       "default": "./lib/index.mjs"
     },
     "./contact-verifier": {
-      "types": "./lib/contactVerifier.d.ts",
+      "types": "./lib/session/contactVerifier.d.ts",
       "import": "./lib/contact-verifier.mjs"
     },
     "./session": {
-      "types": "./lib/session.d.ts",
+      "types": "./lib/session/session.d.ts",
       "import": "./lib/session.mjs",
       "require": "./lib/session.js",
       "default": "./lib/session.mjs"
@@ -77,16 +77,12 @@
     "./docs/references.md": "./docs/references.md",
     "./docs/wire-format.md": "./docs/wire-format.md",
     "./room-words": {
-      "types": "./lib/roomWords.d.ts",
+      "types": "./lib/entries/roomWords.d.ts",
       "import": "./lib/room-words.mjs"
     },
     "./room": {
-      "types": "./lib/room.d.ts",
+      "types": "./lib/entries/room.d.ts",
       "import": "./lib/room.mjs"
-    },
-    "./room-testing": {
-      "types": "./lib/roomTesting.d.ts",
-      "import": "./lib/room-testing.mjs"
     },
     "./docs/room-api.md": "./docs/room-api.md",
     "./docs/one-room.md": "./docs/one-room.md"
@@ -112,8 +108,7 @@
     "lib/contact-verifier.mjs",
     "lib/room-words.mjs",
     "lib/room.mjs",
-    "lib/room-testing.mjs",
-    "lib/room/*.mjs",
+    "lib/rooms/*.mjs",
     "lib/libcrypto.wasm",
     "lib/libcrypto.provenance.json",
     "docs/getting-started.md",
@@ -142,17 +137,17 @@
     "dist:map": "rm -rf lib/*.map lib/**/*.map",
     "dist": "npm run dist:worker && npm run dist:package && npm run copy:wasm",
     "release:pack": "node scripts/buildRelease.mjs",
-    "format": "bun prettier --write '.github/**/*.{yml,yaml}' 'scripts/**/*.{js,mjs,ts,json}' 'examples/**/*.ts' '*.{json,mjs,ts}' README.md ROADMAP.md CHANGELOG.md SECURITY.md CONTRIBUTING.md THIRD_PARTY_NOTICES.md 'docs/{getting-started.md,session-api.md,protocol-v4-security.md,references.md,room-api.md}' 'src/cryptography/{mnemonic.ts,random.ts,testModule.ts,wasmLoader.ts}' 'tests/cryptography/pake_ratchet.test.ts' src/index.ts src/session.ts src/room.ts src/roomTesting.ts 'src/room/*.ts' 'tests/room/**/*.ts' && clang-format -i src/cryptography/mlkem*.[ch]",
-    "format:check": "bun prettier --check '.github/**/*.{yml,yaml}' 'scripts/**/*.{js,mjs,ts,json}' 'examples/**/*.ts' '*.{json,mjs,ts}' README.md ROADMAP.md CHANGELOG.md SECURITY.md CONTRIBUTING.md THIRD_PARTY_NOTICES.md 'docs/{getting-started.md,session-api.md,protocol-v4-security.md,references.md,room-api.md}' 'src/cryptography/{mnemonic.ts,random.ts,testModule.ts,wasmLoader.ts}' 'tests/cryptography/pake_ratchet.test.ts' src/index.ts src/session.ts src/room.ts src/roomTesting.ts 'src/room/*.ts' 'tests/room/**/*.ts' && clang-format --dry-run --Werror src/cryptography/mlkem*.[ch]",
+    "format": "bun prettier --write '.github/**/*.{yml,yaml}' 'scripts/**/*.{js,mjs,ts,json}' 'examples/**/*.ts' '*.{json,mjs,ts}' README.md ROADMAP.md CHANGELOG.md SECURITY.md CONTRIBUTING.md THIRD_PARTY_NOTICES.md 'docs/{getting-started.md,session-api.md,protocol-v4-security.md,references.md,room-api.md}' 'src/crypto/{mnemonic.ts,random.ts,testModule.ts,wasmLoader.ts}' 'tests/crypto/pake_ratchet.test.ts' src/entries/index.ts src/session/session.ts src/entries/room.ts 'src/rooms/*.ts' 'tests/rooms/**/*.ts' && clang-format -i src/crypto/mlkem*.[ch]",
+    "format:check": "bun prettier --check '.github/**/*.{yml,yaml}' 'scripts/**/*.{js,mjs,ts,json}' 'examples/**/*.ts' '*.{json,mjs,ts}' README.md ROADMAP.md CHANGELOG.md SECURITY.md CONTRIBUTING.md THIRD_PARTY_NOTICES.md 'docs/{getting-started.md,session-api.md,protocol-v4-security.md,references.md,room-api.md}' 'src/crypto/{mnemonic.ts,random.ts,testModule.ts,wasmLoader.ts}' 'tests/crypto/pake_ratchet.test.ts' src/entries/index.ts src/session/session.ts src/entries/room.ts 'src/rooms/*.ts' 'tests/rooms/**/*.ts' && clang-format --dry-run --Werror src/crypto/mlkem*.[ch]",
     "lint": "eslint --config eslint.config.mjs .",
     "test": "bun test ./tests",
     "test:reverse": "node scripts/testOrder.mjs --reverse",
     "test:shuffle": "node scripts/testOrder.mjs --seed",
     "typecheck": "node node_modules/typescript-native7/bin/tsc --noEmit -p tsconfig.json && node node_modules/typescript-native7/bin/tsc --noEmit -p tsconfig.test.json",
     "example:standalone": "bun run examples/standalone-e2ee.ts",
-    "store:prototype": "bun run src/blindRendezvous/prototype/store/storeServer.ts",
+    "store:prototype": "bun run server/store/storeServer.ts",
     "check": "npm run lint && npm run format:check && npm run typecheck && npm run test && npm run example:standalone",
-    "copy:wasm": "cp src/cryptography/libcrypto.wasm src/cryptography/libcrypto.provenance.json lib/",
+    "copy:wasm": "cp src/crypto/libcrypto.wasm src/crypto/libcrypto.provenance.json lib/",
     "gzip:js": "gzip -9 -n < lib/index.min.js > lib/p2party.min.js.gz",
     "gzip:worker": "gzip -9 -n < lib/db.worker.js > lib/db.worker.js.gz",
     "gzip:wasm": "gzip -9 -n < lib/libcrypto.wasm > lib/libcrypto.wasm.gz",

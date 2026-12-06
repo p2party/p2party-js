@@ -9,20 +9,8 @@ import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const wasmPath = resolve(
-  __dirname,
-  "..",
-  "src",
-  "cryptography",
-  "libcrypto.wasm",
-);
-const loaderPath = resolve(
-  __dirname,
-  "..",
-  "src",
-  "cryptography",
-  "wasmLoader.ts",
-);
+const wasmPath = resolve(__dirname, "..", "src", "crypto", "libcrypto.wasm");
+const loaderPath = resolve(__dirname, "..", "src", "crypto", "wasmLoader.ts");
 
 const wasmBytes = readFileSync(wasmPath);
 const sha512 = createHash("sha512").update(wasmBytes).digest("base64");

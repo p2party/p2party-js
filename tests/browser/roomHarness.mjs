@@ -22,7 +22,7 @@ import process from "node:process";
 
 const root = resolve(import.meta.dir, "../..");
 
-/** The hosted stores of the fixture's pilot (tests/room/fixtures). */
+/** The hosted stores of the fixture's pilot (tests/rooms/fixtures). */
 const STORES = [
   "https://validator-1.p2party.com",
   "https://validator-2.p2party.com",
@@ -125,9 +125,9 @@ export async function openHarness({ stores, mdns = false } = {}) {
     }));
   if (discovery && !discovery.success)
     throw new Error(discovery.logs.map((log) => log.message).join(", "));
-  const wasm = Bun.file(resolve(root, "src/cryptography/libcrypto.wasm"));
+  const wasm = Bun.file(resolve(root, "src/crypto/libcrypto.wasm"));
   if (!(await wasm.exists()))
-    throw new Error("Build src/cryptography/libcrypto.wasm first.");
+    throw new Error("Build src/crypto/libcrypto.wasm first.");
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,

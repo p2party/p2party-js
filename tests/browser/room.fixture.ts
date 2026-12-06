@@ -7,12 +7,12 @@
  * signatures have the real suites' widths. The room uses the SDK's real
  * per-recipient envelopes unless a page passes the test stand-in.
  */
-import { configureRoom } from "../../src/room";
+import { configureRoom } from "../../src/entries/room";
 import { browserContactProvider } from "./contactProvider";
-import pilot from "../room/fixtures/rendezvous-pilot.json";
-import profiles from "../room/fixtures/blind-rendezvous-profiles.json";
+import pilot from "../rooms/fixtures/rendezvous-pilot.json";
+import profiles from "../rooms/fixtures/blind-rendezvous-profiles.json";
 
-export * as session from "../../src/session";
+export * as session from "../../src/session/session";
 export {
   createDynamicGroup,
   enterThroughDoor,
@@ -31,8 +31,8 @@ export {
   groupEntryLink,
   listenForGuest,
   ROLLING_VERSION,
-} from "../../src/room";
-export { fakeGroupEnvelopeModule, newFakeStats } from "../../src/roomTesting";
+} from "../../src/entries/room";
+export { fakeGroupEnvelopeModule, newFakeStats } from "../support/roomTesting";
 // A file receiver on its own, over the origin-private file system
 // (roomFiles.browser.mjs).
 export {
@@ -41,13 +41,13 @@ export {
   ROOM_FILES_DIRECTORY,
   cleanRoomFiles,
   fileStoreId,
-} from "../../src/room/roomFiles";
+} from "../../src/rooms/roomFiles";
 export {
   merkleProof,
   packChunk,
   prepareFile,
-} from "../../src/room/roomContent";
-export { createRollingSigner } from "../../src/room/rollingGroupKeys";
+} from "../../src/rooms/roomContent";
+export { createRollingSigner } from "../../src/rooms/rollingGroupKeys";
 
 /** Configure the room for this page. The WASM is fetched once, from the
  * harness server, and each caller receives its own copy. With `discovery`,

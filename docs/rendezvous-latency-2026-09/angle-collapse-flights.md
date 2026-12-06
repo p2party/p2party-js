@@ -258,8 +258,8 @@ untouched. **Maps to no §3a item.**
 **Spec deviation.** None. §4.11's causal chain is a constraint on what may be
 *created*, not on the order a receiver drains one batch.
 
-**Implementation.** `src/blindRendezvous/prototype/pairDriver.ts`, ~10 LOC.
-One test in `tests/blindRendezvous/prototype/pairDriver.test.ts` (~40 LOC):
+**Implementation.** `src/rendezvous/pairDriver.ts`, ~10 LOC.
+One test in `tests/rendezvous/pairDriver.test.ts` (~40 LOC):
 feed a driver an ACCEPT and an OFFER in one `ingest` call, in both orders,
 and assert both are handled in that single call.
 
@@ -361,10 +361,10 @@ cannot be waved through as "profile values".
 
 | file | change | LOC |
 |---|---|---:|
-| `src/blindRendezvous/prototype/pairDriver.ts` | `sendAccept` tail calls `sendOffer`; swap the two role branches in `handlePairOperation`; flip `direction`/`previousPairOperationId`/`pairDependencies` on both transport flights and both validators | ~180 |
-| `src/blindRendezvous/prototype/index.ts` | rebind `LazyTransportProvider` roles; update the phase-order comments at `:11-18`, `:79`, `:163`, `:293-294` | ~40 |
-| `src/blindRendezvous/prototype/webrtcProvider.ts` | pre-gather hook (see below) | ~50 |
-| `tests/blindRendezvous/prototype/pairDriver.test.ts` | new flight order; assert two publications from one `sendAccept` turn | ~120 |
+| `src/rendezvous/pairDriver.ts` | `sendAccept` tail calls `sendOffer`; swap the two role branches in `handlePairOperation`; flip `direction`/`previousPairOperationId`/`pairDependencies` on both transport flights and both validators | ~180 |
+| `src/rendezvous/client.ts` | rebind `LazyTransportProvider` roles; update the phase-order comments at `:11-18`, `:79`, `:163`, `:293-294` | ~40 |
+| `src/rendezvous/webrtcProvider.ts` | pre-gather hook (see below) | ~50 |
+| `tests/rendezvous/pairDriver.test.ts` | new flight order; assert two publications from one `sendAccept` turn | ~120 |
 | `docs/…-design.md`, `docs/e2e/blind-two-store/README.md` | the deviation, named | ~70 |
 
 ≈ **460 LOC across 5 files.**
@@ -495,10 +495,10 @@ operation — but its purpose is not).
 
 | file | change | LOC |
 |---|---|---:|
-| `src/blindRendezvous/derivations.ts` | `speculativeTransportRoot` | ~20 |
-| `src/blindRendezvous/prototype/pairDriver.ts` | speculative seal in `sendHello`; open it in `handleIncomingHello`; ANSWER moves into `sendAccept`; slot/dependency edits on all four validators; a `fastPath` option gated on room policy | ~230 |
-| `src/blindRendezvous/prototype/index.ts` | pre-gather + provider role wiring | ~50 |
-| `tests/blindRendezvous/prototype/pairDriver.test.ts` | fast-path sequence, plus a **refusal test** under a non-open policy | ~160 |
+| `src/rendezvous/derivations.ts` | `speculativeTransportRoot` | ~20 |
+| `src/rendezvous/pairDriver.ts` | speculative seal in `sendHello`; open it in `handleIncomingHello`; ANSWER moves into `sendAccept`; slot/dependency edits on all four validators; a `fastPath` option gated on room policy | ~230 |
+| `src/rendezvous/client.ts` | pre-gather + provider role wiring | ~50 |
+| `tests/rendezvous/pairDriver.test.ts` | fast-path sequence, plus a **refusal test** under a non-open policy | ~160 |
 | `docs/…-design.md` §3a item 15, §4.6, §5 | disclosure | ~90 |
 
 ≈ **550 LOC across 5 files** (and it subsumes C1, so do not price both).
@@ -555,7 +555,7 @@ one presence and no signed artifact. That answer is the same for C2 and C3.
    machine with one interface too many.
 2. **It breaks the pinned codec vectors.** `PairIdentityHelloV1` and
    `PairIdentityAcceptV1` are frozen §4.11 types with known-answer bytes in
-   `tests/blindRendezvous/prototype/schemas.test.ts`; C2 adds no field to any
+   `tests/rendezvous/schemas.test.ts`; C2 adds no field to any
    frozen type.
 3. **It writes SDP into the flight the spec singles out.** spec:10182 — "No
    SDP, ICE, DTLS fingerprint, local radio address, asynchronous mailbox

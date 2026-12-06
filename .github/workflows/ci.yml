@@ -73,7 +73,7 @@ jobs:
           retention-days: 7
 
       - name: Verify generated crypto sources are reproducible
-        run: git diff --exit-code -- src/cryptography/libcrypto.js src/cryptography/libcrypto.d.ts src/cryptography/libcrypto.provenance.json src/cryptography/wasmLoader.ts
+        run: git diff --exit-code -- src/crypto/libcrypto.js src/crypto/libcrypto.d.ts src/crypto/libcrypto.provenance.json src/crypto/wasmLoader.ts
 
       - name: Verify source and standalone API
         run: npm run check

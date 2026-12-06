@@ -106,7 +106,7 @@ A sample cannot establish a rule over a phase space it did not enter. The rule
 is now asserted at every boundary the schedule has, from an injected clock:
 
 ```
-bun test tests/blindRendezvous/prototype/carrierRuntime.test.ts \
+bun test tests/rendezvous/carrierRuntime.test.ts \
   -t "still ahead of its start phase"        # 1 pass, 28 expect() calls
 ```
 
@@ -383,7 +383,7 @@ which is now marked superseded by what shipped.
 ## 9. New test, and its individual mutation
 
 `issues exactly the scheduled events still ahead of its start phase`
-(`tests/blindRendezvous/prototype/carrierRuntime.test.ts`). Suite before: 591
+(`tests/rendezvous/carrierRuntime.test.ts`). Suite before: 591
 pass. After: **592 pass, 0 fail, 3,465 expect() calls, 40 files.**
 
 | mutation | tests killed | failure was |
@@ -405,7 +405,7 @@ under M-B, `6eb8d8e3…` after each restore, `diff` clean each time.
 ## 10. Verification
 
 ```
-bun test tests/blindRendezvous        592 pass, 0 fail, 3465 expect(), 40 files
+bun test tests/rendezvous        592 pass, 0 fail, 3465 expect(), 40 files
 npx tsc -p tsconfig.json --noEmit     clean
 npx tsc -p tsconfig.test.json --noEmit clean
 npx prettier --check <every .ts/.mjs touched>   clean

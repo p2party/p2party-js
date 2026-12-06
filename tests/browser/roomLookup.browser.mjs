@@ -24,7 +24,7 @@ const stores = process.env.P2PARTY_STORES ?? "http://127.0.0.1:55814";
 const signal = process.env.P2PARTY_DOOR_SIGNAL ?? "ws://127.0.0.1:55812/ws";
 const harness = await openHarness({ stores });
 
-// The pilot's first hosted store (tests/room/fixtures): the link's
+// The pilot's first hosted store (tests/rooms/fixtures): the link's
 // introductions run there, so its directory entry names the operator.
 const storeOrigin = "https://validator-1.p2party.com";
 const operator = { key: "ed25519." + "P".repeat(43) };

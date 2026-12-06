@@ -7,11 +7,11 @@ become false, make a recorded measurement unreproducible, or quietly convert
 Inputs read in full: `floor.md`, `observed.md`, and all six angle reports;
 `docs/blind-rendezvous-two-store-prototype.md` (outward),
 `docs/blind-rendezvous-two-store-prototype-design.md` (design),
-`src/blindRendezvous/prototype/profile.ts`,
-`src/blindRendezvous/prototype/store/storeSqlite.ts`,
-`src/blindRendezvous/schemas.ts`,
-`tests/blindRendezvous/prototype/carrierRuntime.test.ts`,
-`tests/blindRendezvous/projections.test.ts`. Five code facts below I checked
+`src/rendezvous/profile.ts`,
+`server/store/storeSqlite.ts`,
+`src/rendezvous/schemas.ts`,
+`tests/rendezvous/carrierRuntime.test.ts`,
+`tests/rendezvous/projections.test.ts`. Five code facts below I checked
 myself rather than taking from a report; they are marked **[verified]**.
 
 Paths are relative to the repository root.
@@ -86,7 +86,7 @@ things across the six.
    doc sentence written from `observed.md` §4e would be false.
 
 4. **[verified] The per-store phase band is pinned by a test, on purpose.**
-   `tests/blindRendezvous/prototype/carrierRuntime.test.ts:1438-1446` asserts
+   `tests/rendezvous/carrierRuntime.test.ts:1438-1446` asserts
    `PHASE_EARLIER_MS === 100n`, `PHASE_LATER_MS === 499n`,
    `PHASE_SPAN_MS === 599n`, with the comment *"Design doc §3a item 1 quotes
    these three numbers; they are measured against the real validator here
@@ -99,10 +99,10 @@ things across the six.
 
 5. **[verified] `OPERATION_PAYLOAD_CLASS_BYTES` is not prototype-scoped, and a
    release-candidate test pins class 1 above the v4 control frame.** It is
-   consumed by `src/blindRendezvous/pairStepEnvelope.ts:119,166`,
-   `src/blindRendezvous/operation.ts:175,419,735` and
-   `src/blindRendezvous/pairOpenBudget.ts:148-177` — five call sites, none of
-   them under `prototype/`. And `tests/blindRendezvous/projections.test.ts:246-252`:
+   consumed by `src/rendezvous/pairStepEnvelope.ts:119,166`,
+   `src/rendezvous/operation.ts:175,419,735` and
+   `src/rendezvous/pairOpenBudget.ts:148-177` — five call sites, none of
+   them under `prototype/`. And `tests/rendezvous/projections.test.ts:246-252`:
 
    ```ts
    expect(OPERATION_PAYLOAD_CLASS_BYTES[1]).toBe(69_632);
@@ -570,17 +570,17 @@ disclosure is refused.
 ### 5.1 SHRINK-C2 (class 1 → 8,192) and SHRINK-C3 (→ 36,864) — **KILL**
 
 **One sentence for the implementer:** they edit
-`OPERATION_PAYLOAD_CLASS_BYTES` in `src/blindRendezvous/schemas.ts` — a frozen
+`OPERATION_PAYLOAD_CLASS_BYTES` in `src/rendezvous/schemas.ts` — a frozen
 constant consumed by five non-prototype call sites and pinned by
-`tests/blindRendezvous/projections.test.ts:246-252` with the comment *"Class 1
+`tests/rendezvous/projections.test.ts:246-252` with the comment *"Class 1
 must hold the existing 65,490-byte protocol-v4 control frame plus pair and
 operation framing overhead"* — so they are not prototype-scoped changes, they
 delete an existing release-candidate guard, and they falsify the outward doc's
-"the prototype lives entirely under `src/blindRendezvous/prototype/`".
+"the prototype lives entirely under `src/rendezvous/`".
 
 Two further consequences, in case the first is argued: the change would
 require regenerating a **cross-language SHA-256 conformance vector**
-(`tests/blindRendezvous/reference/pair_plaintext_vectors.py`), which is a
+(`tests/rendezvous/reference/pair_plaintext_vectors.py`), which is a
 conformance artifact and not a fixture; and it lowers the §4.12 SDP ceiling
 from 32,768 to 7,709 bytes, which spec:10399 says "changes the pair/class codec
 and profile" — symmetrically, in both directions.

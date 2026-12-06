@@ -21,17 +21,17 @@
 import {
   loadPrototypeCrypto,
   runBlindRendezvousPrototype,
-} from "../../../src/blindRendezvous/prototype";
+} from "../../../src/rendezvous/client";
 import { projectThreeContacts } from "./contactRoster";
-import { generateSessionIdentity } from "../../../src/session";
+import { generateSessionIdentity } from "../../../src/session/session";
 
-import type { CarrierCounters } from "../../../src/blindRendezvous/prototype/carrierRuntime";
-import type { PrototypeDeliveryProfileName } from "../../../src/blindRendezvous/prototype/profile";
+import type { CarrierCounters } from "../../../src/rendezvous/carrierRuntime";
+import type { PrototypeDeliveryProfileName } from "../../../src/rendezvous/profile";
 import type {
   PrototypeRun,
   PrototypeRunAudit,
   PrototypeRunEvent,
-} from "../../../src/blindRendezvous/prototype";
+} from "../../../src/rendezvous/client";
 
 /** Long enough to cross the five dependent delivery windows of a rendezvous. */
 const DEFAULT_PHASE_TIMEOUT_MS = 180_000;

@@ -6,7 +6,7 @@ build/Release/
 *.tgz
 *.map
 *.tsbuildinfo
-src/cryptography/libcrypto.wasm
+src/crypto/libcrypto.wasm
 
 # Test and tool output
 coverage/

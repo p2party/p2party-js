@@ -2,7 +2,7 @@
 // blind-rendezvous prototype. Bundled with `bun build --target=browser` (see
 // README.md) and driven by `provider-smoke.mjs` in headless Chromium.
 //
-// It exercises `src/blindRendezvous/prototype/webrtcProvider.ts` on its own,
+// It exercises `src/rendezvous/webrtcProvider.ts` on its own,
 // with no store, no carrier and no pair driver: two providers in ONE page pass
 // offer/answer to each other by direct call, open a real DTLS/SCTP data
 // channel, verify their live certificates against the fingerprints parsed out
@@ -13,8 +13,8 @@ import {
   WebRtcProviderError,
   dataChannelTransport,
   type DataChannelTransport,
-} from "../../../src/blindRendezvous/prototype/webrtcProvider";
-import { parseFingerprintFromSdp } from "../../../src/utils/sdpFingerprint";
+} from "../../../src/rendezvous/webrtcProvider";
+import { parseFingerprintFromSdp } from "../../../src/net/sdpFingerprint";
 import { isIdentityInitiator } from "../../../src/utils/identityRole";
 import {
   createSession,
@@ -22,7 +22,7 @@ import {
   type EncryptedSessionMessage,
   type GeneratedSessionIdentity,
   type P2PartySession,
-} from "../../../src/session";
+} from "../../../src/session/session";
 
 const te = new TextEncoder();
 const td = new TextDecoder();

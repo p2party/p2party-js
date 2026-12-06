@@ -33,7 +33,7 @@ in TS but must be a fixed wire width; guard `N,PN < 2^53`). `PQ_EPOCH` = 0 in v3
 (reserved). The nonce is `crypto.getRandomValues(12)` per chunk. A retransmit MUST resend
 the **identical** cached `(nonce, ciphertext)` pair (never re-encrypt with a new nonce).
 
-## Constants (SSOT: `src/utils/constants.ts`, byte-matched in `src/cryptography/utils.h`)
+## Constants (SSOT: `src/protocol/wire.ts`, byte-matched in `src/crypto/utils.h`)
 Add `RATCHET_DHPUB_LEN=32`, `RATCHET_N_LEN=8`, `RATCHET_PN_LEN=8`, `PQ_EPOCH_LEN=1`,
 `RATCHET_NONCE_LEN=12`, `CHUNK_HEADER_LEN=61`; change `MESSAGE_START` 96→62. The C-side
 `utils.h`/`utils.c` `receive_message_with_key` must read the **cleartext 12-byte nonce**

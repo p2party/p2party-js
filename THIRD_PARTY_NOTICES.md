@@ -71,7 +71,7 @@ SOFTWARE.
 The HQC authors released the portable HQC-5 implementation and its FIPS 202
 dependency into the public domain. The SDK includes the source from tag
 v5.1.0 at commit `06567ccbad10580d78dd7863b15d23f41076d57f`.
-The WASM build compiles p2party's `src/cryptography/hqc5_gf2x.c` instead of
+The WASM build compiles p2party's `src/crypto/hqc5_gf2x.c` instead of
 upstream's `src/ref/gf2x.c`. It computes the same polynomial products with a
 faster constant-time method. The upstream file remains in the pinned source
 tree, unchanged.
@@ -390,7 +390,7 @@ obstacle to adoption, that text has been removed.
 
 ## BIP39 English word list
 
-`src/utils/wordlist.json` is word-for-word equal to the canonical BIP39 English
+`src/crypto/wordlist.json` is word-for-word equal to the canonical BIP39 English
 list at bitcoinjs/bip39 commit
 `a7ecbfe2e60d0214ce17163d610cad9f7b23140c`
 (`src/wordlists/english.json`). The tracked p2party JSON file has SHA-256

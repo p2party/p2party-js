@@ -3,7 +3,7 @@
  *
  * A link names the head at which it was made. When the room's coordinator
  * has changed since, the room proves the successor inside the door session
- * (src/room/linkAdmission.ts): the state at the link's head, the changes
+ * (src/rooms/linkAdmission.ts): the state at the link's head, the changes
  * after it, and members' signatures that the head they reach is current, at
  * most SUCCESSOR_PROOF_BYTES after raw DEFLATE.
  *
@@ -16,18 +16,18 @@
  * majority) and half the members' freshness signatures, rounded up, and
  * with every member's vote and signature.
  *
- * Post-quantum members use the test signer (tests/room/support): it is not
+ * Post-quantum members use the test signer (tests/rooms/support): it is not
  * a signature scheme, but its keys and signatures have the suites' real
  * sizes and compress as little as real ones.
  *
  *   bun --no-env-file run scripts/measure-successor-proof.ts
  */
-import { wasmBinary } from "../tests/room/support/environment";
+import { wasmBinary } from "../tests/rooms/support/environment";
 import {
   generateContactSigningKey,
   generateSessionIdentity,
-} from "../src/session";
-import { nativeContactProvider } from "../src/room/signing";
+} from "../src/session/session";
+import { nativeContactProvider } from "../src/rooms/signing";
 import {
   applyRollingCertificate,
   authorizeRollingJoin,
@@ -48,13 +48,13 @@ import {
   type RollingSigner,
   type RollingView,
   type RollingVoter,
-} from "../src/room/rollingGroupMembership";
-import { doorQuorum, signDoorFreshness } from "../src/room/doorFreshness";
+} from "../src/rooms/rollingGroupMembership";
+import { doorQuorum, signDoorFreshness } from "../src/rooms/doorFreshness";
 import {
   packSuccessorProof,
   SUCCESSOR_PROOF_BYTES,
   verifySuccessorProof,
-} from "../src/room/linkAdmission";
+} from "../src/rooms/linkAdmission";
 
 const SUITES = ["Ed25519", "ML-DSA-65", "SLH-DSA-SHA2-192s"] as const;
 const SIZES = [2, 4, 8, 16];

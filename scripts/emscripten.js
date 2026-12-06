@@ -20,7 +20,7 @@ const {
   digestFiles,
 } = require("./cryptoSourcePins.js");
 
-const buildPath = path.join(process.cwd(), "src", "cryptography");
+const buildPath = path.join(process.cwd(), "src", "crypto");
 const finalJsPath = path.join(buildPath, "libcrypto.js");
 const finalWasmPath = path.join(buildPath, "libcrypto.wasm");
 const finalTypesPath = path.join(buildPath, "libcrypto.d.ts");

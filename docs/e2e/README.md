@@ -12,14 +12,14 @@ them. These are local, disposable test environments; use no production data or
 credentials. Historical results below describe the exact versions originally
 tested and do not certify later releases.
 
-All runs use the **development** WASM (`src/cryptography/libcrypto.wasm`,
+All runs use the **development** WASM (`src/crypto/libcrypto.wasm`,
 `ENVIRONMENT=web,worker,node`, SRI-pinned in `wasmLoader.ts`). Do NOT run
 `npm run predist` before these — it overwrites that artifact with the
 web-only production build that cannot instantiate under Bun.
 
 ## `webrtc-e2e/` — the session API over real WebRTC
 
-Bundles `src/session.ts` with `bun build --target=browser`, drives N browser pages with a Node-side
+Bundles `src/session/session.ts` with `bun build --target=browser`, drives N browser pages with a Node-side
 SDP/ICE relay via `page.exposeFunction`.
 
 - `entry.ts` + `mesh.mjs` — the store-free session API mesh: real handshake,

@@ -15,22 +15,19 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
-import type { HandshakeTransport } from "../src/session";
+import type { HandshakeTransport } from "../src/session/session";
 
-const sourceSessionUrl = new URL("../src/session.ts", import.meta.url);
+const sourceSessionUrl = new URL("../src/session/session.ts", import.meta.url);
 const installedSessionSpecifier: string = "p2party/session";
 const { createSession, generateSessionIdentity, restoreSession } = existsSync(
   sourceSessionUrl,
 )
-  ? await import("../src/session")
+  ? await import("../src/session/session")
   : ((await import(
       installedSessionSpecifier
-    )) as typeof import("../src/session"));
+    )) as typeof import("../src/session/session"));
 
-const sourceWasmUrl = new URL(
-  "../src/cryptography/libcrypto.wasm",
-  import.meta.url,
-);
+const sourceWasmUrl = new URL("../src/crypto/libcrypto.wasm", import.meta.url);
 const require = createRequire(import.meta.url);
 const wasmFile = readFileSync(
   existsSync(sourceWasmUrl)

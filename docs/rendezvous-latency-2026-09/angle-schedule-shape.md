@@ -63,7 +63,7 @@ full stdout kept beside this file.
 The last row is the one that keeps me honest and it is discussed in §6.
 
 Tree restored afterwards: `git checkout --` on the two touched files, md5s match,
-`bun test tests/blindRendezvous/prototype` → **134 pass, 0 fail**, profile hash
+`bun test tests/rendezvous` → **134 pass, 0 fail**, profile hash
 back to `83a2261ee4c0f345…`, bundle rebuilt at the pinned geometry.
 
 ---
@@ -263,8 +263,8 @@ one narrowing and one improvement to disclose:*
 offsets strictly increasing. `validateDeliveryProfileGeometry` passes unchanged.
 Spec 3392's prototyping licence is **not needed** for this one.
 
-**Implementation cost.** 6 literal lines in `src/blindRendezvous/prototype/profile.ts`;
-1 line in `tests/blindRendezvous/prototype/profile.test.ts:92`
+**Implementation cost.** 6 literal lines in `src/rendezvous/profile.ts`;
+1 line in `tests/rendezvous/profile.test.ts:92`
 (`expect(fast.chunkFinalizationOffsetMs).toBe(1400n)` → `1750n`, the ×0.5
 rescale). Nothing else in `src/` or `tests/` pins the literals — I verified by
 running the suite: with `cf = 3,500` it is **133 pass / 1 fail**, the one failure
@@ -281,7 +281,7 @@ privacy claim above is void. (ii) `run.mjs --scenario=all` must show every leg a
 accepted → offer-opened → handoff` deltas ≈ `W`, not `2W`. (iii) `counters`
 `appendsReal + appendsDummy` unchanged per window, and **zero**
 `append window-finalized` in the `store-missed` lines — that string is the
-failure mode this change flirts with. (iv) `bun test tests/blindRendezvous/prototype`
+failure mode this change flirts with. (iv) `bun test tests/rendezvous`
 green, in particular the phase-band test at `carrierRuntime.test.ts:1444`.
 
 ---
@@ -601,7 +601,7 @@ All in this directory.
 | `profile.ts.orig`, `carrierRuntime.ts.orig` | pre-patch copies; tree restored via `git checkout --` and md5-verified |
 
 Tree state on exit: **clean** for every tracked file this report touched;
-`bun test tests/blindRendezvous/prototype` → 134 pass, 0 fail; delivery profile
+`bun test tests/rendezvous` → 134 pass, 0 fail; delivery profile
 hash `83a2261ee4c0f345977e94416591372007578db22619b80afa583d2082c68a38`;
 `docs/e2e/blind-two-store/bundle.js` rebuilt at the pinned geometry. (The
 untracked `docs/e2e/desync/` and `docs/e2e/runs/` artefacts that appeared

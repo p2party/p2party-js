@@ -4,7 +4,7 @@
 //   bun build docs/e2e/blind-two-store/provider-smoke.ts --target=browser \
 //     --outfile=docs/e2e/blind-two-store/provider-smoke-bundle.js \
 //     --define:process.env.NODE_ENV='"production"'
-//   cp src/cryptography/libcrypto.wasm docs/e2e/blind-two-store/
+//   cp src/crypto/libcrypto.wasm docs/e2e/blind-two-store/
 //   PLAYWRIGHT_BROWSERS_PATH=~/Library/Caches/ms-playwright \
 //     node docs/e2e/blind-two-store/provider-smoke.mjs
 //

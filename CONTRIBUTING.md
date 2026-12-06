@@ -65,7 +65,7 @@ npm run release:pack
 npm install "./p2party-$(node -p "require('./package.json').version").tgz"
 ```
 
-`src/cryptography/libcrypto.wasm` is not checked in and the test suite loads it
+`src/crypto/libcrypto.wasm` is not checked in and the test suite loads it
 from disk, so build it once before the first test run:
 
 ```sh

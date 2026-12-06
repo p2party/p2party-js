@@ -9,8 +9,8 @@ import replace from "@rollup/plugin-replace";
 import analyzer from "rollup-plugin-analyzer";
 
 const dir = process.env.P2PARTY_OUTPUT_DIR ?? "lib";
-const rootInput = "src/index.ts";
-const sessionInput = "src/session.ts";
+const rootInput = "src/entries/index.ts";
+const sessionInput = "src/session/session.ts";
 const packageJson = JSON.parse(fs.readFileSync("package.json", "utf-8"));
 
 const isDist = process.env.NODE_ENV === "production";
@@ -107,22 +107,15 @@ const sessionConfig = {
 };
 
 const verifierConfig = {
-  input: "src/contactVerifier.ts",
+  input: "src/session/contactVerifier.ts",
   plugins: createPlugins(false),
   output: { file: path.join(dir, "contact-verifier.mjs"), format: "es" },
 };
 
 const wordSuggestionsConfig = {
-  input: "src/roomWords.ts",
+  input: "src/entries/roomWords.ts",
   plugins: createPlugins(false),
   output: { file: path.join(dir, "room-words.mjs"), format: "es" },
-};
-
-// p2party/room-testing: the test stand-in for group envelopes, one file.
-const roomTestingConfig = {
-  input: "src/roomTesting.ts",
-  plugins: createPlugins(false),
-  output: { file: path.join(dir, "room-testing.mjs"), format: "es" },
 };
 
 // p2party/room is browser ESM, one output file per source module, so an
@@ -131,7 +124,7 @@ const roomTestingConfig = {
 // It imports the store-free session through its public entry point, so a page
 // holds one copy of it and one WASM loader.
 const roomExternals = new Map([
-  [path.resolve("src/session"), "p2party/session"],
+  [path.resolve("src/session/session"), "p2party/session"],
 ]);
 const roomEntryPoints = {
   name: "room-entry-points",
@@ -142,15 +135,20 @@ const roomEntryPoints = {
     return id ? { id, external: true } : null;
   },
 };
+const roomInput = "src/entries/room.ts";
 const roomConfig = {
-  input: "src/room.ts",
+  input: roomInput,
   plugins: [roomEntryPoints, ...createPlugins(false)],
   output: {
     dir,
     format: "es",
     preserveModules: true,
     preserveModulesRoot: "src",
-    entryFileNames: "[name].mjs",
+    // The entry is lib/room.mjs; every room module is lib/rooms/<name>.mjs.
+    entryFileNames: (chunk) =>
+      chunk.facadeModuleId === path.resolve(roomInput)
+        ? "room.mjs"
+        : "[name].mjs",
     sourcemap: !isDist,
   },
 };
@@ -211,18 +209,11 @@ const rootConfigs = [
 export default isRoomOnly
   ? [roomConfig]
   : isSessionOnly
-    ? [
-        sessionConfig,
-        verifierConfig,
-        wordSuggestionsConfig,
-        roomConfig,
-        roomTestingConfig,
-      ]
+    ? [sessionConfig, verifierConfig, wordSuggestionsConfig, roomConfig]
     : [
         ...rootConfigs,
         sessionConfig,
         verifierConfig,
         wordSuggestionsConfig,
         roomConfig,
-        roomTestingConfig,
       ];

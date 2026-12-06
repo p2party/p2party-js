@@ -22,12 +22,12 @@
  * Status: HARNESS. Nothing here is imported by `src/`.
  */
 
-import { deliveryProfileHash } from "../../../src/blindRendezvous/derivations";
+import { deliveryProfileHash } from "../../../src/rendezvous/derivations";
 import {
   carrierObjectWireBytes,
   selectPrototypeDeliveryProfile,
   validateDeliveryProfileGeometry,
-} from "../../../src/blindRendezvous/prototype/profile";
+} from "../../../src/rendezvous/profile";
 import { cohortFromEnv, cohortProfilePlugin } from "./cohortPreload";
 
 const here = new URL(".", import.meta.url).pathname;

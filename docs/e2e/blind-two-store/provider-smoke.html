@@ -17,7 +17,7 @@
   </head>
   <body>
     <!-- type="module": `bun build --target=browser` emits ESM, and the bundled
-         `src/cryptography/wasmLoader.ts` contains `import.meta.url` (in a
+         `src/crypto/wasmLoader.ts` contains `import.meta.url` (in a
          Node-only branch this page never takes), which a classic script cannot
          even parse. The shim above is a classic inline script, so it still runs
          before this deferred module. -->

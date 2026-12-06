@@ -46,14 +46,14 @@ const build = async (entry, define = {}) => {
   return bundle.outputs[0].text();
 };
 // As the package inlines it: the database worker's source in the entry.
-const sdk = await build("src/index.ts", {
+const sdk = await build("src/entries/index.ts", {
   "process.env.INDEXEDDB_WORKER_JS": JSON.stringify(
-    await build("src/db/db.worker.ts"),
+    await build("src/session/db/db.worker.ts"),
   ),
 });
-const wasm = Bun.file(resolve(root, "src/cryptography/libcrypto.wasm"));
+const wasm = Bun.file(resolve(root, "src/crypto/libcrypto.wasm"));
 if (!(await wasm.exists()))
-  throw new Error("Build src/cryptography/libcrypto.wasm first.");
+  throw new Error("Build src/crypto/libcrypto.wasm first.");
 
 const served = {
   "/p2party.mjs": [sdk, "text/javascript"],

@@ -24,7 +24,7 @@ whole result:
 
 ## 1. The constants, with citations
 
-`src/blindRendezvous/prototype/profile.ts`, all inside
+`src/rendezvous/profile.ts`, all inside
 `PROTOTYPE_DELIVERY_PROFILE_V0` (lines 81–127):
 
 | Constant | Value | Line |

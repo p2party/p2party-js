@@ -20,9 +20,9 @@ package. Licences and notices are reproduced in
 | Emscripten              | Compiles the C cryptography to the pinned WASM module                                           | [emscripten.org](https://emscripten.org/)                                                  |
 | BIP-39 English wordlist | The 2,048 words only, shared by room invites and identity recovery phrases — see the note below | [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039/bip-0039-wordlists.md)       |
 
-`src/utils/wordlist.json` is the BIP-39 English list, and that is the whole
+`src/crypto/wordlist.json` is the BIP-39 English list, and that is the whole
 extent of the relationship. The identity recovery phrase
-(`src/cryptography/mnemonic.ts`) draws its words from it but does **not** use
+(`src/crypto/mnemonic.ts`) draws its words from it but does **not** use
 BIP-39 checksum semantics: it takes 128–512 bits of entropy (12–48 words),
 checksums with the leading bits of SHA-512, and derives its seed with argon2id
 rather than PBKDF2-HMAC-SHA512. This is the phrase

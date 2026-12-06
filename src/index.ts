@@ -34,7 +34,7 @@ import {
   StorageFailedError,
 } from "./db/dbErrors";
 import type { IdentityDerivation } from "./db/types";
-import { forgetStoredRows } from "./browserStorage";
+import { forgetStoredRows } from "./room/browserStorage";
 import { CHUNK_LEN } from "./utils/constants";
 import {
   createRecoverableIdentityWith,

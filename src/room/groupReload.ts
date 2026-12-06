@@ -15,7 +15,7 @@ import { ROLLING_VERSION } from "./rollingGroupProtocol";
 import {
   GROUP_HANDOFF_KEY as handoffKey,
   ROOM_RELOAD_DATABASE,
-} from "../browserStorage";
+} from "./browserStorage";
 
 const fields = [
   "ed25519PublicKey",

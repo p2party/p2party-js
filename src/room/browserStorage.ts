@@ -2,7 +2,8 @@
  * Where this library keeps things in a browser, by name. The modules that
  * write them take their names from here, and the main entry's `purge()`
  * removes every one. The account identity's database is `dbName` of
- * `db/src/getDB`.
+ * `src/db/src/getDB.ts`. It lives here because `p2party/room` ships one module
+ * per file of `src/room` and may import nothing else but the session.
  */
 
 /** IndexedDB: the rooms a page keeps across a reload (GroupReload). */

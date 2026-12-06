@@ -31,7 +31,7 @@ import {
   type SealedPart,
 } from "./roomContent";
 import type { RollingSigner } from "./rollingGroupKeys";
-import { ROOM_FILES_DIRECTORY } from "../browserStorage";
+import { ROOM_FILES_DIRECTORY } from "./browserStorage";
 export { ROOM_FILES_DIRECTORY };
 
 /** Chunks in flight to one recipient before it acknowledges them. */

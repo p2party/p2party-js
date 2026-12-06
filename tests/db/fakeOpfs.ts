@@ -1,4 +1,4 @@
-import { ROOM_FILES_DIRECTORY } from "../../src/browserStorage";
+import { ROOM_FILES_DIRECTORY } from "../../src/room/browserStorage";
 
 // In-memory OPFS for the purge tests: one Uint8Array per file name in one
 // directory (`directory`, by default the rooms' received files), with the

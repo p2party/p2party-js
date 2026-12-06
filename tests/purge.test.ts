@@ -13,7 +13,7 @@ import {
   LOOKUP_DIRECTORY_KEY,
   ROOM_FILES_DIRECTORY,
   ROOM_RELOAD_DATABASE,
-} from "../src/browserStorage";
+} from "../src/room/browserStorage";
 
 import type { DatabaseWorkerPort } from "../src/db/api";
 import type { FakeOpfsHooks } from "./db/fakeOpfs";

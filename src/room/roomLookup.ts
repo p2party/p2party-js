@@ -1,4 +1,4 @@
-import { LOOKUP_DIRECTORY_KEY } from "../browserStorage";
+import { LOOKUP_DIRECTORY_KEY } from "./browserStorage";
 import type { ServerDescriptor } from "../session";
 import { operatorName, operatorOrigin } from "./roomOptions";
 import { roomPilot } from "./environment";

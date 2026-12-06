@@ -1,6 +1,6 @@
 import { stunHost } from "./introductionLookup";
 import { operatorOrigin, operatorName } from "./roomOptions";
-import { INTRODUCTION_OPERATORS_KEY } from "../browserStorage";
+import { INTRODUCTION_OPERATORS_KEY } from "./browserStorage";
 /** The two participants can read these public hints before making any request. */
 export type IntroductionOperator = {
   name: string;

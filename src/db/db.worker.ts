@@ -21,7 +21,7 @@ import {
   RETIRED_FILE_DIRECTORIES,
   ROOM_FILES_DIRECTORY,
   ROOM_RELOAD_DATABASE,
-} from "../browserStorage";
+} from "../room/browserStorage";
 
 import type {
   IdentityDerivation,

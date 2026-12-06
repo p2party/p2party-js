@@ -3,8 +3,8 @@ import { isVolunteerInviteFragment } from "./volunteerLimits";
 import { ROLLING_VERSION } from "./rollingGroupProtocol";
 import { roomPublicOrigin } from "./environment";
 import { VOLUNTEER_MAX_SDP } from "./volunteerLimits";
-import { RETIRED_HANDOFF_KEYS } from "../browserStorage";
-export { LOOKUP_DIRECTORY_KEY, GROUP_HANDOFF_KEY } from "../browserStorage";
+import { RETIRED_HANDOFF_KEYS } from "./browserStorage";
+export { LOOKUP_DIRECTORY_KEY, GROUP_HANDOFF_KEY } from "./browserStorage";
 
 /** How a room's link begins (groupEntryLink). */
 export const BLIND_GROUP_INVITE_PREFIX = "p2party-group-blind-v5.";

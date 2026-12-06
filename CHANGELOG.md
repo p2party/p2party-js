@@ -4,6 +4,29 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.24.1] - 2026-12-06
+
+A guest that joins by words and a PIN, or by a link's backup way in, can now connect from a phone on a mobile network to a computer behind NAT: the room's links may use the address lookup of the operator whose door the browser reached, when the person agreed to it. No wire, storage or invitation change against 0.24.0. **API:** rooms take `confirmContactedLookup`; `p2party/room` exports `consentedLookupUrls`; `DoorInstance.operator` carries `name` (a type change for an application that builds directory entries by hand). Needs p2party-server 0.13.0, as 0.24.0 does.
+
+### Fixed
+
+- **A room's links had no address lookup after a door.** Every room connection of a guest by words, or by the link's door, named no ICE server: the room's lookup servers were only what `confirmLookup` returned, which is nothing for a door join, so a phone on 5G and a computer on Wi-Fi never connected (production, 6 December). A room now takes `confirmContactedLookup(entries)`, synchronous: with the lookup on, it is given the signed directory entries of the operators this browser contacted for this room (a guest by knocking at the door, a holder or the coordinator by holding it) and returns the lookup URLs the person agreed to. Only those are added, and they still pass the R1 filter (`DoorOperators.lookup`). Without the option nothing is added; with `useStun: false` it is never asked. The rationale is consent: the person agreed to this operator's lookup server, the consent a link's lookup after an introduction uses, and it is the operator this browser already reached for this room. That STUN server sees the browser's public address, which may differ from the address its connection to the operator came from (through a proxy, or a VPN that carries only some traffic). Tests: `tests/room/roomStartup.test.ts` (without the option nothing is added; a callback that returns nothing adds nothing and is given the contacted operator's entries; the agreed operator's URL once it was contacted; another contacted operator's lookup is not added, even one at the agreed host; `useStun: false` never asks).
+- **A link reads the room's lookup servers when it builds a connection.** A guest's first link is made right after its room, before the signed directory has loaded. It now reads the list each time it builds a connection, so with `useStun: "auto"`, once its own candidates show no public address, it turns to the lookup with the list as it is then. With the option set, the directory starts loading when the guest's room is made and when a holder reports its door, so a link that uses the lookup at once (`useStun: true`, or a fresh scout) has it too. No link waits. Tests: `tests/room/roomStartup.test.ts`, a guest's first link with the directory arriving after the link was made, `"auto"` and `true`; each fails if the list is read once, or the directory loads late.
+
+### API
+
+- `DynamicGroupOptions.confirmContactedLookup?(entries: readonly DoorInstance[]): readonly string[]`.
+- `consentedLookupUrls(agreed: IntroductionLookup, entries)` in `p2party/room`: of an entry whose operator is the one agreed to (the same name; the same key when the consent names one), the URL agreed to, or without one a lookup at that operator's own hosts; at most one. `introducedLookupUrls` keeps its origin and store checks and returns `consentedLookupUrls` of its entry; it and `previewIntroductionLookup` share one operator match. Tests: `tests/room/roomLookup.test.ts`.
+- `DoorInstance.operator` now has `name`, as the signed descriptor does. A directory an application ships must keep it, or no lookup matches.
+- `DoorOperators.contactedEntries(directory?)`: the signed directory's entries of the operators this browser contacted for this room. Tests: `tests/room/doorAnnouncements.test.ts`.
+
+### Release verification
+
+- `npm run check` (lint, format, typecheck, tests and the standalone session example): 1,647 tests pass and 7 skip, in 156 files.
+- `npm run release:pack` rebuilt the production WASM byte for byte; its SRI is unchanged from 0.24.0, `sha512-eS7LTwd7DqHT7EKmkHMrMlYw13U2ul8kC+MsMHa71QzRIrspKBvE0XE1PnsMvx0zWMu8ESxT6hZYZv1IOBPSIQ==`.
+- The site's `e2e/one-room-stack.sh` against p2party-server 0.13.0, every scenario, Chromium at 390x700, with the stack's lookup operator signing the operator name production signs: on the link's door and on the words door, the room link between the guest and the maker names the door operator's lookup server on both pages. With 0.24.0 both checks failed: the link named no ICE server. From Join until the composer is enabled: link through the stores 5,049 ms (its lookup now runs, as in production), stores blocked 2,339 ms, words and PIN 1,095 ms, reload during a words join 49,168 ms, coordinator of two back after a reload 7,122 ms, then a link join 3,323 ms.
+- Not verified in WebKit: in this headless WebKit no guest joined a room by any way in (the page stops after "Secure connection ready"), with 0.24.0 and the site before this change as well.
+
 ## [0.24.0] — 2026-12-06
 
 The SDK is now three entry points: the account identity (`p2party`), rooms kept by their members (`p2party/room`) and the store-free protocol-4 session (`p2party/session`). The named rooms and everything that spoke signaling protocol 7 are removed. This release needs p2party-server 0.13.0, which speaks signaling protocol 8 only. It follows nine pre-releases, 0.24.0-room.0 to 0.24.0-room.8; what each one changed is kept below, in its own section.

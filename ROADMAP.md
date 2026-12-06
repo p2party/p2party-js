@@ -13,7 +13,7 @@ Citation numbers refer to [docs/references.md](docs/references.md).
 
 ## Where things stand
 
-In 0.24.0 the named-room mesh, which used signaling protocol 7, is
+In 0.24 the named-room mesh, which used signaling protocol 7, is
 removed: the signaling server's door release refuses protocol 7. Rooms are `p2party/room`,
 on signaling protocol 8, and the main `p2party` entry keeps only the account
 identity, its backup and the purges. The record below of the mesh's recovery
@@ -75,7 +75,7 @@ EVM execution and mainnet monetary rules remain separate design work. [Testnet g
 
 The named-room recovery harness (`docs/e2e/desync/`), its measurements, and
 the named rooms' scheduled cover and durable outbox were removed with the
-named rooms in 0.24.0; they and their results are in the history
+named rooms in 0.24; they and their results are in the history
 before commit `c31d5a4`.
 
 **Independent security audit.** The protocol has had no third-party review.

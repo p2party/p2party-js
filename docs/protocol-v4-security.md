@@ -147,7 +147,7 @@ sees the identities that connect and controls availability.
 
 ## Shipped, implemented core, and research
 
-| Status                    | Boundary in 0.24.0                                                                                                                                                                                                                                |
+| Status                    | Boundary in 0.24.1                                                                                                                                                                                                                                |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Shipped                   | Protocol-v4 hybrid 3DH + policy-fixed ML-KEM-512/768/1024 bootstrap; optional CPace PIN; chained triple confirmation; per-edge Double Ratchet; fixed message cells; sparse post-quantum healing; store-free `createSession()`/`restoreSession()`. |
 | Shipped, on top           | Rooms kept by their members (`p2party/room`): per-recipient envelopes, signed file roots, the words-and-PIN door and the link's door. See [One room](one-room.md).                                                                                |

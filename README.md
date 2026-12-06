@@ -41,7 +41,7 @@ Applications with a peer-coordinated group can send attachments and voice record
 
 Peer-hosted groups can encrypt each message end to end with `createGroupEnvelopes` from `p2party/session`. Each recipient gets a fresh X25519 + ML-KEM-1024 + HQC-5 secret for every message under a single-use prekey it advertised, so a forwarding member that is not a recipient cannot read what it relays. The envelope provides confidentiality and binds each capsule to the sender digest, the recipient, the prekey's generation and identifier and the message ID. It does not authenticate the sender or the body: sign the plaintext and verify that signature after opening, before using the data. Detecting a truncated multi-part message is also the caller's job, for example with a hash of the whole object. A relay that knows a recipient's public prekeys can spend them with bogus capsules; that amounts to dropping the messages, and the caller's re-seal path recovers. [Group envelopes](docs/session-api.md#end-to-end-group-envelopes)
 
-**SDK 0.24.0.** In `p2party/room` a member holds the door on a signaling server that speaks protocol 8, which keeps that member's socket and never the member list, and an arrival types two words and a PIN to be admitted by the room. Every text and file is sealed for one recipient alone, and every file chunk is checked against its author's signed root. Opening the identity database with 0.24.0 upgrades it to schema 27: the identity is kept, and an older SDK can no longer open it. [Release notes](CHANGELOG.md) · [Room API](docs/room-api.md) · [Design and wire](docs/one-room.md)
+**SDK 0.24.1.** In `p2party/room` a member holds the door on a signaling server that speaks protocol 8, which keeps that member's socket and never the member list, and an arrival types two words and a PIN to be admitted by the room. Every text and file is sealed for one recipient alone, and every file chunk is checked against its author's signed root. A browser that reached the door's operator for a room may use that operator's address lookup when the person agreed to it (`confirmContactedLookup`), so a phone on a mobile network reaches a computer behind NAT. The identity database is at schema 27: opening it keeps the identity, and an SDK before 0.24 can no longer open it. [Release notes](CHANGELOG.md) · [Room API](docs/room-api.md) · [Design and wire](docs/one-room.md)
 
 ## What is shipped
 
@@ -75,11 +75,11 @@ configuration for both clients and stores. [Two-store timing study](docs/rendezv
 
 ## Install
 
-The tagged GitHub release provides the checked 0.24.0 archive.
-[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.24.0)
+The tagged GitHub release provides the checked 0.24.1 archive.
+[Archive and SHA-512 checksum](https://github.com/p2party/p2party-js/releases/tag/v0.24.1)
 
 ```sh
-npm install https://github.com/p2party/p2party-js/releases/download/v0.24.0/p2party-0.24.0.tgz
+npm install https://github.com/p2party/p2party-js/releases/download/v0.24.1/p2party-0.24.1.tgz
 ```
 
 Download the archive and its companion checksum from the GitHub release to
@@ -87,8 +87,8 @@ verify a local copy before installation. These commands run in the download
 directory.
 
 ```sh
-shasum -a 512 -c p2party-0.24.0.tgz.sha512
-npm install ./p2party-0.24.0.tgz
+shasum -a 512 -c p2party-0.24.1.tgz.sha512
+npm install ./p2party-0.24.1.tgz
 ```
 
 The archive includes its WebAssembly cryptography and database worker.
@@ -97,8 +97,8 @@ is available, compare its registry integrity with the SHA-512 digest of the
 verified archive. A matching digest identifies the same bytes.
 
 ```sh
-npm view p2party@0.24.0 dist.integrity
-openssl dgst -sha512 -binary p2party-0.24.0.tgz | openssl base64 -A
+npm view p2party@0.24.1 dist.integrity
+openssl dgst -sha512 -binary p2party-0.24.1.tgz | openssl base64 -A
 ```
 
 The registry value prefixes the Base64 digest with `sha512-`.

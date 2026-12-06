@@ -119,14 +119,6 @@ export function setAllowedIdentitySigningSuites(
   allowedSigningSuites = new Set(suites);
 }
 
-export function defaultSigningSuite(): IdentitySigningSuite {
-  if (!allowedSigningSuites) return "Ed25519";
-  const first = allowedSigningSuites.values().next();
-  if (first.done)
-    throw new Error("The application has disabled all signing identities");
-  return first.value;
-}
-
 export function requireAllowedSigningSuite(suite: IdentitySigningSuite): void {
   if (allowedSigningSuites && !allowedSigningSuites.has(suite))
     throw new Error(
@@ -140,15 +132,6 @@ export function signingSecretBytes(id: Uint8Array): number | undefined {
     return Object.values(contactSuites).find((suite) => suite.id === id[0])
       ?.seed;
   return undefined;
-}
-
-export function isSigningKeyPairHex(id: string, secret: string): boolean {
-  const identity = readSigningIdentityId(id);
-  if (!identity || typeof secret !== "string") return false;
-  const bytes = identity.credential
-    ? contactSuites[identity.credential.suite].seed
-    : 64;
-  return secret.length === 2 * bytes && /^[0-9a-f]+$/.test(secret);
 }
 
 export function isSigningProofHex(proof: unknown): proof is string {

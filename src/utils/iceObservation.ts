@@ -120,27 +120,6 @@ export function throughRelay(
   }
 }
 
-/** Hear every selected pair a getStats() sample of this connection reports. */
-export function onSelectedIcePair(
-  pc: RTCPeerConnection,
-  listener: PairListener,
-  signal: AbortSignal,
-) {
-  if (signal.aborted) return;
-  const listeners = selectedPairs.get(pc) ?? new Set<PairListener>();
-  listeners.add(listener);
-  selectedPairs.set(pc, listeners);
-  signal.addEventListener(
-    "abort",
-    () => {
-      listeners.delete(listener);
-      if (!listeners.size && selectedPairs.get(pc) === listeners)
-        selectedPairs.delete(pc);
-    },
-    { once: true },
-  );
-}
-
 export function reportIceStats(pc: RTCPeerConnection, stats: RTCStatsReport) {
   const pair = selectedIcePair(stats);
   if (pair)
@@ -222,7 +201,7 @@ export function observeIceConnection(
   );
   state();
   // Standalone sessions that do their own binding can take a sample once
-  // authenticated. Named rooms and blind introductions share their existing one.
+  // authenticated. Blind introductions share their existing one.
   return async () => {
     if (signal.aborted) return;
     try {

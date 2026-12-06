@@ -29,7 +29,11 @@ export const hashMerkleLeafWasm = (
   const outPtr = module._malloc(crypto_hash_sha512_BYTES);
   try {
     // ALLOW_MEMORY_GROWTH=0 → the heap never grows, so this view stays valid.
-    const buf = new Uint8Array(module.wasmMemory.buffer, bufPtr, 1 + chunk.length);
+    const buf = new Uint8Array(
+      module.wasmMemory.buffer,
+      bufPtr,
+      1 + chunk.length,
+    );
     buf[0] = MERKLE_LEAF_DOMAIN;
     buf.set(chunk, 1);
 
@@ -41,7 +45,11 @@ export const hashMerkleLeafWasm = (
       throw new Error("hashMerkleLeafWasm: sha512_final failed");
 
     return Uint8Array.from(
-      new Uint8Array(module.wasmMemory.buffer, outPtr, crypto_hash_sha512_BYTES),
+      new Uint8Array(
+        module.wasmMemory.buffer,
+        outPtr,
+        crypto_hash_sha512_BYTES,
+      ),
     );
   } finally {
     module._free(statePtr);

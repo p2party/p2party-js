@@ -6,7 +6,6 @@
  * (room/doorSignaling.ts) describe themselves as a {@link RelaySignaling}.
  */
 import { readAdmissionChallenge, solveAdmissionWork } from "./admissionWork";
-import { randomUuidV4 } from "./correlationId";
 import {
   RelayRefusal,
   readRelayGrant,
@@ -123,11 +122,11 @@ export function createSignalingRelayIssuer(
     async requestRelay({ signal } = {}) {
       const challenge = readAdmissionChallenge(
         readRelayResult(
-          await exchange("relay-challenge", randomUuidV4(), {}, signal),
+          await exchange("relay-challenge", crypto.randomUUID(), {}, signal),
         ),
       );
       const work = await solveAdmissionWork(challenge, { signal });
-      const requestId = randomUuidV4();
+      const requestId = crypto.randomUUID();
       if (!current()) throw new Error("Relay signaling socket changed");
       const signature = await signaling.sign(
         new TextEncoder().encode(
@@ -155,7 +154,7 @@ export function createSignalingRelayIssuer(
       readRelayReturn(
         await exchange(
           "relay-return",
-          randomUuidV4(),
+          crypto.randomUUID(),
           { username, credential },
           signal,
         ),

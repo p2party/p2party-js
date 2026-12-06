@@ -151,10 +151,7 @@ const assertUnsignedInteger = (
     throw new Error(`roomPolicy: ${name} is out of range`);
 };
 
-const assertExactShape = (
-  policy: RoomPolicyV1 | RoomPolicyV2,
-  keysExpected = POLICY_KEYS,
-): void => {
+const assertExactShape = (policy: RoomPolicyV1): void => {
   if (policy === null || typeof policy !== "object" || Array.isArray(policy))
     throw new Error("roomPolicy: policy must be an object");
 
@@ -164,14 +161,14 @@ const assertExactShape = (
 
   const keys = Reflect.ownKeys(policy);
   if (
-    keys.length !== keysExpected.size ||
-    keys.some((key) => typeof key !== "string" || !keysExpected.has(key))
+    keys.length !== POLICY_KEYS.size ||
+    keys.some((key) => typeof key !== "string" || !POLICY_KEYS.has(key))
   )
     throw new Error(
       "roomPolicy: policy has missing or unexpected fields (PIN bytes are never policy fields)",
     );
 
-  for (const key of keysExpected) {
+  for (const key of POLICY_KEYS) {
     const descriptor = Object.getOwnPropertyDescriptor(policy, key);
     if (
       descriptor === undefined ||
@@ -379,79 +376,3 @@ export const DEFAULT_ROOM_POLICY_V1: Readonly<RoomPolicyV1> = Object.freeze({
   coverFramesPerCell: 0,
   coverDurationEpochs: 0,
 });
-
-export const NAMED_MESSAGE_SUITE = "mlkem1024-hqc5-v510-v1" as const;
-export type RoomPolicyV2 = Omit<RoomPolicyV1, "version" | "pqMode"> & {
-  version: 2;
-  pqMode: "hybrid-mlkem1024";
-  messageSuite: typeof NAMED_MESSAGE_SUITE;
-};
-const namedPolicyKeys = new Set([...POLICY_KEYS, "messageSuite"]);
-export const DEFAULT_ROOM_POLICY_V2: Readonly<RoomPolicyV2> = Object.freeze({
-  ...DEFAULT_ROOM_POLICY_V1,
-  version: 2,
-  pqMode: "hybrid-mlkem1024",
-  messageSuite: NAMED_MESSAGE_SUITE,
-});
-
-/** Named policy format 2 retains the original fixed-width geometry. Byte 24
- * selects the mandatory confirmed application-message suite. */
-export function encodeRoomPolicyV2(policy: RoomPolicyV2): Uint8Array {
-  assertExactShape(policy, namedPolicyKeys);
-  if (
-    policy.version !== 2 ||
-    policy.pqMode !== "hybrid-mlkem1024" ||
-    policy.messageSuite !== NAMED_MESSAGE_SUITE
-  )
-    throw Error(
-      "Named rooms require ML-KEM-1024 and confirmed ML-KEM-1024 + HQC-5 message exchanges",
-    );
-  const { messageSuite: _messageSuite, ...common } = policy;
-  const bytes = encodeRoomPolicyV1({ ...common, version: 1 });
-  bytes[4] = 2;
-  bytes[24] = 1;
-  return bytes;
-}
-export function decodeRoomPolicyV2(encoded: Uint8Array): RoomPolicyV2 {
-  if (
-    !(encoded instanceof Uint8Array) ||
-    encoded.length !== ROOM_POLICY_V1_ENCODED_LEN ||
-    encoded[4] !== 2 ||
-    encoded[7] !== 3 ||
-    encoded[24] !== 1
-  )
-    throw Error(
-      "Unsupported named room policy. Ask a member for a new invitation.",
-    );
-  const common = Uint8Array.from(encoded);
-  common[4] = 1;
-  common[24] = 0;
-  return {
-    ...decodeRoomPolicyV1(common),
-    version: 2,
-    pqMode: "hybrid-mlkem1024",
-    messageSuite: NAMED_MESSAGE_SUITE,
-  };
-}
-export function validateRoomPolicyV2(policy: RoomPolicyV2): void {
-  encodeRoomPolicyV2(policy);
-}
-export const canonicalizeRoomPolicyV2 = (policy: RoomPolicyV2): RoomPolicyV2 =>
-  decodeRoomPolicyV2(encodeRoomPolicyV2(policy));
-export function roomPoliciesEqualV2(
-  left: RoomPolicyV2,
-  right: RoomPolicyV2,
-): boolean {
-  const a = encodeRoomPolicyV2(left),
-    b = encodeRoomPolicyV2(right);
-  return a.every((byte, i) => byte === b[i]);
-}
-export async function hashRoomPolicyV3(
-  policy: RoomPolicyV2,
-): Promise<Uint8Array> {
-  const domain = new TextEncoder().encode("p2party/room-policy/v3\0");
-  const input = new Uint8Array(domain.length + ROOM_POLICY_V1_ENCODED_LEN);
-  input.set(domain);
-  input.set(encodeRoomPolicyV2(policy), domain.length);
-  return new Uint8Array(await crypto.subtle.digest("SHA-512", input));
-}

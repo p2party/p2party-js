@@ -54,18 +54,6 @@ export const assertMetadataV1 = (metadata: Metadata): void => {
     throw new Error("Invalid metadata chunk range");
 };
 
-export const formatSize = (size: number): string => {
-  if (size >= 1 << 30) {
-    return (size / (1 << 30)).toFixed(2) + " GB";
-  } else if (size >= 1 << 20) {
-    return (size / (1 << 20)).toFixed(2) + " MB";
-  } else if (size >= 1 << 10) {
-    return (size / (1 << 10)).toFixed(2) + " KB";
-  } else {
-    return String(size) + " bytes";
-  }
-};
-
 const hashOffset = 9;
 const sizeOffset = hashOffset + crypto_hash_sha512_BYTES;
 const dateOffset = sizeOffset + 8;
@@ -108,7 +96,9 @@ export const deserializeMetadata = (buffer: Uint8Array): Metadata => {
     buffer.byteOffset,
     buffer.byteLength,
   );
-  let name = nameDecoder.decode(buffer.subarray(nameOffset, startOffset)).replace(/\0+$/, "");
+  let name = nameDecoder
+    .decode(buffer.subarray(nameOffset, startOffset))
+    .replace(/\0+$/, "");
   // Sanitize filename: strip path separators, control chars, and HTML-dangerous chars
   name = name
     .replace(/[/\\]/g, "_") // path separators

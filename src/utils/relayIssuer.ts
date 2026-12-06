@@ -1,7 +1,6 @@
 import { RELAY_GRANT_PATH } from "./constants";
 import { readAdmissionChallenge, solveAdmissionWork } from "./admissionWork";
 import type { TurnCredentials } from "./interfaces";
-import { waitWithTransferAbort } from "../handlers/transferAbort";
 import { boundedWindowBytes } from "../blindRendezvous/prototype/windowRead";
 
 const MAX_TURN_URLS = 16;
@@ -268,11 +267,16 @@ function httpRelayGrants(post: ReturnType<typeof relayPost>) {
     ));
     // The caller can stop waiting, including when a PC is replaced while a
     // direct return is underway. The same release continues exactly once.
-    if (signal?.aborted) {
-      void returning.catch(() => {});
-      signal.throwIfAborted();
-    }
-    await waitWithTransferAbort(returning, signal);
+    if (!signal) return await returning;
+    void returning.catch(() => {});
+    signal.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      const stop = () => reject(signal.reason);
+      signal.addEventListener("abort", stop, { once: true });
+      void returning
+        .then(resolve, reject)
+        .finally(() => signal.removeEventListener("abort", stop));
+    });
   }
   function abandon(grant: TurnCredentials) {
     void returnRelay(grant).catch(() => {

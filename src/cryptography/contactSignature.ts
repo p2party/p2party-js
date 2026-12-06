@@ -6,7 +6,6 @@ import {
 } from "../contactVerifier";
 import {
   contactSuites,
-  defaultSigningSuite,
   signingIdentityId,
   type IdentitySigningSuite,
   requireAllowedSigningSuite,
@@ -20,7 +19,6 @@ import {
 } from "../contactIdentity";
 import { hexToUint8Array, joinBytes } from "../utils/uint8array";
 import { snapshotByteInput } from "./byteInput";
-import { newKeyPair } from "./ed25519";
 import { keyPairFromMnemonic } from "./mnemonic";
 import type { LibCrypto } from "./libcrypto";
 import type { HandshakeTransport } from "../handlers/handshakeCore";
@@ -156,14 +154,6 @@ const accountKeyPair = (key: ContactSigningKey) => ({
   publicKey: hexToUint8Array(signingIdentityId(key)),
   secretKey: key.seed,
 });
-
-export async function generateAccountSigningIdentity() {
-  const suite = defaultSigningSuite();
-  if (suite === "Ed25519") return newKeyPair();
-  return accountKeyPair(
-    await generateContactSigningKey(suite, await getContactSignatureProvider()),
-  );
-}
 
 export async function deriveRecoverableSigningIdentity(
   mnemonic: string,

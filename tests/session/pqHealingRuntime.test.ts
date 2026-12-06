@@ -10,7 +10,10 @@ import {
 import { getPqHealingRecordLengths } from "../../src/session/pqHealing";
 import { ML_KEM_512_SUITE } from "../../src/crypto/mlkem";
 import { loadTestModule } from "../../src/crypto/testModule";
-import { roomPqModeToRootSuite, type RoomPqMode } from "../../src/rendezvous/roomPolicy";
+import {
+  roomPqModeToRootSuite,
+  type RoomPqMode,
+} from "../../src/rendezvous/roomPolicy";
 import { WIRE_CHUNK_FRAME_LEN } from "../../src/protocol/wire";
 
 import type { LibCrypto } from "../../src/crypto/libcrypto";
@@ -246,10 +249,7 @@ describe("sparse PQ healing runtime", () => {
     const offer = await initiator.prepareHealingOffer(T0 + 1);
     initiator.markPendingDispatched(T0 + 1);
     initiator = roundTrip(initiator, true);
-    expectBytesEqual(
-      initiator.copyPendingFrame() ?? new Uint8Array(0),
-      offer,
-    );
+    expectBytesEqual(initiator.copyPendingFrame() ?? new Uint8Array(0), offer);
 
     // Durable boundary 2: inbound OFFER answered with a persisted ADVANCE.
     const advanced = await responder.acceptControlFrame(offer, T0 + 1);
@@ -310,10 +310,7 @@ describe("sparse PQ healing runtime", () => {
     expect(initiator.copyPendingFrame()).toBeNull();
     expect(initiator.epoch).toBe(0n);
     expect(initiator.healingDue(T0 + 1)).toBe(true);
-    expectBytesEqual(
-      initiator.currentMessageContext().rootKey,
-      beforeContext,
-    );
+    expectBytesEqual(initiator.currentMessageContext().rootKey, beforeContext);
     expect(Buffer.from(initiator.serialize())).toEqual(Buffer.from(before));
 
     // The retried transition succeeds on a fresh clone and is adopted.
@@ -675,14 +672,7 @@ describe("sparse PQ healing runtime", () => {
     const checkpoint = state.serialize();
     const lengths = getPqHealingRecordLengths(ML_KEM_512_SUITE);
     const outboxTagOffset =
-      117 +
-      1 +
-      4 +
-      lengths.offer +
-      4 +
-      ML_KEM_512_SUITE.secretKeyBytes +
-      4 +
-      4;
+      117 + 1 + 4 + lengths.offer + 4 + ML_KEM_512_SUITE.secretKeyBytes + 4 + 4;
     expect(checkpoint[outboxTagOffset]).toBe(1);
     const incoherent = Uint8Array.from(checkpoint);
     incoherent[outboxTagOffset] = 2;

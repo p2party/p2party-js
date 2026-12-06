@@ -2,13 +2,15 @@ import { describe, expect, test } from "bun:test";
 
 import { crypto_hash_sha512_BYTES } from "../../src/crypto/interfaces";
 import { MAX_MESSAGE_SIZE } from "../../src/protocol/wire";
-import { assertMetadataV1, serializeMetadata, deserializeMetadata } from "../../src/protocol/metadata";
+import {
+  assertMetadataV1,
+  serializeMetadata,
+  deserializeMetadata,
+} from "../../src/protocol/metadata";
 
 import type { Metadata } from "../../src/protocol/metadata";
 
-const validMetadata = (
-  overrides: Partial<Metadata> = {},
-): Metadata => ({
+const validMetadata = (overrides: Partial<Metadata> = {}): Metadata => ({
   schemaVersion: 1,
   messageType: 1,
   hash: new Uint8Array(crypto_hash_sha512_BYTES),
@@ -29,22 +31,20 @@ describe("protocol metadata validation", () => {
   });
 
   test("rejects unsupported schema and message-type values", () => {
-    expect(() =>
-      assertMetadataV1(validMetadata({ schemaVersion: 2 })),
-    ).toThrow("schema");
-    expect(() =>
-      assertMetadataV1(validMetadata({ messageType: 0 })),
-    ).toThrow("message type");
-    expect(() =>
-      assertMetadataV1(validMetadata({ messageType: 65 })),
-    ).toThrow("message type");
+    expect(() => assertMetadataV1(validMetadata({ schemaVersion: 2 }))).toThrow(
+      "schema",
+    );
+    expect(() => assertMetadataV1(validMetadata({ messageType: 0 }))).toThrow(
+      "message type",
+    );
+    expect(() => assertMetadataV1(validMetadata({ messageType: 65 }))).toThrow(
+      "message type",
+    );
   });
 
   test("rejects oversized or precision-losing authenticated integers", () => {
     expect(() =>
-      assertMetadataV1(
-        validMetadata({ totalSize: MAX_MESSAGE_SIZE + 1 }),
-      ),
+      assertMetadataV1(validMetadata({ totalSize: MAX_MESSAGE_SIZE + 1 })),
     ).toThrow("total size");
     expect(() =>
       assertMetadataV1(

@@ -25,11 +25,8 @@ import {
   roomPqModeToRootSuite,
   type RoomPqMode,
 } from "../rendezvous/roomPolicy";
-import {
-  MAX_SKIP_SESSION,
-  WIRE_CHUNK_FRAME_LEN,
-  type RatchetRootSuite,
-} from "../protocol/wire";
+import { MAX_SKIP_SESSION } from "./ratchet";
+import { WIRE_CHUNK_FRAME_LEN, type RatchetRootSuite } from "../protocol/wire";
 
 import type { LibCrypto } from "../crypto/libcrypto";
 import type { PqMessageKeyContext } from "./pqMessageKey";
@@ -126,21 +123,13 @@ const requireBytes = (
 };
 
 const requireSafeUint = (value: unknown, name: string): number => {
-  if (
-    typeof value !== "number" ||
-    !Number.isSafeInteger(value) ||
-    value < 0
-  )
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
     return fail(`${name} must be a non-negative safe integer`);
   return value;
 };
 
 const requireU64 = (value: unknown, name: string): bigint => {
-  if (
-    typeof value !== "bigint" ||
-    value < 0n ||
-    value > MAX_U64
-  )
+  if (typeof value !== "bigint" || value < 0n || value > MAX_U64)
     return fail(`${name} must be an unsigned 64-bit bigint`);
   return value;
 };
@@ -375,8 +364,7 @@ const readPhase = (
   suite: ReturnType<typeof getMlKemSuite>,
 ): PqHealingSnapshotPhase => {
   const offerMaximum = 64 + suite.publicKeyBytes;
-  const advanceMaximum =
-    64 + offerMaximum + suite.ciphertextBytes;
+  const advanceMaximum = 64 + offerMaximum + suite.ciphertextBytes;
   switch (reader.u8()) {
     case 0:
       return { kind: "idle" };
@@ -461,11 +449,7 @@ const readOutbox = (reader: ByteReader): PqHealingOutbox | null => {
   const nextRetryAt = reader.u64();
   if (nextRetryAt > BigInt(Number.MAX_SAFE_INTEGER))
     fail("checkpoint retry deadline exceeds the safe-integer range");
-  const frame = requiredSized(
-    reader,
-    WIRE_CHUNK_FRAME_LEN,
-    "outbox frame",
-  );
+  const frame = requiredSized(reader, WIRE_CHUNK_FRAME_LEN, "outbox frame");
   requireBytes(frame, "outbox frame", WIRE_CHUNK_FRAME_LEN);
   return {
     kind: tag === 1 ? "offer" : "advance",
@@ -515,11 +499,7 @@ const readActiveKeys = (reader: ByteReader): Map<string, Uint8Array> => {
       } finally {
         encoded.fill(0);
       }
-      if (
-        key.length === 0 ||
-        !CANONICAL_CACHE_KEY.test(key) ||
-        result.has(key)
-      )
+      if (key.length === 0 || !CANONICAL_CACHE_KEY.test(key) || result.has(key))
         fail("checkpoint active receive cache key is non-canonical");
       result.set(key, reader.take(32));
     }
@@ -531,9 +511,7 @@ const readActiveKeys = (reader: ByteReader): Map<string, Uint8Array> => {
   }
 };
 
-const copyOutbox = (
-  outbox: PqHealingOutbox | null,
-): PqHealingOutbox | null =>
+const copyOutbox = (outbox: PqHealingOutbox | null): PqHealingOutbox | null =>
   outbox === null
     ? null
     : {
@@ -662,9 +640,7 @@ export class SparsePqHealingState {
 
   resolveMessageContext(epoch: bigint): PqMessageKeyContext | null {
     this.#assertLive();
-    return epoch === this.#machine.epoch
-      ? this.currentMessageContext()
-      : null;
+    return epoch === this.#machine.epoch ? this.currentMessageContext() : null;
   }
 
   noteApplicationMessage(): void {
@@ -900,8 +876,7 @@ export class SparsePqHealingState {
         binding: this.#binding,
         rootKey: root,
         nextOfferer: this.#machine.nextOfferer,
-        amInitiator:
-          this.#outboundDirection === "initiator-to-responder",
+        amInitiator: this.#outboundDirection === "initiator-to-responder",
         now: this.#lastHealedAt,
       });
       clone.#machine.destroy();
@@ -975,8 +950,8 @@ export class SparsePqHealingState {
   }
 
   serialize(
-    activeReceiveKeys: ReadonlyMap<string, Uint8Array> =
-      this.#activeReceiveKeys,
+    activeReceiveKeys: ReadonlyMap<string, Uint8Array> = this
+      .#activeReceiveKeys,
   ): Uint8Array {
     this.#assertLive();
     const snapshot = this.#machine.snapshot();
@@ -985,9 +960,7 @@ export class SparsePqHealingState {
       writer.bytes(EDGE_MAGIC);
       writer.u8(EDGE_FORMAT_VERSION);
       writer.u8(suiteTag(this.#suite.parameterSet));
-      writer.u8(
-        this.#outboundDirection === "initiator-to-responder" ? 1 : 2,
-      );
+      writer.u8(this.#outboundDirection === "initiator-to-responder" ? 1 : 2);
       writer.u8(0);
       writer.u64(BigInt(this.#lastHealedAt));
       writer.u64(BigInt(this.#messagesSinceHealing));
@@ -1021,8 +994,7 @@ export class SparsePqHealingState {
    */
   static readCheckpointBinding(bytes: Uint8Array): Uint8Array {
     requireBytes(bytes, "checkpoint");
-    const bindingOffset =
-      EDGE_MAGIC.length + 1 + 1 + 1 + 1 + 8 + 8;
+    const bindingOffset = EDGE_MAGIC.length + 1 + 1 + 1 + 1 + 8 + 8;
     if (bytes.length < bindingOffset + 32)
       return fail("checkpoint is too short to contain a binding");
     return bytes.slice(bindingOffset, bindingOffset + 32);
@@ -1089,12 +1061,9 @@ export class SparsePqHealingState {
       lastOfferFrame = reader.sized(WIRE_CHUNK_FRAME_LEN);
       lastAdvanceFrame = reader.sized(WIRE_CHUNK_FRAME_LEN);
       cachedAckFrame = reader.sized(WIRE_CHUNK_FRAME_LEN);
-      for (const frame of [
-        lastOfferFrame,
-        lastAdvanceFrame,
-        cachedAckFrame,
-      ])
-        if (frame) requireBytes(frame, "cached control frame", WIRE_CHUNK_FRAME_LEN);
+      for (const frame of [lastOfferFrame, lastAdvanceFrame, cachedAckFrame])
+        if (frame)
+          requireBytes(frame, "cached control frame", WIRE_CHUNK_FRAME_LEN);
       activeKeys = readActiveKeys(reader);
       reader.finish();
 
@@ -1219,4 +1188,3 @@ export class SparsePqHealingState {
     if (this.#destroyed) fail("state is destroyed");
   }
 }
-

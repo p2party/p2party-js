@@ -45,9 +45,9 @@ import {
   CHUNK_RATCHET_HEADER_END,
   FRAME_TYPE_CHUNK,
   FRAME_TYPE_LEN,
-  PROTOTYPE_STOP_DRAIN_TIMEOUT_MS,
   WIRE_CHUNK_FRAME_LEN,
 } from "../protocol/wire";
+import { PROTOTYPE_STOP_DRAIN_TIMEOUT_MS } from "./constants";
 import { deliveryProfileHash } from "./derivations";
 import { CarrierRuntime } from "./carrierRuntime";
 import { PairDriver } from "./pairDriver";

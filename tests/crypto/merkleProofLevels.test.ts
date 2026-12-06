@@ -10,11 +10,11 @@ import {
 } from "../../src/crypto/merkle";
 import { crypto_hash_sha512_BYTES } from "../../src/crypto/interfaces";
 import { hashMerkleLeafWasm } from "../../src/crypto/leafHash";
+import { PROOF_LEN } from "../../src/protocol/wire";
 import {
-  PROOF_LEN,
   PROOF_LEVEL_BUILD_SLICE_MS,
   PROOF_LEVEL_MAX_HASHES_PER_SLICE,
-} from "../../src/protocol/wire";
+} from "../../src/crypto/merkle";
 import { uint8ArrayToHex } from "../../src/crypto/uint8array";
 
 import type { LibCrypto } from "../../src/crypto/libcrypto";

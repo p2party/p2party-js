@@ -115,7 +115,6 @@ import {
   CHUNK_LEN,
   DECRYPTED_LEN,
   DOOR_PROTOCOL_VERSION,
-  MAX_SKIP_SESSION,
   METADATA_LEN,
   PROOF_LEN,
   PROTOCOL_VERSION,
@@ -124,6 +123,7 @@ import {
   RATCHET_ROOT_SUITE_MLKEM1024,
   WIRE_CHUNK_FRAME_LEN,
 } from "../protocol/wire";
+import { MAX_SKIP_SESSION } from "./ratchet";
 import { rootSuiteToRoomPqMode } from "../rendezvous/roomPolicy";
 import { deserializeMetadata, serializeMetadata } from "../protocol/metadata";
 import { MessageType } from "../protocol/messageTypes";

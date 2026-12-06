@@ -30,8 +30,11 @@
 
 import { Database } from "bun:sqlite";
 
-import { PROTOTYPE_STORE_SQLITE_SCHEMA_VERSION } from "../../src/protocol/wire";
-import { decodeCanonicalStrict, encodeCanonical } from "../../src/rendezvous/canonicalSchema";
+import { PROTOTYPE_STORE_SQLITE_SCHEMA_VERSION } from "./constants";
+import {
+  decodeCanonicalStrict,
+  encodeCanonical,
+} from "../../src/rendezvous/canonicalSchema";
 import {
   publicChunkV1Schema,
   publicStoreCheckpointV1Schema,

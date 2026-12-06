@@ -8,13 +8,17 @@ import {
   crypto_hash_sha512_STATEBYTES,
 } from "./interfaces";
 import { hashMerkleLeaf, hashMerkleLeafWasm } from "./leafHash";
-import {
-  MERKLE_NODE_DOMAIN,
-  PROOF_LEVEL_BUILD_SLICE_MS,
-  PROOF_LEVEL_MAX_HASHES_PER_SLICE,
-} from "../protocol/wire";
 
 import type { LibCrypto } from "./libcrypto";
+
+// Merkle internal-node domain byte: a node is SHA-512(0x01 ‖ left ‖ right),
+// byte-matched with MERKLE_NODE_DOMAIN in src/crypto/merkle.c. Leaves use
+// 0x00 (src/crypto/leafHash.ts).
+export const MERKLE_NODE_DOMAIN = 0x01;
+// Time target on a fine clock and work limit when clocks are coarsened.
+// At the measured Chromium rate (~2.5 µs/hash), 256 hashes take ~0.64 ms.
+export const PROOF_LEVEL_BUILD_SLICE_MS = 1;
+export const PROOF_LEVEL_MAX_HASHES_PER_SLICE = 256;
 
 /**
  * @function

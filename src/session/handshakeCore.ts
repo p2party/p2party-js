@@ -6,18 +6,10 @@ import {
   confirmContactAuthentication,
 } from "./contactSignature";
 // Store-free protocol-v4 handshake primitives for standalone and WebRTC callers.
-import {
-  deriveGenerator,
-  cpaceStart,
-  cpaceFinish,
-} from "../crypto/cpace";
+import { deriveGenerator, cpaceStart, cpaceFinish } from "../crypto/cpace";
 import { deriveInteractive3dhSecret } from "./x3dh";
 import { x25519Keypair } from "../crypto/x25519";
-import {
-  initRatchet,
-  primeResponderRatchet,
-  wipeRatchet,
-} from "./ratchet";
+import { initRatchet, primeResponderRatchet, wipeRatchet } from "./ratchet";
 import { verifyIdentityCrossSig } from "./identityCrossSig";
 import { hkdfExpand, hkdfExtract } from "../crypto/hkdf";
 import {
@@ -28,7 +20,10 @@ import {
   type MlKemKeyPair,
   type MlKemSuiteDescriptor,
 } from "../crypto/mlkem";
-import { roomPqModeToParameterSet, roomPqModeToRootSuite } from "../rendezvous/roomPolicy";
+import {
+  roomPqModeToParameterSet,
+  roomPqModeToRootSuite,
+} from "../rendezvous/roomPolicy";
 import { zeroFree } from "../crypto/zeroFree";
 import { PQ_TAG } from "../protocol/wire";
 import { concatUint8Arrays, uint8ArraysAreEqual } from "../crypto/uint8array";

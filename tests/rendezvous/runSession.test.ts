@@ -15,20 +15,17 @@ import {
   dataChannelTransport,
 } from "../../src/rendezvous/webrtcProvider";
 import { generateSessionIdentity } from "../../src/session/session";
+import { FRAME_TYPE_COVER } from "../../src/protocol/wire";
 import {
-  FRAME_TYPE_COVER,
   MAX_BUFFERED_AMOUNT,
   PROTOTYPE_STOP_DRAIN_TIMEOUT_MS,
-} from "../../src/protocol/wire";
+} from "../../src/rendezvous/constants";
 
 import type {
   CarrierRuntime,
   CarrierTimers,
 } from "../../src/rendezvous/carrierRuntime";
-import type {
-  HandoffFacts,
-  PairDriver,
-} from "../../src/rendezvous/pairDriver";
+import type { HandoffFacts, PairDriver } from "../../src/rendezvous/pairDriver";
 import type { GeneratedSessionIdentity } from "../../src/session/session";
 
 /*

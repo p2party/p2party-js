@@ -15,11 +15,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import libcrypto from "../../src/crypto/libcrypto";
-import {
-  keyPairFromSeed,
-  newKeyPair,
-  sign,
-} from "../../src/crypto/ed25519";
+import { keyPairFromSeed, newKeyPair, sign } from "../../src/crypto/ed25519";
 import {
   deliveryProfileHash,
   publicAllocationLeaseSignedMessage,
@@ -41,7 +37,7 @@ import {
   PROTOTYPE_STORE_DISAGREEMENT_LIMIT,
   PROTOTYPE_STORE_MAX_RETENTION_WINDOWS,
   PROTOTYPE_STORE_MIN_RETENTION_WINDOWS,
-} from "../../src/protocol/wire";
+} from "../../src/rendezvous/constants";
 import {
   PROTOTYPE_DELIVERY_PROFILE_V0,
   carrierObjectWireBytes,

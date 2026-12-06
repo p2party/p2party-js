@@ -83,7 +83,7 @@ import {
   ingressWindowStartMs,
   roomLogicalWindow,
 } from "./publicWindow";
-import { PROTOTYPE_MAX_READ_WINDOWS } from "../protocol/wire";
+import { PROTOTYPE_MAX_READ_WINDOWS } from "./constants";
 import { sizeClassForPayloadClass } from "./profile";
 import {
   CarrierFragmentReader,

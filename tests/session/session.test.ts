@@ -27,11 +27,10 @@ import { MAX_ACTIVE_RECEIVE_KEYS } from "../../src/session/pqHealingRuntime";
 import {
   CHUNK_LEN,
   METADATA_LEN,
-  MAX_SKIP,
-  MAX_SKIP_SESSION,
   PROTOCOL_VERSION,
   WIRE_CHUNK_FRAME_LEN,
 } from "../../src/protocol/wire";
+import { MAX_SKIP, MAX_SKIP_SESSION } from "../../src/session/ratchet";
 
 const wasmFile = readFileSync(
   new URL("../../src/crypto/libcrypto.wasm", import.meta.url),

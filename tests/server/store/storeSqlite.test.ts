@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PROTOTYPE_STORE_SQLITE_SCHEMA_VERSION } from "../../../src/protocol/wire";
+import { PROTOTYPE_STORE_SQLITE_SCHEMA_VERSION } from "../../../server/store/constants";
 import { encodeCanonical } from "../../../src/rendezvous/canonicalSchema";
 import {
   publicChunkV1Schema,

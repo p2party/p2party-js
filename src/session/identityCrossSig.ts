@@ -1,7 +1,18 @@
 import { sign, verify } from "../crypto/ed25519";
-import { IDENTITY_CROSS_SIGN_DOMAIN_BYTES } from "../protocol/wire";
 
 import type { LibCrypto } from "../crypto/libcrypto";
+
+// D2=B / SECURITY-1: domain separator for the Ed25519 cross-signature over the
+// dedicated X25519 identity pub. The cross-sig signs
+// (IDENTITY_CROSS_SIGN_DOMAIN_BYTES ‖ X25519_pub), NOT the bare pub, so it cannot
+// collide with the login-challenge signing oracle (handleChallenge signs a raw
+// 32-byte server-supplied nonce with the same Ed25519 identity key; a bare cross-sig
+// would be forgeable by sending a chosen X25519 pub as that challenge). Same
+// convention as the other p2party domain labels; TS-only (the cross-sig is
+// produced/verified entirely in TS via ed25519 sign/verify — no C-side use).
+export const IDENTITY_CROSS_SIGN_DOMAIN_BYTES = new TextEncoder().encode(
+  "p2party-x25519-idsig-v1",
+); // 23 bytes
 
 // D2=B / SECURITY-1: the Ed25519 identity key cross-signs the dedicated X25519
 // identity pub so relying parties trust the X25519 key transitively from the Ed25519

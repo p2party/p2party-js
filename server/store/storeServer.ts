@@ -61,10 +61,8 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { wasmLoader } from "../../src/crypto/wasmLoader";
-import {
-  PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS,
-  PROTOTYPE_STORE_SWEEP_INTERVAL_MS,
-} from "../../src/protocol/wire";
+import { PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS } from "../../src/rendezvous/constants";
+import { PROTOTYPE_STORE_SWEEP_INTERVAL_MS } from "./constants";
 import { deliveryProfileHash } from "../../src/rendezvous/derivations";
 import { ingressWindow } from "../../src/rendezvous/publicWindow";
 import {

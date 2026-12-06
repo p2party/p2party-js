@@ -22,7 +22,7 @@ import {
   PrototypeStoreCore,
   type PrototypeStoreCoreOptions,
 } from "../../../server/store/storeCore";
-import { PROTOTYPE_STORE_MAX_MUTATION_QUEUE_DEPTH } from "../../../src/protocol/wire";
+import { PROTOTYPE_STORE_MAX_MUTATION_QUEUE_DEPTH } from "../../../server/store/constants";
 import { MemoryStorePersistence } from "../../../server/store/storePersistence";
 import {
   PROTOTYPE_STORE_MEDIA_TYPES,

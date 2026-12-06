@@ -18,7 +18,7 @@ import { CarrierRuntime } from "../../src/rendezvous/carrierRuntime";
 import { PROTOTYPE_DELIVERY_PROFILE_V0 } from "../../src/rendezvous/profile";
 import { PrototypeStoreClient } from "../../src/rendezvous/storeClient";
 import { PrototypeStoreCore } from "../../server/store/storeCore";
-import { PROTOTYPE_MAX_READ_WINDOWS } from "../../src/protocol/wire";
+import { PROTOTYPE_MAX_READ_WINDOWS } from "../../src/rendezvous/constants";
 import { createPrototypeStoreHandler } from "../../server/store/storeHttp";
 import { MemoryStorePersistence } from "../../server/store/storePersistence";
 import { PROTOTYPE_STORE_ROUTES } from "../../src/rendezvous/storeRoutes";

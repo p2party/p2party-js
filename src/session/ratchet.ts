@@ -1,17 +1,39 @@
 import { x25519Keypair, x25519Dh } from "../crypto/x25519";
 import { hkdfExtract, hkdfExpand } from "../crypto/hkdf";
-import {
-  KDF_RK_LABEL,
-  KDF_CK_LABEL,
-  KDF_MK_LABEL,
-  MAX_SKIP,
-  MAX_SKIP_SESSION,
-  RATCHET_ROOT_SUITE,
-  RATCHET_DHPUB_LEN,
-} from "../protocol/wire";
+import { RATCHET_ROOT_SUITE, RATCHET_DHPUB_LEN } from "../protocol/wire";
 
 import type { LibCrypto } from "../crypto/libcrypto";
 import type { RatchetRootSuite } from "../protocol/wire";
+
+// Double Ratchet KDF domain-separation labels (protocol-v4). These are the
+// `info` strings for the two HKDF-SHA512 chains of the ratchet, and are SSOT
+// constants that MUST byte-match any C-side kdf_rk/kdf_ck should one be added
+// (the ratchet state machine currently derives them in TS on the compiled
+// crypto_auth_hmacsha512 via hkdf.ts). Same "p2party-*-v1" convention as
+// CPace DSIs above.
+//   kdf_rk: (rootKey, DH(...)) -> (newRootKey ‖ chainKey)   [HKDF extract+expand]
+//   kdf_ck: chainKey           -> (nextChainKey, messageKey) [two labelled HMACs]
+const KDF_RK_LABEL = "p2party-rk-v1";
+const KDF_CK_LABEL = "p2party-ck-v1";
+const KDF_MK_LABEL = "p2party-mk-v1";
+
+// Anti-DoS bound on the Double Ratchet's out-of-order skipped-message-key map.
+// A single DH-ratchet step (or a header with a large N) may derive at most
+// MAX_SKIP message keys before the requested one; a jump beyond this MUST throw
+// rather than loop unboundedly. The skipped-key map lives in JS (the WASM heap
+// is fixed at 2 MB with growth off), so this bounds JS-side derivations, not the
+// WASM heap. Measured conservatively against the 2 MB heap (~500).
+export const MAX_SKIP = 512;
+
+// Anti-DoS bound on the Double Ratchet's out-of-order skipped-message-key map,
+// TOTAL across the whole session (not just one `ratchetDecrypt` call). MAX_SKIP
+// above only bounds derivations within a single call; nothing stopped a peer
+// from repeatedly forcing DH-steps (or gaps) across many calls to grow
+// `state.skipped` — and thus RAM and the persisted IndexedDB row — without
+// ceiling. 2000 is a few chains' worth of legitimate reordering headroom
+// (MAX_SKIP=512 * ~4), bounded so an adversarial peer can't grow the map
+// unboundedly; the oldest entries are evicted first when this is exceeded.
+export const MAX_SKIP_SESSION = 2000;
 
 // HKDF `info` strings for the two ratchet chains (SSOT labels, constants.ts).
 const RK_INFO = new TextEncoder().encode(KDF_RK_LABEL);

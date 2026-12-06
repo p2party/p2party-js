@@ -18,8 +18,8 @@ import { emptyStoreWindowState } from "../../../server/store/storePersistence";
 import {
   PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS,
   PROTOTYPE_STORE_MIN_RETENTION_WINDOWS,
-  PROTOTYPE_STORE_SWEEP_BATCH_WINDOWS,
-} from "../../../src/protocol/wire";
+} from "../../../src/rendezvous/constants";
+import { PROTOTYPE_STORE_SWEEP_BATCH_WINDOWS } from "../../../server/store/constants";
 import {
   PROTOTYPE_STORE_MEDIA_TYPES,
   PROTOTYPE_STORE_ROUTES,

@@ -3,9 +3,14 @@ import {
   crypto_hash_sha512_STATEBYTES,
 } from "./interfaces";
 
-import { HASH_WINDOW_BYTES, HASH_WASM_CHUNK_BYTES } from "../protocol/wire";
-
 import type { LibCrypto } from "./libcrypto";
+
+// Streaming send-side hash: read the file from disk one HASH_WINDOW_BYTES slice
+// at a time (O(1) memory — never the whole file) and feed it to the WASM
+// incremental SHA-512 in HASH_WASM_CHUNK_BYTES sub-chunks (the WASM heap buffer
+// is tiny and fixed; the merkle module's memory can't grow). SSOT.
+const HASH_WINDOW_BYTES = 1024 * 1024; // 1 MiB disk read window
+const HASH_WASM_CHUNK_BYTES = 64 * 1024; // 64 KiB WASM update buffer
 
 /**
  * Compute the plain SHA-512 of a File incrementally: read it one

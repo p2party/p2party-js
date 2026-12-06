@@ -23,7 +23,7 @@ import { PrototypeStoreCore } from "../../server/store/storeCore";
 import { MemoryStorePersistence } from "../../server/store/storePersistence";
 import { createPrototypeStoreHandler } from "../../server/store/storeHttp";
 import { ingressWindow } from "../../src/rendezvous/publicWindow";
-import { PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS } from "../../src/protocol/wire";
+import { PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS } from "../../src/rendezvous/constants";
 import { browserChatProfiles, compactChatWindows } from "./browserProfiles";
 import { PrototypeStoreClient } from "../../src/rendezvous/storeClient";
 

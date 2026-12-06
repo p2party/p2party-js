@@ -9,7 +9,7 @@ import {
   deserializeRatchet,
 } from "../../src/session/ratchet";
 import type { RatchetSessionSecrets } from "../../src/session/ratchet";
-import { MAX_SKIP, MAX_SKIP_SESSION } from "../../src/protocol/wire";
+import { MAX_SKIP, MAX_SKIP_SESSION } from "../../src/session/ratchet";
 
 // True iff the (dhPub, n) pair is present in a serialized skipped-key snapshot
 // — used to probe eviction without depending on the internal Map key encoding.
@@ -60,7 +60,9 @@ describe("ratchet", () => {
     const before = Uint8Array.from(alice.dhRemotePub!);
     ratchetDecrypt(alice, b0.header, module);
     expect(Buffer.from(alice.dhRemotePub!)).not.toEqual(Buffer.from(before));
-    expect(Buffer.from(alice.dhRemotePub!)).toEqual(Buffer.from(b0.header.dhPub));
+    expect(Buffer.from(alice.dhRemotePub!)).toEqual(
+      Buffer.from(b0.header.dhPub),
+    );
   });
 
   test("out-of-order delivery is served from skipped keys", async () => {
@@ -83,7 +85,11 @@ describe("ratchet", () => {
     const m0 = ratchetEncrypt(alice, module);
     ratchetDecrypt(bob, m0.header, module); // establish recv chain, Nr = 1
 
-    const evil = { dhPub: m0.header.dhPub, N: MAX_SKIP + 100, PN: m0.header.PN };
+    const evil = {
+      dhPub: m0.header.dhPub,
+      N: MAX_SKIP + 100,
+      PN: m0.header.PN,
+    };
     expect(() => ratchetDecrypt(bob, evil, module)).toThrow(/MAX_SKIP/);
   });
 
@@ -152,7 +158,9 @@ describe("ratchet", () => {
       { dhPub: lastRoundDhPub!, N: 0, PN: perRound },
       module,
     );
-    expect(Buffer.from(recovered)).toEqual(Buffer.from(lastRoundFirstMessageKey!));
+    expect(Buffer.from(recovered)).toEqual(
+      Buffer.from(lastRoundFirstMessageKey!),
+    );
   });
 
   test("global skipped-key eviction wipes the evicted key buffer", async () => {
@@ -184,15 +192,15 @@ describe("ratchet", () => {
     const { module, alice, bob } = await pair();
     const m0 = ratchetEncrypt(alice, module);
 
-    expect(() =>
-      ratchetDecrypt(bob, { ...m0.header, N: -1 }, module),
-    ).toThrow(/invalid ratchet header/);
-    expect(() =>
-      ratchetDecrypt(bob, { ...m0.header, N: 1.5 }, module),
-    ).toThrow(/invalid ratchet header/);
-    expect(() =>
-      ratchetDecrypt(bob, { ...m0.header, PN: -1 }, module),
-    ).toThrow(/invalid ratchet header/);
+    expect(() => ratchetDecrypt(bob, { ...m0.header, N: -1 }, module)).toThrow(
+      /invalid ratchet header/,
+    );
+    expect(() => ratchetDecrypt(bob, { ...m0.header, N: 1.5 }, module)).toThrow(
+      /invalid ratchet header/,
+    );
+    expect(() => ratchetDecrypt(bob, { ...m0.header, PN: -1 }, module)).toThrow(
+      /invalid ratchet header/,
+    );
     expect(() =>
       ratchetDecrypt(bob, { ...m0.header, PN: 1.5 }, module),
     ).toThrow(/invalid ratchet header/);

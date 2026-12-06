@@ -8,7 +8,7 @@ import {
   crossSignIdentityX25519,
   verifyIdentityCrossSig,
 } from "../../src/session/identityCrossSig";
-import { IDENTITY_CROSS_SIGN_DOMAIN_BYTES } from "../../src/protocol/wire";
+import { IDENTITY_CROSS_SIGN_DOMAIN_BYTES } from "../../src/session/identityCrossSig";
 
 describe("identity X25519 cross-signature (domain-separated, SECURITY-1)", () => {
   test("cross-sign then verify passes for a genuine binding", async () => {
@@ -68,7 +68,12 @@ describe("identity X25519 cross-signature (domain-separated, SECURITY-1)", () =>
 
     // It must NOT pass as a cross-signature — the verifier requires the domain prefix.
     expect(
-      await verifyIdentityCrossSig(x.publicKey, oracleSig, ed.publicKey, module),
+      await verifyIdentityCrossSig(
+        x.publicKey,
+        oracleSig,
+        ed.publicKey,
+        module,
+      ),
     ).toBe(false);
 
     // The real cross-sig covers a domain-prefixed transcript, not the bare pub.
@@ -76,8 +81,8 @@ describe("identity X25519 cross-signature (domain-separated, SECURITY-1)", () =>
     expect(msg.length).toBe(
       IDENTITY_CROSS_SIGN_DOMAIN_BYTES.length + x.publicKey.length,
     );
-    expect([...msg.subarray(0, IDENTITY_CROSS_SIGN_DOMAIN_BYTES.length)]).toEqual(
-      [...IDENTITY_CROSS_SIGN_DOMAIN_BYTES],
-    );
+    expect([
+      ...msg.subarray(0, IDENTITY_CROSS_SIGN_DOMAIN_BYTES.length),
+    ]).toEqual([...IDENTITY_CROSS_SIGN_DOMAIN_BYTES]);
   });
 });

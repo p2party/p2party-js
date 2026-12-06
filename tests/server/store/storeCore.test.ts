@@ -7,13 +7,15 @@ import { join } from "node:path";
 import libcrypto from "../../../src/crypto/libcrypto";
 import {
   PROTOTYPE_READ_BACK_WINDOWS,
+  PROTOTYPE_STORE_MIN_RETENTION_WINDOWS,
+} from "../../../src/rendezvous/constants";
+import {
   PROTOTYPE_STORE_DEFAULT_RETENTION_WINDOWS,
   PROTOTYPE_STORE_MAX_MUTATION_QUEUE_DEPTH,
   PROTOTYPE_STORE_MAX_WITNESS_RECORDS_PER_QUOTA_KEY,
   PROTOTYPE_STORE_MAX_WITNESS_RECORDS_PER_WINDOW,
-  PROTOTYPE_STORE_MIN_RETENTION_WINDOWS,
   PROTOTYPE_STORE_SWEEP_BATCH_WINDOWS,
-} from "../../../src/protocol/wire";
+} from "../../../server/store/constants";
 import { newKeyPair, sign, verify } from "../../../src/crypto/ed25519";
 import {
   allocationAppendSignedMessage,

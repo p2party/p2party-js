@@ -47,7 +47,7 @@
  * registry.
  */
 
-import { PROTOTYPE_STORE_ADMISSION_TOKEN_BYTES } from "../../src/protocol/wire";
+import { PROTOTYPE_STORE_ADMISSION_TOKEN_BYTES } from "../../src/rendezvous/constants";
 import { WINDOW_READ_HEADER } from "../../src/rendezvous/windowRead";
 import { CanonicalSchemaError } from "../../src/rendezvous/canonicalSchema";
 import {

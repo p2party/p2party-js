@@ -50,7 +50,7 @@ import {
   PROTOTYPE_APP_LANE_MAX_FRAMES,
   PROTOTYPE_CONTROL_LANE_HIGH_WATER_BYTES,
   PROTOTYPE_CONTROL_LANE_MAX_FRAMES,
-} from "../protocol/wire";
+} from "./constants";
 
 import type { TransportCandidateProvider } from "./pairDriver";
 import type { HandshakeTransport } from "../session/session";

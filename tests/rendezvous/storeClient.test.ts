@@ -3,11 +3,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import libcrypto from "../../src/crypto/libcrypto";
-import {
-  keyPairFromSeed,
-  newKeyPair,
-  sign,
-} from "../../src/crypto/ed25519";
+import { keyPairFromSeed, newKeyPair, sign } from "../../src/crypto/ed25519";
 import { sha512Prefix32 } from "../../src/rendezvous/wireCrypto";
 import {
   deliveryProfileHash,
@@ -31,7 +27,7 @@ import {
   PROTOTYPE_READ_BACK_WINDOWS,
   PROTOTYPE_STORE_CLIENT_BACKOFF_MIN_MS,
   PROTOTYPE_STORE_MIN_RETENTION_WINDOWS,
-} from "../../src/protocol/wire";
+} from "../../src/rendezvous/constants";
 import {
   PROTOTYPE_DELIVERY_PROFILE_V0,
   PROTOTYPE_STORE_PROTOCOL,

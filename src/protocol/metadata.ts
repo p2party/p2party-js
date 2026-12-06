@@ -1,7 +1,5 @@
 // import { MessageType } from "./messageTypes";
-import { MAX_MESSAGE_SIZE, METADATA_LEN } from "./wire";
-
-import { crypto_hash_sha512_BYTES } from "../crypto/interfaces";
+import { MAX_MESSAGE_SIZE, METADATA_LEN, WIRE_HASH_LEN } from "./wire";
 
 export interface BasicMetadata {
   schemaVersion: number; // 8 bytes
@@ -32,7 +30,7 @@ export const assertMetadataV1 = (metadata: Metadata): void => {
     metadata.messageType > 64
   )
     throw new Error("Invalid metadata message type");
-  if (metadata.hash.length !== crypto_hash_sha512_BYTES)
+  if (metadata.hash.length !== WIRE_HASH_LEN)
     throw new Error("Invalid metadata hash");
   if (
     !Number.isSafeInteger(metadata.totalSize) ||
@@ -55,7 +53,7 @@ export const assertMetadataV1 = (metadata: Metadata): void => {
 };
 
 const hashOffset = 9;
-const sizeOffset = hashOffset + crypto_hash_sha512_BYTES;
+const sizeOffset = hashOffset + WIRE_HASH_LEN;
 const dateOffset = sizeOffset + 8;
 const nameOffset = dateOffset + 8;
 const nameLength = 256;

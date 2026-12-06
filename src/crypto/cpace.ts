@@ -5,13 +5,15 @@ import {
   crypto_core_ristretto255_HASHBYTES,
   crypto_core_ristretto255_SCALARBYTES,
 } from "./interfaces";
-import {
-  CPACE_RISTRETTO255_DSI,
-  CPACE_RISTRETTO255_ISK_DSI,
-} from "../protocol/wire";
 import { zeroFree } from "./zeroFree";
 
 import type { LibCrypto } from "./libcrypto";
+
+// Exact group DSIs for the draft-21 CPACE-RISTR255-SHA512 cipher suite. These
+// are standards constants, not p2party-local labels: changing either changes
+// the PAKE and forfeits the draft's test vectors/security analysis.
+const CPACE_RISTRETTO255_DSI = "CPaceRistretto255";
+const CPACE_RISTRETTO255_ISK_DSI = "CPaceRistretto255_ISK";
 
 const textEncoder = new TextEncoder();
 const CPACE_DSI_BYTES = textEncoder.encode(CPACE_RISTRETTO255_DSI);
@@ -106,8 +108,7 @@ const sha512LvConcat = (
     outView.fill(0);
     if (module._sha512_init(statePtr) !== 0)
       throw new Error("sha512_init failed");
-    for (const part of parts)
-      sha512UpdateLvField(module, statePtr, part);
+    for (const part of parts) sha512UpdateLvField(module, statePtr, part);
     if (module._sha512_final(statePtr, outPtr) !== 0)
       throw new Error("sha512_final failed");
     return Uint8Array.from(outView);
@@ -204,9 +205,7 @@ export const cpaceStart = (
     shareView.fill(0);
     gView.set(generator);
     module._cpace_ristretto255_scalar_random(yPtr);
-    if (
-      module._cpace_ristretto255_scalarmult(sharePtr, yPtr, gPtr) !== 0
-    )
+    if (module._cpace_ristretto255_scalarmult(sharePtr, yPtr, gPtr) !== 0)
       throw new Error("cpace: public share is the identity");
     return {
       y: Uint8Array.from(yView),
@@ -318,11 +317,8 @@ export const cpaceFinish = (
     );
     // Hash K directly from WASM; never copy it into the JavaScript heap.
     if (
-      module._sha512_update(
-        statePtr,
-        kPtr,
-        crypto_core_ristretto255_BYTES,
-      ) !== 0
+      module._sha512_update(statePtr, kPtr, crypto_core_ristretto255_BYTES) !==
+      0
     )
       throw new Error("sha512_update failed");
 

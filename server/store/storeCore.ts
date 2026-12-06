@@ -77,13 +77,15 @@
 import { keyPairFromSeed, sign, verify } from "../../src/crypto/ed25519";
 import {
   PROTOTYPE_STORE_ADMISSION_TOKEN_BYTES,
+  PROTOTYPE_STORE_MIN_RETENTION_WINDOWS,
+} from "../../src/rendezvous/constants";
+import {
   PROTOTYPE_STORE_DEFAULT_RETENTION_WINDOWS,
   PROTOTYPE_STORE_MAX_MUTATION_QUEUE_DEPTH,
   PROTOTYPE_STORE_MAX_WITNESS_RECORDS_PER_QUOTA_KEY,
   PROTOTYPE_STORE_MAX_WITNESS_RECORDS_PER_WINDOW,
-  PROTOTYPE_STORE_MIN_RETENTION_WINDOWS,
   PROTOTYPE_STORE_SWEEP_BATCH_WINDOWS,
-} from "../../src/protocol/wire";
+} from "./constants";
 import {
   allocationAppendSignedMessage,
   allocationTokenIssueRequestHash,
@@ -150,8 +152,14 @@ import type {
   PublicStoreCheckpointBodyV1,
   PublicStoreCheckpointV1,
 } from "../../src/rendezvous/publicWindow";
-import type { StoreDescriptorV1, StoreRouteV1 } from "../../src/rendezvous/storeDescriptor";
-import type { DeliveryProfileV1, DeliverySizeClassV1 } from "../../src/rendezvous/profile";
+import type {
+  StoreDescriptorV1,
+  StoreRouteV1,
+} from "../../src/rendezvous/storeDescriptor";
+import type {
+  DeliveryProfileV1,
+  DeliverySizeClassV1,
+} from "../../src/rendezvous/profile";
 import type {
   AllocationTokenIssueRequestV1,
   AllocationTokenIssueResultV1,

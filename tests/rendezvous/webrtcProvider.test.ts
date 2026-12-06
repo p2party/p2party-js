@@ -13,7 +13,7 @@ import {
   PROTOTYPE_APP_LANE_MAX_FRAMES,
   PROTOTYPE_CONTROL_LANE_HIGH_WATER_BYTES,
   PROTOTYPE_CONTROL_LANE_MAX_FRAMES,
-} from "../../src/protocol/wire";
+} from "../../src/rendezvous/constants";
 import {
   createSession,
   generateSessionIdentity,

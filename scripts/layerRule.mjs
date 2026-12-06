@@ -14,9 +14,11 @@
 //   inside its own src/, except its own package.json; so the store server
 //   in server/ and the tests stay out of every bundle;
 // - any other import names a Node built-in ("node:…") or a package that the
-//   package's package.json declares, never a path alias, which would reach a
-//   package unseen; an @p2party package released from another repository
-//   (the wallet's @p2party/ledger-client) is such a package;
+//   package's package.json declares as a dependency or peer dependency, or
+//   lists as one its build inlines ("p2party"."inlines", with the reason),
+//   never a devDependency nor a path alias, which would reach a package
+//   unseen; an @p2party package released from another repository (the
+//   wallet's @p2party/ledger-client) is such a package;
 // - a relative import names a file, never a folder;
 // - a path separates its parts with "/" only: TypeScript and rollup also
 //   take a backslash as a separator, and path.resolve here would not;
@@ -80,15 +82,20 @@ const manifest = (name) => {
   }
   return manifests.get(name);
 };
-/** The packages a package may import by name: the ones it declares. */
+/**
+ * The packages a package's sources may import by name: its dependencies and
+ * peer dependencies, which an application installs beside it, and the
+ * libraries its package.json lists under "p2party"."inlines", each with the
+ * reason its build inlines it. A devDependency builds or tests the package;
+ * imported by src/, the build would inline it unannounced.
+ */
 const declared = (name) =>
   new Set(
     [
-      "dependencies",
-      "devDependencies",
-      "peerDependencies",
-      "optionalDependencies",
-    ].flatMap((field) => Object.keys(manifest(name)[field] ?? {})),
+      manifest(name).dependencies,
+      manifest(name).peerDependencies,
+      manifest(name).p2party?.inlines,
+    ].flatMap((field) => Object.keys(field ?? {})),
   );
 /** The entries a package exports: ".", "./identity", "./wordlist.json"… */
 const entries = (name) => {

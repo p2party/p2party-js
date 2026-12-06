@@ -114,6 +114,8 @@ describe("package rule", () => {
     ["packages/protocol/src/x.ts", 'import "@libcrypto/wasmLoader";'],
     ["packages/session/src/x.ts", 'import "crypto";'],
     ["packages/crypto/src/x.ts", 'import { openDB } from "idb";'],
+    // A devDependency: it builds or tests the package, and is not shipped.
+    ["packages/wallet/src/x.mjs", 'import "@noble/post-quantum/ml-dsa.js";'],
     // A backslash, which TypeScript and rollup read as a separator.
     ["packages/crypto/src/x.ts", 'export * from "..\\\\rooms\\\\sdk";'],
     ["packages/rooms/src/x.ts", 'export * from ".\\\\sdk";'],
@@ -127,6 +129,7 @@ describe("package rule", () => {
   test.each([
     ["packages/crypto/src/x.ts", 'import "./interfaces";'],
     ["packages/crypto/src/x.ts", 'import { version } from "../package.json";'],
+    // A library the session's build inlines, as its package.json says.
     ["packages/session/src/db/x.ts", 'import { openDB } from "idb";'],
     [
       "packages/session/src/db/x.ts",

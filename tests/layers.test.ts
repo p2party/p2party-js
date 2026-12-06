@@ -6,7 +6,18 @@
 // versions got past it.
 import { describe, expect, test } from "bun:test";
 import { ESLint } from "eslint";
-import { join } from "node:path";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import tseslint from "typescript-eslint";
 
 const ROOT = join(import.meta.dir, "..");
 const eslint = new ESLint({
@@ -156,5 +167,77 @@ describe("package rule", () => {
     ],
   ])("%s may run %s", async (file, code) => {
     expect(await layerErrors(file, code)).toEqual([]);
+  });
+});
+
+describe("symlinks", () => {
+  test("no source folder of a package holds a symlink", () => {
+    const links = readdirSync(join(ROOT, "packages"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .flatMap((entry) => {
+        const src = join(ROOT, "packages", entry.name, "src");
+        try {
+          return readdirSync(src, { recursive: true, withFileTypes: true });
+        } catch {
+          return [];
+        }
+      })
+      .filter((entry) => entry.isSymbolicLink())
+      .map((entry) => relative(ROOT, join(entry.parentPath, entry.name)));
+    expect(links).toEqual([]);
+  });
+
+  test("a path through a symlink into another package is refused", async () => {
+    // A copy of the rule in a scratch tree: packages/rooms/src/sess links to
+    // packages/session/src, as a review used to inline a second session.
+    const tree = mkdtempSync(join(tmpdir(), "p2party-layer-link-"));
+    try {
+      mkdirSync(join(tree, "scripts"));
+      cpSync(
+        join(ROOT, "scripts", "layerRule.mjs"),
+        join(tree, "scripts", "layerRule.mjs"),
+      );
+      for (const name of ["session", "rooms"]) {
+        mkdirSync(join(tree, "packages", name, "src"), { recursive: true });
+        cpSync(
+          join(ROOT, "packages", name, "package.json"),
+          join(tree, "packages", name, "package.json"),
+        );
+      }
+      writeFileSync(
+        join(tree, "packages/session/src/identity.ts"),
+        "export const identity = 1;\n",
+      );
+      symlinkSync("../../session/src", join(tree, "packages/rooms/src/sess"));
+      const { default: plugin } = await import(
+        join(tree, "scripts", "layerRule.mjs")
+      );
+      const linter = new ESLint({
+        cwd: tree,
+        overrideConfigFile: true,
+        overrideConfig: [
+          {
+            files: ["packages/*/src/**/*.ts"],
+            languageOptions: { parser: tseslint.parser },
+            plugins: { p2party: plugin },
+            rules: { "p2party/layers": "error" },
+          },
+        ],
+      });
+      const [result] = await linter.lintText(
+        'export * from "./sess/identity";\n',
+        { filePath: join(tree, "packages/rooms/src/x.ts") },
+      );
+      expect(
+        result.messages.map(({ ruleId, message }) => [ruleId, message]),
+      ).toEqual([
+        [
+          "p2party/layers",
+          "Import another package by its name, such as '@p2party/session', not by a path into its folder; './sess/identity' does not (docs/layers.md).",
+        ],
+      ]);
+    } finally {
+      rmSync(tree, { recursive: true, force: true });
+    }
   });
 });

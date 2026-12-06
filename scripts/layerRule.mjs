@@ -19,7 +19,11 @@
 //   (the wallet's @p2party/ledger-client) is such a package;
 // - a relative import names a file, never a folder;
 // - a path separates its parts with "/" only: TypeScript and rollup also
-//   take a backslash as a separator, and path.resolve here would not.
+//   take a backslash as a separator, and path.resolve here would not;
+// - a relative path is placed where it really leads, through every symlink
+//   on the way, as rollup and TypeScript resolve it: a link from one
+//   package's src/ into another's would otherwise inline a second copy
+//   (tests/layers.test.ts also refuses any symlink under packages/*/src/).
 //
 // Checked: import and export-from declarations, dynamic import() (a template
 // literal without expressions, or a const declared with a string, counts as
@@ -28,9 +32,28 @@
 // path references.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+/**
+ * Where `target` really is: the real path of the target when it exists,
+ * otherwise of its nearest existing folder with the rest appended (an
+ * import names a file without its extension).
+ */
+const realTarget = (target) => {
+  const rest = [];
+  let existing = target;
+  while (!existsSync(existing)) {
+    const parent = path.dirname(existing);
+    if (parent === existing) return target;
+    rest.unshift(path.basename(existing));
+    existing = parent;
+  }
+  return path.join(realpathSync(existing), ...rest);
+};
+
+const ROOT = realTarget(
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
+);
 const PACKAGES = path.join(ROOT, "packages");
 const SCOPE = "@p2party/";
 
@@ -116,7 +139,7 @@ const rule = {
     schema: [],
   },
   create(context) {
-    const file = path.resolve(context.filename);
+    const file = realTarget(path.resolve(context.filename));
     const inPackages = path.relative(PACKAGES, file);
     if (inPackages.startsWith("..") || path.isAbsolute(inPackages)) return {};
     const [home, folder] = inPackages.split(path.sep);
@@ -171,7 +194,7 @@ const rule = {
           );
         return;
       }
-      const target = path.resolve(path.dirname(file), specifier);
+      const target = realTarget(path.resolve(path.dirname(file), specifier));
       if (target === ownManifest) return;
       const inSrc = path.relative(src, target);
       if (inSrc.startsWith("..") || path.isAbsolute(inSrc)) {

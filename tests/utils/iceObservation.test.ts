@@ -4,12 +4,6 @@ import {
   reportIceStats,
   type IceObservation,
 } from "../../src/utils/iceObservation";
-import {
-  observeNewRoomEdge,
-  observeRoomAdmission,
-  observeRoomConnection,
-  reportRoomStage,
-} from "../../src/utils/roomConnectionObservation";
 import { boundedWindowBytes } from "../../src/blindRendezvous/prototype/windowRead";
 
 test("ICE reports contain aggregate candidate types and the selected pair only", async () => {
@@ -149,24 +143,6 @@ test("overlapping nominated pairs during an ICE restart cannot establish a direc
   report();
   expect(seen.at(-1)?.detail.localType).toBe("srflx");
   controller.abort();
-});
-
-test("a named room only observes its own first validated receipt and stops on abort", () => {
-  const controller = new AbortController(),
-    seen: string[] = [];
-  observeRoomConnection(
-    "room A",
-    (event) => seen.push(event.stage),
-    controller.signal,
-  );
-  observeRoomAdmission("room A", "id A");
-  observeNewRoomEdge("room B", "id B", new EventTarget() as RTCPeerConnection);
-  reportRoomStage("id B", "first-ack");
-  reportRoomStage("id A", "first-ack");
-  reportRoomStage("id A", "first-ack");
-  controller.abort();
-  reportRoomStage("id A", "session-ready");
-  expect(seen).toEqual(["admitted", "first-ack"]);
 });
 
 test("consumed store bytes include a partial window without Content-Length", async () => {

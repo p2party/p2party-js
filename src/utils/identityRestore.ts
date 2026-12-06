@@ -15,7 +15,6 @@ import {
   generateMnemonic,
   validateMnemonicPhrase,
 } from "../cryptography/mnemonic";
-import { runTerminalSettlement } from "./terminalSettlement";
 import { uint8ArrayToHex } from "./uint8array";
 
 import type { TerminalSettlementStep } from "./terminalSettlement";
@@ -51,11 +50,6 @@ export interface IdentityRestoreEffects {
    * no purge can interleave with it.
    */
   readonly runExclusive: <T>(operation: () => Promise<T>) => Promise<T>;
-  /**
-   * D2=B: the X25519 identity is cross-signed by the outgoing Ed25519 key, so
-   * it must not outlive it.
-   */
-  readonly deleteIdentityX25519: TerminalSettlementStep;
   readonly writeIdentityEd25519: (
     identity: DerivedIdentityKeyPair,
   ) => void | Promise<void>;
@@ -93,13 +87,11 @@ export interface CreatedRecoverableIdentity extends RestoredIdentity {
  * currently in use.
  *
  * The phrase is checked, then derived, before any effect runs, so a mistyped
- * phrase costs the caller nothing. Only then does the exclusive boundary open:
- * the cross-signed X25519 identity is dropped, and a failure there aborts the
- * swap.
+ * phrase costs the caller nothing. Only then does the exclusive boundary open.
  *
- * The remaining steps are fail-fast in dependency order: the Ed25519 key is
- * persisted first, because the derivation flag binds to whatever key is stored
- * when it is written.
+ * The steps are fail-fast in dependency order: the Ed25519 key is persisted
+ * first, because the derivation flag binds to whatever key is stored when it
+ * is written.
  *
  * @param effects - The storage seams to drive
  * @param mnemonic - The recovery phrase, in any transcription
@@ -125,11 +117,6 @@ export const restoreIdentityFromMnemonicWith = async (
   );
   try {
     return await effects.runExclusive(async () => {
-      await runTerminalSettlement(
-        "Identity restore could not reach a terminal boundary",
-        [effects.deleteIdentityX25519],
-      );
-
       await effects.writeIdentityEd25519(identity);
       await effects.recordDerivation();
 

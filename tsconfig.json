@@ -45,7 +45,7 @@
       "@libcrypto": ["./src/cryptography"]
     },
 
-    "types": ["@types/node", "@reduxjs/toolkit", "immer"]
+    "types": ["@types/node"]
   },
   "include": ["src"],
   "exclude": ["node_modules", "tests"]

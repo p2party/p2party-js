@@ -1,107 +1,29 @@
-import type {
-  OutboxManifest,
-  OutboxAckRecord,
-  ReceiveActivity,
-} from "../outboxTypes";
 import { openDB, unwrap } from "idb";
-import { isSigningIdentityId } from "../../utils/identityRole";
 
 import { DatabaseUpgradeBlockedError } from "../dbErrors";
 
 import type { DBSchema, IDBPDatabase } from "idb";
 import type {
-  MessageData,
-  Chunk,
-  SendQueue,
-  AddressBook,
-  BlacklistedPeer,
-  UniqueRoom,
-  NewChunk,
-  StoredIdentityX25519,
   StoredIdentityEd25519,
   StoredIdentityEd25519Revision,
   StoredIdentityDerivation,
-  PinAttemptState,
 } from "../types";
 
 export const dbName = "p2party";
-export const dbVersion = 26;
+/** 27 holds the account identity and nothing else. An older database is not
+ * migrated: its upgrade drops every store it had, identity included. */
+export const dbVersion = 27;
 
 export interface RepoSchema extends DBSchema {
-  outbox: {
-    value: OutboxManifest;
-    key: string;
-    indexes: { senderPublicKey: string; roomId: string; expiresAt: number };
-  };
-  outboxTrees: {
-    value: { transferId: string; chunkHashes: ArrayBuffer };
-    key: string;
-  };
-  outboxAcks: {
-    value: OutboxAckRecord;
-    key: [string, string];
-    indexes: { transferId: string };
-  };
-  receiveActivity: {
-    value: ReceiveActivity;
-    key: string;
-    indexes: { lastActivityAt: number };
-  };
-  addressBook: {
-    value: AddressBook;
-    key: string;
-  };
-  blacklist: {
-    value: BlacklistedPeer;
-    key: string;
-  };
-  uniqueRoom: {
-    value: UniqueRoom;
-    key: [string];
-    indexes: { roomId: string; roomUrl: string };
-  };
-  messageData: {
-    value: MessageData;
-    key: [number, string, string];
-    indexes: {
-      roomId: string;
-      hash: string;
-      merkleRoot: string;
-      fromPeerId: string;
-    };
-  };
-  chunks: {
-    value: Chunk;
-    key: [string, number];
-    indexes: { merkleRoot: string; hash: string };
-  };
-  newChunks: {
-    value: NewChunk & { accountedBytes?: number };
-    key: [string, number];
-    indexes: {
-      transferId: string;
-      hash: string;
-      merkleRoot: string;
-      receiptScope: [string, string];
-      stagedSize: [string, number, number];
-    };
-  };
-  sendQueue: {
-    value: SendQueue;
-    key: [number, string, string];
-    indexes: { labelPeer: string };
-  };
-  // Out-of-line store for the single non-extractable AES-GCM wrap CryptoKey
-  // (key = "ratchetWrapKey"). Value is a live CryptoKey object (structured-
-  // cloneable, never its raw bytes).
+  // Out-of-line rows: the non-extractable AES-GCM key that wraps the identity
+  // secret (a live CryptoKey, never its bytes), the identity, its revision
+  // high-water mark and how it was derived.
   meta: {
     value:
       | CryptoKey
-      | StoredIdentityX25519
       | StoredIdentityEd25519
       | StoredIdentityEd25519Revision
-      | StoredIdentityDerivation
-      | PinAttemptState;
+      | StoredIdentityDerivation;
     key: string;
   };
 }
@@ -147,268 +69,11 @@ export async function getDB(): Promise<IDBPDatabase<RepoSchema>> {
     blocking(_currentVersion, _blockedVersion, event) {
       (event.target as IDBDatabase).close();
     },
-    upgrade(db, oldVersion, _newVersion, tx) {
-      if (oldVersion > 0 && oldVersion < 26) {
-        // Keep local history under its original epoch. No live reader or queue
-        // can attach it to a new room, even if a caller reuses the same raw key.
-        const database = unwrap(db);
-        const transaction = unwrap(tx);
-        for (const name of ["uniqueRoom", "messageData", "chunks"])
-          if (database.objectStoreNames.contains(name))
-            transaction.objectStore(name).name =
-              `retiredV${oldVersion < 25 ? 24 : 25}_${name}`;
-        // Unsent work cannot be delivered under the replacement room protocol.
-        for (const name of [
-          "outbox",
-          "outboxTrees",
-          "outboxAcks",
-          "receiveActivity",
-          "newChunks",
-          "sendQueue",
-        ])
-          if (database.objectStoreNames.contains(name))
-            database.deleteObjectStore(name);
-      }
-      if (!db.objectStoreNames.contains("outbox")) {
-        const outbox = db.createObjectStore("outbox", {
-          keyPath: "transferId",
-        });
-        outbox.createIndex("senderPublicKey", "senderPublicKey");
-        outbox.createIndex("roomId", "roomId");
-        outbox.createIndex("expiresAt", "expiresAt");
-        db.createObjectStore("outboxTrees", { keyPath: "transferId" });
-        const acks = db.createObjectStore("outboxAcks", {
-          keyPath: ["transferId", "publicKey"],
-        });
-        acks.createIndex("transferId", "transferId");
-        const activity = db.createObjectStore("receiveActivity", {
-          keyPath: "merkleRoot",
-        });
-        activity.createIndex("lastActivityAt", "lastActivityAt");
-      }
-      // Keep the old store available to its cursor until every row has moved.
-      // Store creation, copying, and deletion share one versionchange transaction.
-      if (oldVersion < 23) {
-        const database = unwrap(db);
-        for (const name of ["addressBook", "blacklist"]) {
-          const legacy = database.objectStoreNames.contains(name)
-            ? unwrap(tx).objectStore(name)
-            : undefined;
-          if (legacy) legacy.name = `${name}Before23`;
-          const target = database.createObjectStore(name, {
-            keyPath: "peerPublicKey",
-          });
-          if (!legacy) continue;
-          let invalid = 0;
-          const request = legacy.openCursor();
-          request.onsuccess = () => {
-            const cursor = request.result;
-            if (!cursor) {
-              database.deleteObjectStore(legacy.name);
-              if (invalid)
-                console.debug(
-                  `p2party: ${name} upgrade skipped ${String(invalid)} rows without a usable identity key`,
-                );
-              return;
-            }
-            const row = cursor.value as AddressBook | BlacklistedPeer;
-            const key =
-              typeof row.peerPublicKey === "string"
-                ? row.peerPublicKey.toLowerCase()
-                : undefined;
-            if (isSigningIdentityId(key))
-              target.put({ ...row, peerPublicKey: key });
-            else invalid++;
-            cursor.continue();
-          };
-        }
-      }
-
-      if (!db.objectStoreNames.contains("uniqueRoom")) {
-        const uniqueRoom = db.createObjectStore("uniqueRoom", {
-          keyPath: ["roomId"],
-        });
-        uniqueRoom.createIndex("roomUrl", "roomUrl", { unique: true });
-        uniqueRoom.createIndex("roomId", "roomId", { unique: true });
-      } else {
-        const store = tx.objectStore("uniqueRoom");
-
-        if (!store.indexNames.contains("roomUrl")) {
-          store.createIndex("roomUrl", "roomUrl", { unique: true });
-        }
-
-        if (!store.indexNames.contains("roomId")) {
-          store.createIndex("roomId", "roomId", { unique: true });
-        }
-      }
-
-      if (!db.objectStoreNames.contains("messageData")) {
-        const messageData = db.createObjectStore("messageData", {
-          keyPath: ["timestamp", "roomId", "merkleRoot"],
-        });
-        messageData.createIndex("roomId", "roomId", { unique: false });
-        messageData.createIndex("hash", "hash", { unique: false });
-        messageData.createIndex("merkleRoot", "merkleRoot", { unique: true });
-        messageData.createIndex("fromPeerId", "fromPeerId", { unique: false });
-      } else {
-        const store = tx.objectStore("messageData");
-
-        if (!store.indexNames.contains("roomId")) {
-          store.createIndex("roomId", "roomId", { unique: false });
-        }
-
-        if (!store.indexNames.contains("hash")) {
-          store.createIndex("hash", "hash", { unique: false });
-        }
-
-        if (!store.indexNames.contains("merkleRoot")) {
-          store.createIndex("merkleRoot", "merkleRoot", { unique: true });
-        }
-
-        if (!store.indexNames.contains("fromPeerId")) {
-          store.createIndex("fromPeerId", "fromPeerId", { unique: false });
-        }
-      }
-
-      if (!db.objectStoreNames.contains("chunks")) {
-        const chunks = db.createObjectStore("chunks", {
-          keyPath: ["merkleRoot", "chunkIndex"],
-        });
-        chunks.createIndex("merkleRoot", "merkleRoot", { unique: false });
-        chunks.createIndex("hash", "hash", { unique: false });
-      } else {
-        const store = tx.objectStore("chunks");
-
-        if (!store.indexNames.contains("merkleRoot")) {
-          store.createIndex("merkleRoot", "merkleRoot", { unique: false });
-        }
-
-        if (!store.indexNames.contains("hash")) {
-          store.createIndex("hash", "hash", { unique: false });
-        }
-      }
-
-      // v18 changes the outbound staging identity from content hash to a random
-      // per-send transferId. Old rows cannot be mapped unambiguously when two
-      // identical sends overlap, so recreate ONLY this outbound/transient
-      // store. Received chunks, messages, rooms, and ratchets remain intact.
-      if (oldVersion < 18 && db.objectStoreNames.contains("newChunks"))
-        db.deleteObjectStore("newChunks");
-
-      if (!db.objectStoreNames.contains("newChunks")) {
-        const newChunks = db.createObjectStore("newChunks", {
-          keyPath: ["transferId", "chunkIndex"],
-        });
-        newChunks.createIndex("transferId", "transferId", { unique: false });
-        newChunks.createIndex("hash", "hash", { unique: false });
-        newChunks.createIndex("merkleRoot", "merkleRoot", { unique: false });
-        newChunks.createIndex("receiptScope", ["merkleRoot", "receiptToken"], {
-          unique: false,
-        });
-      } else {
-        const store = tx.objectStore("newChunks");
-
-        if (!store.indexNames.contains("transferId")) {
-          store.createIndex("transferId", "transferId", { unique: false });
-        }
-
-        if (!store.indexNames.contains("hash")) {
-          store.createIndex("hash", "hash", { unique: false });
-        }
-
-        if (!store.indexNames.contains("merkleRoot")) {
-          store.createIndex("merkleRoot", "merkleRoot", { unique: false });
-        }
-
-        if (!store.indexNames.contains("receiptScope")) {
-          store.createIndex("receiptScope", ["merkleRoot", "receiptToken"], {
-            unique: false,
-          });
-        }
-      }
-
-      const staged = tx.objectStore("newChunks");
-      if (!staged.indexNames.contains("stagedSize"))
-        staged.createIndex("stagedSize", [
-          "transferId",
-          "chunkIndex",
-          "accountedBytes",
-        ]);
-
-      if (!db.objectStoreNames.contains("sendQueue")) {
-        const sendQueue = db.createObjectStore("sendQueue", {
-          keyPath: ["position", "label", "toPeerId"],
-        });
-        sendQueue.createIndex("labelPeer", ["label", "toPeerId"], {
-          unique: false,
-        });
-      } else {
-        const store = tx.objectStore("sendQueue");
-
-        if (!store.indexNames.contains("labelPeer")) {
-          store.createIndex("labelPeer", ["label", "toPeerId"], {
-            unique: false,
-          });
-        }
-      }
-
-      // Each new browser connection establishes fresh edge keys. Remove unused
-      // checkpoints in the same upgrade transaction that advances the schema.
-      const rawDatabase = unwrap(db);
-      if (rawDatabase.objectStoreNames.contains("ratchetSessions"))
-        rawDatabase.deleteObjectStore("ratchetSessions");
-
-      if (oldVersion > 0 && oldVersion < 20) {
-        // Old staging had no durable manifest/owner and could never resume after
-        // reload. Preserve received history while retiring those orphan bytes.
-        void tx.objectStore("newChunks").clear();
-        const migrationTime = Date.now();
-        const seedActivity = async () => {
-          let cursor = await tx.objectStore("messageData").openCursor();
-          while (cursor) {
-            const message = cursor.value;
-            if (
-              message.transferId === undefined &&
-              message.savedSize < message.totalSize
-            )
-              await tx.objectStore("receiveActivity").put({
-                merkleRoot: message.merkleRoot,
-                roomId: message.roomId,
-                fromPeerId: message.fromPeerId,
-                lastActivityAt: migrationTime,
-              });
-            cursor = await cursor.continue();
-          }
-        };
-        void seedActivity();
-      }
-      if (oldVersion > 0 && oldVersion < 19)
-        void tx.objectStore("sendQueue").clear();
-
-      if (!db.objectStoreNames.contains("meta")) {
-        db.createObjectStore("meta");
-      } else if (oldVersion > 0 && oldVersion < 22) {
-        // All prior PIN counters and authenticated-peer exemptions were keyed
-        // by server-assigned room ID. Start v5 with locator-keyed records.
-        const pinRows = tx.objectStore("meta");
-        const range = IDBKeyRange.bound(
-          "pinAttempts:",
-          "pinAttempts;",
-          false,
-          true,
-        );
-        void pinRows.getAllKeys(range).then((keys) => {
-          for (const key of keys) {
-            if (typeof key !== "string") continue;
-            const scope =
-              /^pinAttempts:v2:(\d+):((?:pin-room-window:|pin-known-peers:)?[0-9a-f]{128}):[0-9a-f]{64}$/.exec(
-                key,
-              );
-            if (!scope || Number(scope[1]) !== scope[2].length)
-              void pinRows.delete(key);
-          }
-        });
-      }
+    upgrade(db) {
+      const database = unwrap(db);
+      for (const name of Array.from(database.objectStoreNames))
+        database.deleteObjectStore(name);
+      database.createObjectStore("meta");
     },
   });
   let db: IDBPDatabase<RepoSchema>;

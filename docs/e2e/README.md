@@ -17,10 +17,9 @@ All runs use the **development** WASM (`src/cryptography/libcrypto.wasm`,
 `npm run predist` before these — it overwrites that artifact with the
 web-only production build that cannot instantiate under Bun.
 
-## `webrtc-e2e/` — session-API + CoverRuntime over real WebRTC
+## `webrtc-e2e/` — the session API over real WebRTC
 
-Bundles `src/session.ts` (and, for cover, the `CoverRuntime`) with
-`bun build --target=browser`, drives N browser pages with a Node-side
+Bundles `src/session.ts` with `bun build --target=browser`, drives N browser pages with a Node-side
 SDP/ICE relay via `page.exposeFunction`.
 
 - `entry.ts` + `mesh.mjs` — the store-free session API mesh: real handshake,
@@ -28,14 +27,6 @@ SDP/ICE relay via `page.exposeFunction`.
   healing exchange to a shared epoch, at **n=2, n=3, n=4**.
   Run: `bun build entry.ts --target=browser --outfile=bundle.js --define:process.env.NODE_ENV='"production"'`
   then `PLAYWRIGHT_BROWSERS_PATH=~/Library/Caches/ms-playwright node mesh.mjs`.
-- `entry-cover.ts` + `cover.mjs` — the real `CoverRuntime` over real
-  RTCDataChannel lanes: fixed C×F×D authenticated dummy cover cells, a real
-  receipt-subtype cover cell, and a real ratchet+PQ **message chunk decrypted
-  byte-exact** over a cover slot. `cover.html` stubs `document.visibilityState`
-  because headless Chromium reports the page hidden. The runtime keeps cover
-  armed on a hidden page, woken by its timer worker, but a hidden page can
-  still handle those wake-ups late (see `cover-timers/` below); the stub keeps
-  the run off that path.
 - `diag.mjs` / `index.html` — a minimal single-edge diagnostic and the shared
   page shell (process shim + bundle).
 
@@ -46,7 +37,6 @@ lanes never open. In production the `main` channel plays that role.
 ## Latest results (2026-07-25)
 
 - session mesh: n=2 / n=3 / n=4 all PASS.
-- cover lanes: real cover cells authenticated + real chunk decrypted byte-exact.
 
 ## Removed with the named rooms (0.24.0-room.7)
 

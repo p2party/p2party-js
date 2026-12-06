@@ -195,9 +195,6 @@
     "typescript-eslint": "^8.74.0",
     "typescript-native7": "npm:typescript@7.0.2"
   },
-  "dependencies": {
-    "@reduxjs/toolkit": "^2.15.0"
-  },
   "overrides": {
     "flatted": "^3.4.4",
     "picomatch": "^4.0.7"

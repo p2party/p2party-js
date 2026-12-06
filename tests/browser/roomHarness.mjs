@@ -570,7 +570,6 @@ async function start(a) {
           recovery: !!a.recovery,
           lookup: false,
           inviterOnly: false,
-          namedRoom: false,
         });
       window.room?.close();
       window.vault?.close(true);

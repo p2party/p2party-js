@@ -187,7 +187,7 @@ const rootConfigs = [
   {
     input: rootInput,
     plugins: rootPlugins,
-    external: ["module", "@reduxjs/toolkit"],
+    external: ["module"],
     output: [
       {
         file: path.join(dir, "index.mjs"),

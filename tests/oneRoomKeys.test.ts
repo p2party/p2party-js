@@ -1,15 +1,15 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "bun:test";
-import { deriveNamedRoom } from "../src/namedRoom";
 import {
   createOneRoomDoor,
   deriveOneRoomDoor,
   ONE_ROOM_KEY_DOMAIN,
   oneRoomLocatorCommitment,
 } from "../src/oneRoomKeys";
+import words from "../src/utils/wordlist.json";
 
 describe("one-room door keys", () => {
-  test("the locator follows the spec, depends on the PIN and differs from the named room's", async () => {
+  test("the locator follows the spec and depends on the PIN", async () => {
     const door = await deriveOneRoomDoor(
       "Amber Tiger",
       "abandon ability able about",
@@ -46,16 +46,6 @@ describe("one-room door keys", () => {
       "abandon ability able above",
     );
     expect(wrong.locator).not.toBe(door.locator);
-    // The named room of the same words shares no key.
-    const named = await deriveNamedRoom(
-      "amber tiger",
-      "abandon ability able about",
-    );
-    expect(Buffer.from(named.capability)).not.toEqual(
-      Buffer.from(door.capability),
-    );
-    expect(Buffer.from(named.pin)).not.toEqual(Buffer.from(door.pin));
-    expect(named.checkWord).toBe(door.checkWord);
   });
 
   test("the door's keys match a vector computed outside the SDK", async () => {
@@ -89,4 +79,35 @@ describe("one-room door keys", () => {
       a.locatorCommitment,
     );
   });
+
+  test("names and PINs are read in any transcription and refused when wrong", async () => {
+    expect(words.length).toBe(2048);
+    expect(new Set(words).size).toBe(2048);
+    const fresh = await createOneRoomDoor();
+    expect(fresh.words.split(" ").every((word) => words.includes(word))).toBe(
+      true,
+    );
+    const typed = await deriveOneRoomDoor(
+      "Ｆriday — Poker",
+      "Abandon ability able about",
+    );
+    expect(typed.name).toBe("friday-poker");
+    // The check word's label is shared with the old named rooms' vector.
+    expect(typed.checkWord).toBe("egg");
+    const spoken = await deriveOneRoomDoor(
+      "friday_poker",
+      "abandon-ability-able-about-egg",
+    );
+    expect(spoken.locator).toBe(typed.locator);
+    for (const bad of ["one", "one two three", "one/key", "one\u200dtwo"])
+      await expect(
+        deriveOneRoomDoor(bad, "abandon ability able about"),
+      ).rejects.toThrow("two words");
+    await expect(
+      deriveOneRoomDoor("friday poker", "abandon ability able about engine"),
+    ).rejects.toThrow("check word");
+    await expect(
+      deriveOneRoomDoor("friday poker", "abandon ability able typo"),
+    ).rejects.toThrow("spelling");
+  }, 60000);
 });

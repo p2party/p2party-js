@@ -15,7 +15,20 @@ import type {
   MlKemEncapsulation,
   MlKemKeyPair,
 } from "./cryptography/mlkem";
-import type { NamedPrekeyKem } from "./cryptography/namedPrekeys";
+
+/** The narrow KEM surface a prekey uses. Tests may wrap real backends. */
+export interface PrekeyKem {
+  readonly suite: {
+    readonly publicKeyBytes: number;
+    readonly ciphertextBytes: number;
+  };
+  generateKeyPair(): Promise<MlKemKeyPair>;
+  encapsulate(publicKey: Uint8Array): Promise<MlKemEncapsulation>;
+  decapsulate(
+    ciphertext: Uint8Array,
+    secretKey: Uint8Array,
+  ): Promise<MlKemDecapsulation>;
+}
 
 /**
  * End-to-end envelopes for peer-hosted groups.
@@ -351,7 +364,7 @@ interface Waiter {
 
 export interface GroupEnvelopeOptions {
   /** ML-KEM-1024 then HQC-5. Production omits this and selects both. */
-  readonly kems?: readonly [NamedPrekeyKem, NamedPrekeyKem];
+  readonly kems?: readonly [PrekeyKem, PrekeyKem];
   /** Tests: false encapsulates inside sealKey instead of on arrival. */
   readonly precompute?: boolean;
 }
@@ -404,7 +417,7 @@ export async function openGroupEnvelopes(
   const sign = scope.sign.bind(scope);
 
   let release = (): void => {};
-  let kems: readonly NamedPrekeyKem[];
+  let kems: readonly PrekeyKem[];
   if (options.kems) kems = options.kems;
   else {
     const hqc = await acquireMessageHqc(module);

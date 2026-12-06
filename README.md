@@ -128,7 +128,7 @@ by size. Byte layouts, the handshake ladder and the healing exchange are in
 
 ## Back up and restore your identity
 
-`p2party` keeps the account identity in IndexedDB. The account secret stays on the device. Ed25519 is the default. ML-DSA-65 and SLH-DSA-SHA2-192s use a native signing provider. Record the algorithm, recovery phrase and optional password. Choosing a different algorithm produces a different contact.
+`p2party` keeps the account identity in IndexedDB, in a database that holds nothing else. The account secret stays on the device. Ed25519 is the default. ML-DSA-65 and SLH-DSA-SHA2-192s use a native signing provider. Record the algorithm, recovery phrase and optional password. Choosing a different algorithm produces a different contact.
 
 ```ts
 p2party.setContactSignatureProvider(
@@ -207,9 +207,8 @@ an app that drops it before the user has written it down has lost the backup.
 The password is not stored or checked either: restoring with a different one
 silently derives a different identity.
 
-**What restoring does.** It replaces the stored signing key, drops the X25519
-identity the old key cross-signed, and records that the new key came from a
-phrase. An invalid phrase rejects with `InvalidRecoveryPhraseError` before
+**What restoring does.** It replaces the stored signing key and records that
+the new key came from a phrase. An invalid phrase rejects with `InvalidRecoveryPhraseError` before
 anything is written.
 
 While a phrase is being typed, `validateMnemonicWords(words)` is synchronous
@@ -217,7 +216,7 @@ and names the first word that is not in the wordlist.
 
 ## Cryptography without WebRTC
 
-`p2party/session` is the same protocol-v4 cryptography with no Redux, no
+`p2party/session` is the same protocol-v4 cryptography with no
 IndexedDB, no WebRTC, no signaling, no `window` and no `localStorage` — for
 Node, Bun, a native shell, a CLI, or any transport you already have.
 

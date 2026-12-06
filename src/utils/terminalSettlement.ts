@@ -21,8 +21,6 @@ export const runTerminalSettlement = async (
 };
 
 export interface IdentityPurgeSettlement {
-  /** The X25519 identity the Ed25519 key cross-signed (D2=B). */
-  readonly deleteIdentityX25519: TerminalSettlementStep;
   readonly deleteIdentityEd25519: TerminalSettlementStep;
   /**
    * The non-secret record of how the purged identity was created. It describes
@@ -37,7 +35,6 @@ export const runIdentityPurgeSettlement = async (
   steps: IdentityPurgeSettlement,
 ): Promise<void> =>
   runTerminalSettlement("Identity purge did not fully settle", [
-    steps.deleteIdentityX25519,
     steps.deleteIdentityEd25519,
     steps.deleteIdentityDerivation,
   ]);

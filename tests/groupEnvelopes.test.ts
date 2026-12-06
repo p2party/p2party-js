@@ -13,6 +13,7 @@ import {
   openGroupEnvelopes,
   type GroupEnvelopeOptions,
   type GroupEnvelopes,
+  type PrekeyKem,
 } from "../src/groupEnvelopes";
 import * as session from "../src/session";
 
@@ -21,7 +22,6 @@ import type {
   MlKemEncapsulation,
   MlKemKeyPair,
 } from "../src/cryptography/mlkem";
-import type { NamedPrekeyKem } from "../src/cryptography/namedPrekeys";
 
 let module: LibCrypto;
 beforeAll(async () => {
@@ -138,7 +138,7 @@ const instrumentedKems = () => {
   const real = [selectMessageMlKem(module), createHqc5Backend(module)];
   const pairs: MlKemKeyPair[] = [];
   let gate: Promise<void> | undefined;
-  const wrap = (kem: (typeof real)[number]): NamedPrekeyKem => ({
+  const wrap = (kem: (typeof real)[number]): PrekeyKem => ({
     suite: kem.suite,
     async generateKeyPair() {
       const pair = await kem.generateKeyPair();
@@ -161,7 +161,7 @@ const instrumentedKems = () => {
         held.resolve();
       };
     },
-    kems: [wrap(real[0]), wrap(real[1])] as [NamedPrekeyKem, NamedPrekeyKem],
+    kems: [wrap(real[0]), wrap(real[1])] as [PrekeyKem, PrekeyKem],
   };
 };
 
@@ -790,10 +790,7 @@ const deterministicKems = () => {
   const encapsulations: MlKemEncapsulation[] = [];
   let gate: Promise<void> | undefined;
   let delayMs = 0;
-  const wrap = (
-    kem: (typeof backends)[number],
-    index: number,
-  ): NamedPrekeyKem => ({
+  const wrap = (kem: (typeof backends)[number], index: number): PrekeyKem => ({
     suite: kem.suite,
     generateKeyPair: () => kem.generateKeyPair(),
     async encapsulate(publicKey) {
@@ -815,8 +812,8 @@ const deterministicKems = () => {
   });
   return {
     kems: [wrap(backends[0], 0), wrap(backends[1], 1)] as [
-      NamedPrekeyKem,
-      NamedPrekeyKem,
+      PrekeyKem,
+      PrekeyKem,
     ],
     encapsulations,
     hold(): () => void {
@@ -1023,7 +1020,7 @@ describe("precomputed group encapsulations", () => {
   test("at most 64 encapsulations are precomputed at once", async () => {
     let encapsulated = 0;
     const real = [selectMessageMlKem(module), createHqc5Backend(module)];
-    const counting: [NamedPrekeyKem, NamedPrekeyKem] = [
+    const counting: [PrekeyKem, PrekeyKem] = [
       {
         suite: real[0].suite,
         generateKeyPair: () => real[0].generateKeyPair(),

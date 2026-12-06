@@ -21,7 +21,6 @@ import {
   deleteDB,
   deleteIdentityDerivation,
   deleteIdentityEd25519,
-  deleteIdentityX25519,
   getIdentityDerivation,
   getIdentityEd25519,
   setIdentityDerivation,
@@ -74,8 +73,6 @@ const toIdentityBuffer = (bytes: Uint8Array): ArrayBuffer => {
 const identityRestoreEffects: IdentityRestoreEffects = {
   deriveIdentity: deriveRecoverableSigningIdentity,
   runExclusive,
-  // A key cross-signed by the outgoing identity must not outlive it.
-  deleteIdentityX25519: () => deleteIdentityX25519(),
   writeIdentityEd25519: async ({ publicKey, secretKey }) => {
     // The write boundary copies before it transfers, so this copy of the
     // account secret is ours to wipe rather than something the worker takes.
@@ -162,7 +159,6 @@ const getIdentityBackupStatus = async (): Promise<IdentityBackupStatus> => {
 /** The identity's deletion, in the order a purge runs it. */
 const deleteIdentity = async () =>
   await runIdentityPurgeSettlement({
-    deleteIdentityX25519: () => deleteIdentityX25519(),
     deleteIdentityEd25519: () => deleteIdentityEd25519(),
     // Non-secret, but it describes the key just deleted: a surviving
     // "mnemonic" flag would tell the next identity it can be exported.
@@ -170,8 +166,8 @@ const deleteIdentity = async () =>
   });
 
 /**
- * Delete the stored identity: the Ed25519 key, the X25519 key it
- * cross-signed, and the record of how it was made. Every step runs even when
+ * Delete the stored identity: the signing key and the record of how it was
+ * made. Every step runs even when
  * an earlier one fails; the failures reject together.
  */
 const purgeIdentity = async (): Promise<void> =>

@@ -30,10 +30,10 @@ generated randomly cannot be exported to a phrase. The full contract is in the
 
 ## Purge
 
-`purgeIdentity()` deletes the stored identity: its signing key, the X25519 key
-it cross-signed and the record of how it was made. `purge()` deletes the
-identity and the whole database, with the received files it holds in the
-origin's private file system. Every step runs even when an earlier one fails.
+`purgeIdentity()` deletes the stored identity: its signing key and the record
+of how it was made. `purge()` deletes the identity and the whole database,
+and the files older releases' named rooms received into the origin's private
+file system. Every step runs even when an earlier one fails.
 A file the browser refuses to remove makes `purge()` reject with
 `StorageFailedError` (its `failures` name each file and the browser's error)
 after everything else was done. Neither touches the network.

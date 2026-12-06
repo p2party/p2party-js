@@ -1,7 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "types": ["bun", "@types/node", "@reduxjs/toolkit", "immer"],
+    "types": ["bun", "@types/node"],
     "noUnusedLocals": false,
     "noEmit": true,
     // Tests live in tests/, outside the package rootDir of src/. This config

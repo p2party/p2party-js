@@ -47,7 +47,6 @@ const harness = (
   const order: string[] = [];
   const stored = {
     ed25519: { publicKey: "old".padEnd(64, "0"), secretKey: "old" },
-    x25519: true as boolean | false,
     derivation: "random" as string | null,
   };
   /** The exact buffer handed to the write step, so its wiping can be observed. */
@@ -65,10 +64,6 @@ const harness = (
       } finally {
         order.push("exclusive-exit");
       }
-    },
-    deleteIdentityX25519: () => {
-      order.push("x25519-deleted");
-      stored.x25519 = false;
     },
     writeIdentityEd25519: (identity) => {
       order.push("ed25519-written");
@@ -128,7 +123,6 @@ describe("restoring an identity from its recovery phrase", () => {
     // A mistyped phrase must cost the user nothing.
     expect(calls).toEqual([]);
     expect(fake.order).toEqual([]);
-    expect(fake.stored.x25519).toBe(true);
     expect(fake.stored.derivation).toBe("random");
   });
 
@@ -160,9 +154,6 @@ describe("restoring an identity from its recovery phrase", () => {
       // takes seconds, and nothing is torn down until a key actually exists.
       "derive",
       "exclusive-enter",
-      // The X25519 identity is cross-signed by the outgoing Ed25519 key, so it
-      // goes before the key that would orphan it.
-      "x25519-deleted",
       // The derivation flag binds to whatever Ed25519 key is stored when it is
       // written, so the key has to be there first.
       "ed25519-written",
@@ -175,7 +166,6 @@ describe("restoring an identity from its recovery phrase", () => {
       publicKey: "33".repeat(32),
       secretKey: "34".repeat(64),
     });
-    expect(fake.stored.x25519).toBe(false);
     expect(fake.stored.derivation).toBe("mnemonic");
 
     // The derived secret is wiped once it has been handed on, so a restore
@@ -202,34 +192,10 @@ describe("restoring an identity from its recovery phrase", () => {
     expect(fake.order).toEqual([
       "derive",
       "exclusive-enter",
-      "x25519-deleted",
       "ed25519-written",
       "exclusive-exit",
     ]);
     expect(fake.stored.derivation).toBe("random");
-  });
-
-  test("a key the old identity cross-signed that cannot be deleted stops the swap", async () => {
-    const { derive } = stubDerivation(0x55);
-    const fake = harness(derive, (order) => ({
-      deleteIdentityX25519: () => {
-        order.push("x25519-deleted");
-        throw new Error("IndexedDB unavailable");
-      },
-    }));
-
-    await expect(
-      restoreIdentityFromMnemonicWith(fake.effects, KAT_MNEMONIC),
-    ).rejects.toBeInstanceOf(AggregateError);
-
-    // The new key is not written while the old identity's key survives.
-    expect(fake.order).toEqual([
-      "derive",
-      "exclusive-enter",
-      "x25519-deleted",
-      "exclusive-exit",
-    ]);
-    expect(fake.stored.ed25519.publicKey).toBe("old".padEnd(64, "0"));
   });
 });
 

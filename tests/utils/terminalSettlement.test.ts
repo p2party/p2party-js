@@ -34,13 +34,9 @@ describe("fail-closed terminal settlement", () => {
   });
 
   test("each identity deletion failure still permits every delete", async () => {
-    for (const failingDelete of ["x25519", "ed25519", "derivation"]) {
+    for (const failingDelete of ["ed25519", "derivation"]) {
       const order: string[] = [];
       const settling = runIdentityPurgeSettlement({
-        deleteIdentityX25519: () => {
-          order.push("x25519");
-          if (failingDelete === "x25519") throw new Error("x25519 delete");
-        },
         deleteIdentityEd25519: () => {
           order.push("ed25519");
           if (failingDelete === "ed25519") throw new Error("ed25519 delete");
@@ -54,7 +50,6 @@ describe("fail-closed terminal settlement", () => {
 
       await expect(settling).rejects.toBeInstanceOf(AggregateError);
       expect(order).toEqual([
-        "x25519",
         "ed25519",
         // The provenance flag describes the key that was just purged; leaving
         // it behind would let a fresh random identity inherit the claim that

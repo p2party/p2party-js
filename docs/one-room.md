@@ -6,7 +6,7 @@ There is one kind of room, and its members keep it. A room has several doors, an
 
 ## 1. What this builds on (verified on 5 December)
 
-- **Words to keys** (SDK `src/namedRoom.ts`): a two-word name and four PIN words, with an optional fifth check word. Argon2id (64 MiB, two passes) is salted by the name, then HKDF-SHA-512 gives `capability` and `pin`.
+- **Words to keys** (SDK `src/oneRoomKeys.ts`, formerly `src/namedRoom.ts`): a two-word name and four PIN words, with an optional fifth check word. Argon2id (64 MiB, two passes) is salted by the name, then HKDF-SHA-512 gives `capability` and `pin`.
 - **Locator** (SDK `src/utils/roomLocator.ts`): the 64-byte SHA-512 of the capability, the only room value an operator sees.
 - **PAKE** (SDK `handshakeCore.ts`): CPace inside the 3DH + ML-KEM handshake. `session.ts:270` runs it over any transport with `mode: "pin"`.
 - **Online-guess limiter** (SDK `roomPinAttempts.ts`): 30 failures per 5 minutes.

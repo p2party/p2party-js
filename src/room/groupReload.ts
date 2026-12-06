@@ -55,7 +55,6 @@ type TabHandoff = {
   recovery: boolean;
   lookup: boolean;
   inviterOnly: boolean;
-  namedRoom: boolean;
 };
 /** A member's room, as its tab left it. */
 export type GroupHandoff = TabHandoff & { state: GroupCheckpoint };

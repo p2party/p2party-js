@@ -1699,14 +1699,6 @@ export const restoreSession = async (
   }
 };
 
-// Store-free entry for deriving a named invitation inside a dedicated worker.
-export {
-  deriveNamedRoom,
-  normalizeNamedRoomName,
-  generateNamedRoomName,
-  createNamedRoom,
-  generateNamedRoomPin,
-} from "./namedRoom";
 export {
   ONE_ROOM_KEY_DOMAIN,
   createOneRoomDoor,

@@ -25,7 +25,7 @@ describe("database client after the worker fails", () => {
   test("a pending call rejects with DatabaseWorkerError when the worker fails", async () => {
     const { port, posted } = fakeWorker();
     const client = createDatabaseClient(port, true);
-    const call = client.call("getAllDBUniqueRooms", []);
+    const call = client.call("getIdentityDerivation", []);
     expect(posted).toHaveLength(1);
     port.onerror!({ message: "injected crash" } as ErrorEvent);
     await expect(call).rejects.toBeInstanceOf(DatabaseWorkerError);
@@ -36,7 +36,7 @@ describe("database client after the worker fails", () => {
     const client = createDatabaseClient(port, true);
     port.onerror!({ message: "injected crash" } as ErrorEvent);
     // Nothing is posted to the dead worker; the call does not hang.
-    const later = client.call("getAllDBUniqueRooms", []);
+    const later = client.call("getIdentityDerivation", []);
     expect(posted).toHaveLength(0);
     await expect(later).rejects.toBeInstanceOf(DatabaseWorkerError);
     await expect(later).rejects.toThrow("injected crash");
@@ -45,12 +45,12 @@ describe("database client after the worker fails", () => {
   test("an unreadable reply fails the pending calls but not later ones", async () => {
     const { port, posted } = fakeWorker();
     const client = createDatabaseClient(port, true);
-    const pending = client.call("getAllDBUniqueRooms", []);
+    const pending = client.call("getIdentityDerivation", []);
     port.onmessageerror!({} as MessageEvent);
     await expect(pending).rejects.toBeInstanceOf(DatabaseWorkerError);
-    const later = client.call("getAllDBUniqueRooms", []);
+    const later = client.call("getIdentityDerivation", []);
     expect(posted).toHaveLength(2);
-    port.onmessage!({ data: { id: 2, result: [] } } as MessageEvent);
-    expect(await later).toEqual([]);
+    port.onmessage!({ data: { id: 2, result: "mnemonic" } } as MessageEvent);
+    expect(await later).toBe("mnemonic");
   });
 });

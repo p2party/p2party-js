@@ -1,5 +1,7 @@
 # The blind rendezvous two-store prototype
 
+> Historical record. The named rooms, signaling protocol 7, and the main entry's connection, message, address-book and Redux API this document mentions were removed in 0.24.0-room.7. The current entry points are in [Getting started](getting-started.md).
+
 The measurements and wire examples below describe the historical prototype. SDK 0.20.0 uses blind invitations with a `v4.` fragment, crypto suite 2 and `prototype-v2` store routes. Its fixed-width commitments are the first 32 bytes of SHA-512. The release changelog records the cutover. [SDK changelog](../CHANGELOG.md#0200)
 
 Date: 2026-09-08. Status: **flagged internal prototype**, outside the package

@@ -1,5 +1,7 @@
 # p2party — Related Work & Prior-Art / Novelty Assessment
 
+> Historical record. The named rooms, signaling protocol 7, and the main entry's connection, message, address-book and Redux API this document mentions were removed in 0.24.0-room.7. The current entry points are in [Getting started](getting-started.md).
+
 _Honest source material for an applied/systems cryptography paper. Not marketing. Its job is to decide what the paper may legitimately claim, cite the closest prior art for each claim, and concede where a claim is already done._
 
 _This is the **unified** memo: the original topical prior-art pass merged with a venue-targeted supplement whose flagship-venue hits were confirmed venue+year against DBLP and IACR ePrint. Where a work appeared in both passes it is stated once, with the venue-confirmed attribution. See the note at the head of §6._

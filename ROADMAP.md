@@ -49,74 +49,34 @@ EVM execution and mainnet monetary rules remain separate design work. [Testnet g
   not an XOR, and it is deliberately not X-Wing: see the comment and
   `hybridKdfDomain` in `src/handlers/handshakeCore.ts`. Three chained
   confirmation flights and a per-edge Double Ratchet follow;
-- session-scoped Ed25519 identity anchoring — an edge authenticates against
-  the Ed25519 key the signaling roster supplied for that session
-  (`handleWebSocketMessage.ts` copies `message.peers[i].publicKey` into
-  `peerPublicKey`, and the handshake reads it back as
-  `epc.withPeerPublicKey`). The SDK has no automatic trust-on-first-use store.
-  Rooms can opt into the address book with `onlyAllowConnectionsFromAddressBook`.
-  After the peer proves its Ed25519 key, the handshake checks that key against
-  the room's admission rules;
+- identity anchoring — a session authenticates its peer against the identity
+  key the caller supplies (`peerIdentityEd25519PublicKey` in
+  `p2party/session`). The SDK has no automatic trust-on-first-use store;
 - sparse post-quantum healing — the OFFER/ADVANCE/ACK epoch exchange, with
   persist-before-dispatch and application traffic blocked mid-exchange;
-- room-wide scheduled timing cover — policy-pinned cadence, lanes, and frames
-  per cell, emitted whether or not there is data to send;
-- reliable transfer — authenticated receipts, selective retries and a bounded
-  durable sender outbox. Prepared sends survive page reloads in the same browser
-  storage and identity; abandoned preparation does not. Per-recipient outcomes,
-  fenced ownership and explicit pause/cancel semantics preserve recovery while
-  limiting storage and retries. `MAX_MESSAGE_SIZE` enforces a 10 GiB ceiling,
-  an enforced limit rather than a demonstrated transfer size;
+- rooms kept by their members (`p2party/room`): every text and file sealed for
+  one recipient, every file chunk checked against its author's signed root,
+  and a words-and-PIN door on a signaling server that speaks protocol 8 (see
+  [design and wire](docs/one-room.md));
 - a store-free `p2party/session` API for non-browser transports.
-
-One caveat belongs here rather than in a footnote. The post-connect DTLS
-fingerprint tripwire — comparing the live certificate from `getStats()` against
-the fingerprint in the SDP — is **skipped** on engines that report no
-`transport` or `certificate` statistics, which today means Firefox
-(`src/handlers/handleHandshake.ts`). The library warns once per session and
-continues. What survives there is the transcript binding: both SDP fingerprints
-are authenticated inside the handshake, so a rewritten SDP still produces a
-transcript both peers reject. What is lost is the narrower check that the DTLS
-transport terminates on the certificate the SDP advertised.
 
 ## Near term
 
 ### Known open, in priority order
 
-1. **Device and network coverage.** Exercise recovery and storage limits on
-   physical devices and across independent networks. The public TURN run
-   verified a 32 KiB file and a message. Large files, prolonged suspension and latency on
-   those paths still need measurement. Android 17 LAN permission grant,
-   denial and relay fallback are next for the web client's native shell.
-   [Native verification](https://p2party.com/blog/rooms-after-signaling-v5)
+1. **Device and network coverage.** The rooms' browser suites run on one
+   machine, over loopback. Rooms still need runs on physical devices and
+   across independent networks: phones on mobile networks, the Linux network
+   lab's rows, large files and long suspensions.
 
-2. **Existing limits.** Import cycles, unexecuted ProVerif verification and
-   Firefox's missing post-connect certificate statistics remain. Recovery
-   latency outside the measured loopback scenarios is not established.
+2. **Existing limits.** ProVerif verification of the handshake has not been
+   run. Recovery latency outside the measured loopback scenarios is not
+   established.
 
-C6, C9/C11, C10 and selective scheduled receipts are implemented in the current SDK.
-Their acceptance tests and explicit limits are tracked in the
-[browser report](docs/e2e/README.md). No general sublinear system cost is claimed:
-ACK membership checks are constant-time, but snapshot size, staged-index scans
-and fixed cover traffic still scale with their respective inputs.
-
-**Close the verification gaps.** The local protocol-5 browser harness now
-checks wrong PINs, corrected entry and persisted PIN backoff. Packet-trace
-indistinguishability at n > 2 and cover behaviour across a wide-area network
-remain open.
-
-The named-room recovery harness (`docs/e2e/desync/`) was removed with the
-named rooms in 0.24.0-room.7; it and its results are in the history before
-commit `c31d5a4`.
-
-The historical responder-transfer case took roughly 37 seconds to reconverge.
-The rebind authentication deadline now rebuilds an association that cannot
-complete its new handshake. In the current responder-freeze 8 MiB arm,
-mutual authentication returned at 12.023 seconds and bidirectional delivery
-verification completed at 15.497 seconds; the transfer was byte-exact and the
-sender reported delivery. These are measurements, not a general network bound.
-The new mesh scenario covers three browser peers on loopback. It does not
-establish traffic-analysis resistance or recovery bounds on real networks.
+The named-room recovery harness (`docs/e2e/desync/`), its measurements, and
+the named rooms' scheduled cover and durable outbox were removed with the
+named rooms in 0.24.0-room.7; they and their results are in the history
+before commit `c31d5a4`.
 
 **Independent security audit.** The protocol has had no third-party review.
 This is the single most valuable thing that could happen to the project, and
@@ -149,9 +109,11 @@ shipped design does expose to the signaling operator is stated plainly in the
 [security boundary](docs/protocol-v4-security.md) rather than listed here as
 though it were a defect.
 
-**Server-blind rendezvous.** The signaling operator sees a stable SHA-512
-room locator, membership and timing. In the shipped client, the `opaque` and `blind` rendezvous modes exist in the policy codec
-but are rejected by `connect()`. Making them real means answering DP5's
+**Server-blind rendezvous.** A room's private introduction runs through two
+blind stores, and a door's signaling operator sees the door's SHA-512
+locator, its holders' sockets and the timing of knocks
+([what each party learns](docs/one-room.md#9-what-each-party-learns)).
+Hiding presence and timing from the operators too means answering DP5's
 private-presence design, _Private Signaling_ (USENIX Security 2022), and Tor's
 onion rendezvous protocol, plus deciding whether Oblivious HTTP (RFC 9458) and
 Privacy Pass (RFC 9576) can carry the introduction without reintroducing a
@@ -166,12 +128,9 @@ alongside the spec but is not published in this repository.
 It also has code. `src/blindRendezvous/` holds 31 modules and roughly 21,000
 lines with 29 test files behind them — the operation codec, admission policy,
 presence projection, carrier envelope and derivations. None of it is exported
-from `src/index.ts`, nothing outside that directory imports it, and
-`src/utils/roomConnectAdmission.ts` still throws
-`"Private rendezvous room connections are not wired yet"` for any
-`rendezvousMode` other than `legacy-signaling`. So: implemented components,
-unwired, held behind the spec's own release gates rather than behind missing
-code.
+from `src/index.ts`, and the package uses one helper of it, a bounded body
+reader (`boundedWindowBytes`). So: implemented components, unwired, held
+behind the spec's own release gates rather than behind missing code.
 
 Since September 2026 those components have also been shown to fit together. A
 flagged prototype in a further directory, `src/blindRendezvous/prototype/`, runs

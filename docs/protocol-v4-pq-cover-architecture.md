@@ -1,5 +1,7 @@
 # Protocol v4: sparse PQ healing and scheduled cover
 
+> Historical record. The named rooms, signaling protocol 7, and the main entry's connection, message, address-book and Redux API this document mentions were removed in 0.24.0-room.7. The current entry points are in [Getting started](getting-started.md).
+
 **Status:** accepted for implementation, 2026-07-24  
 **Scope:** p2party-js pairwise edges inside the existing n-peer WebRTC mesh  
 **Compatibility:** clean wire/session break; protocol v3 peers and persisted v3

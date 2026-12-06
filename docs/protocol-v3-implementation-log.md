@@ -1,5 +1,7 @@
 # p2party protocol-v3 — Implementation Log
 
+> Historical record. The named rooms, signaling protocol 7, and the main entry's connection, message, address-book and Redux API this document mentions were removed in 0.24.0-room.7. The current entry points are in [Getting started](getting-started.md).
+
 > A living, stage-by-stage record of building protocol-v3 (PACE + Double Ratchet)
 > on top of the offensive-cryptography transport. Source material for the paper
 > and the p2party.com "road to today" blog series. Updated at each stage boundary;

@@ -7,7 +7,7 @@ There is one kind of room, and its members keep it. A room has several doors, an
 ## 1. What this builds on (verified on 5 December)
 
 - **Words to keys** (SDK `src/oneRoomKeys.ts`, formerly `src/namedRoom.ts`): a two-word name and four PIN words, with an optional fifth check word. Argon2id (64 MiB, two passes) is salted by the name, then HKDF-SHA-512 gives `capability` and `pin`.
-- **Locator** (SDK `src/utils/roomLocator.ts`): the 64-byte SHA-512 of the capability, the only room value an operator sees.
+- **Locator** (SDK `src/oneRoomKeys.ts`, formerly `src/utils/roomLocator.ts`): the 64-byte SHA-512 of the capability, the only room value an operator sees.
 - **PAKE** (SDK `handshakeCore.ts`): CPace inside the 3DH + ML-KEM handshake. `session.ts:270` runs it over any transport with `mode: "pin"`.
 - **Online-guess limiter** (SDK `roomPinAttempts.ts`): 30 failures per 5 minutes.
 - **Directory** (SDK `directory.ts`): signed descriptors and `pick`.
@@ -74,7 +74,7 @@ All of it lives in the memory of the worker that holds the socket:
 
 There is no member list, no `Peer`, `Room` or membership row for door sessions, and no locator in any log. Relay grants keep their existing PostgreSQL rows for 900 s. A door session's grant principal is `HMAC-SHA-512(process key, locator)`.
 
-Sibling workers announce `["o", locator]` and `["c", locator]` over the existing sibling link (`src/siblings.ts`), and forward knocks and frames to the holder's worker as they forward relayed frames today. A dead worker's doors vanish; their holders reopen them (section 5). One origin served by several hosts is out of scope (open question 9).
+Sibling workers announce `["o", locator]` and `["c", locator]` over the existing sibling link (p2party-server `src/siblings.ts`), and forward knocks and frames to the holder's worker as they forward relayed frames today. A dead worker's doors vanish; their holders reopen them (section 5). One origin served by several hosts is out of scope (open question 9).
 
 ## 3. Arrival
 

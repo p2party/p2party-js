@@ -6,12 +6,26 @@
 
 # p2party
 
-From **Start a blind chat** on the homepage, send one private invitation using the hosted pair or supply two store addresses. The SDK checks both signed profiles and lets the browsers join in either order. Local encrypted exchanges with delayed joins passed in Chromium, Firefox and WebKit. Two Chromium browsers using separate durable stores exchanged verified messages in **815–920 ms** across four local runs with the compact profile. Each store scan fell from 1,380,336 bytes to **141,296 bytes** per peer. At a simulated 20 Mbit/s, the 145 ms schedule missed read deadlines. A 500 ms interval passed. [Open a blind chat](https://p2party.com/blind-chat/) · [Run the one-tab trial](https://p2party.com/blind-chat/demo/) · [Timing study, earlier research and limits](examples/browser-rendezvous/compact-profile.md)
+The p2party SDK is three things and nothing else:
+
+- **`p2party`**: the account identity this browser keeps in IndexedDB, its
+  recovery phrase, and the purges that delete it and everything else the
+  library stores. It opens no connection.
+- **`p2party/room`**: rooms kept by their members, entered by an invitation
+  link or by two words and a PIN at a door a member holds.
+- **`p2party/session`**: the protocol-v4 handshake, Double Ratchet and message
+  cryptography on their own, for any transport.
+
+Two small helpers ship beside them: `p2party/room-words` (the room words
+list) and `p2party/contact-verifier` (the contact signature verifier). The
+named rooms of 0.23.0, with their WebRTC mesh, Redux store, durable outbox and
+the main entry's connection, message and address-book calls, are removed in
+0.24.0-room.7.
 
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-Rooms (`p2party/room`) use signaling protocol **8** and peer wire protocol **4**. The named rooms of 0.23.0, which used signaling protocol 7, are removed in 0.24.0-room.7: signaling server 0.13.0 refuses protocol 7.
+Rooms use signaling protocol **8** and peer wire protocol **4**. Signaling server 0.13.0 refuses protocol 7, which the named rooms used.
 [Web client](https://p2party.com) · [Web client source](https://github.com/p2party/p2party.com) · [Signaling server source](https://github.com/p2party/p2party-server) · [Signaling health](https://signaling.p2party.com/health) · [Release verification](docs/e2e/README.md)
 
 Independent security review remains open. [Release notes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
@@ -27,7 +41,7 @@ Applications with a peer-coordinated group can send attachments and voice record
 
 Peer-hosted groups can encrypt each message end to end with `createGroupEnvelopes` from `p2party/session`. Each recipient gets a fresh X25519 + ML-KEM-1024 + HQC-5 secret for every message under a single-use prekey it advertised, so a forwarding member that is not a recipient cannot read what it relays. The envelope provides confidentiality and binds each capsule to the sender digest, the recipient, the prekey's generation and identifier and the message ID. It does not authenticate the sender or the body: sign the plaintext and verify that signature after opening, before using the data. Detecting a truncated multi-part message is also the caller's job, for example with a hash of the whole object. A relay that knows a recipient's public prekeys can spend them with bogus capsules; that amounts to dropping the messages, and the caller's re-seal path recovers. [Group envelopes](docs/session-api.md#end-to-end-group-envelopes)
 
-**Pre-release 0.24.0-room.1** adds `p2party/room`, the room its members keep, and its words-and-PIN door: a member holds the door on a signaling server that speaks protocol 8, which keeps that member's socket and never the member list, and an arrival types two words and a PIN to be admitted by the room. Every text and file is sealed for one recipient alone, and every file chunk is checked against its author's signed root. The pre-release is not on npm; the stable install below stays 0.23.0. [Room API](docs/room-api.md) · [Design and wire](docs/one-room.md)
+**Pre-release 0.24.0-room.7.** In `p2party/room` a member holds the door on a signaling server that speaks protocol 8, which keeps that member's socket and never the member list, and an arrival types two words and a PIN to be admitted by the room. Every text and file is sealed for one recipient alone, and every file chunk is checked against its author's signed root. The pre-release is not on npm; the stable install below stays 0.23.0. [Release notes](CHANGELOG.md) · [Room API](docs/room-api.md) · [Design and wire](docs/one-room.md)
 
 ## What is shipped
 
@@ -52,6 +66,8 @@ Peer-hosted groups can encrypt each message end to end with `createGroupEnvelope
   [Back up and restore your identity](#back-up-and-restore-your-identity).
 
 A private group uses the SDK’s MLKEM768-X25519 hybrid KEM to introduce a guest. Ed25519 authenticates the peer. See the [deployed handshake and native HQC comparison](examples/browser-rendezvous/README.md#which-algorithms-protect-the-introduction).
+
+From **Start a blind chat** on the homepage, send one private invitation using the hosted pair or supply two store addresses. The SDK checks both signed profiles and lets the browsers join in either order. Local encrypted exchanges with delayed joins passed in Chromium, Firefox and WebKit. Two Chromium browsers using separate durable stores exchanged verified messages in **815–920 ms** across four local runs with the compact profile. Each store scan fell from 1,380,336 bytes to **141,296 bytes** per peer. At a simulated 20 Mbit/s, the 145 ms schedule missed read deadlines. A 500 ms interval passed. [Open a blind chat](https://p2party.com/blind-chat/) · [Run the one-tab trial](https://p2party.com/blind-chat/demo/) · [Timing study, earlier research and limits](examples/browser-rendezvous/compact-profile.md)
 
 The separate local two-store prototype offers an experimental append
 schedule for slower reads. Its study includes paired timings and the

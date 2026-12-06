@@ -1,5 +1,7 @@
 # p2party Protocol-Evolution Decision Log
 
+> Historical record. The named rooms, signaling protocol 7, and the main entry's connection, message, address-book and Redux API this document mentions were removed in 0.24.0-room.7. The current entry points are in [Getting started](getting-started.md).
+
 _A structured record of the design dilemmas the p2party wire protocol has faced on the road to protocol-v3. Dual-register: each entry carries a precise one-liner for the paper's "Design Rationale" section and, where the difficulty earns it, a sentence of narrative color for the blog's "road of hard choices." Depth is proportional to difficulty — the obvious calls are one-liners; the genuinely hard ones (the unrealizable nonce, the atomic signature drop, the ratchet commit-before-auth desync, the DTLS fail-open, D1, D2, and the future Kemeleon obstacle) get the full tension/options/reasoning treatment. Every claim is anchored to a commit or a section of `docs/design-decisions-and-security-findings.md`, `docs/protocol-v3-implementation-log.md`, the protocol-v3 design spec / plan under `docs/superpowers/`, the Stage-4 SDD task reports under `.superpowers/sdd/`, or `docs/paper-prior-art-and-related-work.md`. Where the artifacts record no debate, none is asserted._
 
 ---

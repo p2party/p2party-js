@@ -65,16 +65,17 @@ The server speaks protocol 8 only. Every frame is JSON and carries `protocolVers
 
 ### 2.3 What the server stores, and for how long
 
-All of it lives in the memory of the worker that holds the socket:
+Door state is in three UNLOGGED PostgreSQL tables (p2party-server `src/door/store.ts`; its README, "What the server stores"), which reach no WAL, replica or base backup, and which crash recovery empties. None holds a locator: a door is keyed by `HMAC-SHA-512(day key, locator)`, the day key derived from `DOOR_TAG_SECRET` and the UTC day, and rows of an earlier day are swept.
 
-- **Door:** `locator → {socket, doorKey, since}`, while the holder's socket is open.
-- **Grace:** after that socket closes, `locator → doorKey` for 120 s, then nothing.
-- **Knock:** `knockId → {two sockets, counters}`, until `doorEnd`, until a socket closes, or for 60 s.
+- **Door:** `tag → {holder's worker, host and socket, doorKey, since}`, renewed every 5 s by the holder's worker while its socket is open.
+- **Grace:** after that socket closes, or its worker stops renewing the row, `tag → doorKey` for 120 s, then nothing.
+- **Knock:** `knockId → {door, the arrival's worker and socket, open or accepted}`, until `doorEnd`, until a socket closes, or for 60 s.
+- **Signal:** a knock or frame for a worker on another host, until that worker drains it, at most 60 s.
 - **Admission buckets:** the existing per-source buckets (least recently used dropped).
 
-There is no member list, no `Peer`, `Room` or membership row for door sessions, and no locator in any log. Relay grants keep their existing PostgreSQL rows for 900 s. A door session's grant principal is `HMAC-SHA-512(process key, locator)`.
+An admitted arrival is in no table: its worker remembers the admission with the arrival's socket and forgets it when the socket closes. There is no member list, no `Peer`, `Room` or membership row for door sessions, and no locator in any table or log. Relay grants keep their existing PostgreSQL rows for 900 s. A door session's grant principal is an Ed25519 account key the worker draws, and keeps in memory only, for each door socket when it first asks for a grant (`DoorRelayAccount`, p2party-server `src/door/relayIssuer.ts`): the grant rows hold only `SHA-512("p2party/relay/account/v2\0" ‖ hex(public key))`, which names no door, locator, tag or address.
 
-Sibling workers announce `["o", locator]` and `["c", locator]` over the existing sibling link (p2party-server `src/siblings.ts`), and forward knocks and frames to the holder's worker as they forward relayed frames today. A dead worker's doors vanish; their holders reopen them (section 5). One origin served by several hosts is out of scope (open question 9).
+Workers forward knocks and frames to the holder's worker: a sibling on the same host over the sibling link (p2party-server `src/siblings.ts`), in order; a worker on another host, or a sibling whose link is down, through a `DoorSignal` row and a notification on its own channel. A worker that dies stops renewing its doors' rows, which turn into graces; their holders reopen them (section 5).
 
 ## 3. Arrival
 
@@ -526,6 +527,7 @@ Measured in Chromium 159 on an Apple M2 Max (`tests/browser/roomRelay.browser.mj
 - A link that may not use a relay checks its selected pair when it is up and from time to time after. Either of two rules closes the link, and the room links again or, failing that, the member reaches the others through the coordinator's forwarding: a relayed candidate at either end; or a remote address the browser shows that is an operator's relay address this browser knows (from a grant it was given, the relay role's `addresses` in the signed directory, or an address its relay URLs give literally), whatever type the peer claimed for it. Addresses compare in one form (`canonicalIp`); a relay named by a host name gives no address, since a browser cannot resolve names. A peer-reflexive remote is accepted: Chromium shows no address for one, and a member on the same network (whose browser names its addresses by mDNS name, as Chromium does by default) or behind a carrier's endpoint-dependent NAT reaches the other end just so. Until 0.24.0-room.7 such a remote closed the link, which closed every link on one network (`tests/browser/roomMdns.browser.mjs`, now pass/fail for both mDNS shapes) and would have closed mobile links.
 
 **What R1 holds, and its limit.** A member that came in privately never asks the door's operator for a relay or a lookup, never selects a path through a relay of its own, and never selects a path to an address an operator publishes as a relay address (`roles.relay.addresses`: one to four distinct IPs, IPv4 in dotted decimal, IPv6 in lower-case RFC 5952 form, no brackets, zone or IPv4-mapped form; `relayAddresses` in `directory.ts` is the one validator). A malicious member it links to directly learns its address anyway, and could route its own end through an operator's relay to show that address to the operator: the browser cannot see it, since the relay then appears as a peer-reflexive remote with no address. The later backstop is server-side: per-grant peer scoping in coturn (a patch, not yet built).
+
 - A member that knows the door's words also keeps out the operators of the three instances that rank first for its locator, since a holder probes them.
 - Applications pass `door.instances` to every room, including rooms entered by link: without the signed directory a member that must keep an operator out uses no lookup server at all.
 

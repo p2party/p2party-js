@@ -17,7 +17,15 @@
 //   indirect `import()` that stops a browser bundler from resolving it.
 // - `assets`, and the hand-written declarations of src/, are copied from
 //   src/ to lib/ beside the bundle.
-import { copyFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+// - P2PARTY_OUTPUT_DIR writes elsewhere than lib/: the release builds into a
+//   fresh staging tree. The output folder is emptied first.
+import {
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import path from "node:path";
 import commonjs from "@rollup/plugin-commonjs";
 import json from "@rollup/plugin-json";
@@ -29,6 +37,9 @@ import typescript from "@rollup/plugin-typescript";
 const isDist = process.env.NODE_ENV === "production";
 const dir = process.env.P2PARTY_OUTPUT_DIR ?? "lib";
 const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+// The output is built from nothing, so a file whose source is gone does not
+// linger in lib/ and ship.
+rmSync(dir, { recursive: true, force: true });
 
 /** Another package, a Node built-in or the CommonJS `module` the WASM glue
  * names: imported, never bundled. */
@@ -135,6 +146,9 @@ export const packageConfig = ({
       dir,
       format: "es",
       sourcemap: !isDist,
+      // `with { type: "json" }`, as written: Node 26 refuses the older
+      // `assert` form rollup writes by default.
+      importAttributesKey: "with",
       ...(preserveModules
         ? {
             // One output file per source module, so an application's bundler

@@ -32,10 +32,7 @@ npm 12 installs a URL only when `allow-remote` allows it. Every application, and
 
 ```ini
 allow-remote=root
-@p2party:registry=https://p2party-has-no-registry.invalid/
 ```
-
-No `@p2party` package is on the npm registry, and the second line keeps npm from looking for one there. When a name is not satisfied by a release URL or, in this repository, by a workspace (a workspace that names another at a version that workspace is not), npm would otherwise fetch `@p2party/<name>` from `registry.npmjs.org`, where anyone may have published that name. With the line, the address never resolves (`.invalid` is reserved, RFC 6761) and the install fails: `npm install --offline` reports `ENOTCACHED` for `https://p2party-has-no-registry.invalid/@p2party%2f<name>`, online `ENOTFOUND` (`tests/scripts/npmrc.test.ts`).
 
 With `root`, npm installs a URL only when the project's own `package.json` lists it. A URL that arrives through another package (the site's `@p2party/rooms` names `@p2party/session`) is installed only if the application lists the same URL itself; otherwise npm stops with `EALLOWREMOTE`. So an application lists every `@p2party` package it receives, by the exact URL each package names. npm then installs one copy of each and records the URL and its SHA-512 in the lock file. Each package README lists the URLs it needs.
 

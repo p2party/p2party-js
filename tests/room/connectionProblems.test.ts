@@ -18,7 +18,10 @@ import {
   IntroductionError,
   LinkTooOld,
   problemOf,
+  roomStepWords,
 } from "../../src/room/connectionProblems";
+import { DoorKnockEnded } from "../../src/room/doorSignaling";
+import { DoorSuiteUnknown } from "../../src/room/rollingGroupRecords";
 import {
   admitThroughCarrier,
   enterThroughDoor,
@@ -239,4 +242,35 @@ describe("no dead ends at the door", () => {
     expect(knocks.count).toBe(1);
     expect(steps.some(([step]) => step === "retrying")).toBe(false);
   }, 30_000);
+
+  test("no phrase a page shows names the mechanism", () => {
+    const mechanism = /door|coordinator|operator|stun|turn/iu;
+    const shown = [
+      ...Object.values(connectionProblemWords),
+      ...Object.values(roomStepWords),
+      ...[
+        new DoorAbsent(),
+        new DoorPinRefused(),
+        new DoorSquatted(),
+        new DoorCoordinatorUnproven(),
+        new DoorNotCurrent(),
+        new LinkTooOld(),
+        new DoorSuiteUnknown(),
+        Error("door operator coordinator STUN TURN"),
+      ].map((error) => describeProblem(error).message),
+      ...(
+        ["absent", "refused", "busy", "busy-server", "done", "gone"] as const
+      ).map((reason) => new DoorKnockEnded(reason).message),
+    ];
+    for (const phrase of shown) expect(phrase).not.toMatch(mechanism);
+    expect(describeProblem(new DoorSuiteUnknown())).toEqual({
+      problem: "door-suite",
+      message: connectionProblemWords["door-suite"],
+      retry: false,
+    });
+    // A step's words come from the table: no module words one itself.
+    for (const [file, source] of Object.entries(sources))
+      for (const [call] of source.matchAll(/onStep\?\.\([^;]*?"[A-Z][^"]*"/gu))
+        throw new Error(`${file} words a step itself: ${call}`);
+  });
 });

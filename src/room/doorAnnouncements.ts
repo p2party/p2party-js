@@ -283,36 +283,55 @@ export class DoorOperators {
   }
   /**
    * An origin named as the door's: verified against the signed directory,
-   * or pending until it is. True when the set changed.
+   * or pending until it is. Verified, every origin of that operator's key
+   * served it: an operator may list its stores, signaling and lookup
+   * servers at separate origins. True when the set changed.
    */
   servedAt(origin: string, directory?: readonly DoorInstance[]) {
-    if (!origin || this.served.has(origin)) return false;
+    if (!origin) return false;
     if (!directory) {
-      if (this.pending.has(origin)) return false;
+      if (this.served.has(origin) || this.pending.has(origin)) return false;
       this.pending.add(origin);
       return true;
     }
-    const entry = directory.find((i) => i.origin === origin);
     this.pending.delete(origin);
-    if (!entry) return false;
-    this.served.set(origin, operatorHosts(entry));
-    return true;
+    const key = directory.find((i) => i.origin === origin)?.operator.key;
+    if (key === undefined) return false;
+    let changed = false;
+    for (const entry of directory)
+      if (entry.operator.key === key && !this.served.has(entry.origin)) {
+        this.served.set(entry.origin, operatorHosts(entry));
+        changed = true;
+      }
+    return changed;
   }
   /** Settle every pending origin against the signed directory, and after
    * a damaged restore, count every signal operator it lists. */
   verify(directory: readonly DoorInstance[]) {
     for (const origin of [...this.pending]) this.servedAt(origin, directory);
+    for (const origin of [...this.contacted])
+      this.contactedAt(origin, directory);
     if (!this.incomplete) return;
     for (const entry of directory)
       if (entry.roles.signal && !this.served.has(entry.origin))
         this.served.set(entry.origin, operatorHosts(entry));
     this.incomplete = false;
   }
-  /** This browser entered through, or held the door at, this origin. */
-  contactedAt(origin: string) {
-    if (!origin || this.contacted.has(origin)) return false;
+  /**
+   * This browser reached the operator at this origin for this room: it
+   * entered through it (its stores or its door), or held the door there.
+   * With the signed directory, every origin of that operator's key counts:
+   * the operator already saw this browser. True when the set changed.
+   */
+  contactedAt(origin: string, directory?: readonly DoorInstance[]) {
+    if (!origin) return false;
+    const before = this.contacted.size;
     this.contacted.add(origin);
-    return true;
+    const key = directory?.find((i) => i.origin === origin)?.operator.key;
+    if (key !== undefined)
+      for (const instance of directory!)
+        if (instance.operator.key === key) this.contacted.add(instance.origin);
+    return this.contacted.size !== before;
   }
   /** Verified origins whose operator this member must not contact. */
   excluded(): Set<string> {

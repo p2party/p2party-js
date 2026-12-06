@@ -18,6 +18,9 @@
  *   source's.
  * - `stale`: of two incomplete files, the one last written 25 hours ago is
  *   removed from OPFS and the reload store at start; the other is kept.
+ * - `closed`: 3 MiB received, short of the first commit, and the room closes
+ *   (its close flushes the receiver) while the page stays. A new receiver
+ *   over the same store asks only for the chunks after those.
  */
 import assert from "node:assert/strict";
 import { openHarness } from "./roomHarness.mjs";
@@ -29,7 +32,7 @@ try {
   const page = await context.newPage();
   await page.goto(harness.origin);
   await page.evaluate(install);
-  for (const [name, run] of Object.entries({ farChunk, resume, stale }))
+  for (const [name, run] of Object.entries({ farChunk, resume, stale, closed }))
     report[name] = await page
       .evaluate(run)
       .catch((error) => ({ error: String(error?.message ?? error) }));
@@ -50,6 +53,10 @@ try {
   assert.deepEqual(old.stale, { id: old.stale.id, record: false, opfs: null });
   assert.equal(old.fresh.record, true);
   assert.ok(old.fresh.opfs > 0);
+
+  const kept = report.closed;
+  assert.ok(kept.received > 0 && kept.received < kept.chunks);
+  assert.deepEqual(kept.missing, [[kept.received, kept.chunks]]);
 } finally {
   await harness.close();
 }
@@ -328,6 +335,37 @@ async function resume() {
     source: await sha512(bytes),
     delivered: after.delivered,
     left: await window.t.opfsBytes(room, id),
+  };
+}
+
+/** Runs in the page: part of a file, kept when its room closes. */
+async function closed() {
+  const { api, author, context, random } = window.t;
+  const room = crypto.randomUUID();
+  const bytes = random(6 * 2 ** 20);
+  const { manifest, levels } = await api.prepareFile(
+    new File([bytes], "closed.bin"),
+    context,
+    author,
+  );
+  const of = (i) =>
+    bytes.subarray(i * manifest.chunk, (i + 1) * manifest.chunk);
+  const storage = window.t.memoryStorage();
+  const received = Math.floor((3 * 2 ** 20) / manifest.chunk);
+  const first = await window.t.seal();
+  const before = window.t.receiver(room, storage).receiver;
+  await window.t.manifest(before, first, manifest);
+  for (let i = 0; i < received; i++)
+    await window.t.chunk(before, first, levels, i, of(i));
+  // What dynamicGroupTransport.ts close() does.
+  await before.flush();
+  const second = await window.t.seal();
+  const after = window.t.receiver(room, storage);
+  await window.t.manifest(after.receiver, second, manifest);
+  return {
+    chunks: manifest.chunks,
+    received,
+    missing: after.frames.find((f) => f.kind === "group-file-have")?.missing,
   };
 }
 

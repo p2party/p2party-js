@@ -5,6 +5,7 @@ export {
   pickForRoom,
   roomInstanceScore,
   readServerDescriptor,
+  relayAddresses,
   type DirectoryRoles,
   type ServerDescriptor,
 } from "./directory";

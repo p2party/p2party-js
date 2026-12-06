@@ -1,4 +1,8 @@
 import "./support/environment";
+import { newGroupEntry } from "../../src/room/groupIntroduction";
+import { hostedStores } from "../../src/room/hostedBlindChat";
+import { linkDoorInstances, linkDoorOrigin } from "../../src/room/linkDoor";
+import type { DoorInstance } from "../../src/room/doorAdmission";
 import { describe, expect, test } from "bun:test";
 import {
   certify,
@@ -390,5 +394,85 @@ describe("door announcements", () => {
       expect(notified).toBe(1);
       loader.close();
     });
+  });
+
+  describe("D26: who reached the link's operator keeps its lookup servers", () => {
+    const [stores] = hostedStores();
+    const operator = { key: "ed25519.p2party" };
+    const other: DoorInstance = {
+      origin: "https://other.example",
+      operator: { key: "ed25519.other" },
+      roles: { lookup: { urls: ["stun:stun.other.example"] } },
+    };
+    const shapes: Record<string, DoorInstance[]> = {
+      // One operator lists its stores, signaling and lookup at one origin.
+      production: [
+        {
+          origin: stores,
+          operator,
+          roles: {
+            signal: { url: "wss://signal.p2party.example/ws" },
+            lookup: { urls: ["stun:stun.p2party.example:3478"] },
+          },
+        },
+        other,
+      ],
+      // The same operator, one origin for each role.
+      split: [
+        { origin: stores, operator, roles: {} },
+        {
+          origin: "https://signal.p2party.example",
+          operator,
+          roles: { signal: { url: "wss://signal.p2party.example/ws" } },
+        },
+        {
+          origin: "https://stun.p2party.example",
+          operator,
+          roles: { lookup: { urls: ["stun:stun.p2party.example:3478"] } },
+        },
+        other,
+      ],
+    };
+    const urls = ["stun:stun.p2party.example:3478", "stun:stun.other.example"];
+    const entry = newGroupEntry("a".repeat(32), "b".repeat(64), true);
+    /** What every member that knows the room's link does (syncLinkDoor). */
+    const knowsLink = (directory: DoorInstance[]) => {
+      const ops = new DoorOperators();
+      ops.servedAt(linkDoorOrigin(entry)!, directory);
+      for (const instance of linkDoorInstances(entry, directory))
+        ops.servedAt(instance.origin, directory);
+      return ops;
+    };
+    for (const [shape, directory] of Object.entries(shapes))
+      test(shape + " directory", () => {
+        expect(linkDoorOrigin(entry)).toBe(stores);
+        expect(linkDoorInstances(entry, directory)).toHaveLength(1);
+        // A member that came through a member, or back through the
+        // members: it never reached the operator, and keeps it out.
+        const forwarded = knowsLink(directory);
+        expect(forwarded.lookup(urls)).toEqual(["stun:stun.other.example"]);
+        // The coordinator serving the link, and a guest whose introduction
+        // ran through the stores (groupIntroduction.ts, meetGroup).
+        const viaStores = knowsLink(directory);
+        viaStores.contactedAt(stores, directory);
+        expect(viaStores.lookup(urls)).toEqual(urls);
+        // A guest the link's door admitted (roomEntry.ts, joinByLink).
+        const viaDoor = knowsLink(directory);
+        for (const instance of linkDoorInstances(entry, directory))
+          viaDoor.contactedAt(instance.origin, directory);
+        expect(viaDoor.lookup(urls)).toEqual(urls);
+        // Reached before the directory came: counted once it does, also
+        // across a reload.
+        const early = new DoorOperators();
+        early.servedAt(stores);
+        early.contactedAt(stores);
+        expect(early.lookup(urls)).toEqual([]);
+        early.verify(directory);
+        expect(early.lookup(urls)).toEqual(urls);
+        const restored = new DoorOperators(
+          JSON.parse(JSON.stringify(early.checkpoint())),
+        );
+        expect(restored.lookup(urls)).toEqual(urls);
+      });
   });
 });

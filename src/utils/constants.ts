@@ -84,6 +84,9 @@ export const DECRYPTED_LEN = CHUNK_PLAINTEXT_LEN;
 export const PROTOCOL_VERSION = 4;
 /** WebSocket signaling is versioned separately from encrypted peer frames. */
 export const SIGNALING_PROTOCOL_VERSION = 7;
+/** The one signaling protocol p2party-server speaks and its descriptor
+ * names: the door's (room/doorSignaling.ts). */
+export const DOOR_PROTOCOL_VERSION = 8;
 export const RELAY_GRANT_PATH = "/service/relay-grant";
 export const FRAME_TYPE_LEN = 1;
 export const FRAME_TYPE_HANDSHAKE = 1;

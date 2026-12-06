@@ -9,13 +9,20 @@ import {
 } from "../../src/room/groupIntroduction";
 import {
   isRollingInvite,
-  isRetiredRollingInvite,
   readRollingInvite,
   readRollingReply,
   rollingInviteLink,
   rollingReplyText,
 } from "../../src/room/rollingGroupInvite";
-import { isPrivateGroupInviteFragment } from "../../src/room/privateGroupInviteRoute";
+import {
+  BLIND_GROUP_INVITE_PREFIX,
+  GROUP_HANDOFF_KEY,
+  forgetRetiredHandoffs,
+  isPrivateGroupInviteFragment,
+  isRetiredRoomLink,
+  peerInviteFragment,
+  privateGroupInviteFragment,
+} from "../../src/room/privateGroupInviteRoute";
 import { ROLLING_VERSION } from "../../src/room/rollingGroupProtocol";
 import type {
   DynamicGroup,
@@ -63,7 +70,7 @@ test("rolling invitations carry the genesis and current head only in the homepag
   expect(isPrivateGroupInviteFragment(url.hash)).toBe(true);
   expect(
     isPrivateGroupInviteFragment("#p2party-private-group-v1.previous"),
-  ).toBe(true);
+  ).toBe(false);
   expect(isPrivateGroupInviteFragment("#unrelated")).toBe(false);
   for (const input of [url.href, url.hash, url.hash.slice(1)]) {
     expect(isRollingInvite(input)).toBe(true);
@@ -83,8 +90,8 @@ test("rolling invitations carry the genesis and current head only in the homepag
 
 test("an older invitation stays on the page and cannot initiate a new group connection", () => {
   const oldLink = rollingInviteLink(invite).replace("-v6.", "-v5.");
-  expect(isPrivateGroupInviteFragment(new URL(oldLink).hash)).toBe(true);
-  expect(isRetiredRollingInvite(oldLink)).toBe(true);
+  expect(isPrivateGroupInviteFragment(new URL(oldLink).hash)).toBe(false);
+  expect(isRetiredRoomLink(oldLink)).toBe(true);
   expect(isRollingInvite(oldLink)).toBe(false);
   expect(() => readRollingInvite(oldLink)).toThrow();
   const answer = rollingReplyText(reply, invite, now);
@@ -161,6 +168,7 @@ test("a selected-operator join can lose its carrier after it answered and must v
     const group = {
       answerInvite: async () => reply,
       trickle: () => undefined,
+      enteredThrough: () => {},
       waitForAdmission: async (
         request: DynamicGroupInvite,
         signal: AbortSignal,
@@ -237,4 +245,84 @@ test("a selected-operator join can lose its carrier after it answered and must v
     "protocol",
   ] as const)
     await meet(mode);
+});
+
+test("this release's labels, and every earlier room link and handoff, recognised as retired", () => {
+  expect(BLIND_GROUP_INVITE_PREFIX).toBe("p2party-group-blind-v5.");
+  expect(GROUP_HANDOFF_KEY).toBe("p2party.groupReload.v4");
+  const current = rollingInviteLink(invite);
+  for (const live of [
+    current,
+    new URL(current).hash,
+    "#p2party-group-blind-v5.abc",
+    "https://p2party.com/#p2party-group-blind-v5.abc",
+    "https://p2party.com/blind-chat/#blind-v4&a",
+    "#unrelated",
+    "",
+    // A words-and-PIN form counts only in a link: bare, it is just text.
+    "v5.abc",
+    "name=abc",
+  ])
+    expect(isRetiredRoomLink(live)).toBe(false);
+  for (const retired of [
+    "#p2party-group-blind-v4.abc",
+    "p2party-group-blind-v1.abc",
+    "https://p2party.com/#p2party-group-blind-v3.abc",
+    "https://p2party.com/r/#p2party-group-blind-v4.abc",
+    " https://p2party.com/#p2party-private-group-v1.abc ",
+    "#p2party-private-group-v5.abc",
+    // The site's words-and-PIN rooms: capability, one device's address, name.
+    "https://p2party.com/r#v5.abc",
+    "https://p2party.com/r/#local.abc",
+    "https://p2party.com/rooms/#name-v3=abc",
+    "#name=abc",
+  ])
+    expect(isRetiredRoomLink(retired)).toBe(true);
+  // Another origin's link names no room of this one.
+  expect(
+    isRetiredRoomLink("https://example.org/#p2party-group-blind-v4.a"),
+  ).toBe(false);
+  const tab = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => tab.get(key) ?? null,
+    removeItem: (key: string) => void tab.delete(key),
+  } as Storage;
+  expect(forgetRetiredHandoffs(() => storage)).toBe(false);
+  tab.set(GROUP_HANDOFF_KEY, "[]");
+  tab.set("p2party.groupReload.v3", "[]");
+  tab.set("p2party.roomReload.v1", "1234");
+  expect(forgetRetiredHandoffs(() => storage)).toBe(true);
+  expect([...tab.keys()]).toEqual([GROUP_HANDOFF_KEY]);
+  expect(forgetRetiredHandoffs(() => storage)).toBe(false);
+  expect(
+    forgetRetiredHandoffs(() => {
+      throw new DOMException("refused", "SecurityError");
+    }),
+  ).toBe(false);
+});
+
+test("a room link opens on the origin's root or on the page an application names", () => {
+  const link = rollingInviteLink(invite);
+  const { hash } = new URL(link);
+  const onPage = link.replace("/#", "/r/#");
+  expect(peerInviteFragment(onPage)).toBeUndefined();
+  expect(peerInviteFragment(onPage, "/r/")).toBe(hash);
+  expect(peerInviteFragment(link, "/r/")).toBe(hash);
+  expect(privateGroupInviteFragment(onPage, "/r/")).toBe(hash);
+  for (const other of [
+    link.replace("/#", "/r#"),
+    link.replace("/#", "/s/#"),
+    link.replace("/#", "/r/?x=1#"),
+  ])
+    expect(peerInviteFragment(other, "/r/")).toBeUndefined();
+  for (const path of [
+    "r/",
+    "//example.org/",
+    "/r/?x",
+    "/r/#x",
+    "/r/../",
+    "https://p2party.com/r/",
+    "",
+  ])
+    expect(() => peerInviteFragment(link, path)).toThrow(TypeError);
 });

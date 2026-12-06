@@ -674,3 +674,16 @@ describe("M2: an incomplete file is not kept forever", () => {
     );
   });
 });
+
+test("a room's close makes what arrived of its files durable", async () => {
+  // The receiver commits on its own only every 8 MiB or so; closing the
+  // room commits the rest (tests/browser/roomFiles.browser.mjs, `closed`).
+  const transport = await Bun.file(
+    new URL("../../src/room/dynamicGroupTransport.ts", import.meta.url),
+  ).text();
+  const close = transport.slice(
+    transport.indexOf("\n  function close() {"),
+    transport.indexOf("\n  }\n", transport.indexOf("\n  function close() {")),
+  );
+  expect(close).toContain("void fileReceiver.flush();");
+});

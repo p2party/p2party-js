@@ -22,6 +22,7 @@ import {
   signGuestReply,
   verifyGuestReply,
   newGroupEntry,
+  meetGroup,
   readGroupEntry,
   recoveryOpeningAllowed,
 } from "../../src/room/groupIntroduction";
@@ -95,9 +96,11 @@ test("a missed window counts once and the slow-link threshold is strictly over 2
 test("a failed direct path stops the current introduction after one guest reservation", async () => {
   const entry = newGroupEntry("a".repeat(32), "b".repeat(64), false);
   entry.authority = { anchor: "", parent: "", verifier: "" };
+  const entered: string[] = [];
   const group = {
     activeIntroduction: () => ({ entry }),
     cancelInvite: () => {},
+    enteredThrough: (origin: string) => entered.push(origin),
   } as unknown as DynamicGroup;
   const seats = { host: checkoutKey(), guest: checkoutKey() };
   const paths: string[] = [];
@@ -129,6 +132,15 @@ test("a failed direct path stops the current introduction after one guest reserv
     ).rejects.toBeInstanceOf(IntroductionError);
     expect(direct).toHaveBeenCalledTimes(2);
     expect(paths).toEqual(["/service/reserve", "/service/pending"]);
+    // R1 (D26): the guest and the member serving the link each reached the
+    // stores of the link's operator, so each counts that operator as
+    // contacted. A member carried back by the others reached none.
+    expect(new Set(entered)).toEqual(new Set([hostedStores()[0]]));
+    const before = entered.length;
+    await expect(
+      meetGroup({ ...options, host: false, membersOnly: true }),
+    ).rejects.toThrow();
+    expect(entered).toHaveLength(before);
   } finally {
     direct.mockRestore();
     gateway.mockRestore();

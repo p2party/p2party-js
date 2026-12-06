@@ -44,7 +44,7 @@ The same entry point exports `solveAdmissionWork(challenge, { signal })`. It ret
 
 `deriveOneRoomDoor(name, pin, { wasmBinary }?)` derives a room door's PIN key, locator and locator commitment from two words and four PIN words, and `createOneRoomDoor(name?, { wasmBinary }?)` issues fresh ones. The locator depends on the PIN. [Room API](room-api.md#the-words-and-pin-door)
 
-`pick(directory, "introduce")` selects up to two origins offering introductions. It prefers different signing keys and sets `sameOperator` when every selected entry uses one key. An operator can control several keys. Other roles default to one result. Pass `{ distinctOperators, prefer }` to change the requested count and origin preference. `readServerDescriptor(value, origin, now?)` verifies an individual descriptor and returns `undefined` when it fails verification.
+`pick(directory, "introduce")` selects up to two origins offering introductions. It prefers different signing keys and sets `sameOperator` when every selected entry uses one key. An operator can control several keys. Other roles default to one result. Pass `{ distinctOperators, prefer }` to change the requested count and origin preference. `readServerDescriptor(value, origin, now?)` verifies an individual descriptor and returns `undefined` when it fails verification. A descriptor names signaling protocol 8, the door's (`DOOR_PROTOCOL_VERSION`), which is the only one p2party-server speaks. Its relay role names the relay's public addresses (`addresses`: one to four distinct IPs, IPv4 in dotted decimal, IPv6 in lower-case RFC 5952 form, with no brackets, zone or IPv4-mapped form); `relayAddresses(value)` is that rule, and a descriptor that breaks it is refused.
 
 ## Confirmed messages and room controls
 

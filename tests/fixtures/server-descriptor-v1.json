@@ -4,11 +4,11 @@
   "operator": {
     "name": "Example operator",
     "contact": "https://alpha.example/contact",
-    "key": "ed25519.GX9rI-FshTLGq8g4-s1ep4m-DHaykgM0A5v6iz02jWE"
+    "key": "ed25519.--IokQGgJBevje1aFuhvR3sICvBxeaRyDwShUgOYS44"
   },
   "software": {
-    "protocol": 7,
-    "version": "0.11.0"
+    "protocol": 8,
+    "version": "0.13.0"
   },
   "roles": {
     "signal": {
@@ -26,10 +26,11 @@
         "turns:turn.alpha.example:55443?transport=tcp"
       ],
       "bytesPerSecond": 32000,
-      "grantSeconds": 900
+      "grantSeconds": 900,
+      "addresses": ["192.0.2.10", "2001:db8::10"]
     }
   },
   "peers": ["https://beta.example"],
   "issuedAt": 1796299200000,
-  "signature": "F9OrjfO0igTj_Q9dB9293A1g2Bw6H76OA9U3Zv_81Aixw1qWQCAG-SARt-JA_Fba6I0SzM_A7hb52B9k6XabAw"
+  "signature": "AYuNsMwPJkw1gaJ379zEBGzaAIdWkN2du21MVkXze6Xvp5H1hjZGr_xpfD2m_L-sJlV4PoUJu4LjUPaS6MZTDQ"
 }

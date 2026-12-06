@@ -698,6 +698,9 @@ export async function createDynamicGroup(
     removalTries = 0;
   const signedLeaves = new Map<string, RollingLeave>();
   const redundant = new WeakSet<DynamicGroupLink>();
+  // Returns run beside a link being set up to the same member until their
+  // handshake proves the key (acceptAnswer, `proven`).
+  const besideLinks = new WeakSet<DynamicGroupLink>();
   let trimTimer: ReturnType<typeof setTimeout> | undefined;
   let leaving: Promise<void> | undefined,
     leaveToken = "";
@@ -723,8 +726,17 @@ export async function createDynamicGroup(
     ? readRecoveryContact(saved?.roomRecovery, view.host, view.anchor)
     : undefined;
   let returningFromCheckpoint = !!saved;
+  // A restored member checks with the others that its head is still the
+  // room's before it acts on it, unless the others alone are no majority:
+  // then nothing was certified while it was away (a room of two).
   let checkingReturnHead =
-    !!saved && !!view && view.members.length + (view.paused?.length ?? 0) > 1;
+    !!saved &&
+    !!view &&
+    view.members.length + (view.paused?.length ?? 0) > 1 &&
+    !(
+      view.members.some((m) => m.identity === self) &&
+      view.members.length - 1 < rollingMajority(view.members.length)
+    );
   let recoveryListener:
     { key: string; controller: AbortController } | undefined;
   const sentRecoveryContact = new WeakMap<DynamicGroupLink, RecoveryContact>();
@@ -1785,11 +1797,12 @@ export async function createDynamicGroup(
   /** This browser reached the door's operator at `origin` for this room.
    * The keeper's instances come from the signed directory. */
   function contactedOperator(origin: string) {
-    doorOperators.contactedAt(origin);
+    const changedNow = doorOperators.contactedAt(origin);
     void options.door?.instances().then((directory) => {
-      doorOperators.servedAt(origin, directory);
-      changed();
+      const contacted = doorOperators.contactedAt(origin, directory);
+      if (doorOperators.servedAt(origin, directory) || contacted) changed();
     });
+    return changedNow;
   }
   const keeper = options.door
     ? new DoorKeeper({
@@ -2186,15 +2199,19 @@ export async function createDynamicGroup(
   // The relay addresses of grants this browser was given (M3).
   const grantRelayAddresses = new Set<string>();
   /** Operators' relay addresses this browser knows, in canonical form: its
-   * grants' and the signed directory's. A relay named by a host name gives
-   * none: a browser cannot resolve names. */
+   * grants', and the signed directory's, where each relay role names its
+   * public addresses (and its URLs may name some). A host name in a URL
+   * gives none: a browser cannot resolve names. */
   function relayAddresses() {
     const addresses = new Set(grantRelayAddresses);
-    for (const entry of doorDirectory?.value ?? [])
+    for (const entry of doorDirectory?.value ?? []) {
+      for (const address of entry.roles.relay?.addresses ?? [])
+        addresses.add(address);
       for (const url of entry.roles.relay?.urls ?? []) {
         const address = canonicalIp(iceUrlHost(url) ?? "");
         if (address) addresses.add(address);
       }
+    }
     return addresses;
   }
   /**
@@ -2279,8 +2296,28 @@ export async function createDynamicGroup(
         capabilities: (edge) => {
           void prepareRecovery(edge);
         },
+        // A reply's link that ran beside one being set up to the same
+        // member (acceptAnswer) proved the key: it is that member's link
+        // now, and the other attempt ends.
+        proven: (edge) => {
+          const id = edge.peer?.identity;
+          if (!id || !besideLinks.delete(edge)) return;
+          const other = edges.get(id);
+          if (other?.ready) {
+            // The member came back over the other link first.
+            redundant.add(edge);
+            edge.close("The member is back over another link.");
+            return;
+          }
+          edges.set(id, edge);
+          if (!other) return;
+          clearAttempt(id);
+          redundant.add(other);
+          other.close("The member came back over another link.");
+        },
         ready: async (edge) => {
           const remote = edge.peer!;
+          if (edge.ended) return;
           verifiedLinks.add(edge);
           if (heldRelay?.edge === edge) watchRelay(heldRelay);
           if (!edge.relayAllowed) watchPath(edge);
@@ -4842,6 +4879,9 @@ export async function createDynamicGroup(
     for (const link of doorLinks.values()) link.cancel();
     doorLinks.clear();
     void envelopeSession?.then((session) => session.destroy()).catch(() => {});
+    // What arrived of a file is kept: a page that stays open after the room
+    // closes, or opens it again, finds it, and no writable stays open.
+    void fileReceiver.flush();
     wipeGroupIdentity(identity);
     changed();
   }
@@ -5104,9 +5144,13 @@ export async function createDynamicGroup(
       const restored = returningFromCheckpoint;
       returningFromCheckpoint = false;
       const opening = view.invitation && contacts.get(view.invitation)?.entry;
+      // A former coordinator returns through the room's link once, as any
+      // isolated member does: the others may have chosen its successor
+      // meanwhile. When they could not have (its head is still the room's),
+      // it is the coordinator still, and answers their returns instead.
       if (
         view.host === self &&
-        !(restored && view.reusableInvitation && opening)
+        !(restored && view.reusableInvitation && opening && checkingReturnHead)
       ) {
         syncRecoveryListener();
         return;
@@ -5428,8 +5472,7 @@ export async function createDynamicGroup(
       return true;
     },
     enteredThrough(origin) {
-      contactedOperator(origin);
-      changed();
+      if (contactedOperator(origin)) changed();
     },
     async acceptAnswer(reply, trusted, returning = false) {
       live();
@@ -5446,6 +5489,22 @@ export async function createDynamicGroup(
         [...(view?.members ?? []), ...(view?.arriving ?? [])].some((seat) =>
           same(seat, m),
         );
+      // A link to this identity is being set up already: the room links
+      // again to a member that went away (`repair`), and the member, back
+      // from a reload, returns by the room's link at the same time. A reply
+      // names a card anyone in the room knows, so it must not replace that
+      // link before the handshake proves the key. A return runs its own
+      // link beside it instead, which becomes the member's link only once
+      // proven (`proven`); one in someone else's name never gets that far
+      // and leaves the other link alone. Any other reply that names an
+      // identity with a link is refused.
+      const existing = edges.get(m.identity);
+      const beside =
+        returning &&
+        !!existing &&
+        !!active &&
+        existing !== active.edge &&
+        !existing.ready;
       if (
         !active ||
         active.accepting ||
@@ -5471,10 +5530,7 @@ export async function createDynamicGroup(
                   p.identity === m.identity || p.fingerprint === m.fingerprint,
               ))) ||
         fingerprint(reply.description, "answer") !== m.fingerprint ||
-        // A link to this identity is being set up already. A reply that
-        // names it (a card anyone in the room knows) must not replace that
-        // link before the handshake proves the key.
-        (edges.has(m.identity) && edges.get(m.identity) !== active.edge)
+        (!!existing && existing !== active.edge && !beside)
       )
         throw new Error(
           "This reply does not match the outstanding invitation and trusted contact.",
@@ -5482,7 +5538,8 @@ export async function createDynamicGroup(
       active.accepting = true;
       active.reseat = reseat;
       if (returning && !paused) active.target = m.identity;
-      edges.set(m.identity, active.edge);
+      if (beside) besideLinks.add(active.edge);
+      else edges.set(m.identity, active.edge);
       try {
         await active.edge.accept(m, reply.description, "answer");
         active.edge.start();

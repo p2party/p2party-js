@@ -1,7 +1,9 @@
 /**
  * Every failure a room shows a person, as a stable code with plain wording.
  * This is the one place such wording lives: the room hands a page these
- * sentences and their codes, never the text of an internal error.
+ * sentences and their codes, never the text of an internal error. The
+ * wording says what a person sees and can do, never the mechanism: no
+ * phrase names a door, a coordinator, an operator, STUN or TURN.
  */
 export const connectionProblemWords = {
   missing:
@@ -14,14 +16,15 @@ export const connectionProblemWords = {
   "relay-unreachable":
     "This network blocks the connection entirely. Try another network.",
   full: "Private introductions are full right now.",
-  "door-absent": "Nobody holding this door is online. This page keeps trying.",
+  "door-absent":
+    "Nobody who can let you in is online now. This page keeps trying.",
   "door-pin": "The PIN did not match. Check the room's words and PIN.",
   "door-squatted":
-    "Another browser answers at this room's door. It may not be the room you expect.",
+    "Someone else is using these words or this link right now. It may not be the room you expect.",
   "door-unproven":
-    "The room behind this door could not prove who admits its members. You were not added to it.",
+    "The room you reached could not prove who admits its members. You were not added to it.",
   "door-stale":
-    "The room did not confirm that this door is current. Ask for its new words.",
+    "The words for this room changed, or this link is out of date. Ask a member for new ones.",
   "link-too-old": "This link is too old for this room. Ask for a new link.",
   introduction:
     "The introduction service could not be reached. This page keeps trying.",
@@ -36,11 +39,31 @@ export const connectionProblemWords = {
   retired: "This tab's membership was retired.",
   expired: "This invitation expired. Ask for a new one.",
   "door-suite":
-    "This room's door uses a method this version does not know. Update, then join again.",
+    "This room uses a method this version does not know. Update, then join again.",
   failed: "Something went wrong while connecting. Try again.",
 } as const;
 
 export type ConnectionProblem = keyof typeof connectionProblemWords;
+
+/** What a page may show while a room connects, in the same plain words:
+ * the steps the room reports (`onStep`), and why a way in ended. */
+export const roomStepWords = {
+  "guest-opened": "A guest opened the link. Setting up the introduction…",
+  finding: "Finding the room’s current host…",
+  "free-introduction": "Waiting for a free introduction…",
+  "free-introduction-retry":
+    "Waiting for a free introduction. This tab will try again automatically…",
+  "member-online": "Waiting for a member to come online…",
+  confirming: "Secure connection ready. The room is confirming you…",
+  "no-relay-free":
+    "No relay is free right now. This attempt connects directly.",
+  "no-relay": "No relay was offered. This attempt connects directly.",
+  absent: "Nobody who can let you in is online now.",
+  refused: "The PIN did not match.",
+  busy: "The room is busy. Try again shortly.",
+  done: "The way into the room closed.",
+  interrupted: "The way into the room was interrupted.",
+} as const;
 
 export class IntroductionError extends Error {
   constructor(

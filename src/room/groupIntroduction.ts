@@ -12,6 +12,7 @@ import {
   connectionProblemWords,
   IntroductionError,
   problemOf,
+  roomStepWords,
   type ConnectionProblem,
 } from "./connectionProblems";
 import {
@@ -47,6 +48,7 @@ import {
   verifyRollingSignature,
 } from "./rollingGroupKeys";
 import { hex, unhex } from "./volunteerChannels";
+import { linkDoorOrigin } from "./linkDoor";
 import { validRollingRoomId } from "./rollingGroupRecords";
 import { VOLUNTEER_INTRO_MS } from "./volunteerLimits";
 import {
@@ -528,10 +530,26 @@ function peerCarrier(peer: BrowserPeer): IntroductionCarrier {
     close() {},
   };
 }
+/**
+ * R1: this browser reaches the stores of the link's operator now, as a guest
+ * or as the member that serves the link, so that operator has seen it: it
+ * may keep using that operator's lookup servers (D26). A member that only
+ * the others carry back (`membersOnly`) reaches no operator.
+ */
+function reachesStores({
+  group,
+  entry,
+  membersOnly,
+}: Pick<Meet, "group" | "entry" | "membersOnly">) {
+  if (membersOnly) return;
+  const origin = linkDoorOrigin(entry);
+  if (origin) group.enteredThrough(origin);
+}
 /** Blind discovery introduces exactly one pair. Carry the established group's
  * existing, certificate-pinned invitation and reply over that private channel. */
 export async function listenForGuest(options: Meet) {
   const { entry, group, signal } = options;
+  reachesStores(options);
   if (!entry.authority && !options.membersOnly) return meetGroup(options);
   if (reusableGroupEntry(entry) || options.membersOnly) {
     const { groupOpenings } = await import("./groupOpenings");
@@ -552,9 +570,7 @@ export async function listenForGuest(options: Meet) {
         continue;
       }
       try {
-        options.onStep?.(
-          "A guest opened the link. Setting up the introduction…",
-        );
+        options.onStep?.(roomStepWords["guest-opened"]);
         await meetGroup({ ...options, opening });
         options.onStep?.("");
       } catch (error) {
@@ -594,6 +610,7 @@ export async function listenForGuest(options: Meet) {
   end.throwIfAborted();
 }
 export async function enterGroup(options: Meet) {
+  reachesStores(options);
   if (!reusableGroupEntry(options.entry) && !options.membersOnly)
     return meetGroup(options);
   const { groupOpenings } = await import("./groupOpenings");
@@ -603,16 +620,16 @@ export async function enterGroup(options: Meet) {
       options.signal,
     );
   const openings = await groupOpenings(options.entry, options.membersOnly);
-  options.onStep?.("Finding the room’s current host…");
+  options.onStep?.(roomStepWords.finding);
   const { opening, claim } = await openings.claim(options.signal, (reset) =>
     options.onStep?.(
       reset === undefined
-        ? "Waiting for a free introduction…"
+        ? roomStepWords["free-introduction"]
         : `${connectionProblemWords.full} This tab will try again at ${new Date(reset).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZoneName: "short" })}.`,
       reset === undefined ? undefined : "full",
     ),
   );
-  options.onStep?.("Waiting for a member to come online…");
+  options.onStep?.(roomStepWords["member-online"]);
   try {
     await meetGroup({ ...options, opening });
   } finally {
@@ -658,6 +675,7 @@ export async function meetGroup({
   const service = entry.service;
   const pair = service?.kind === "operators" ? service.operators : undefined;
   if (pair) await group.verifyIntroducers?.(pair, active);
+  reachesStores({ group, entry, membersOnly });
   const checkout = opening?.key ?? entry.key;
   const localClaim = pair && reserve && !opening ? checkoutKey() : undefined;
   let scopedSeats = opening?.operatorGuestSeats;
@@ -675,9 +693,7 @@ export async function meetGroup({
   } else if (!service) {
     const reservation = reserve
       ? await reserveSponsored(checkout, active, () =>
-          onStep?.(
-            "Waiting for a free introduction. This tab will try again automatically…",
-          ),
+          onStep?.(roomStepWords["free-introduction-retry"]),
         )
       : await waitingSeats(checkout, active);
     seat = host ? reservation.host : reservation.guest;
@@ -709,7 +725,7 @@ export async function meetGroup({
       signal: active,
       onProgress: onStep,
     });
-    onStep?.("Secure connection ready. The room is confirming you…");
+    onStep?.(roomStepWords.confirming);
     const ticket = entry.authority
       ? await introductionCommitment(introductionContact(entry))
       : undefined;

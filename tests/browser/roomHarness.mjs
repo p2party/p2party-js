@@ -16,12 +16,42 @@
  * Playwright is not an SDK dependency. Set PLAYWRIGHT_MODULE to an installed
  * copy's entry, for example `.../node_modules/playwright/index.mjs`.
  */
+import os from "node:os";
 import { resolve } from "node:path";
 import process from "node:process";
 
 const root = resolve(import.meta.dir, "../..");
 
-export async function openHarness() {
+/** The hosted stores of the fixture's pilot (tests/room/fixtures). */
+const STORES = [
+  "https://validator-1.p2party.com",
+  "https://validator-2.p2party.com",
+];
+
+/**
+ * `stores`: the origin of a local p2party-server with the introduce role
+ * (`P2PARTY_ROLES=signal,introduce`). Pages then reach the pilot's two
+ * stores there, told apart by Host as the hosted gateway tells them, and
+ * load the blind-discovery module built from examples/browser-rendezvous,
+ * so that a room's private introductions run as on the site.
+ *
+ * `mdns`: Chromium as shipped, hiding each page's local addresses behind
+ * mDNS names, with no loopback candidates. Each page keeps the connections
+ * it makes in `window.pcs`, and resolves the names it is given itself, to
+ * this machine's network address, as mDNS on one network would (the
+ * system's own resolver may not answer a headless browser); a page opened
+ * with `resolves: false` cannot resolve them, as on a network that does
+ * not carry mDNS.
+ */
+/** This machine's first IPv4 address on a network, for `mdns`. */
+function lanAddress() {
+  for (const list of Object.values(os.networkInterfaces()))
+    for (const entry of list ?? [])
+      if (entry.family === "IPv4" && !entry.internal) return entry.address;
+  throw new Error("The mDNS harness needs a network address.");
+}
+
+export async function openHarness({ stores, mdns = false } = {}) {
   const { chromium } = await import(
     process.env.PLAYWRIGHT_MODULE ?? "playwright"
   );
@@ -33,6 +63,22 @@ export async function openHarness() {
   });
   if (!bundle.success)
     throw new Error(bundle.logs.map((log) => log.message).join(", "));
+  // As examples/browser-rendezvous/build.sh builds it.
+  const discovery =
+    stores &&
+    (await Bun.build({
+      entrypoints: [resolve(root, "examples/browser-rendezvous/trial.ts")],
+      target: "browser",
+      format: "esm",
+      define: {
+        "process.env.NODE_ENV": '"production"',
+        global: "globalThis",
+      },
+      banner:
+        'const process={env:{NODE_ENV:"production"},versions:{},platform:"browser",nextTick:(callback,...args)=>queueMicrotask(()=>callback(...args))};',
+    }));
+  if (discovery && !discovery.success)
+    throw new Error(discovery.logs.map((log) => log.message).join(", "));
   const wasm = Bun.file(resolve(root, "src/cryptography/libcrypto.wasm"));
   if (!(await wasm.exists()))
     throw new Error("Build src/cryptography/libcrypto.wasm first.");
@@ -43,6 +89,10 @@ export async function openHarness() {
       const path = new URL(request.url).pathname;
       if (path === "/room.js")
         return new Response(bundle.outputs[0], {
+          headers: { "content-type": "text/javascript" },
+        });
+      if (path === "/discovery.mjs" && discovery)
+        return new Response(discovery.outputs[0], {
           headers: { "content-type": "text/javascript" },
         });
       if (path === "/libcrypto.wasm")
@@ -61,10 +111,12 @@ export async function openHarness() {
     throw new Error("The harness server must listen above port 5000.");
   }
   const browser = await chromium.launch({
-    args: [
-      "--disable-features=WebRtcHideLocalIpsWithMdns",
-      "--allow-loopback-in-peer-connection",
-    ],
+    args: mdns
+      ? []
+      : [
+          "--disable-features=WebRtcHideLocalIpsWithMdns",
+          "--allow-loopback-in-peer-connection",
+        ],
   });
   const origin = server.url.origin;
   // Requests a page tried outside the harness, and sockets it opened.
@@ -81,9 +133,107 @@ export async function openHarness() {
     options = {},
   ) {
     const context = await browser.newContext();
-    await context.route("**/*", (route) => {
+    // `hold`: everything this page's first room link brings arrives `hold`
+    // ms late, on each load of the page (as in the site's one-room test).
+    if (options.hold)
+      await context.addInitScript((hold) => {
+        let slowed = false;
+        const RTC = window.RTCPeerConnection;
+        window.RTCPeerConnection = class extends RTC {
+          constructor(...config) {
+            super(...config);
+            this.addEventListener("datachannel", ({ channel }) => {
+              if (
+                slowed ||
+                !channel.label.startsWith("p2party-incremental-group-v")
+              )
+                return;
+              slowed = true;
+              const late = new WeakSet();
+              let due = 0;
+              channel.addEventListener("message", (event) => {
+                if (late.has(event)) return;
+                event.stopImmediatePropagation();
+                due = Math.max(due, performance.now() + hold);
+                setTimeout(() => {
+                  const again = new MessageEvent("message", {
+                    data: event.data,
+                  });
+                  late.add(again);
+                  channel.dispatchEvent(again);
+                }, due - performance.now());
+              });
+            });
+          }
+        };
+      }, options.hold);
+    if (mdns)
+      await context.addInitScript(
+        ({ address }) => {
+          const Native = window.RTCPeerConnection;
+          const rename = (text) =>
+            text.replace(/\b([0-9a-f-]{36})\.local\b/gu, (_, id) =>
+              address ? address : "nobody-" + id.slice(7) + ".local",
+            );
+          window.pcs = [];
+          // Each connection's selected pair as it connects: candidate types,
+          // and whether the browser shows the remote address at all.
+          window.pairs = [];
+          window.RTCPeerConnection = class extends Native {
+            constructor(...config) {
+              super(...config);
+              window.pcs.push(this);
+              this.addEventListener("connectionstatechange", async () => {
+                if (this.connectionState !== "connected") return;
+                const stats = await this.getStats();
+                for (const row of stats.values()) {
+                  if (row.type !== "transport" || !row.selectedCandidatePairId)
+                    continue;
+                  const pair = stats.get(row.selectedCandidatePairId);
+                  const local = stats.get(pair?.localCandidateId);
+                  const remote = stats.get(pair?.remoteCandidateId);
+                  window.pairs.push({
+                    local: local?.candidateType,
+                    remote: remote?.candidateType,
+                    remoteAddress: remote?.address ? "shown" : "hidden",
+                  });
+                }
+              });
+            }
+            setRemoteDescription(description) {
+              return super.setRemoteDescription(
+                description && {
+                  type: description.type,
+                  sdp: rename(description.sdp ?? ""),
+                },
+              );
+            }
+            addIceCandidate(candidate) {
+              if (!candidate?.candidate)
+                return super.addIceCandidate(candidate);
+              return super.addIceCandidate({
+                candidate: rename(candidate.candidate),
+                sdpMid: candidate.sdpMid,
+                sdpMLineIndex: candidate.sdpMLineIndex,
+                usernameFragment: candidate.usernameFragment,
+              });
+            }
+          };
+        },
+        { address: options.resolves === false ? "" : lanAddress() },
+      );
+    await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin === origin) return route.continue();
+      if (stores && STORES.includes(url.origin)) {
+        const response = await route
+          .fetch({
+            url: stores + url.pathname + url.search,
+            headers: { ...route.request().headers(), host: url.host },
+          })
+          .catch(() => undefined);
+        return response ? route.fulfill({ response }) : route.abort();
+      }
       strays.push(name + ": " + url.href);
       // `stall`: such a request is never answered, as by a store that is
       // too slow, instead of failing at once as by a blocked one.
@@ -123,11 +273,14 @@ export async function openHarness() {
         entry.closed = true;
       });
     });
-    const card = await page.evaluate(start, {
+    const args = {
       groupId,
       name,
       founder,
       allowDirect,
+      discovery: !!stores,
+      recovery: options.recovery,
+      reload: options.reload,
       fakeEnvelopes: !!options.fakeEnvelopes,
       door: options.door,
       arrive: options.arrive,
@@ -139,8 +292,22 @@ export async function openHarness() {
       useStun: options.useStun,
       relayOnly: options.relayOnly,
       turn: options.turn,
-    });
-    const peer = { p: page, card, context, name, sockets };
+    };
+    const card = await page.evaluate(start, args);
+    const peer = {
+      p: page,
+      card,
+      context,
+      name,
+      sockets,
+      /** Reload the page, as a phone's browser does with a tab it put
+       * away, and open the room again from what the page handed over as it
+       * went (`reload`). Resolves once the reloaded room is open. */
+      async reload() {
+        await page.reload();
+        return page.evaluate(start, { ...args, resume: true });
+      },
+    };
     peers.push(peer);
     return peer;
   }
@@ -201,7 +368,7 @@ async function start(a) {
     return paths;
   };
   const api = await import("/room.js");
-  api.setup();
+  api.setup("/libcrypto.wasm", a.discovery);
   const utf8 = new TextEncoder();
   // Every data-channel write, in total and per channel. `identities` names
   // the member at the other end of a channel once a group link has used it.
@@ -261,10 +428,7 @@ async function start(a) {
   };
   window.pendingLink = (identity) =>
     [...edges].some(
-      (edge) =>
-        edge.peer?.identity === identity &&
-        !edge.ready &&
-        !edge.ended,
+      (edge) => edge.peer?.identity === identity && !edge.ready && !edge.ended,
     );
   /** Bytes sent so far: in total, per member at the other end, by kind. */
   window.wireSnapshot = () => {
@@ -372,7 +536,7 @@ async function start(a) {
   // retries, a person's "try again" (`window.reopen`), a reload.
   // `vault`: kept as a reload keeps it (GroupReload), in IndexedDB.
   window.seat = api.memorySeat();
-  if (a.vault) {
+  if (a.vault && !a.resume) {
     const { identity, certificate } = await window.seat.own();
     window.seat = await api.GroupReload.create(identity, certificate);
   }
@@ -381,6 +545,113 @@ async function start(a) {
     window.room = await open(a.groupId, undefined, await window.seat.own());
     return window.room.contact;
   };
+  // `reload`: the room keeps what a reload needs where a reload finds it
+  // (GroupReload), and the page hands it over as it goes, as a site does
+  // on `pagehide`: the room's checkpoint, then the room closes.
+  if (a.reload) {
+    if (a.vault) window.vault = window.seat;
+    window.addEventListener("pagehide", () => {
+      const state = window.room?.checkpoint();
+      // An arrival by words its room has not opened for yet: the words go
+      // with its identity, as a site keeps them (a SeatHandoff).
+      const joining = !state &&
+        a.arrive && {
+          joining: {
+            version: api.ROLLING_VERSION,
+            link: "",
+            until: Date.now() + 10 * 60_000,
+          },
+          words: a.arrive,
+        };
+      if (state || joining)
+        window.vault?.handoff({
+          ...(state ? { state } : joining),
+          discovery: "blind",
+          recovery: !!a.recovery,
+          lookup: false,
+          inviterOnly: false,
+          namedRoom: false,
+        });
+      window.room?.close();
+      window.vault?.close(true);
+    });
+  }
+  /** The coordinator's reusable invitation link through the hosted
+   * stores. Whichever member coordinates the room listens at it (see
+   * `serveLink`), as a site's room page does: not while a reloaded page
+   * checks that its head is still the room's (`checkingReturnHead`). */
+  window.hostLink = async () => {
+    const room = window.room;
+    const { anchor, head } = room.invitationOrigin();
+    const entry = await api.protectGroupEntry(
+      api.newGroupEntry(room.groupId, room.view().host, !!a.recovery),
+      anchor,
+      head,
+      undefined,
+      true,
+    );
+    await room.setIntroduction(api.introductionContact(entry));
+    window.serveLink();
+    return api.groupEntryLink(entry);
+  };
+  window.serveLink = () => {
+    const room = window.room;
+    const backup = window.current?.checkingReturnHead
+      ? undefined
+      : room?.activeIntroduction?.();
+    const key = backup?.entry.key;
+    if (window.listening?.key === key) return;
+    window.listening?.controller.abort();
+    window.listening = undefined;
+    if (!backup) return;
+    const controller = new AbortController();
+    window.listening = { key, controller };
+    void api
+      .listenForGuest({
+        group: room,
+        entry: backup.entry,
+        host: true,
+        lookup: false,
+        signal: controller.signal,
+        onStep: (message, problem) =>
+          message &&
+          window.steps.push([
+            "host",
+            Math.round(performance.now()),
+            problem ?? message,
+          ]),
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted)
+          window.errors.push("listener: " + String(error));
+      })
+      .finally(() => {
+        if (window.listening?.controller === controller)
+          window.listening = undefined;
+      });
+  };
+  if (a.resume) {
+    // After a reload: the room as the page left it, then back to its seat.
+    const handoff = api.takeGroupHandoff();
+    if (!handoff?.state && !handoff?.words)
+      throw new Error("The reload found no handoff.");
+    const restored = await api.GroupReload.restore(handoff);
+    window.vault = restored.vault;
+    window.steps.push(["restored", Math.round(performance.now())]);
+    if (!handoff.state) {
+      // Back to the door with the words, as the same identity.
+      window.seat = restored.vault;
+      a.arrive = handoff.words;
+    } else {
+      window.room = await open(handoff.state.groupId, undefined, {
+        ...restored,
+        state: handoff.state,
+      });
+      window.room.reconnect();
+      if (a.recovery) window.serveLink();
+      return window.room.contact;
+    }
+  }
   if (a.arrive) {
     // An arrival: words and a PIN, then the room the door leads to.
     void api
@@ -428,7 +699,7 @@ async function start(a) {
         room: async (restored) =>
           (window.room = await open(a.link.groupId, undefined, restored)),
         seat: window.seat,
-        instances: a.door.instances,
+        instances: a.door?.instances ?? [],
         lookup: false,
         privateMs: a.link.privateMs,
         patienceMs: a.link.patienceMs ?? 60_000,
@@ -456,9 +727,17 @@ async function start(a) {
     return {
       groupId,
       ...(restored && { restored }),
+      ...(a.recovery && { recovery: true }),
+      ...(a.reload && {
+        storage: async (identity, certificate) =>
+          (window.vault ??= await api.GroupReload.create(
+            identity,
+            certificate,
+          )),
+      }),
       ...(a.seatWaitMs && { seatWaitMs: a.seatWaitMs }),
       name: a.name,
-      founder: a.founder,
+      founder: a.founder && !restored,
       allowDirect: a.allowDirect,
       useStun: a.useStun ?? false,
       ...(a.lookupUrls && { confirmLookup: async () => a.lookupUrls }),
@@ -478,6 +757,7 @@ async function start(a) {
         if (state.phase !== window.current?.phase)
           window.steps.push([state.phase, Math.round(performance.now())]);
         window.current = state;
+        if (a.recovery) window.serveLink?.();
       },
       onMessage: (message) => {
         window.chat.push({ ...message, at: Date.now() });

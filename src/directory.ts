@@ -1,9 +1,7 @@
 import { boundedWindowBytes } from "./blindRendezvous/prototype/windowRead";
 import { Sha512Stream } from "./db/sha512Stream";
-import {
-  RELAY_GRANT_PATH,
-  SIGNALING_PROTOCOL_VERSION,
-} from "./utils/constants";
+import { DOOR_PROTOCOL_VERSION, RELAY_GRANT_PATH } from "./utils/constants";
+import { canonicalIp } from "./utils/iceObservation";
 
 const hour = 3600000;
 const maxDirectoryPeers = 32;
@@ -17,6 +15,12 @@ export type DirectoryRoles = {
   relay?: {
     url: string;
     urls: string[];
+    /**
+     * The relay's public IP addresses, each in its one canonical text
+     * ({@link relayAddresses}): a member can tell from them a candidate of
+     * this relay that a peer announces as its own (the M3 relay check).
+     */
+    addresses: string[];
     bytesPerSecond: number;
     grantSeconds: number;
     grants: ("account" | "local-seat")[];
@@ -86,6 +90,28 @@ function iceList(value: unknown, relay: boolean) {
     );
   });
 }
+/**
+ * One to four distinct IP addresses, each in the one text `canonicalIp`
+ * gives it: IPv4 in dotted decimal; IPv6 in lower case, compressed as
+ * RFC 5952 says and as a URL writes a host, without brackets. A zone index,
+ * an IPv4-mapped IPv6 address (its IPv4 form is the address), any other
+ * spelling of an address, and a host name are refused. p2party-server
+ * publishes the relay role's `addresses` by the same rules.
+ */
+export function relayAddresses(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length >= 1 &&
+    value.length <= 4 &&
+    new Set(value).size === value.length &&
+    value.every(
+      (address) =>
+        typeof address === "string" &&
+        !address.includes("%") &&
+        canonicalIp(address) === address,
+    )
+  );
+}
 function positive(value: unknown) {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
@@ -114,7 +140,11 @@ function validRoles(roles: unknown, origin: string) {
         return exact(item, "urls") && iceList(item.urls, false);
       case "relay":
         return (
-          exact(item, "bytesPerSecond,grantSeconds,grants,url,urls") &&
+          exact(
+            item,
+            "addresses,bytesPerSecond,grantSeconds,grants,url,urls",
+          ) &&
+          relayAddresses(item.addresses) &&
           item.url === origin + RELAY_GRANT_PATH &&
           Array.isArray(item.grants) &&
           item.grants[0] === "account" &&
@@ -190,7 +220,7 @@ export async function readServerDescriptor(
     !httpsOrigin(origin) ||
     d.origin !== origin ||
     !exact(d.software, "protocol,version") ||
-    d.software.protocol !== SIGNALING_PROTOCOL_VERSION ||
+    d.software.protocol !== DOOR_PROTOCOL_VERSION ||
     !text(d.software.version, 64) ||
     !exact(d.operator, "contact,key,name") ||
     !text(d.operator.name, 128) ||

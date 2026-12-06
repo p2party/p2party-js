@@ -29,6 +29,8 @@ export {
   introductionContact,
   readGroupEntry,
   groupEntryLink,
+  listenForGuest,
+  ROLLING_VERSION,
 } from "../../src/room";
 export { fakeGroupEnvelopeModule, newFakeStats } from "../../src/roomTesting";
 // A file receiver on its own, over the origin-private file system
@@ -48,23 +50,35 @@ export {
 export { createRollingSigner } from "../../src/room/rollingGroupKeys";
 
 /** Configure the room for this page. The WASM is fetched once, from the
- * harness server, and each caller receives its own copy. */
-export function setup(wasmPath = "/libcrypto.wasm"): void {
+ * harness server, and each caller receives its own copy. With `discovery`,
+ * the harness serves the blind-discovery module built from
+ * examples/browser-rendezvous (`/discovery.mjs`), and a room's private
+ * introductions run through the stores the harness routes to a local
+ * p2party-server. */
+export function setup(wasmPath = "/libcrypto.wasm", discovery = false): void {
   let wasm: Promise<ArrayBuffer> | undefined;
+  const bytes = async () => {
+    wasm ??= fetch(wasmPath).then((response) => {
+      if (!response.ok) throw new Error("The harness served no WASM.");
+      return response.arrayBuffer();
+    });
+    return (await wasm).slice(0);
+  };
   configureRoom({
-    loadWasmBinary: async () => {
-      wasm ??= fetch(wasmPath).then((response) => {
-        if (!response.ok) throw new Error("The harness served no WASM.");
-        return response.arrayBuffer();
-      });
-      return (await wasm).slice(0);
-    },
+    loadWasmBinary: bytes,
     contactSignatureProvider: async () => browserContactProvider,
     pilot,
     blindRendezvous: {
       profiles,
-      load: () =>
-        Promise.reject(new Error("No blind-discovery module in this harness.")),
+      load: async () => {
+        if (!discovery)
+          throw new Error("No blind-discovery module in this harness.");
+        const path = "/discovery.mjs";
+        return {
+          module: await import(/* @vite-ignore */ path),
+          wasm: await bytes(),
+        };
+      },
     },
   });
 }

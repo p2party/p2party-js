@@ -105,6 +105,9 @@ export class DynamicGroupLink {
     private offerer: boolean,
     private callbacks: {
       frame: (edge: DynamicGroupLink, value: DynamicFrame) => Promise<void>;
+      /** The handshake proved the peer's key, before any of its records
+       * is read. */
+      proven?: (edge: DynamicGroupLink) => void;
       ready: (edge: DynamicGroupLink) => Promise<void>;
       capabilities: (edge: DynamicGroupLink) => void;
       down: (edge: DynamicGroupLink, why: string) => void;
@@ -296,6 +299,7 @@ export class DynamicGroupLink {
         GROUP_WIRE_CONTROL,
       );
       this.session = session;
+      this.callbacks.proven?.(this);
       this.report.record("session-ready");
       void this.sampleAuthenticatedPair?.();
       void this.listen().catch(() =>

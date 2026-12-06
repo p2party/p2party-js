@@ -3,6 +3,7 @@ import {
   loadDirectory,
   pick,
   readServerDescriptor,
+  relayAddresses,
   type ServerDescriptor,
 } from "../src/directory";
 import fixture from "./fixtures/server-descriptor-v1.json";
@@ -43,6 +44,38 @@ test("the browser verifies the origin-bound descriptor produced by p2party-serve
     ],
   ] as const)
     expect(await readServerDescriptor(changed, origin, time)).toBeUndefined();
+});
+
+/**
+ * What p2party-server serves at /.well-known/p2party-server.json, byte for
+ * byte, signature included: fix/door-review-server at 8452386 started as
+ * production's signaling host (signal, its operator's relay proxied with
+ * its public addresses) and as its first introduction store (introduce,
+ * lookup, the same relay), both signing with one operator key. Regenerate
+ * both from the server a release is tested against; a change to what it
+ * serves that this SDK does not read fails here.
+ */
+const served = ["signaling", "validator"].map((name) =>
+  Bun.file(new URL(`fixtures/served-descriptor-${name}.json`, import.meta.url)),
+);
+
+test("the descriptors p2party-server serves are read as served", async () => {
+  for (const file of served) {
+    const bytes = await file.bytes();
+    const body = JSON.parse(new TextDecoder().decode(bytes));
+    const clock = spyOn(Date, "now").mockReturnValue(body.issuedAt);
+    const request = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(async () => new Response(bytes), {
+        preconnect: fetch.preconnect,
+      }),
+    );
+    try {
+      expect(await loadDirectory([body.origin])).toEqual([body]);
+    } finally {
+      request.mockRestore();
+      clock.mockRestore();
+    }
+  }
 });
 
 test("resolving an invitation fetches just its approved origins without credentials or redirects", async () => {
@@ -105,4 +138,55 @@ test("the planner prefers different operator keys and uses distinct origins for 
   expect(
     pick([first, third], "signal", { prefer: [third.origin] }).servers,
   ).toEqual([third]);
+});
+
+test("a relay role names one to four public addresses, each in its one canonical text", async () => {
+  // The vectors p2party-server's relayAddresses (src/directory.ts) is held to.
+  expect(relayAddresses(["192.0.2.10"])).toBe(true);
+  expect(relayAddresses(["2001:db8::10"])).toBe(true);
+  expect(relayAddresses(["192.0.2.10", "2001:db8::10"])).toBe(true);
+  expect(relayAddresses(["2001:DB8::10"])).toBe(false);
+  expect(relayAddresses(["[2001:db8::10]"])).toBe(false);
+  expect(relayAddresses(["fe80::1%eth0"])).toBe(false);
+  expect(relayAddresses(["fe80::1%25eth0"])).toBe(false);
+  expect(relayAddresses(["::ffff:192.0.2.10"])).toBe(false);
+  expect(relayAddresses(["::ffff:c000:20a"])).toBe(false);
+  expect(
+    relayAddresses([
+      "192.0.2.1",
+      "192.0.2.2",
+      "192.0.2.3",
+      "192.0.2.4",
+      "192.0.2.5",
+    ]),
+  ).toBe(false);
+  expect(relayAddresses(["192.0.2.10", "192.0.2.10"])).toBe(false);
+  // Other spellings of an address, and anything that is not one.
+  for (const other of [
+    "2001:0db8::10",
+    "2001:db8:0:0:0:0:0:10",
+    "192.0.2.010",
+    " 192.0.2.10",
+    "relay.example",
+    "",
+  ])
+    expect(relayAddresses([other])).toBe(false);
+  expect(relayAddresses([])).toBe(false);
+  expect(relayAddresses("192.0.2.10")).toBe(false);
+  expect(relayAddresses([10])).toBe(false);
+  // A descriptor's relay role without the field, or with a bad one, is
+  // refused before its signature is checked.
+  const { addresses: _, ...withoutAddresses } = vector.roles.relay!;
+  for (const relay of [
+    withoutAddresses,
+    { ...vector.roles.relay!, addresses: ["2001:DB8::10"] },
+  ])
+    expect(
+      await readServerDescriptor(
+        { ...vector, roles: { ...vector.roles, relay } },
+        vector.origin,
+        vector.issuedAt,
+      ),
+    ).toBeUndefined();
+  expect(vector.roles.relay?.addresses).toEqual(["192.0.2.10", "2001:db8::10"]);
 });

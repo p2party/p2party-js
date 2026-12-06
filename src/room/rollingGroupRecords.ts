@@ -1,3 +1,4 @@
+import { IntroductionError } from "./connectionProblems";
 import { isRollingDigest } from "./rollingGroupProtocol";
 import { validGroupId } from "./privateGroupRoster";
 import { isGroupIdentity, isSignature, rollingHash } from "./rollingGroupKeys";
@@ -37,11 +38,9 @@ export type DoorRecord = Readonly<{
   /** The member that turned the door on; only while on. */
   by?: string;
 }>;
-export class DoorSuiteUnknown extends Error {
+export class DoorSuiteUnknown extends IntroductionError {
   constructor() {
-    super(
-      "This room's door uses a cryptographic suite this browser does not know. Leave the room and open it in an updated browser.",
-    );
+    super("door-suite");
     this.name = "DoorSuiteUnknown";
   }
 }

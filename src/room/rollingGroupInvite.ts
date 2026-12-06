@@ -5,7 +5,6 @@ import {
 } from "./privateInviteFields";
 import {
   ROLLING_GROUP_INVITE_PREFIX,
-  retiredGroupPrefixes,
   MAX_EXTENDED_GROUP_CODE as maxCode,
   privateGroupInviteFragment,
 } from "./privateGroupInviteRoute";
@@ -66,10 +65,6 @@ function rawInvite(input: string): string {
 }
 export function isRollingInvite(input: string): boolean {
   return rawInvite(input).startsWith(ROLLING_GROUP_INVITE_PREFIX);
-}
-export function isRetiredRollingInvite(input: string): boolean {
-  const raw = rawInvite(input);
-  return retiredGroupPrefixes.some((prefix) => raw.startsWith(prefix));
 }
 function validateInvite(invite: DynamicGroupInvite): DynamicGroupInvite {
   if (

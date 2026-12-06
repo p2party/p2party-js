@@ -74,6 +74,7 @@ import {
   DoorAbsent,
   DoorPinRefused,
   DoorSquatted,
+  roomStepWords,
 } from "./connectionProblems";
 import type { AdmissionDoor } from "./linkAdmission";
 import { OperatorRelay } from "./operatorRelay";
@@ -1342,8 +1343,8 @@ async function knockOnce(
         options.onStep?.(
           "direct",
           code === "relay_busy"
-            ? "The door's operator has no relay to spare now: this attempt stays direct."
-            : "The door's operator gave no relay: this attempt stays direct.",
+            ? roomStepWords["no-relay-free"]
+            : roomStepWords["no-relay"],
         ),
       )
     : undefined;

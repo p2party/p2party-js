@@ -24,7 +24,9 @@ import {
   type RelayReply,
 } from "../session";
 
-export const DOOR_PROTOCOL_VERSION = 8;
+import { DOOR_PROTOCOL_VERSION } from "../utils/constants";
+import { roomStepWords } from "./connectionProblems";
+export { DOOR_PROTOCOL_VERSION };
 /** Bytes one doorFrame may carry, decoded. */
 export const DOOR_FRAME_BYTES = 16 * 1024;
 /** Frames, and bytes, each end may send on one knock. */
@@ -188,15 +190,16 @@ export class DoorKnockEnded extends Error {
     readonly retryAfterSeconds?: number,
   ) {
     super(
-      reason === "absent"
-        ? "Nobody holding this door is online."
-        : reason === "refused"
-          ? "The PIN did not match."
-          : reason === "busy" || reason === "busy-server"
-            ? "This door is busy. Try again shortly."
-            : reason === "done"
-              ? "The door session ended."
-              : "The door session was interrupted.",
+      roomStepWords[
+        reason === "busy-server"
+          ? "busy"
+          : reason === "absent" ||
+              reason === "refused" ||
+              reason === "busy" ||
+              reason === "done"
+            ? reason
+            : "interrupted"
+      ],
     );
     this.name = "DoorKnockEnded";
   }

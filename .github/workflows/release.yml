@@ -164,6 +164,9 @@ jobs:
           test -n "$PACKED_SHA512"
           test "$(sha512sum "$tarball" | cut -d ' ' -f 1)" = "$PACKED_SHA512"
           sha512sum --check --strict "${tarball}.sha512"
+          # A dry run's manifest names its local mirror: a release names only
+          # GitHub releases of the p2party organization.
+          tar -xzOf "$tarball" package/package.json | jq -e '[.dependencies // {} | .[] | select(test("^[A-Za-z][A-Za-z0-9+.-]*:")) | select(startswith("https://github.com/p2party/") | not)] | length == 0' > /dev/null
 
       - name: Create the GitHub release
         working-directory: release

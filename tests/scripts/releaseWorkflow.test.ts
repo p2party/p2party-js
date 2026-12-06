@@ -2,11 +2,19 @@
 // the properties that keep a write token and the CDN secrets away from any
 // job where dependency code ran, and that let publish refuse a tarball other
 // than the one the build packed. The publish job's own check runs here, in a
-// shell, against a tarball, a swapped tarball and a missing digest.
+// shell, against a tarball, a swapped tarball, a missing digest and a dry
+// run's tarball.
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -87,15 +95,38 @@ describe("the publish job", () => {
     (step) => step.name === "Check the tarball and the tag",
   );
 
-  const runCheck = (tamper: (dir: string) => void, packed?: string) => {
+  /** A tarball as npm packs one: package/package.json, with `dependencies`. */
+  const tarball = (dir: string, dependencies: Record<string, string>) => {
+    const tree = mkdtempSync(join(tmpdir(), "p2party-publish-tree-"));
+    try {
+      mkdirSync(join(tree, "package"));
+      writeFileSync(
+        join(tree, "package", "package.json"),
+        JSON.stringify({ name: "@p2party/rooms", dependencies }),
+      );
+      const file = join(dir, "p2party-rooms-0.1.0.tgz");
+      execFileSync("tar", ["-czf", file, "-C", tree, "package"]);
+      const digest = createHash("sha512")
+        .update(readFileSync(file))
+        .digest("hex");
+      writeFileSync(`${file}.sha512`, `${digest}  p2party-rooms-0.1.0.tgz\n`);
+      return digest;
+    } finally {
+      rmSync(tree, { recursive: true, force: true });
+    }
+  };
+  const RELEASED = {
+    "@p2party/session":
+      "https://github.com/p2party/p2party-js/releases/download/session-v0.1.0/p2party-session-0.1.0.tgz",
+  };
+
+  const runCheck = (
+    tamper: (dir: string) => string | void,
+    packed?: (digest: string) => string,
+  ) => {
     const dir = mkdtempSync(join(tmpdir(), "p2party-publish-check-"));
     try {
-      const tarball = "p2party-rooms-0.1.0.tgz";
-      const bytes = Buffer.from("the tarball the build packed");
-      const digest = createHash("sha512").update(bytes).digest("hex");
-      writeFileSync(join(dir, tarball), bytes);
-      writeFileSync(join(dir, `${tarball}.sha512`), `${digest}  ${tarball}\n`);
-      tamper(dir);
+      const digest = tamper(dir) ?? tarball(dir, RELEASED);
       return spawnSync("bash", ["-c", check?.run ?? "exit 99"], {
         cwd: dir,
         encoding: "utf8",
@@ -104,7 +135,7 @@ describe("the publish job", () => {
           PACKAGE: "rooms",
           VERSION: "0.1.0",
           GITHUB_REF_NAME: "rooms-v0.1.0",
-          PACKED_SHA512: packed ?? digest,
+          PACKED_SHA512: packed ? packed(digest) : digest,
         },
       }).status;
     } finally {
@@ -118,19 +149,42 @@ describe("the publish job", () => {
 
   test("refuses a tarball swapped after packing, with a .sha512 to match", () => {
     expect(
-      runCheck((dir) => {
-        const bytes = Buffer.from("a tarball written after the digest");
-        writeFileSync(join(dir, "p2party-rooms-0.1.0.tgz"), bytes);
-        writeFileSync(
-          join(dir, "p2party-rooms-0.1.0.tgz.sha512"),
-          `${createHash("sha512").update(bytes).digest("hex")}  p2party-rooms-0.1.0.tgz\n`,
-        );
-      }),
+      runCheck(
+        (dir) => tarball(dir, { ...RELEASED, extra: "1.0.0" }),
+        () =>
+          createHash("sha512").update("the tarball packed first").digest("hex"),
+      ),
     ).not.toBe(0);
   });
 
   test("refuses when the build recorded no digest", () => {
-    expect(runCheck(() => {}, "")).not.toBe(0);
+    expect(
+      runCheck(
+        () => {},
+        () => "",
+      ),
+    ).not.toBe(0);
+  });
+
+  test("refuses a dry run's tarball, by its name or by its manifest", () => {
+    expect(
+      runCheck((dir) => {
+        const digest = tarball(dir, RELEASED);
+        renameSync(
+          join(dir, "p2party-rooms-0.1.0.tgz"),
+          join(dir, "p2party-rooms-0.1.0.dry-run.tgz"),
+        );
+        return digest;
+      }),
+    ).not.toBe(0);
+    expect(
+      runCheck((dir) =>
+        tarball(dir, {
+          "@p2party/session":
+            "http://127.0.0.1:5873/p2party/p2party-js/releases/download/session-v0.1.0/p2party-session-0.1.0.tgz",
+        }),
+      ),
+    ).not.toBe(0);
   });
 });
 

@@ -75,11 +75,11 @@ beforeAll(() => {
 
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const releasePack = (name: string) =>
-  spawnSync("node", ["../../scripts/buildRelease.mjs"], {
+const releasePack = (name: string, args: string[] = [], origin = "") =>
+  spawnSync("node", ["../../scripts/buildRelease.mjs", ...args], {
     cwd: join(clone, "packages", name),
     encoding: "utf8",
-    env: { ...process.env, P2PARTY_RELEASE_ORIGIN: "" },
+    env: { ...process.env, P2PARTY_RELEASE_ORIGIN: origin },
   });
 
 const restore = () => {
@@ -170,6 +170,67 @@ stagePackage({ name: "@p2party/wallet", stageRoot: ${JSON.stringify(stage)} });`
     } finally {
       rmSync(stage, { recursive: true, force: true });
       restore();
+    }
+  });
+});
+
+describe("a dry run cannot pass for a release", () => {
+  const mirror = "http://127.0.0.1:5873";
+
+  test("another release origin needs --dry-run", () => {
+    const result = releasePack("protocol", [], mirror);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(
+      `P2PARTY_RELEASE_ORIGIN=${mirror} is for a dry run only`,
+    );
+    expect(readdirSync(clone).filter((file) => file.endsWith(".tgz"))).toEqual(
+      [],
+    );
+  });
+
+  test("a dry run's tarball is named as one, and the CDN scripts refuse it", () => {
+    try {
+      const result = releasePack("protocol", ["--dry-run"], mirror);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("DRY RUN against");
+      expect(
+        readdirSync(clone)
+          .filter((file) => file.includes(".tgz"))
+          .sort(),
+      ).toEqual([
+        "p2party-protocol-0.1.0.dry-run.tgz",
+        "p2party-protocol-0.1.0.dry-run.tgz.sha512",
+      ]);
+      const read = (args: string[]) =>
+        spawnSync(
+          "node",
+          [
+            "--input-type=module",
+            "-e",
+            `const { readReleaseTarball } = await import(${JSON.stringify(join(clone, "scripts/releaseTarball.mjs"))});
+readReleaseTarball();`,
+            "--",
+            ...args,
+          ],
+          {
+            cwd: clone,
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              P2PARTY_RELEASE_TARBALL: join(
+                clone,
+                "p2party-protocol-0.1.0.dry-run.tgz",
+              ),
+            },
+          },
+        );
+      const refused = read([]);
+      expect(refused.status).not.toBe(0);
+      expect(refused.stderr).toContain("was packed for a dry run");
+      expect(read(["--dry-run"]).status).toBe(0);
+    } finally {
+      for (const file of readdirSync(clone))
+        if (file.includes(".tgz")) rmSync(join(clone, file));
     }
   });
 });

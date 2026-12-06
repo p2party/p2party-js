@@ -5,12 +5,21 @@
 //
 // The tarball is p2party-<package>-<version>.tgz at the repository root, as
 // `npm run release:pack` writes it (P2PARTY_RELEASE_TARBALL names another),
-// and must match its .sha512 file.
+// and must match its .sha512 file. A dry run's tarball (named
+// p2party-<package>-<version>.dry-run.tgz, or naming releases outside
+// https://github.com/p2party/ in its manifest) is read only with --dry-run.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import {
+  DRY_RUN,
+  shortName,
+  tarballName,
+  unreleasedUrls,
+} from "./releaseNames.mjs";
 
 const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -30,10 +39,7 @@ export const releaseTarballPath = () => {
   const named = process.env.P2PARTY_RELEASE_TARBALL?.trim();
   if (named) return path.resolve(named);
   const { name, version } = JSON.parse(readFileSync("package.json", "utf8"));
-  return path.join(
-    projectRoot,
-    `p2party-${name.replace(/^@p2party\//u, "")}-${version}.tgz`,
-  );
+  return path.join(projectRoot, tarballName(name, version));
 };
 
 const extract = (tarball, file) =>
@@ -59,7 +65,15 @@ export const readReleaseTarball = (tarball = releaseTarballPath()) => {
   const manifest = JSON.parse(
     extract(tarball, "package/package.json").toString("utf8"),
   );
-  const directory = `${manifest.name.replace(/^@p2party\//u, "")}@${manifest.version}`;
+  const unreleased = unreleasedUrls(manifest);
+  if (
+    !DRY_RUN &&
+    (path.basename(tarball).endsWith(".dry-run.tgz") || unreleased.length > 0)
+  )
+    throw new Error(
+      `${tarball} was packed for a dry run${unreleased.length > 0 ? ` (it names ${unreleased.join(", ")})` : ""}: never uploaded`,
+    );
+  const directory = `${shortName(manifest.name)}@${manifest.version}`;
   const assets = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" })
     .split("\n")
     .filter(

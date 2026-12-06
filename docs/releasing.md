@@ -84,10 +84,10 @@ The tagged workflow (`.github/workflows/release.yml`) runs steps 3 to 5 for a pu
 
 ## A dry run
 
-Test the tooling in a scratch clone, never in the working tree: `release:pack` rewrites the crypto README and loader when the WASM changes. Serve a folder laid out like GitHub's release downloads on a local port above 5000 and point the run at it:
+Test the tooling in a scratch clone, never in the working tree: `release:pack` rewrites the crypto README and loader when the WASM changes. Serve a folder laid out like GitHub's release downloads on a local port above 5000, tag each package in the clone as you go, and point the run at the folder:
 
 ```sh
-P2PARTY_RELEASE_ORIGIN=http://127.0.0.1:5873 npm run release:pack -w @p2party/<name>
+P2PARTY_RELEASE_ORIGIN=http://127.0.0.1:5873 npm run release:pack -w @p2party/<name> -- --dry-run
 ```
 
-`P2PARTY_RELEASE_ORIGIN` replaces `https://github.com` in every release URL, the ones the packed manifests name as well, since npm only installs a URL a package names if the application lists the same URL. Tarballs packed this way are for the dry run only. `P2PARTY_CDN_BASE_URL` points `verify:cdn` at another CDN, and `P2PARTY_RELEASE_TARBALL` names the tarball `uploadcdn` and `verify:cdn` read.
+`P2PARTY_RELEASE_ORIGIN` replaces `https://github.com` in every release URL, the ones the packed manifests name as well, since npm only installs a URL a package names if the application lists the same URL. It is refused without `--dry-run`, by every script that reads it. A dry run writes `p2party-<name>-<version>.dry-run.tgz` and its `.sha512`; copy them into the folder under the release names (`<name>-v<version>/p2party-<name>-<version>.tgz`) for the packages after it. Nothing publishes a dry run's tarball: the publish job takes only `p2party-<name>-<version>.tgz` and refuses a manifest that names a URL other than a GitHub release of the p2party organization, and `uploadcdn` and `verify:cdn` refuse both kinds unless given `--dry-run` themselves. `P2PARTY_CDN_BASE_URL` points `verify:cdn` at another CDN, and `P2PARTY_RELEASE_TARBALL` names the tarball `uploadcdn` and `verify:cdn` read.

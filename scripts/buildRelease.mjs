@@ -32,8 +32,10 @@
 // - the tarball holds exactly the staged files, and its declarations
 //   type-check strictly in an application without the checkout's types.
 //
-// P2PARTY_RELEASE_ORIGIN replaces https://github.com in every release URL,
-// the ones the packed manifest names too, for a dry run against releases
+// --dry-run rehearses a release: it writes p2party-<name>-<version>.dry-run.tgz
+// and its .sha512, which the publish job and the CDN upload refuse. Only a
+// dry run may set P2PARTY_RELEASE_ORIGIN, which replaces https://github.com
+// in every release URL, the ones the packed manifest names too, for releases
 // served locally (docs/releasing.md). npm installs a URL a package names only
 // if the application lists the same URL, so a dry run cannot mix the two.
 import { execFileSync } from "node:child_process";
@@ -59,9 +61,12 @@ import { consumers } from "./packageConsumers.mjs";
 import { validatePackageDeclarations } from "./packageDeclarations.mjs";
 import {
   APPLICATION_NPMRC,
+  DRY_RUN,
+  GITHUB,
   PACKAGES,
   RELEASE_ORIGIN,
   cdnDirectory,
+  dryRunTarballName,
   isBuilt,
   packageRoot,
   projectRoot,
@@ -72,6 +77,7 @@ import {
   shortName,
   stagePackage,
   tarballName,
+  unreleasedUrls,
 } from "./packageStage.mjs";
 
 const require = createRequire(import.meta.url);
@@ -80,7 +86,6 @@ const bun = process.platform === "win32" ? "bun.exe" : "bun";
 const sourceDateEpoch = process.env.SOURCE_DATE_EPOCH ?? "0";
 const expectedNodeMajor = 26;
 const expectedEmscriptenVersion = "7.0.1";
-const GITHUB = "https://github.com";
 
 const fail = (message) => {
   throw new Error(`release validation failed: ${message}`);
@@ -941,14 +946,26 @@ try {
       fail("the packed README does not name this release's WASM");
   }
 
-  const finalTarball = path.join(projectRoot, packed.filename);
+  const unreleased = unreleasedUrls(released);
+  if (!DRY_RUN && unreleased.length > 0)
+    fail(
+      `the manifest names ${unreleased.join(", ")}, which no release can name`,
+    );
+  const finalName = DRY_RUN
+    ? dryRunTarballName(manifest.name, version)
+    : packed.filename;
+  const finalTarball = path.join(projectRoot, finalName);
   copyFileSync(tarball, finalTarball);
   const digest = sha512(readFileSync(finalTarball));
-  writeFileSync(`${finalTarball}.sha512`, `${digest}  ${packed.filename}\n`);
+  writeFileSync(`${finalTarball}.sha512`, `${digest}  ${finalName}\n`);
 
   console.log("");
-  console.log(`Release package: ${finalTarball}`);
-  console.log(`Tarball SHA-512: ${digest} (also in ${packed.filename}.sha512)`);
+  if (DRY_RUN)
+    console.log(
+      `DRY RUN against ${RELEASE_ORIGIN}: not a release; nothing may publish or upload it`,
+    );
+  console.log(`${DRY_RUN ? "Dry-run" : "Release"} package: ${finalTarball}`);
+  console.log(`Tarball SHA-512: ${digest} (also in ${finalName}.sha512)`);
   console.log(
     `Package files: ${packed.entryCount}, ${packed.size} bytes packed, ${packed.unpackedSize} unpacked`,
   );

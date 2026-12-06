@@ -1,10 +1,11 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
 // Bun respects the order of explicit files. Keep them in one process so leaked
 // globals, timers and module replacements still affect the next file.
 function testFiles(dir) {
+  if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     return entry.isDirectory()
@@ -14,7 +15,12 @@ function testFiles(dir) {
         : [];
   });
 }
-const paths = testFiles("tests").sort();
+const paths = [
+  ...readdirSync("packages").flatMap((name) =>
+    testFiles(join("packages", name, "tests")),
+  ),
+  ...testFiles("tests"),
+].sort();
 const [order, seedText, extra] = process.argv.slice(2);
 if (order === "--reverse" && seedText === undefined) paths.reverse();
 else if (order === "--seed" && !extra && /^\d+$/.test(seedText ?? "")) {
@@ -29,6 +35,10 @@ else if (order === "--seed" && !extra && /^\d+$/.test(seedText ?? "")) {
     [paths[i], paths[j]] = [paths[j], paths[i]];
   }
 } else throw new Error("Expected --reverse or --seed <number>");
-const result = spawnSync("bun", ["test", ...paths], { stdio: "inherit" });
+const result = spawnSync(
+  "bun",
+  ["--no-env-file", "test", "--conditions=p2party-source", ...paths],
+  { stdio: "inherit" },
+);
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;

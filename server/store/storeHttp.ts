@@ -47,18 +47,18 @@
  * registry.
  */
 
-import { PROTOTYPE_STORE_ADMISSION_TOKEN_BYTES } from "../../src/rendezvous/constants";
-import { WINDOW_READ_HEADER } from "../../src/rendezvous/windowRead";
-import { CanonicalSchemaError } from "../../src/rendezvous/canonicalSchema";
+import { PROTOTYPE_STORE_ADMISSION_TOKEN_BYTES } from "@p2party/rendezvous";
+import { WINDOW_READ_HEADER } from "@p2party/rendezvous";
+import { CanonicalSchemaError } from "@p2party/rendezvous";
 import {
   PROTOTYPE_ANY_VERSION_PATH,
   PROTOTYPE_ROUTE_PREFIX,
   PROTOTYPE_STORE_PROTOCOL,
-} from "../../src/rendezvous/profile";
+} from "@p2party/rendezvous";
 import {
   PROTOTYPE_STORE_MEDIA_TYPES,
   PROTOTYPE_STORE_ROUTES,
-} from "../../src/rendezvous/storeRoutes";
+} from "@p2party/rendezvous";
 import {
   decodeAllocationTokenIssueRequestV1,
   decodePublicAllocationRequestV1,
@@ -69,7 +69,7 @@ import {
   encodePublicAllocationResultV1,
   encodePublicAppendResultV1,
   encodeStoreWitnessRecordsV1,
-} from "../../src/rendezvous/storeWire";
+} from "@p2party/rendezvous";
 import {
   StoreAdmissionRefusedError,
   StoreBusyError,

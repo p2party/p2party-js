@@ -1,21 +1,22 @@
-// The ESLint rule that keeps the layers of src/ apart (docs/layers.md).
+// The ESLint rule that keeps the packages of packages/ apart (docs/layers.md).
 //
-// Every import-like reference in a file under src/ is resolved against the
-// file's own path, and the file it reaches is classified by layer:
+// Every import-like reference in a file under packages/<name>/src/ is read,
+// and the module it reaches is classified:
 //
-// - a file under src/ must be inside a known layer, and so must every file
-//   of src/ it imports;
-// - a layer imports only itself and the layers under it;
-// - rooms reach the layers under them only through src/rooms/sdk.ts, and
-//   that module reaches each of them only through its index path;
-// - a layer is imported by a file path, never by its folder: in the package,
-//   "../session" would resolve to lib/session.js beside lib/session/;
-// - nothing in src/ imports outside src/ except the package.json, so the
-//   store server in server/ stays out of every client bundle, and nothing
-//   imports the package by its own name, which would reach every layer;
-// - any other import names a Node built-in ("node:…") or a package that
-//   package.json declares, never a path alias, which would reach a layer
-//   unseen;
+// - a package is one of the known packages, and imports only the packages
+//   under it, each by its name ("@p2party/session"), never by a path into
+//   its folder;
+// - a package imports another only through an entry that package exports
+//   ("@p2party/session/identity", not "@p2party/session/src/db/api"), and
+//   only one that its own package.json lists as a dependency, so a bundle
+//   holds one copy of each package and one WASM loader;
+// - a package never imports itself by name, and its relative imports stay
+//   inside its own src/, except its own package.json; so the store server
+//   in server/ and the tests stay out of every bundle;
+// - any other import names a Node built-in ("node:…") or a package that the
+//   package's package.json declares, never a path alias, which would reach a
+//   package unseen;
+// - a relative import names a file, never a folder;
 // - a path separates its parts with "/" only: TypeScript and rollup also
 //   take a backslash as a separator, and path.resolve here would not.
 //
@@ -26,42 +27,59 @@
 // path references.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const SRC = path.join(ROOT, "src");
-const PACKAGE_JSON = path.join(ROOT, "package.json");
-const SELF = /^p2party(?:\/|$)/u;
-const manifest = JSON.parse(readFileSync(PACKAGE_JSON, "utf8"));
-/** The packages src/ may import by name: the ones package.json declares. */
-const DECLARED = new Set(
-  [
-    "dependencies",
-    "devDependencies",
-    "peerDependencies",
-    "optionalDependencies",
-  ].flatMap((field) => Object.keys(manifest[field] ?? {})),
-);
-/** "idb" for "idb", "@scope/name" for "@scope/name/deep". */
-const packageName = (specifier) =>
-  specifier
-    .split("/")
-    .slice(0, specifier.startsWith("@") ? 2 : 1)
-    .join("/");
+const PACKAGES = path.join(ROOT, "packages");
+const SCOPE = "@p2party/";
 
-/** Each layer of src/ and the layers it may import besides itself. */
+/** Each package and the packages it may import besides itself. */
 export const LAYERS = {
   crypto: [],
   protocol: [],
   session: ["crypto", "protocol"],
   net: ["crypto", "protocol", "session"],
   rendezvous: ["crypto", "protocol", "session", "net"],
-  rooms: [],
-  entries: ["crypto", "protocol", "session", "net", "rendezvous", "rooms"],
+  rooms: ["crypto", "protocol", "session", "net"],
+  wallet: [],
 };
-/** The one room module that reaches the layers under rooms. */
-const ROOMS_SDK = path.join("rooms", "sdk.ts");
-const SDK_LAYERS = ["crypto", "protocol", "session", "net"];
+
+const manifests = new Map();
+/** packages/<name>/package.json, read once. */
+const manifest = (name) => {
+  if (!manifests.has(name)) {
+    const file = path.join(PACKAGES, name, "package.json");
+    manifests.set(
+      name,
+      existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {},
+    );
+  }
+  return manifests.get(name);
+};
+/** The packages a package may import by name: the ones it declares. */
+const declared = (name) =>
+  new Set(
+    [
+      "dependencies",
+      "devDependencies",
+      "peerDependencies",
+      "optionalDependencies",
+    ].flatMap((field) => Object.keys(manifest(name)[field] ?? {})),
+  );
+/** The entries a package exports: ".", "./identity", "./wordlist.json"… */
+const entries = (name) => {
+  const { exports } = manifest(name);
+  if (exports === undefined) return new Set(["."]);
+  if (typeof exports === "string" || !Object.keys(exports)[0]?.startsWith("."))
+    return new Set(["."]);
+  return new Set(Object.keys(exports));
+};
+/** "idb" for "idb", "@scope/name" for "@scope/name/deep". */
+const packageName = (specifier) =>
+  specifier
+    .split("/")
+    .slice(0, specifier.startsWith("@") ? 2 : 1)
+    .join("/");
 
 // The text of a specifier that can be read without running the code: a
 // string, a template literal without expressions, or a const declared with
@@ -91,97 +109,81 @@ const rule = {
   meta: {
     type: "problem",
     docs: {
-      description: "Each layer of src/ imports only the layers under it",
+      description:
+        "Each package of packages/ imports only the packages under it, by name",
     },
     schema: [],
   },
   create(context) {
     const file = path.resolve(context.filename);
-    const inSrc = path.relative(SRC, file);
-    if (inSrc.startsWith("..") || path.isAbsolute(inSrc)) return {};
-    const [home, ...rest] = inSrc.split(path.sep);
-    const isSdk = inSrc === ROOMS_SDK;
-    const known = rest.length > 0 && Object.hasOwn(LAYERS, home);
+    const inPackages = path.relative(PACKAGES, file);
+    if (inPackages.startsWith("..") || path.isAbsolute(inPackages)) return {};
+    const [home, folder] = inPackages.split(path.sep);
+    if (folder !== "src") return {};
+    const known = Object.hasOwn(LAYERS, home);
+    const src = path.join(PACKAGES, home, "src");
+    const ownManifest = path.join(PACKAGES, home, "package.json");
 
     const check = (node, specifier) => {
-      if (specifier === undefined) {
-        context.report({
-          node,
-          message:
-            "An import in src/ must name a static path (docs/layers.md).",
-        });
-        return;
-      }
-      if (SELF.test(specifier)) {
-        context.report({
-          node,
-          message: `src/ never imports the package by its own name (docs/layers.md); '${specifier}' does.`,
-        });
-        return;
-      }
-      if (specifier.includes("\\")) {
-        context.report({
-          node,
-          message: `An import path in src/ separates its parts with '/' only (docs/layers.md); '${specifier}' does not.`,
-        });
-        return;
-      }
+      const report = (message) =>
+        context.report({ node, message: `${message} (docs/layers.md).` });
+      if (specifier === undefined)
+        return report(`An import in @p2party/${home} must name a static path`);
+      if (specifier.includes("\\"))
+        return report(
+          `An import path separates its parts with '/' only; '${specifier}' does not`,
+        );
       if (!specifier.startsWith(".") && !path.isAbsolute(specifier)) {
-        if (
-          !specifier.startsWith("node:") &&
-          !DECLARED.has(packageName(specifier))
-        )
-          context.report({
-            node,
-            message: `'${specifier}' is neither a Node built-in ('node:…') nor a package that package.json declares; src/ uses no path aliases (docs/layers.md).`,
-          });
+        if (specifier.startsWith("node:")) return;
+        const name = packageName(specifier);
+        if (name.startsWith(SCOPE)) {
+          const target = name.slice(SCOPE.length);
+          const entry = `.${specifier.slice(name.length)}`;
+          if (target === home)
+            return report(
+              `@p2party/${home} never imports itself by name; '${specifier}' does`,
+            );
+          if (!Object.hasOwn(LAYERS, target))
+            return report(`'${specifier}' is not a package of packages/`);
+          if (!LAYERS[home].includes(target))
+            return report(
+              `@p2party/${home} may import only ${LAYERS[home].map((layer) => `@p2party/${layer}`).join(", ") || "no other @p2party package"}; '${specifier}' is not one`,
+            );
+          if (!declared(home).has(name))
+            return report(
+              `@p2party/${home} imports '${name}', which its package.json does not list in dependencies`,
+            );
+          if (!entries(target).has(entry))
+            return report(
+              `'${specifier}' is not an entry that ${name} exports: ${[...entries(target)].join(", ")}`,
+            );
+          return;
+        }
+        if (!declared(home).has(name))
+          return report(
+            `'${specifier}' is neither a Node built-in ('node:…') nor a package that @p2party/${home}'s package.json declares; no path aliases`,
+          );
         return;
       }
       const target = path.resolve(path.dirname(file), specifier);
-      const relative = path.relative(SRC, target);
-      if (relative.startsWith("..") || path.isAbsolute(relative)) {
-        if (target === PACKAGE_JSON) return;
-        context.report({
-          node,
-          message: `src/ imports nothing outside src/ but package.json, and never the store server in server/ (docs/layers.md); '${specifier}' does.`,
-        });
-        return;
+      if (target === ownManifest) return;
+      const inSrc = path.relative(src, target);
+      if (inSrc.startsWith("..") || path.isAbsolute(inSrc)) {
+        const other = path.relative(PACKAGES, target);
+        const [into] = other.split(path.sep);
+        return report(
+          !other.startsWith("..") && into !== home && into
+            ? `Import another package by its name, such as '@p2party/${into}', not by a path into its folder; '${specifier}' does not`
+            : `@p2party/${home} imports nothing outside its src/ but its package.json, and never the store server or the tests; '${specifier}' does`,
+        );
       }
-      const [layer, ...inner] = relative.split(path.sep);
-      if (inner.length === 0 && Object.hasOwn(LAYERS, layer)) {
-        context.report({
-          node,
-          message: `Import a layer by a file path, such as '${specifier}/index', not by its folder: in the package the folder name resolves to its bundle (docs/layers.md).`,
-        });
-        return;
-      }
-      if (inner.length === 0 || !Object.hasOwn(LAYERS, layer)) {
-        context.report({
-          node,
-          message: `'${specifier}' resolves into src/ outside a known layer (docs/layers.md).`,
-        });
-        return;
-      }
-      if (!known || layer === home) return;
-      if (home === "rooms") {
-        const index = inner.length === 1 && inner[0] === "index";
-        if (!isSdk)
-          context.report({
-            node,
-            message: `Rooms import the layers under them only through ./sdk (docs/layers.md); '${specifier}' does not.`,
-          });
-        else if (!SDK_LAYERS.includes(layer) || !index)
-          context.report({
-            node,
-            message: `src/rooms/sdk.ts imports ${SDK_LAYERS.join(", ")} only through their index paths, such as '../session/index' (docs/layers.md); '${specifier}' is not one.`,
-          });
-        return;
-      }
-      if (!LAYERS[home].includes(layer))
-        context.report({
-          node,
-          message: `src/${home} may import only ${[home, ...LAYERS[home]].join(", ")} (docs/layers.md); '${specifier}' reaches src/${layer}.`,
-        });
+      if (
+        inSrc === "" ||
+        (existsSync(target) && statSync(target).isDirectory())
+      )
+        return report(
+          `Import a file, such as '${specifier}/index', not a folder; '${specifier}' is a folder`,
+        );
     };
 
     return {
@@ -189,7 +191,7 @@ const rule = {
         if (!known)
           context.report({
             node,
-            message: `src/${inSrc.split(path.sep).join("/")} is outside the layers of src/: ${Object.keys(LAYERS).join(", ")} (docs/layers.md).`,
+            message: `packages/${home} is not one of the known packages: ${Object.keys(LAYERS).join(", ")} (docs/layers.md).`,
           });
         for (const comment of context.sourceCode.getAllComments()) {
           const reference =

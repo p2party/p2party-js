@@ -6,10 +6,10 @@ import {
   getMerkleProof,
   getMerkleRoot,
   verifyMerkleProof,
-} from "../../src/crypto/merkle";
-import provenance from "../../src/crypto/libcrypto.provenance.json";
-import { loadTestModule } from "../../src/crypto/testModule";
-import { hashMerkleLeafWasm } from "../../src/crypto/leafHash";
+} from "../../packages/crypto/src/merkle";
+import provenance from "../../packages/crypto/src/libcrypto.provenance.json";
+import { loadTestModule } from "../../packages/crypto/src/testModule";
+import { hashMerkleLeafWasm } from "../../packages/crypto/src/leafHash";
 
 // A reproducible stream for synthetic data. Each case owns its own state.
 const seededWords = (seed: number) => () => {
@@ -69,7 +69,7 @@ const boundaryLengths = [
 ];
 
 const wasmBytes = readFileSync(
-  new URL("../../src/crypto/libcrypto.wasm", import.meta.url),
+  new URL("../../packages/crypto/src/libcrypto.wasm", import.meta.url),
 );
 assert.equal(
   createHash("sha512").update(wasmBytes).digest("hex"),

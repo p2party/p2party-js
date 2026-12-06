@@ -142,7 +142,7 @@ export type Result = Input & Legacy.Legacy & Ambient;
     mkdirSync(path.join(fixture.sourceRoot, "cryptography"));
     for (const name of ["libcrypto.d.ts", "emscripten.d.ts"])
       copyFileSync(
-        path.join(projectRoot, "src/crypto", name),
+        path.join(projectRoot, "packages/crypto/src", name),
         path.join(fixture.sourceRoot, "cryptography", name),
       );
     fixture.put(

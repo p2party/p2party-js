@@ -1,54 +1,168 @@
-// Type-check the package as an application sees it. Builds lib/ into a
-// temporary folder, packs it with this package.json's `files`, installs the
-// tarball into two small consumer projects (moduleResolution "bundler" and
-// "nodenext") and runs tsc on each:
+// Type-check every package as an application sees it. Builds each package
+// (`npm run dist` in every workspace), stages it as its release tarball lays
+// it out (scripts/packageStage.mjs), packs it, installs every tarball into
+// two small consumer projects (moduleResolution "bundler" and "nodenext")
+// and runs tsc on each package's consumer:
 //
-// - consumer.ts imports a representative set of names from every entry and
-//   must type-check. Its `@ts-expect-error` lines fail it if a type has
-//   become `any`.
-// - wrong.ts holds one deliberate type error and must fail with it.
+// - consumer-<package>.ts imports a representative set of names from every
+//   entry of the package and must type-check. Its `@ts-expect-error` lines
+//   fail it if a type has become `any`.
+// - wrong-<package>.ts holds one deliberate type error and must fail with it.
 //
-//   node scripts/checkConsumerTypes.mjs
+//   node scripts/checkConsumerTypes.mjs [package…]
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const tsc = path.join(root, "node_modules/typescript-native7/bin/tsc");
-const rollup = path.join(root, "node_modules/.bin/rollup");
+import {
+  PACKAGES,
+  packageRoot,
+  projectRoot,
+  readManifest,
+  stagePackage,
+} from "./packageStage.mjs";
+
+const tsc = path.join(projectRoot, "node_modules/typescript-native7/bin/tsc");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 
-// The main entry by name: under NodeNext its default export reads as a
-// CommonJS module's, because the package is not "type": "module".
-const consumer = `import {
-  createRecoverableIdentity,
-  p2party,
-  type IdentityBackupStatus,
-} from "p2party";
-import {
+// The main entries by name: under NodeNext a default export reads as a
+// CommonJS module's, because the packages are not "type": "module".
+const consumers = {
+  crypto: `import {
+  generateMnemonic,
+  libcrypto,
+  newKeyPair,
+  setWasmSourceUrl,
+  sha512,
+  validateMnemonicWords,
+  type LibCrypto,
+  type MnemonicValidation,
+  type SignKeyPair,
+} from "@p2party/crypto";
+
+export const values = [
+  generateMnemonic,
+  libcrypto,
+  newKeyPair,
+  setWasmSourceUrl,
+  validateMnemonicWords,
+] as const;
+export type Types = [LibCrypto, MnemonicValidation, SignKeyPair];
+export const digest: Promise<Uint8Array> = sha512(new Uint8Array(1));
+
+// Each line below must be an error. If a type became \`any\`, it is not,
+// and tsc reports the unused directive.
+// @ts-expect-error a key pair is not a number
+export const notAPair: SignKeyPair = 42;
+// @ts-expect-error a recovery phrase check is not a string
+export const notAValidation: MnemonicValidation = "valid";
+`,
+  protocol: `import {
   DOOR_PROTOCOL_VERSION,
+  PROTOCOL_VERSION,
+  canonicalIp,
+  readServerDescriptor,
+  type Metadata,
+  type MimeType,
+  type ServerDescriptor,
+} from "@p2party/protocol";
+
+export const values = [
+  DOOR_PROTOCOL_VERSION,
+  PROTOCOL_VERSION,
+  canonicalIp,
+  readServerDescriptor,
+] as const;
+export type Types = [Metadata, MimeType, ServerDescriptor];
+
+// @ts-expect-error a descriptor is not a string
+export const notADescriptor: ServerDescriptor = "descriptor";
+// @ts-expect-error the protocol version is a number
+export const notAVersion: typeof PROTOCOL_VERSION = "4";
+`,
+  session: `import {
   createSession,
   generateSessionIdentity,
-  loadDirectory,
-  readServerDescriptor,
   restoreSession,
   type GeneratedSessionIdentity,
   type HandshakeTransport,
   type P2PartySession,
   type PqMode,
-  type ServerDescriptor,
-} from "p2party/session";
+} from "@p2party/session";
 import {
+  createRecoverableIdentity,
+  p2party,
+  purgeIdentity,
+  purgeStorage,
+  type IdentityBackupStatus,
+  type PurgeTargets,
+} from "@p2party/session/identity";
+import { readSigningIdentityId } from "@p2party/session/contact-verifier";
+
+export const values = [
+  createSession,
+  generateSessionIdentity,
+  restoreSession,
+  createRecoverableIdentity,
+  p2party.VERSION,
+  purgeIdentity,
+  purgeStorage,
+  readSigningIdentityId,
+] as const;
+export type Types = [
+  GeneratedSessionIdentity,
+  HandshakeTransport,
+  P2PartySession,
+  PqMode,
+  IdentityBackupStatus,
+  PurgeTargets,
+];
+export const session: Awaited<ReturnType<typeof createSession>> extends P2PartySession
+  ? true
+  : false = true;
+
+// @ts-expect-error a session is not a number
+export const notASession: P2PartySession = 42;
+// @ts-expect-error the post-quantum mode is one of a few names
+export const notAMode: PqMode = "not-a-mode";
+// @ts-expect-error a backup status is not a string
+export const notAStatus: IdentityBackupStatus = "backed-up";
+`,
+  net: `import {
+  loadDirectory,
+  observeIceConnection,
+  readRelayGrant,
+  solveAdmissionWork,
+  type IceObservation,
+} from "@p2party/net";
+
+export const values = [
+  loadDirectory,
+  observeIceConnection,
+  readRelayGrant,
+  solveAdmissionWork,
+] as const;
+export type Types = [IceObservation];
+
+// @ts-expect-error an ICE observation is not a number
+export const notAnObservation: IceObservation = 42;
+`,
+  rendezvous: `import {
+  PrototypeStoreClient,
+  runBlindRendezvousPrototype,
+  type DeliveryProfileV1,
+  type StoreDescriptorV1,
+} from "@p2party/rendezvous";
+
+export const values = [PrototypeStoreClient, runBlindRendezvousPrototype] as const;
+export type Types = [DeliveryProfileV1, StoreDescriptorV1];
+
+// @ts-expect-error a store descriptor is not a number
+export const notADescriptor: StoreDescriptorV1 = 42;
+`,
+  rooms: `import {
   ControlLane,
   configureRoom,
   createDynamicGroup,
@@ -56,24 +170,16 @@ import {
   createOneRoomDoor,
   enterThroughDoor,
   joinByLink,
+  purge,
   readRollingInvite,
   type DoorInstance,
   type DynamicGroup,
   type DynamicGroupState,
   type GroupEnvelopes,
-} from "p2party/room";
-import { suggestRoomWords } from "p2party/room-words";
-import { readSigningIdentityId } from "p2party/contact-verifier";
+} from "@p2party/rooms";
+import { suggestRoomWords } from "@p2party/rooms/words";
 
 export const values = [
-  p2party.VERSION,
-  createRecoverableIdentity,
-  DOOR_PROTOCOL_VERSION,
-  createSession,
-  generateSessionIdentity,
-  loadDirectory,
-  readServerDescriptor,
-  restoreSession,
   ControlLane,
   configureRoom,
   createDynamicGroup,
@@ -81,45 +187,30 @@ export const values = [
   createOneRoomDoor,
   enterThroughDoor,
   joinByLink,
+  purge,
   readRollingInvite,
   suggestRoomWords,
-  readSigningIdentityId,
 ] as const;
-export type Types = [
-  IdentityBackupStatus,
-  GeneratedSessionIdentity,
-  HandshakeTransport,
-  P2PartySession,
-  PqMode,
-  ServerDescriptor,
-  DoorInstance,
-  DynamicGroup,
-  DynamicGroupState,
-  GroupEnvelopes,
-];
-export const session: Awaited<ReturnType<typeof createSession>> extends P2PartySession
-  ? true
-  : false = true;
+export type Types = [DoorInstance, DynamicGroup, DynamicGroupState, GroupEnvelopes];
 export const words: string[] = suggestRoomWords("ab");
+export const purged: Promise<void> = purge();
 
-// Each line below must be an error. If a type became \`any\`, it is not,
-// and tsc reports the unused directive.
-// @ts-expect-error a session is not a number
-export const notASession: P2PartySession = 42;
 // @ts-expect-error a room's state is not a number
 export const notAState: DynamicGroupState = 42;
-// @ts-expect-error the post-quantum mode is one of a few names
-export const notAMode: PqMode = "not-a-mode";
-// @ts-expect-error a descriptor is not a string
-export const notADescriptor: ServerDescriptor = "descriptor";
 type LaneSession = Parameters<typeof ControlLane.create>[0];
 // @ts-expect-error exportSecret is a method of the session
 export const notALaneSession: LaneSession = { exportSecret: 42 };
-`;
+`,
+};
 
-const wrong = `import type { P2PartySession } from "p2party/session";
-export const notASession: P2PartySession = 42;
-`;
+const wrongs = {
+  crypto: `import type { SignKeyPair } from "@p2party/crypto";\nexport const notAPair: SignKeyPair = 42;\n`,
+  protocol: `import type { ServerDescriptor } from "@p2party/protocol";\nexport const notADescriptor: ServerDescriptor = 42;\n`,
+  session: `import type { P2PartySession } from "@p2party/session";\nexport const notASession: P2PartySession = 42;\n`,
+  net: `import type { IceObservation } from "@p2party/net";\nexport const notAnObservation: IceObservation = 42;\n`,
+  rendezvous: `import type { StoreDescriptorV1 } from "@p2party/rendezvous";\nexport const notADescriptor: StoreDescriptorV1 = 42;\n`,
+  rooms: `import type { DynamicGroupState } from "@p2party/rooms";\nexport const notAState: DynamicGroupState = 42;\n`,
+};
 
 const projects = {
   bundler: { module: "esnext", moduleResolution: "bundler" },
@@ -134,57 +225,72 @@ const typecheck = (dir, file) =>
     encoding: "utf8",
   });
 
+const selected = process.argv.slice(2);
+for (const name of selected)
+  if (!PACKAGES.includes(name)) throw new Error(`No package named ${name}`);
+const checked = selected.length > 0 ? selected : PACKAGES;
+for (const name of checked)
+  if (!consumers[name]) throw new Error(`No consumer for @p2party/${name}`);
+
 const work = mkdtempSync(path.join(tmpdir(), "p2party-consumer-types-"));
 try {
-  // The package as `release:pack` lays it out: package.json and lib/.
-  const pkg = path.join(work, "package");
-  const lib = path.join(pkg, "lib");
-  mkdirSync(lib, { recursive: true });
-  copyFileSync(path.join(root, "package.json"), path.join(pkg, "package.json"));
-  const env = {
-    ...process.env,
-    NODE_ENV: "production",
-    P2PARTY_ANALYZE: "false",
-    P2PARTY_OUTPUT_DIR: lib,
-  };
-  for (const config of ["rollup.worker.config.ts", "rollup.config.ts"])
-    run(
-      rollup,
-      ["--config", config, "--configPlugin", "typescript", "--silent"],
-      {
-        cwd: root,
-        env,
-      },
+  // Every package, as its release lays it out: a consumer of one package
+  // installs the packages it uses too.
+  const build = spawnSync(npm, ["run", "--silent", "dist", "--workspaces"], {
+    cwd: projectRoot,
+    env: { ...process.env, NODE_ENV: "production" },
+    encoding: "utf8",
+  });
+  if (build.status !== 0)
+    throw new Error(
+      `The package builds failed\n${build.stdout}${build.stderr}`,
     );
-  for (const file of ["libcrypto.wasm", "libcrypto.provenance.json"])
-    copyFileSync(path.join(root, "src/crypto", file), path.join(lib, file));
-  run(
-    npm,
-    ["pack", "--ignore-scripts", "--silent", "--pack-destination", work],
-    {
-      cwd: pkg,
-      stdio: ["ignore", "ignore", "inherit"],
-    },
-  );
-  const tarball = readdirSync(work).find((name) => name.endsWith(".tgz"));
-  if (!tarball) throw new Error("npm pack wrote no tarball");
+  mkdirSync(path.join(work, "packed"));
+  const tarballs = {};
+  for (const name of PACKAGES) {
+    const stageRoot = path.join(work, "stage", name);
+    stagePackage({
+      name: `@p2party/${name}`,
+      stageRoot,
+      libDir: path.join(packageRoot(name), "lib"),
+    });
+    // npm 12 reports each packed package under its name.
+    const { [`@p2party/${name}`]: packed } = JSON.parse(
+      run(
+        npm,
+        [
+          "pack",
+          "--json",
+          "--ignore-scripts",
+          "--pack-destination",
+          path.join(work, "packed"),
+        ],
+        {
+          cwd: stageRoot,
+          stdio: ["ignore", "pipe", "inherit"],
+          encoding: "utf8",
+        },
+      ),
+    );
+    tarballs[name] = path.join(work, "packed", packed.filename);
+  }
 
   let failed = false;
-  for (const [name, options] of Object.entries(projects)) {
-    const dir = path.join(work, name);
-    const installed = path.join(dir, "node_modules", "p2party");
-    mkdirSync(installed, { recursive: true });
-    run("tar", [
-      "-xzf",
-      path.join(work, tarball),
-      "-C",
-      installed,
-      "--strip-components",
-      "1",
-    ]);
+  for (const [resolution, options] of Object.entries(projects)) {
+    const dir = path.join(work, resolution);
+    for (const name of PACKAGES) {
+      const installed = path.join(dir, "node_modules", "@p2party", name);
+      mkdirSync(installed, { recursive: true });
+      run("tar", [
+        "-xzf",
+        tarballs[name],
+        "-C",
+        installed,
+        "--strip-components",
+        "1",
+      ]);
+    }
     writeFileSync(path.join(dir, "package.json"), '{ "type": "module" }\n');
-    writeFileSync(path.join(dir, "consumer.ts"), consumer);
-    writeFileSync(path.join(dir, "wrong.ts"), wrong);
     const compilerOptions = {
       ...options,
       target: "es2022",
@@ -194,28 +300,37 @@ try {
       lib: ["esnext", "dom", "dom.iterable"],
       types: [],
     };
-    for (const file of ["consumer", "wrong"])
-      writeFileSync(
-        path.join(dir, `tsconfig.${file}.json`),
-        JSON.stringify({ compilerOptions, files: [`${file}.ts`] }),
-      );
+    for (const name of checked) {
+      const { version } = readManifest(name);
+      const label = `${resolution}: @p2party/${name} ${version}`;
+      writeFileSync(path.join(dir, `consumer-${name}.ts`), consumers[name]);
+      writeFileSync(path.join(dir, `wrong-${name}.ts`), wrongs[name]);
+      for (const file of [`consumer-${name}`, `wrong-${name}`])
+        writeFileSync(
+          path.join(dir, `tsconfig.${file}.json`),
+          JSON.stringify({ compilerOptions, files: [`${file}.ts`] }),
+        );
 
-    const good = typecheck(dir, "tsconfig.consumer.json");
-    if (good.status !== 0) {
-      failed = true;
-      console.error(
-        `${name}: the consumer does not type-check\n${good.stdout}${good.stderr}`,
-      );
-    } else console.log(`${name}: the consumer type-checks`);
+      const good = typecheck(dir, `tsconfig.consumer-${name}.json`);
+      if (good.status !== 0) {
+        failed = true;
+        console.error(
+          `${label}: the consumer does not type-check\n${good.stdout}${good.stderr}`,
+        );
+      } else console.log(`${label}: the consumer type-checks`);
 
-    const bad = typecheck(dir, "tsconfig.wrong.json");
-    const expected = /wrong\.ts\(2,14\): error TS2322/u;
-    if (bad.status === 0 || !expected.test(bad.stdout)) {
-      failed = true;
-      console.error(
-        `${name}: the deliberate error was not reported\n${bad.stdout}${bad.stderr}`,
+      const bad = typecheck(dir, `tsconfig.wrong-${name}.json`);
+      const expected = new RegExp(
+        `wrong-${name}\\.ts\\(2,14\\): error TS2322`,
+        "u",
       );
-    } else console.log(`${name}: the deliberate error is reported`);
+      if (bad.status === 0 || !expected.test(bad.stdout)) {
+        failed = true;
+        console.error(
+          `${label}: the deliberate error was not reported\n${bad.stdout}${bad.stderr}`,
+        );
+      } else console.log(`${label}: the deliberate error is reported`);
+    }
   }
   if (failed) process.exitCode = 1;
 } finally {

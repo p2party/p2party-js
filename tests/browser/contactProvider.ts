@@ -1,7 +1,7 @@
 import {
   contactSuites,
   type ContactSignatureProvider,
-} from "../../src/entries/session";
+} from "../../packages/rooms/src/sdk";
 
 /**
  * The test contact signer of tests/rooms/support/contactProvider.ts, for the

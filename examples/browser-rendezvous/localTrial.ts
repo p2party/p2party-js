@@ -3,23 +3,23 @@
 // loads trial.ts, which has none of it. Both clients use the normal
 // prototype WebRTC and v4 session implementations. Only the store HTTP
 // transport is local. Each store signs with its own key.
-import { ingressWindow } from "../../src/rendezvous/publicWindow";
-import { PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS } from "../../src/rendezvous/constants";
+import { ingressWindow } from "@p2party/rendezvous";
+import { PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS } from "@p2party/rendezvous";
 import {
   loadPrototypeCrypto,
   runBlindRendezvousPrototype,
-} from "../../src/rendezvous/client";
-import type { PrototypeRun } from "../../src/rendezvous/client";
+} from "@p2party/rendezvous";
+import type { PrototypeRun } from "@p2party/rendezvous";
 import {
   selectPrototypeDeliveryProfile,
   storeFinalizationIntervalMs,
-} from "../../src/rendezvous/profile";
-import type { PrototypeDeliveryProfileName } from "../../src/rendezvous/profile";
+} from "@p2party/rendezvous";
+import type { PrototypeDeliveryProfileName } from "@p2party/rendezvous";
 import { PrototypeStoreCore } from "../../server/store/storeCore";
 import { MemoryStorePersistence } from "../../server/store/storePersistence";
 import { createPrototypeStoreHandler } from "../../server/store/storeHttp";
 import { browserChatProfiles } from "./browserProfiles";
-export { DEFAULT_BLIND_SESSION_POLICY_V1 as trialRoomPolicy } from "../../src/rendezvous/roomPolicyV4";
+export { DEFAULT_BLIND_SESSION_POLICY_V1 as trialRoomPolicy } from "@p2party/rendezvous";
 
 export async function runBrowserTrial(
   wasm: ArrayBuffer,

@@ -14,27 +14,27 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { newKeyPair } from "../../../src/crypto/ed25519";
-import { loadTestModule } from "../../../src/crypto/testModule";
-import { deliveryProfileHash } from "../../../src/rendezvous/derivations";
-import { ingressWindowStartMs } from "../../../src/rendezvous/publicWindow";
+import { newKeyPair } from "../../../packages/crypto/src/ed25519";
+import { loadTestModule } from "../../../packages/crypto/src/testModule";
+import { deliveryProfileHash } from "../../../packages/rendezvous/src/derivations";
+import { ingressWindowStartMs } from "../../../packages/rendezvous/src/publicWindow";
 import { PrototypeStoreCore } from "../../../server/store/storeCore";
 import { createPrototypeStoreHandler } from "../../../server/store/storeHttp";
 import { SqliteStorePersistence } from "../../../server/store/storeSqlite";
 import {
   PROTOTYPE_DELIVERY_PROFILE_V0 as P,
   carrierObjectWireBytes,
-} from "../../../src/rendezvous/profile";
-import { buildAppendAdmission } from "../../../src/rendezvous/storeClient";
+} from "../../../packages/rendezvous/src/profile";
+import { buildAppendAdmission } from "../../../packages/rendezvous/src/storeClient";
 import {
   PROTOTYPE_STORE_MEDIA_TYPES,
   PROTOTYPE_STORE_ROUTES,
-} from "../../../src/rendezvous/storeRoutes";
+} from "../../../packages/rendezvous/src/storeRoutes";
 import {
   decodePublicAllocationResultV1,
   encodePublicAllocationRequestV1,
   encodePublicAppendRequestV1,
-} from "../../../src/rendezvous/storeWire";
+} from "../../../packages/rendezvous/src/storeWire";
 
 import type {
   StoreWindowState,
@@ -43,7 +43,7 @@ import type {
 import type {
   PublicChunkV1,
   PublicStoreCheckpointV1,
-} from "../../../src/rendezvous/publicWindow";
+} from "../../../packages/rendezvous/src/publicWindow";
 
 const flag = (name: string): string | undefined =>
   Bun.argv

@@ -2,37 +2,28 @@
  * Public standalone E2EE API — no WebRTC, signaling, IndexedDB, OPFS,
  * `window`, or `localStorage`.
  *
- * Run from this repository:
- *   bun run examples/standalone-e2ee.ts
+ * Run from this repository, where each @p2party package resolves to its
+ * sources:
+ *   bun --conditions=p2party-source run examples/standalone-e2ee.ts
  *
- * Installed package:
+ * With the packages installed, the same file runs against their built
+ * entries and the release-matched WASM:
  *   import { createSession, generateSessionIdentity, restoreSession }
- *     from "p2party/session";
- *
- * The packaged copy detects the missing repository source tree and exercises
- * the installed public session entry point plus its release-matched WASM.
+ *     from "@p2party/session";
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
-import type { HandshakeTransport } from "../src/entries/session";
+import {
+  createSession,
+  generateSessionIdentity,
+  restoreSession,
+  type HandshakeTransport,
+} from "@p2party/session";
 
-const sourceSessionUrl = new URL("../src/entries/session.ts", import.meta.url);
-const installedSessionSpecifier: string = "p2party/session";
-const { createSession, generateSessionIdentity, restoreSession } = existsSync(
-  sourceSessionUrl,
-)
-  ? await import("../src/entries/session")
-  : ((await import(
-      installedSessionSpecifier
-    )) as typeof import("../src/entries/session"));
-
-const sourceWasmUrl = new URL("../src/crypto/libcrypto.wasm", import.meta.url);
 const require = createRequire(import.meta.url);
 const wasmFile = readFileSync(
-  existsSync(sourceWasmUrl)
-    ? sourceWasmUrl
-    : require.resolve("p2party/libcrypto.wasm"),
+  require.resolve("@p2party/crypto/libcrypto.wasm"),
 );
 const wasmBinary = wasmFile.buffer.slice(
   wasmFile.byteOffset,

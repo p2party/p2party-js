@@ -1,11 +1,11 @@
 /** Local browser fixture. Place its JS bundle beside this SDK's libcrypto.wasm.
  * Records computation and bytes on an in-memory pair, excluding socket RTT. */
-import { messageKemWorkerBytes } from "../src/crypto/messageKemWorkerBytes";
-import libcrypto from "../src/crypto/libcrypto";
+import { messageKemWorkerBytes } from "@p2party/crypto";
+import { libcrypto } from "@p2party/crypto";
 import {
   openConfirmedMessageChannel,
   type ConfirmedMessageSuite,
-} from "../src/session/confirmedMessageChannel";
+} from "@p2party/session";
 
 export async function measureConfirmedMessages(wasmBinary: ArrayBuffer) {
   const module = await libcrypto({

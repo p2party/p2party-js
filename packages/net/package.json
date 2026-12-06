@@ -1,0 +1,52 @@
+{
+  "name": "@p2party/net",
+  "version": "0.1.0",
+  "description": "Browser-to-browser connections for p2party: the signed operator directory, relay grants, admission work and the ICE policy",
+  "keywords": [
+    "webrtc",
+    "ice",
+    "turn",
+    "p2p"
+  ],
+  "homepage": "https://github.com/p2party/p2party-js/tree/master/packages/net#readme",
+  "bugs": {
+    "url": "https://github.com/p2party/p2party-js/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/p2party/p2party-js.git",
+    "directory": "packages/net"
+  },
+  "license": "Apache-2.0",
+  "author": {
+    "name": "p2party contributors",
+    "email": "security@p2party.com",
+    "url": "https://p2party.com"
+  },
+  "engines": {
+    "node": ">=26.13.1"
+  },
+  "exports": {
+    ".": {
+      "p2party-source": "./src/index.ts",
+      "types": "./lib/index.d.ts",
+      "default": "./lib/net.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@p2party/crypto": "0.1.0",
+    "@p2party/protocol": "0.1.0"
+  },
+  "files": [
+    "lib/*.mjs",
+    "lib/**/*.d.ts",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "rollup --config rollup.config.mjs",
+    "dist": "cross-env NODE_ENV=production rollup --config rollup.config.mjs",
+    "test": "bun --no-env-file test --conditions=p2party-source --preload ../../tests/support/timerAudit.preload.ts ./tests",
+    "release:pack": "node ../../scripts/buildRelease.mjs"
+  }
+}

@@ -5,26 +5,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { PROTOTYPE_STORE_SQLITE_SCHEMA_VERSION } from "../../../server/store/constants";
-import { encodeCanonical } from "../../../src/rendezvous/canonicalSchema";
+import { encodeCanonical } from "../../../packages/rendezvous/src/canonicalSchema";
 import {
   publicChunkV1Schema,
   publicStoreCheckpointV1Schema,
-} from "../../../src/rendezvous/schemas";
+} from "../../../packages/rendezvous/src/schemas";
 import {
   encodePublicAllocationLeaseBodyV1,
   encodePublicAllocationLeaseV1,
   encodeStoreWitnessRecordV1,
-} from "../../../src/rendezvous/storeWire";
+} from "../../../packages/rendezvous/src/storeWire";
 import { SqliteStorePersistence } from "../../../server/store/storeSqlite";
 
 import type {
   PublicAllocationLeaseV1,
   StoreWitnessRecordV1,
-} from "../../../src/rendezvous/storeWire";
+} from "../../../packages/rendezvous/src/storeWire";
 import type {
   PublicChunkV1,
   PublicStoreCheckpointV1,
-} from "../../../src/rendezvous/publicWindow";
+} from "../../../packages/rendezvous/src/publicWindow";
 import type {
   StoreAllocationRecord,
   StoreWindowSlot,

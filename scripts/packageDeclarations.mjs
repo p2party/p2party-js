@@ -153,7 +153,15 @@ export const validatePackageDeclarations = ({
     readFileSync(path.join(projectRoot, "package-lock.json"), "utf8"),
   );
   for (const [relative, metadata] of Object.entries(lock.packages)) {
-    if (!relative || metadata.dev === true) continue;
+    // The workspaces (packages/*) and their links are not runtime
+    // dependencies of a package: each is a package of its own.
+    if (
+      !relative ||
+      metadata.dev === true ||
+      metadata.link === true ||
+      relative.startsWith("packages/")
+    )
+      continue;
     if (
       !relative.startsWith("node_modules/") ||
       !inside(projectRoot, path.resolve(projectRoot, relative))

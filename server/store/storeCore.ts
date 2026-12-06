@@ -74,11 +74,11 @@
  * registry, and nothing here is a v0.4 release artifact.
  */
 
-import { keyPairFromSeed, sign, verify } from "../../src/crypto/ed25519";
+import { keyPairFromSeed, sign, verify } from "@p2party/crypto";
 import {
   PROTOTYPE_STORE_ADMISSION_TOKEN_BYTES,
   PROTOTYPE_STORE_MIN_RETENTION_WINDOWS,
-} from "../../src/rendezvous/constants";
+} from "@p2party/rendezvous";
 import {
   PROTOTYPE_STORE_DEFAULT_RETENTION_WINDOWS,
   PROTOTYPE_STORE_MAX_MUTATION_QUEUE_DEPTH,
@@ -100,7 +100,7 @@ import {
   publicCheckpointStatusSigningHash,
   publicChunkStatusSigningHash,
   sha512Prefix32,
-} from "../../src/rendezvous/derivations";
+} from "@p2party/rendezvous";
 import {
   ZERO32,
   appendSlotCoordinates,
@@ -114,7 +114,7 @@ import {
   publicStoreCheckpointHash,
   publicStoreCheckpointSigningHash,
   rfc9162MerkleTreeHash,
-} from "../../src/rendezvous/publicWindow";
+} from "@p2party/rendezvous";
 import {
   descriptorHash as computeDescriptorHash,
   storeDescriptorSignedMessage,
@@ -122,17 +122,17 @@ import {
   storeRouteSignedMessage,
   validateStoreDescriptor,
   validateStoreRoute,
-} from "../../src/rendezvous/storeDescriptor";
-import { encodeWindowRead } from "../../src/rendezvous/windowRead";
+} from "@p2party/rendezvous";
+import { encodeWindowRead } from "@p2party/rendezvous";
 import {
   carrierObjectWireBytes,
   profileGeometry,
   validateDeliveryProfileGeometry,
-} from "../../src/rendezvous/profile";
+} from "@p2party/rendezvous";
 import {
   encodePublicChunkReadV1,
   encodePublicStoreCheckpointReadV1,
-} from "../../src/rendezvous/storeWire";
+} from "@p2party/rendezvous";
 import {
   copyBucket,
   copyBytes,
@@ -143,7 +143,7 @@ import {
   emptyStoreWindowState,
 } from "./storePersistence";
 
-import type { LibCrypto } from "../../src/crypto/libcrypto";
+import type { LibCrypto } from "@p2party/crypto";
 import type {
   PublicBucketV1,
   PublicChunkBodyV1,
@@ -151,15 +151,15 @@ import type {
   PublicProfileGeometry,
   PublicStoreCheckpointBodyV1,
   PublicStoreCheckpointV1,
-} from "../../src/rendezvous/publicWindow";
+} from "@p2party/rendezvous";
 import type {
   StoreDescriptorV1,
   StoreRouteV1,
-} from "../../src/rendezvous/storeDescriptor";
+} from "@p2party/rendezvous";
 import type {
   DeliveryProfileV1,
   DeliverySizeClassV1,
-} from "../../src/rendezvous/profile";
+} from "@p2party/rendezvous";
 import type {
   AllocationTokenIssueRequestV1,
   AllocationTokenIssueResultV1,
@@ -179,7 +179,7 @@ import type {
   PublicStoreCheckpointStatusKindV1,
   PrototypeStoreDescriptorDocumentV1,
   StoreWitnessRecordV1,
-} from "../../src/rendezvous/storeWire";
+} from "@p2party/rendezvous";
 import type {
   StorePersistencePort,
   StoreWindowState,

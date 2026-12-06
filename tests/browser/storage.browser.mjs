@@ -1,6 +1,6 @@
 /* global Bun */
 /**
- * The main entry's storage in Chromium, through its real database worker:
+ * The identity entry's storage in Chromium, through its real database worker:
  *
  *   PLAYWRIGHT_MODULE=/path/to/node_modules/playwright/index.mjs \
  *     bun --no-env-file tests/browser/storage.browser.mjs
@@ -39,6 +39,7 @@ const build = async (entry, define = {}) => {
     entrypoints: [resolve(root, entry)],
     target: "browser",
     format: "esm",
+    conditions: ["p2party-source"],
     define: { "process.env": '{"NODE_ENV":"production"}', ...define },
   });
   if (!bundle.success)
@@ -46,14 +47,14 @@ const build = async (entry, define = {}) => {
   return bundle.outputs[0].text();
 };
 // As the package inlines it: the database worker's source in the entry.
-const sdk = await build("src/entries/index.ts", {
+const sdk = await build("tests/browser/storage.fixture.ts", {
   "process.env.INDEXEDDB_WORKER_JS": JSON.stringify(
-    await build("src/session/db/db.worker.ts"),
+    await build("packages/session/src/db/db.worker.ts"),
   ),
 });
-const wasm = Bun.file(resolve(root, "src/crypto/libcrypto.wasm"));
+const wasm = Bun.file(resolve(root, "packages/crypto/src/libcrypto.wasm"));
 if (!(await wasm.exists()))
-  throw new Error("Build src/crypto/libcrypto.wasm first.");
+  throw new Error("Build packages/crypto/src/libcrypto.wasm first.");
 
 const served = {
   "/p2party.mjs": [sdk, "text/javascript"],

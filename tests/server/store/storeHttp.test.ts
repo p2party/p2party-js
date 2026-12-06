@@ -3,21 +3,21 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import libcrypto from "../../../src/crypto/libcrypto";
-import { newKeyPair, sign } from "../../../src/crypto/ed25519";
+import libcrypto from "../../../packages/crypto/src/libcrypto";
+import { newKeyPair, sign } from "../../../packages/crypto/src/ed25519";
 import {
   allocationAppendSignedMessage,
   deliveryProfileHash,
-} from "../../../src/rendezvous/derivations";
-import { ingressWindowStartMs } from "../../../src/rendezvous/publicWindow";
-import { validateStoreDescriptor } from "../../../src/rendezvous/storeDescriptor";
+} from "../../../packages/rendezvous/src/derivations";
+import { ingressWindowStartMs } from "../../../packages/rendezvous/src/publicWindow";
+import { validateStoreDescriptor } from "../../../packages/rendezvous/src/storeDescriptor";
 import {
   PROTOTYPE_DELIVERY_PROFILE_V0,
   PROTOTYPE_MEDIA_TYPE,
   PROTOTYPE_STORE_PROTOCOL,
   carrierObjectWireBytes,
   withDeliveryWindowMs,
-} from "../../../src/rendezvous/profile";
+} from "../../../packages/rendezvous/src/profile";
 import {
   PrototypeStoreCore,
   type PrototypeStoreCoreOptions,
@@ -41,16 +41,16 @@ import {
   encodePublicAllocationRequestV1,
   encodePublicAppendRequestV1,
   encodeStoreWitnessRecordV1,
-} from "../../../src/rendezvous/storeWire";
+} from "../../../packages/rendezvous/src/storeWire";
 
-import type { PublicAllocationLeaseV1 } from "../../../src/rendezvous/storeWire";
-import type { LibCrypto } from "../../../src/crypto/libcrypto";
+import type { PublicAllocationLeaseV1 } from "../../../packages/rendezvous/src/storeWire";
+import type { LibCrypto } from "../../../packages/crypto/src/libcrypto";
 
 const hex = (value: Uint8Array): string =>
   [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
 const fileBytes = readFileSync(
-  new URL("../../../src/crypto/libcrypto.wasm", import.meta.url),
+  new URL("../../../packages/crypto/src/libcrypto.wasm", import.meta.url),
 );
 const wasmBinary = new ArrayBuffer(fileBytes.byteLength);
 new Uint8Array(wasmBinary).set(fileBytes);

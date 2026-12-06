@@ -1,0 +1,12 @@
+{
+  // The package build (rollup.config.mjs): this package's sources, with the
+  // packages it uses read from their built lib/, as an application reads
+  // them.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "customConditions": [],
+    "noEmit": false
+  },
+  "include": ["src"]
+}

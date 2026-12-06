@@ -2,7 +2,7 @@ import {
   publicScanBytesPerStore,
   selectPrototypeDeliveryProfile,
   type PrototypeDeliveryProfileName,
-} from "../../src/rendezvous/profile";
+} from "@p2party/rendezvous";
 
 function describe(name: PrototypeDeliveryProfileName) {
   return {

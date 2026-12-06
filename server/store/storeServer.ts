@@ -60,15 +60,15 @@ import {
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { wasmLoader } from "../../src/crypto/wasmLoader";
-import { PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS } from "../../src/rendezvous/constants";
+import { wasmLoader } from "@p2party/crypto";
+import { PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS } from "@p2party/rendezvous";
 import { PROTOTYPE_STORE_SWEEP_INTERVAL_MS } from "./constants";
-import { deliveryProfileHash } from "../../src/rendezvous/derivations";
-import { ingressWindow } from "../../src/rendezvous/publicWindow";
+import { deliveryProfileHash } from "@p2party/rendezvous";
+import { ingressWindow } from "@p2party/rendezvous";
 import {
   selectPrototypeDeliveryProfile,
   storeFinalizationIntervalMs,
-} from "../../src/rendezvous/profile";
+} from "@p2party/rendezvous";
 import { PrototypeStoreCore, StoreDescriptorChangedError } from "./storeCore";
 import {
   PROTOTYPE_STORE_MAX_REQUEST_BODY_BYTES,
@@ -76,8 +76,8 @@ import {
 } from "./storeHttp";
 import { SqliteStorePersistence } from "./storeSqlite";
 
-import type { LibCrypto } from "../../src/crypto/libcrypto";
-import type { DeliveryProfileV1 } from "../../src/rendezvous/profile";
+import type { LibCrypto } from "@p2party/crypto";
+import type { DeliveryProfileV1 } from "@p2party/rendezvous";
 import type { PrototypeStoreCoreOptions } from "./storeCore";
 
 /** Printed verbatim; the E2E asserts on this exact line. */

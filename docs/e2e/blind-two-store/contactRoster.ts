@@ -1,7 +1,7 @@
-import { evaluateLocalAdmissibleProjectionSemanticsV1 } from "../../../src/rendezvous/localAdmissibleProject";
-import type { PairDriver } from "../../../src/rendezvous/pairDriver";
-import { compareBytes } from "../../../src/rendezvous/transportCandidates";
-import type { LibCrypto } from "../../../src/crypto/libcrypto";
+import { evaluateLocalAdmissibleProjectionSemanticsV1 } from "../../../packages/rendezvous/src/localAdmissibleProject";
+import type { PairDriver } from "../../../packages/rendezvous/src/pairDriver";
+import { compareBytes } from "../../../packages/rendezvous/src/transportCandidates";
+import type { LibCrypto } from "../../../packages/crypto/src/libcrypto";
 
 /** The three-client experiment treats its independently known public keys as contacts. */
 export function projectThreeContacts(

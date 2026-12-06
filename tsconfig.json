@@ -1,12 +1,15 @@
 {
   "compilerOptions": {
     // Enable latest features
-    "rootDir": "src",
     "lib": ["ESNext", "DOM"],
     "target": "ESNext",
     "module": "ESNext",
     "moduleDetection": "force",
     "moduleResolution": "bundler",
+    // In this repository each @p2party package resolves to its sources
+    // (package.json exports, "p2party-source"); an application resolves it
+    // to the built lib/. The package builds turn this off.
+    "customConditions": ["p2party-source"],
 
     // // Output map
     // "declaration": true,
@@ -43,6 +46,6 @@
 
     "types": ["@types/node"]
   },
-  "include": ["src"],
-  "exclude": ["node_modules", "tests"]
+  "include": ["packages/*/src"],
+  "exclude": ["node_modules", "packages/*/lib"]
 }

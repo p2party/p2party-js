@@ -22,19 +22,19 @@
  * registry.
  */
 
-import { bytesEqual } from "../../src/rendezvous/canonicalSchema";
-import { encodeStoreWitnessRecordV1 } from "../../src/rendezvous/storeWire";
+import { bytesEqual } from "@p2party/rendezvous";
+import { encodeStoreWitnessRecordV1 } from "@p2party/rendezvous";
 
 import type {
   PublicAllocationLeaseBodyV1,
   PublicAllocationLeaseV1,
   StoreWitnessRecordV1,
-} from "../../src/rendezvous/storeWire";
+} from "@p2party/rendezvous";
 import type {
   PublicBucketV1,
   PublicChunkV1,
   PublicStoreCheckpointV1,
-} from "../../src/rendezvous/publicWindow";
+} from "@p2party/rendezvous";
 
 /** One bound append position: the object and the hash that binds it. */
 export interface StoreWindowSlot {

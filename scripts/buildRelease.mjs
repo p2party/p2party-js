@@ -11,7 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import cryptoSourcePins from "./cryptoSourcePins.js";
+import cryptoSourcePins from "../packages/crypto/scripts/cryptoSourcePins.js";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";

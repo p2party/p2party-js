@@ -1,8 +1,9 @@
-// The layer rule (scripts/layerRule.mjs, registered in eslint.config.mjs)
-// that keeps each layer of src/ from importing a layer above it
-// (docs/layers.md). Each case lints a few lines as if they were the named
-// file; `npm run lint` fails on any of the refusals. The refusals include
-// every way a review of the first version of the rule got past it.
+// The package rule (scripts/layerRule.mjs, registered in eslint.config.mjs)
+// that keeps each package of packages/ from importing a package above it, or
+// reaching into another by a path (docs/layers.md). Each case lints a few
+// lines as if they were the named file; `npm run lint` fails on any of the
+// refusals. The refusals include every way a review of the rule's earlier
+// versions got past it.
 import { describe, expect, test } from "bun:test";
 import { ESLint } from "eslint";
 import { join } from "node:path";
@@ -24,99 +25,128 @@ const layerErrors = async (file: string, code: string) => {
     .map(({ message }) => message);
 };
 
-describe("layer rule", () => {
+describe("package rule", () => {
   test.each([
-    // Upward imports, each layer.
-    ["src/crypto/x.ts", 'export * from "../protocol/wire";'],
-    ["src/protocol/x.ts", 'export * from "../crypto/interfaces";'],
-    ["src/session/db/x.ts", 'import "../../rooms/browserStorage";'],
-    ["src/session/x.ts", 'export const f = () => import("../net/directory");'],
+    // Upward imports, each package.
+    ["packages/crypto/src/x.ts", 'export * from "@p2party/protocol";'],
+    ["packages/protocol/src/x.ts", 'export * from "@p2party/crypto";'],
+    ["packages/session/src/db/x.ts", 'import "@p2party/rooms";'],
     [
-      "src/session/x.ts",
-      'export type T = typeof import("../rooms/sdk").createSession;',
+      "packages/session/src/x.ts",
+      'export const f = () => import("@p2party/net");',
     ],
-    ["src/session/x.ts", 'export type { P } from "../rooms/sdk";'],
-    ["src/net/x.ts", 'import "../rendezvous/windowRead";'],
-    ["src/rendezvous/x.ts", 'import "../rooms/roomLookup";'],
-    // The same upward import, spelled so that its text hides the layer.
-    ["src/session/x.ts", 'import "./../rooms/sdk";'],
-    ["src/session/x.ts", 'import "../crypto/../rooms/sdk";'],
-    ["src/session/x.ts", 'import "../../src/rooms/sdk";'],
-    ["src/session/db/x.ts", 'import "../../session/../rooms/sdk";'],
-    ["src/session/x.ts", "export const f = () => import(`../rooms/sdk`);"],
     [
-      "src/session/x.ts",
-      'const where = "../rooms/sdk";\nexport const f = () => import(where);',
+      "packages/session/src/x.ts",
+      'export type T = typeof import("@p2party/rooms").purge;',
+    ],
+    ["packages/session/src/x.ts", 'export type { P } from "@p2party/rooms";'],
+    ["packages/net/src/x.ts", 'import "@p2party/rendezvous";'],
+    ["packages/rendezvous/src/x.ts", 'import "@p2party/rooms";'],
+    ["packages/rooms/src/x.ts", 'import "@p2party/rendezvous";'],
+    ["packages/wallet/src/x.ts", 'import "@p2party/crypto";'],
+    // The same import, spelled as a path into the package's folder.
+    ["packages/session/src/x.ts", 'import "../../rooms/src/purge";'],
+    ["packages/session/src/x.ts", 'import "./../../rooms/src/purge";'],
+    ["packages/session/src/db/x.ts", 'import "../../../crypto/src/index";'],
+    ["packages/rooms/src/x.ts", 'import "../../session/src/session";'],
+    [
+      "packages/session/src/x.ts",
+      "export const f = () => import(`../../rooms/src/purge`);",
+    ],
+    [
+      "packages/session/src/x.ts",
+      'const where = "@p2party/rooms";\nexport const f = () => import(where);',
     ],
     // An import whose path is only known when the code runs.
     [
-      "src/session/x.ts",
-      "export const f = (layer: string) => import(`../${layer}/sdk`);",
+      "packages/session/src/x.ts",
+      "export const f = (name: string) => import(`@p2party/${name}`);",
     ],
     [
-      "src/session/x.ts",
-      'let where = "./wire";\nwhere = "../rooms/sdk";\nexport const f = () => import(where);',
+      "packages/session/src/x.ts",
+      'let where = "./wire";\nwhere = "@p2party/rooms";\nexport const f = () => import(where);',
     ],
-    // Every extension a module of src/ may have.
-    ["src/session/x.mts", 'import "../rooms/sdk";'],
-    ["src/session/x.cts", 'import "../rooms/sdk";'],
-    ["src/session/x.tsx", 'import "../rooms/sdk";'],
-    ["src/session/x.js", 'import "../rooms/sdk";'],
-    ["src/session/x.mjs", 'import "../rooms/sdk";'],
-    ["src/session/x.cts", 'import sdk = require("../rooms/sdk");'],
-    ["src/session/x.cts", 'export const sdk = require("../rooms/sdk");'],
-    ["src/session/x.ts", '/// <reference path="../rooms/sdk.ts" />'],
-    // Files and imports outside the known layers.
-    ["src/x.ts", "export const x = 1;"],
-    ["src/extra/x.ts", "export const x = 1;"],
-    ["src/session/x.ts", 'import "../extra/y";'],
-    ["src/session/x.ts", 'import "../top";'],
-    ["src/entries/x.ts", 'import "../../server/store/storeCore";'],
-    ["src/entries/x.ts", 'import "../../tests/support/fake";'],
-    ["src/session/x.ts", 'import "p2party/room";'],
+    // Every extension a module of a package may have.
+    ["packages/session/src/x.mts", 'import "@p2party/rooms";'],
+    ["packages/session/src/x.cts", 'import "@p2party/rooms";'],
+    ["packages/session/src/x.tsx", 'import "@p2party/rooms";'],
+    ["packages/session/src/x.js", 'import "@p2party/rooms";'],
+    ["packages/session/src/x.mjs", 'import "@p2party/rooms";'],
+    ["packages/session/src/x.cts", 'import sdk = require("@p2party/rooms");'],
+    [
+      "packages/session/src/x.cts",
+      'export const sdk = require("@p2party/rooms");',
+    ],
+    [
+      "packages/session/src/x.ts",
+      '/// <reference path="../../rooms/src/index.ts" />',
+    ],
+    // An entry another package does not export, or one not declared.
+    ["packages/rooms/src/x.ts", 'import "@p2party/session/src/db/api";'],
+    ["packages/rooms/src/x.ts", 'import "@p2party/session/db.worker";'],
+    ["packages/rooms/src/x.ts", 'import "@p2party/crypto/wasmLoader";'],
+    ["packages/session/src/x.ts", 'import "@p2party/net";'],
+    // Itself by name, a package that does not exist, the old package.
+    ["packages/session/src/x.ts", 'import "@p2party/session";'],
+    ["packages/rooms/src/x.ts", 'import "@p2party/rooms/words";'],
+    ["packages/rooms/src/x.ts", 'import "@p2party/ledger";'],
+    ["packages/session/src/x.ts", 'import "p2party/room";'],
+    // Files and imports outside the known packages.
+    ["packages/extra/src/x.ts", "export const x = 1;"],
+    ["packages/session/src/x.ts", 'import "../top";'],
+    ["packages/rooms/src/x.ts", 'import "../../../server/store/storeCore";'],
+    ["packages/rooms/src/x.ts", 'import "../tests/support/doorRoom";'],
+    ["packages/session/src/x.ts", 'import "../../../package.json";'],
     // A path alias or an undeclared package, which the rule cannot place.
-    ["src/rooms/x.ts", 'export { sha512 } from "@libcrypto";'],
-    ["src/protocol/x.ts", 'import "@libcrypto/wasmLoader";'],
-    ["src/session/x.ts", 'import "crypto";'],
+    ["packages/rooms/src/x.ts", 'export { sha512 } from "@libcrypto";'],
+    ["packages/protocol/src/x.ts", 'import "@libcrypto/wasmLoader";'],
+    ["packages/session/src/x.ts", 'import "crypto";'],
+    ["packages/crypto/src/x.ts", 'import { openDB } from "idb";'],
     // A backslash, which TypeScript and rollup read as a separator.
-    ["src/crypto/x.ts", 'export * from "..\\\\rooms\\\\sdk";'],
-    ["src/rooms/x.ts", 'export * from "..\\\\session\\\\session";'],
-    // A layer by its folder, which the package resolves to its bundle.
-    ["src/entries/x.ts", 'export * from "../session";'],
-    ["src/rooms/sdk.ts", 'export * from "../crypto";'],
-    // Rooms reach the layers under them only through sdk.ts and indices.
-    ["src/rooms/x.ts", 'import "../session/session";'],
-    ["src/rooms/x.ts", 'import "../session/index";'],
-    ["src/rooms/x.ts", 'export const f = () => import("../net/index");'],
-    ["src/rooms/sdk.ts", 'export * from "../session/session";'],
-    ["src/rooms/sdk.ts", 'export * from "../crypto/wasmLoader";'],
-    ["src/rooms/sdk.ts", 'export * from "../session/db/index";'],
-    ["src/rooms/sdk.ts", 'export * from "../rendezvous/index";'],
+    ["packages/crypto/src/x.ts", 'export * from "..\\\\rooms\\\\sdk";'],
+    ["packages/rooms/src/x.ts", 'export * from ".\\\\sdk";'],
+    // A folder, which a build resolves differently from a file.
+    ["packages/session/src/x.ts", 'export * from "./db";'],
+    ["packages/session/src/db/x.ts", 'export * from "..";'],
   ])("%s may not run %s", async (file, code) => {
     expect(await layerErrors(file, code)).toHaveLength(1);
   });
 
   test.each([
-    ["src/crypto/x.ts", 'import "./interfaces";'],
-    ["src/crypto/x.ts", 'import pkg from "../../package.json";'],
-    ["src/session/db/x.ts", 'import { openDB } from "idb";'],
-    ["src/session/db/x.ts", 'import type { DBSchema } from "idb/build/entry";'],
-    ["src/crypto/x.ts", 'import { readFile } from "node:fs/promises";'],
+    ["packages/crypto/src/x.ts", 'import "./interfaces";'],
+    ["packages/crypto/src/x.ts", 'import { version } from "../package.json";'],
+    ["packages/session/src/db/x.ts", 'import { openDB } from "idb";'],
     [
-      "src/crypto/x.ts",
+      "packages/session/src/db/x.ts",
+      'import type { DBSchema } from "idb/build/entry";',
+    ],
+    [
+      "packages/crypto/src/x.ts",
+      'import { readFile } from "node:fs/promises";',
+    ],
+    [
+      "packages/crypto/src/x.ts",
       'const fs = "node:fs/promises";\nexport const f = () => import(fs);',
     ],
-    ["src/session/db/x.ts", 'import "../../crypto/interfaces";'],
-    ["src/session/x.mts", 'import "../protocol/wire";'],
-    ["src/net/x.ts", 'import "../session/session";'],
-    ["src/rendezvous/x.ts", 'import "../net/directIce";'],
-    ["src/rooms/x.ts", 'import "./sdk";'],
-    ["src/rooms/x.ts", 'export const f = () => import("./sdk");'],
-    ["src/rooms/x.ts", 'export type S = typeof import("./sdk");'],
-    ["src/rooms/sdk.ts", 'export * from "../net/index";'],
-    ["src/rooms/sdk.ts", 'export { sha512 } from "../crypto/index";'],
-    ["src/entries/x.ts", 'export * from "../rooms/sdk";'],
-    ["src/entries/x.ts", 'export * from "../session/index";'],
+    ["packages/session/src/db/x.ts", 'import "./api";'],
+    ["packages/session/src/x.mts", 'import "@p2party/protocol";'],
+    ["packages/rendezvous/src/x.ts", 'import "@p2party/net";'],
+    [
+      "packages/rooms/src/x.ts",
+      'import { purgeStorage } from "@p2party/session/identity";',
+    ],
+    [
+      "packages/rooms/src/x.ts",
+      'import words from "@p2party/crypto/wordlist.json" with { type: "json" };',
+    ],
+    [
+      "packages/rooms/src/x.ts",
+      'export const f = () => import("@p2party/net");',
+    ],
+    [
+      "packages/rooms/src/x.ts",
+      'export type S = typeof import("@p2party/session");',
+    ],
   ])("%s may run %s", async (file, code) => {
     expect(await layerErrors(file, code)).toEqual([]);
   });

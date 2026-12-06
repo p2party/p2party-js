@@ -1,22 +1,19 @@
 import { pairedStoreClock } from "./storeClock";
-import {
-  observeIceConnection,
-  type IceObservation,
-} from "../../src/net/iceObservation";
-import { PROTOTYPE_STORE_ROUTES } from "../../src/rendezvous/storeRoutes";
-import { directIceConfiguration } from "../../src/net/directIce";
-export { DEFAULT_BLIND_SESSION_POLICY_V1 as trialRoomPolicy } from "../../src/rendezvous/roomPolicyV4";
+import { observeIceConnection, type IceObservation } from "@p2party/net";
+import { PROTOTYPE_STORE_ROUTES } from "@p2party/rendezvous";
+import { directIceConfiguration } from "@p2party/net";
+export { DEFAULT_BLIND_SESSION_POLICY_V1 as trialRoomPolicy } from "@p2party/rendezvous";
 import {
   loadPrototypeCrypto,
   runBlindRendezvousPrototype,
-} from "../../src/rendezvous/client";
-import type { PrototypeRun } from "../../src/rendezvous/client";
+} from "@p2party/rendezvous";
+import type { PrototypeRun } from "@p2party/rendezvous";
 import {
   PROTOTYPE_ROUTE_PREFIX,
   selectPrototypeDeliveryProfile,
-} from "../../src/rendezvous/profile";
+} from "@p2party/rendezvous";
 import { browserChatProfiles, compactChatWindows } from "./browserProfiles";
-import { PrototypeStoreClient } from "../../src/rendezvous/storeClient";
+import { PrototypeStoreClient } from "@p2party/rendezvous";
 
 const participantFetch =
   (

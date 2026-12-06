@@ -34,11 +34,11 @@ import { PROTOTYPE_STORE_SQLITE_SCHEMA_VERSION } from "./constants";
 import {
   decodeCanonicalStrict,
   encodeCanonical,
-} from "../../src/rendezvous/canonicalSchema";
+} from "@p2party/rendezvous";
 import {
   publicChunkV1Schema,
   publicStoreCheckpointV1Schema,
-} from "../../src/rendezvous/schemas";
+} from "@p2party/rendezvous";
 import {
   decodePublicAllocationLeaseBodyV1,
   decodePublicAllocationLeaseV1,
@@ -46,13 +46,13 @@ import {
   encodePublicAllocationLeaseBodyV1,
   encodePublicAllocationLeaseV1,
   encodeStoreWitnessRecordV1,
-} from "../../src/rendezvous/storeWire";
+} from "@p2party/rendezvous";
 
-import type { StoreWitnessRecordV1 } from "../../src/rendezvous/storeWire";
+import type { StoreWitnessRecordV1 } from "@p2party/rendezvous";
 import type {
   PublicChunkV1,
   PublicStoreCheckpointV1,
-} from "../../src/rendezvous/publicWindow";
+} from "@p2party/rendezvous";
 import type {
   StoreFinalizedResponses,
   StorePersistencePort,

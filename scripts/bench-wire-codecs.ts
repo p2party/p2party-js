@@ -2,8 +2,11 @@ import { cpus } from "node:os";
 import {
   serializeMetadata,
   deserializeMetadata,
-} from "../src/protocol/metadata";
-import { hexToUint8Array, uint8ArrayToHex } from "../src/crypto/uint8array";
+} from "../packages/protocol/src/metadata";
+import {
+  hexToUint8Array,
+  uint8ArrayToHex,
+} from "../packages/crypto/src/uint8array";
 
 let checksum = 0;
 function measure(name: string, iterations: number, operation: () => number) {

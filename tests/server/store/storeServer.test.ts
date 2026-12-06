@@ -4,31 +4,31 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { loadTestModule } from "../../../src/crypto/testModule";
-import { deliveryProfileHash } from "../../../src/rendezvous/derivations";
-import { ingressWindow } from "../../../src/rendezvous/publicWindow";
+import { loadTestModule } from "../../../packages/crypto/src/testModule";
+import { deliveryProfileHash } from "../../../packages/rendezvous/src/derivations";
+import { ingressWindow } from "../../../packages/rendezvous/src/publicWindow";
 import {
   carrierObjectWireBytes,
   PROTOTYPE_DELIVERY_PROFILE_V0,
   selectPrototypeDeliveryProfile,
-} from "../../../src/rendezvous/profile";
-import { PrototypeStoreClient } from "../../../src/rendezvous/storeClient";
+} from "../../../packages/rendezvous/src/profile";
+import { PrototypeStoreClient } from "../../../packages/rendezvous/src/storeClient";
 import { SqliteStorePersistence } from "../../../server/store/storeSqlite";
 import { emptyStoreWindowState } from "../../../server/store/storePersistence";
 import {
   PROTOTYPE_STORE_DESCRIPTOR_VALIDITY_MS,
   PROTOTYPE_STORE_MIN_RETENTION_WINDOWS,
-} from "../../../src/rendezvous/constants";
+} from "../../../packages/rendezvous/src/constants";
 import { PROTOTYPE_STORE_SWEEP_BATCH_WINDOWS } from "../../../server/store/constants";
 import {
   PROTOTYPE_STORE_MEDIA_TYPES,
   PROTOTYPE_STORE_ROUTES,
-} from "../../../src/rendezvous/storeRoutes";
+} from "../../../packages/rendezvous/src/storeRoutes";
 import {
   decodePublicAllocationResultV1,
   encodePublicAllocationRequestV1,
   encodePublicAppendRequestV1,
-} from "../../../src/rendezvous/storeWire";
+} from "../../../packages/rendezvous/src/storeWire";
 
 import type { Subprocess } from "bun";
 
@@ -56,7 +56,7 @@ afterAll(() => {
 const spawnStore = (
   env: Record<string, string>,
 ): Subprocess<"ignore", "pipe", "pipe"> =>
-  Bun.spawn([process.execPath, "run", ENTRYPOINT], {
+  Bun.spawn([process.execPath, "--conditions=p2party-source", "run", ENTRYPOINT], {
     cwd: REPO_ROOT,
     env: { ...process.env, ...env },
     stdin: "ignore",

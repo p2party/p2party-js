@@ -13,8 +13,8 @@ import {
   WebRtcProviderError,
   dataChannelTransport,
   type DataChannelTransport,
-} from "../../../src/rendezvous/webrtcProvider";
-import { parseFingerprintFromSdp } from "../../../src/net/sdpFingerprint";
+} from "../../../packages/rendezvous/src/webrtcProvider";
+import { parseFingerprintFromSdp } from "../../../packages/net/src/sdpFingerprint";
 import { isIdentityInitiator } from "../../../src/utils/identityRole";
 import {
   createSession,
@@ -22,7 +22,7 @@ import {
   type EncryptedSessionMessage,
   type GeneratedSessionIdentity,
   type P2PartySession,
-} from "../../../src/session/session";
+} from "../../../packages/session/src/session";
 
 const te = new TextEncoder();
 const td = new TextDecoder();

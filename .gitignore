@@ -2,13 +2,13 @@
 node_modules/
 lib/
 # HQC's own lib/ is vendored source, part of the pinned tree (scripts/cryptoSourcePins.js).
-!src/crypto/vendor/hqc/lib/
+!packages/crypto/src/vendor/hqc/lib/
 dist/
 build/Release/
 *.tgz
 *.map
 *.tsbuildinfo
-src/crypto/libcrypto.wasm
+packages/crypto/src/libcrypto.wasm
 
 # Test and tool output
 coverage/

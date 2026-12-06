@@ -1,0 +1,192 @@
+import { canonicalIp } from "@p2party/protocol";
+
+/** Aggregate observations of the current data connection. Addresses, candidate
+ * lines, browser stats IDs and descriptions never leave this function. */
+export interface IceObservation {
+  stage: "ice-gathering" | "ice-connected" | "ice-failed";
+  detail: {
+    hostCandidates: number;
+    srflxCandidates: number;
+    prflxCandidates: number;
+    relayCandidates: number;
+    globalIPv6: boolean;
+    localType?: RTCIceCandidateType;
+    remoteType?: RTCIceCandidateType;
+  };
+}
+const candidateType = (type: unknown): type is RTCIceCandidateType =>
+  type === "host" || type === "srflx" || type === "prflx" || type === "relay";
+
+export type PairTypes = {
+  localType: RTCIceCandidateType;
+  remoteType: RTCIceCandidateType;
+};
+type PairListener = (pair: PairTypes) => void;
+const selectedPairs = new WeakMap<RTCPeerConnection, Set<PairListener>>();
+
+/** The candidate pair the connection uses, from a getStats() report. */
+function selectedPairRow(stats: RTCStatsReport) {
+  const selectedIds = new Set<string>();
+  const nominatedIds = new Set<string>();
+  stats.forEach((row) => {
+    if (row.type === "transport" && row.selectedCandidatePairId)
+      selectedIds.add(row.selectedCandidatePairId);
+    if (
+      row.type === "candidate-pair" &&
+      row.state === "succeeded" &&
+      row.nominated
+    )
+      nominatedIds.add(row.id);
+  });
+  // Both ICE generations may still have nominated pairs during a restart.
+  // Iteration order cannot show which pair carries the data channel.
+  const ids = selectedIds.size ? selectedIds : nominatedIds;
+  if (ids.size !== 1) return;
+  const [id] = ids;
+  const pair = stats.get(id);
+  return pair ? { id: String(id), pair } : undefined;
+}
+
+/** An early diagnostic getStats() can leave Chromium's certificate check with a
+ * cached pre-DTLS snapshot. Read the report already taken by the handshake. */
+export function selectedIcePair(stats: RTCStatsReport) {
+  try {
+    const selected = selectedPairRow(stats);
+    if (!selected) return;
+    const { id, pair } = selected;
+    const localType: unknown = stats.get(pair.localCandidateId)?.candidateType;
+    const remoteType: unknown = stats.get(
+      pair.remoteCandidateId,
+    )?.candidateType;
+    if (candidateType(localType) && candidateType(remoteType))
+      return { id, localType, remoteType };
+  } catch {
+    /* Optional observations cannot interrupt certificate verification. */
+  }
+  return undefined;
+}
+
+/**
+ * Whether a link that may not use a relay runs through one, from its
+ * selected pair. Each rule alone makes it relayed:
+ * - a relayed candidate at either end;
+ * - a remote address the browser shows that is among the operators' relay
+ *   addresses this browser knows (canonicalIp), whatever type the peer
+ *   claimed for it.
+ * A peer-reflexive remote passes: Chromium shows no address for one, and a
+ * member on the same network (mDNS names) or behind an endpoint-dependent
+ * NAT reaches this browser just so. A peer this browser links to directly
+ * learns its address anyway, so routing through a relay shows the operator
+ * nothing that peer could not report. Addresses are compared here and never
+ * reported.
+ */
+export function throughRelay(
+  stats: RTCStatsReport,
+  relayAddresses: ReadonlySet<string>,
+): boolean | undefined {
+  try {
+    const selected = selectedPairRow(stats);
+    const local = selected && stats.get(selected.pair.localCandidateId);
+    const remote = selected && stats.get(selected.pair.remoteCandidateId);
+    if (!local || !remote) return undefined;
+    if (local.candidateType === "relay" || remote.candidateType === "relay")
+      return true;
+    const raw: unknown = remote.address ?? remote.ip;
+    const address = typeof raw === "string" ? canonicalIp(raw) : undefined;
+    return !!address && relayAddresses.has(address);
+  } catch {
+    return undefined;
+  }
+}
+
+export function reportIceStats(pc: RTCPeerConnection, stats: RTCStatsReport) {
+  const pair = selectedIcePair(stats);
+  if (pair)
+    for (const listener of selectedPairs.get(pc) ?? [])
+      listener({ localType: pair.localType, remoteType: pair.remoteType });
+}
+
+export function observeIceConnection(
+  pc: RTCPeerConnection,
+  observe: (event: IceObservation) => void,
+  signal: AbortSignal,
+) {
+  if (signal.aborted) return;
+  const counts = { host: 0, srflx: 0, prflx: 0, relay: 0 };
+  let globalIPv6 = false;
+  let phase: IceObservation["stage"] | undefined;
+  let selected: PairTypes | undefined;
+  function report() {
+    if (!phase || signal.aborted) return;
+    try {
+      observe({
+        stage: phase,
+        detail: {
+          hostCandidates: counts.host,
+          srflxCandidates: counts.srflx,
+          prflxCandidates: counts.prflx,
+          relayCandidates: counts.relay,
+          globalIPv6,
+          ...(phase === "ice-connected" && selected),
+        },
+      });
+    } catch {
+      /* An observer cannot interrupt negotiation. */
+    }
+  }
+  function state() {
+    const ice = pc.iceConnectionState;
+    const next =
+      ice === "failed"
+        ? "ice-failed"
+        : ice === "connected" || ice === "completed"
+          ? "ice-connected"
+          : pc.iceGatheringState === "gathering" && !phase
+            ? "ice-gathering"
+            : undefined;
+    if (!next) return;
+    if (phase !== next) {
+      phase = next;
+      report();
+    }
+  }
+  pc.addEventListener("icegatheringstatechange", state, { signal });
+  pc.addEventListener("iceconnectionstatechange", state, { signal });
+  pc.addEventListener(
+    "icecandidate",
+    ({ candidate }) => {
+      if (!candidate || !candidateType(candidate.type)) return;
+      counts[candidate.type]++;
+      globalIPv6 ||= /^\[?[23][0-9a-f]{3}:/i.test(candidate.address ?? "");
+      phase ??= "ice-gathering";
+      report();
+    },
+    { signal },
+  );
+  const receive = (pair: PairTypes) => {
+    selected = pair;
+    if (phase === "ice-connected") report();
+  };
+  const listeners = selectedPairs.get(pc) ?? new Set<PairListener>();
+  listeners.add(receive);
+  selectedPairs.set(pc, listeners);
+  signal.addEventListener(
+    "abort",
+    () => {
+      listeners.delete(receive);
+      if (!listeners.size) selectedPairs.delete(pc);
+    },
+    { once: true },
+  );
+  state();
+  // Standalone sessions that do their own binding can take a sample once
+  // authenticated. Blind introductions share their existing one.
+  return async () => {
+    if (signal.aborted) return;
+    try {
+      reportIceStats(pc, await pc.getStats());
+    } catch {
+      /* Some engines omit candidate-pair stats. */
+    }
+  };
+}

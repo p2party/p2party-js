@@ -105,6 +105,7 @@ export async function openHarness({ stores, mdns = false } = {}) {
     entrypoints: [resolve(root, "tests/browser/room.fixture.ts")],
     target: "browser",
     format: "esm",
+    conditions: ["p2party-source"],
     define: { "process.env": '{"NODE_ENV":"production"}' },
   });
   if (!bundle.success)
@@ -116,6 +117,7 @@ export async function openHarness({ stores, mdns = false } = {}) {
       entrypoints: [resolve(root, "examples/browser-rendezvous/trial.ts")],
       target: "browser",
       format: "esm",
+      conditions: ["p2party-source"],
       define: {
         "process.env.NODE_ENV": '"production"',
         global: "globalThis",
@@ -125,9 +127,9 @@ export async function openHarness({ stores, mdns = false } = {}) {
     }));
   if (discovery && !discovery.success)
     throw new Error(discovery.logs.map((log) => log.message).join(", "));
-  const wasm = Bun.file(resolve(root, "src/crypto/libcrypto.wasm"));
+  const wasm = Bun.file(resolve(root, "packages/crypto/src/libcrypto.wasm"));
   if (!(await wasm.exists()))
-    throw new Error("Build src/crypto/libcrypto.wasm first.");
+    throw new Error("Build packages/crypto/src/libcrypto.wasm first.");
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,

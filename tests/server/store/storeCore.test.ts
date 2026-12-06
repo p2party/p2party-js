@@ -4,11 +4,11 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import libcrypto from "../../../src/crypto/libcrypto";
+import libcrypto from "../../../packages/crypto/src/libcrypto";
 import {
   PROTOTYPE_READ_BACK_WINDOWS,
   PROTOTYPE_STORE_MIN_RETENTION_WINDOWS,
-} from "../../../src/rendezvous/constants";
+} from "../../../packages/rendezvous/src/constants";
 import {
   PROTOTYPE_STORE_DEFAULT_RETENTION_WINDOWS,
   PROTOTYPE_STORE_MAX_MUTATION_QUEUE_DEPTH,
@@ -16,7 +16,7 @@ import {
   PROTOTYPE_STORE_MAX_WITNESS_RECORDS_PER_WINDOW,
   PROTOTYPE_STORE_SWEEP_BATCH_WINDOWS,
 } from "../../../server/store/constants";
-import { newKeyPair, sign, verify } from "../../../src/crypto/ed25519";
+import { newKeyPair, sign, verify } from "../../../packages/crypto/src/ed25519";
 import {
   allocationAppendSignedMessage,
   allocationTokenIssueRequestHash,
@@ -28,13 +28,13 @@ import {
   publicAppendResultSignedMessage,
   publicCheckpointStatusSigningHash,
   publicChunkStatusSigningHash,
-} from "../../../src/rendezvous/derivations";
+} from "../../../packages/rendezvous/src/derivations";
 import {
   PROTOTYPE_DELIVERY_PROFILE_V0,
   carrierObjectWireBytes,
   profileGeometry,
   withDeliveryWindowMs,
-} from "../../../src/rendezvous/profile";
+} from "../../../packages/rendezvous/src/profile";
 import {
   PrototypeStoreCore,
   StoreConfigurationError,
@@ -42,7 +42,7 @@ import {
   StoreRequestError,
   type PrototypeStoreCoreOptions,
 } from "../../../server/store/storeCore";
-import { signedStatusProvesFault } from "../../../src/rendezvous/storeClient";
+import { signedStatusProvesFault } from "../../../packages/rendezvous/src/storeClient";
 import {
   MemoryStorePersistence,
   emptyStoreWindowState,
@@ -50,8 +50,8 @@ import {
 } from "../../../server/store/storePersistence";
 import { SqliteStorePersistence } from "../../../server/store/storeSqlite";
 import { createPrototypeStoreHandler } from "../../../server/store/storeHttp";
-import { PROTOTYPE_STORE_ROUTES } from "../../../src/rendezvous/storeRoutes";
-import { validateStoreDescriptor } from "../../../src/rendezvous/storeDescriptor";
+import { PROTOTYPE_STORE_ROUTES } from "../../../packages/rendezvous/src/storeRoutes";
+import { validateStoreDescriptor } from "../../../packages/rendezvous/src/storeDescriptor";
 import {
   decodePublicChunkReadV1,
   decodePublicStoreCheckpointReadV1,
@@ -59,7 +59,7 @@ import {
   encodePublicAllocationResultV1,
   encodePublicChunkReadV1,
   encodePublicStoreCheckpointReadV1,
-} from "../../../src/rendezvous/storeWire";
+} from "../../../packages/rendezvous/src/storeWire";
 import {
   appendSlotCoordinates,
   chainValidSuccessor,
@@ -68,7 +68,7 @@ import {
   publicChunkHash,
   rfc9162MerkleTreeHash,
   structurallyValidCheckpoint,
-} from "../../../src/rendezvous/publicWindow";
+} from "../../../packages/rendezvous/src/publicWindow";
 
 import type {
   PublicAllocationLeaseV1,
@@ -76,12 +76,12 @@ import type {
   PublicAppendRequestV1,
   PublicAppendResultV1,
   StoreWitnessRecordV1,
-} from "../../../src/rendezvous/storeWire";
+} from "../../../packages/rendezvous/src/storeWire";
 import type {
   PublicBucketV1,
   PublicStoreCheckpointV1,
-} from "../../../src/rendezvous/publicWindow";
-import type { LibCrypto } from "../../../src/crypto/libcrypto";
+} from "../../../packages/rendezvous/src/publicWindow";
+import type { LibCrypto } from "../../../packages/crypto/src/libcrypto";
 import type {
   StorePersistencePort,
   StoreWindowState,
@@ -91,7 +91,7 @@ const hex = (value: Uint8Array): string =>
   [...value].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
 const fileBytes = readFileSync(
-  new URL("../../../src/crypto/libcrypto.wasm", import.meta.url),
+  new URL("../../../packages/crypto/src/libcrypto.wasm", import.meta.url),
 );
 const wasmBinary = new ArrayBuffer(fileBytes.byteLength);
 new Uint8Array(wasmBinary).set(fileBytes);

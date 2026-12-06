@@ -3,10 +3,7 @@
   "compilerOptions": {
     "types": ["bun", "@types/node"],
     "noUnusedLocals": false,
-    "noEmit": true,
-    // Tests live in tests/, outside the package rootDir of src/. This config
-    // only typechecks, so widening the root emits nothing.
-    "rootDir": "."
+    "noEmit": true
   },
   // The store server (server/) runs under Bun, as the tests do; nothing else
   // typechecks it.
@@ -14,7 +11,8 @@
     "server/**/*.ts",
     "tests/**/*.test.ts",
     "tests/**/*.spec.ts",
-    "tests/support/**/*.ts"
+    "tests/support/**/*.ts",
+    "packages/*/tests/**/*.ts"
   ],
   "exclude": ["node_modules"]
 }

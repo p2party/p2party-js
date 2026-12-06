@@ -8,6 +8,7 @@ export default [
   {
     ignores: [
       "lib/*",
+      "packages/*/lib/**",
       "node_modules/*",
       "wasm/*",
       "coverage/*",
@@ -21,8 +22,6 @@ export default [
       // Independent experiments and archived audit fixtures use their own tools.
       "research/**",
       "eslint.config.mjs",
-      "rollup.config.ts",
-      "rollup.worker.config.ts",
       // Emscripten SDK checkouts. The release workflow caches the SDK into
       // ./emsdk-cache inside the workspace, and emsdk ships its own
       // eslint.config.mjs — `eslint .` then loads that config instead of this
@@ -30,7 +29,8 @@ export default [
       // "emsdk" only matched a file of that exact name, so it never applied.
       "emsdk/**",
       "emsdk-cache/**",
-      "src/crypto/libcrypto.js",
+      "packages/crypto/src/libcrypto.js",
+      "packages/crypto/libsodium/**",
     ],
   },
   {
@@ -42,7 +42,11 @@ export default [
   pluginJs.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["scripts/**/*.{js,mjs}"],
+    files: [
+      "scripts/**/*.{js,mjs,cjs}",
+      "packages/*/scripts/**/*.{js,mjs,cjs}",
+      "packages/*/rollup.config.mjs",
+    ],
     ...tseslint.configs.disableTypeChecked,
     languageOptions: { globals: globals.node },
     rules: {
@@ -50,8 +54,8 @@ export default [
     },
   },
   {
-    // The layers of src/ (docs/layers.md, scripts/layerRule.mjs).
-    files: ["src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
+    // The packages of packages/ (docs/layers.md, scripts/layerRule.mjs).
+    files: ["packages/*/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
     plugins: { p2party: layers },
     rules: { "p2party/layers": "error" },
   },

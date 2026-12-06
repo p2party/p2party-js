@@ -22,12 +22,12 @@
  *
  *   bun --no-env-file run scripts/measure-successor-proof.ts
  */
-import { wasmBinary } from "../tests/rooms/support/environment";
+import { wasmBinary } from "../packages/rooms/tests/support/environment";
 import {
   generateContactSigningKey,
   generateSessionIdentity,
-} from "../src/session/session";
-import { nativeContactProvider } from "../src/rooms/signing";
+} from "../packages/session/src/session";
+import { nativeContactProvider } from "../packages/rooms/src/signing";
 import {
   applyRollingCertificate,
   authorizeRollingJoin,
@@ -48,13 +48,16 @@ import {
   type RollingSigner,
   type RollingView,
   type RollingVoter,
-} from "../src/rooms/rollingGroupMembership";
-import { doorQuorum, signDoorFreshness } from "../src/rooms/doorFreshness";
+} from "../packages/rooms/src/rollingGroupMembership";
+import {
+  doorQuorum,
+  signDoorFreshness,
+} from "../packages/rooms/src/doorFreshness";
 import {
   packSuccessorProof,
   SUCCESSOR_PROOF_BYTES,
   verifySuccessorProof,
-} from "../src/rooms/linkAdmission";
+} from "../packages/rooms/src/linkAdmission";
 
 const SUITES = ["Ed25519", "ML-DSA-65", "SLH-DSA-SHA2-192s"] as const;
 const SIZES = [2, 4, 8, 16];

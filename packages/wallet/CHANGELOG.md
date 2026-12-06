@@ -8,5 +8,6 @@ The first release of the wallet as a package of its own, for the testnet.
 
 - The main entry `@p2party/wallet` exports `VERSION`, this package's version; every other part stays an entry of its own.
 - The wallet's logic moves out of the website (p2party.com, commit `e22e2ce`) unchanged: the encrypted backup, the spending and receiving keys, the public ledger reader with its checkpoints, catch-up, the matching of payment requests, payment requests with their QR codes, and receive kits. The pages that show a wallet stay with the website.
+- The suites retired for new uses come from the application: `restoreWallet`, `prepareNewWallet`, `prepareKit`, `receivingSuites` and `requireActiveSuite` take `{ retiredReceives, retiredSignatures }` and refuse to run without it. The website's copy of `crypto-policy.json` stays the only one; the wallet no longer carries its own.
 - It uses `@p2party/ledger-client` 0.7.2-testnet.1, from its GitHub release in p2party-server, for the ledger's formats, hashes and signatures.
 - Its tests run in Node 26 with `npm test`, against backups made by an independent Node producer.

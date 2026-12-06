@@ -4,7 +4,6 @@ import {
   signatureSuites,
   testnet1Upgrade,
 } from "@p2party/ledger-client";
-import policy from "../src/content/crypto-policy.json" with { type: "json" };
 export const CHAIN = testnet1Upgrade.chainId;
 // V1 wallet archives seal the original file fingerprint in their authenticated format.
 export const GENESIS =
@@ -73,7 +72,25 @@ function validatorAllows(id, purpose) {
     ).includes(id)
   );
 }
-export function requireActiveSuite(id, purpose, rules = policy.wallet) {
+/**
+ * The suites an application has retired for new uses, as it passes them:
+ * `{ retiredReceives, retiredSignatures }`, each a list of suite ids (the
+ * `wallet` part of p2party.com's crypto-policy.json). Anything else is a
+ * WalletError: a wallet never guesses which suites are retired.
+ */
+export function readSuiteRules(rules) {
+  const ids = (value) =>
+    Array.isArray(value) && value.every((id) => Number.isSafeInteger(id));
+  requireWallet(
+    exactFields(rules, ["retiredReceives", "retiredSignatures"]) &&
+      ids(rules.retiredReceives) &&
+      ids(rules.retiredSignatures),
+    "The wallet needs the retired suites: { retiredReceives, retiredSignatures }.",
+  );
+  return rules;
+}
+export function requireActiveSuite(id, purpose, rules) {
+  readSuiteRules(rules);
   checkSuite(id);
   if (purpose !== "receive" && purpose !== "sign")
     throw new WalletError("Unknown key use.");
@@ -86,11 +103,10 @@ export function requireActiveSuite(id, purpose, rules = policy.wallet) {
       : "This suite is retired for new signatures.",
   );
 }
-export function receivingSuites() {
+export function receivingSuites(rules) {
+  const { retiredReceives } = readSuiteRules(rules);
   return [...ALGORITHMS.keys()].filter(
-    (id) =>
-      !policy.wallet.retiredReceives.includes(id) &&
-      validatorAllows(id, "receive"),
+    (id) => !retiredReceives.includes(id) && validatorAllows(id, "receive"),
   );
 }
 export const MAX_RECORDS = 64;

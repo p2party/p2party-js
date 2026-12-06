@@ -7,13 +7,14 @@ import {
   WalletError,
   requireActiveSuite,
   packArchive,
+  readSuiteRules,
   unpackArchive,
 } from "../format.mjs";
 import { generateNativeReceive } from "./keys.mjs";
 
 const codeFor = (bytes) => "P2W1-" + base64url.encode(bytes);
-async function freshRecord(suite) {
-  requireActiveSuite(suite, "receive");
+async function freshRecord(suite, rules) {
+  requireActiveSuite(suite, "receive", rules);
   const { der, publicKey } = await generateNativeReceive(suite);
   const nonce = crypto.getRandomValues(new Uint8Array(32));
   try {
@@ -31,7 +32,9 @@ async function freshRecord(suite) {
 
 // The caller gets only ciphertext until a reselected file and separately entered code
 // reopen all private records. Cancelling/retrying cannot mutate an already open wallet.
-export async function prepareKit(suite, base, restore, onClose) {
+// `rules`: the suites the application retired (readSuiteRules of format.mjs).
+export async function prepareKit(suite, rules, base, restore, onClose) {
+  readSuiteRules(rules);
   const key = base
     ? base.key.slice()
     : crypto.getRandomValues(new Uint8Array(32));
@@ -65,7 +68,7 @@ export async function prepareKit(suite, base, restore, onClose) {
       throw new WalletError(
         "This wallet already contains 64 receive requests.",
       );
-    data.receives.push(await freshRecord(suite));
+    data.receives.push(await freshRecord(suite, rules));
     data.revision++;
     archive = await packArchive(data, key);
     const { walletId, revision } = data;

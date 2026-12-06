@@ -16,6 +16,7 @@ import {
   PROOF_CHAIN,
   unpackArchive,
   reviewPayment,
+  readSuiteRules,
   requireActiveSuite,
   WalletError,
 } from "../format.mjs";
@@ -33,7 +34,9 @@ function release(records) {
 }
 
 // Kept in one tab's JS memory only. Loading a replacement fails atomically at the caller.
-export async function restoreWallet(archive, code, progress) {
+// `rules`: the suites the application retired (readSuiteRules of format.mjs).
+export async function restoreWallet(archive, code, rules, progress) {
+  readSuiteRules(rules);
   const { key, data } = await unpackArchive(archive, code);
   const records = new Map();
   try {
@@ -73,14 +76,23 @@ export async function restoreWallet(archive, code, progress) {
       "Could not verify the keys and receive requests in this backup.",
     );
   }
-  return openedWallet(records, data.walletId, data.revision, { key, archive });
+  return openedWallet(
+    records,
+    data.walletId,
+    data.revision,
+    { key, archive },
+    rules,
+  );
 }
 
-export function prepareNewWallet(suite) {
-  return prepareKit(suite, null, restoreWallet);
+const reopen = (rules) => (archive, code) =>
+  restoreWallet(archive, code, rules);
+
+export function prepareNewWallet(suite, rules) {
+  return prepareKit(suite, rules, null, reopen(rules));
 }
 
-function openedWallet(records, walletId, revision, base) {
+function openedWallet(records, walletId, revision, base, rules) {
   let pending = null,
     preparing = false;
   function lock() {
@@ -100,8 +112,9 @@ function openedWallet(records, walletId, revision, base) {
     try {
       const stage = await prepareKit(
         suite,
+        rules,
         base,
-        restoreWallet,
+        reopen(rules),
         (confirmed) => {
           pending = null;
           if (confirmed) lock();
@@ -168,8 +181,8 @@ function openedWallet(records, walletId, revision, base) {
     if (version !== undefined && version !== 2)
       throw new WalletError("Unknown payment format.");
     const review = reviewPayment(proposal, allOwners);
-    requireActiveSuite(review.sourceSuite, "sign");
-    requireActiveSuite(review.recipient.suite, "receive");
+    requireActiveSuite(review.sourceSuite, "sign", rules);
+    requireActiveSuite(review.recipient.suite, "receive", rules);
     return review;
   }
   return Object.freeze({
@@ -183,7 +196,7 @@ function openedWallet(records, walletId, revision, base) {
     reviewTransfer,
     prepareReceive,
     paymentRequest(commitment, version = 1) {
-      requireActiveSuite(entry(commitment).descriptor.suite, "receive");
+      requireActiveSuite(entry(commitment).descriptor.suite, "receive", rules);
       if (version === 2)
         return serializePaymentRequest(entry(commitment).upgraded, 2);
       const { suite } = entry(commitment).descriptor;
@@ -265,8 +278,8 @@ function openedWallet(records, walletId, revision, base) {
     },
     async claimUnit(input, height) {
       const { signer, nonce, upgraded } = entry(input.commitment);
-      requireActiveSuite(input.suite, "sign");
-      requireActiveSuite(upgraded.suite, "receive");
+      requireActiveSuite(input.suite, "sign", rules);
+      requireActiveSuite(upgraded.suite, "receive", rules);
       const wire = await signOwnershipClaim(
         testnet1Upgrade,
         input,

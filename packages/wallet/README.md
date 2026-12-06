@@ -20,6 +20,8 @@ Version 0.1.0. The testnet is a test network: its units have no value.
 | `@p2party/wallet/receive-kit`             | `prepareKit`: a receiving key and its request in a file of their own.                                                                                                            |
 | `@p2party/wallet/checkpoint-history.json` | The checkpoints the reader accepts.                                                                                                                                              |
 
+The application decides which signing suites are retired for new uses, and passes them to every function that checks a suite: `{ retiredReceives, retiredSignatures }`, each a list of suite ids, to `restoreWallet(archive, code, rules, progress)`, `prepareNewWallet(suite, rules)`, `prepareKit(suite, rules, …)`, `receivingSuites(rules)` and `requireActiveSuite(id, purpose, rules)`. The wallet carries no policy of its own and refuses to guess one. p2party.com passes the `wallet` part of its `crypto-policy.json`.
+
 The ledger's own formats, signatures and hashes come from [`@p2party/ledger-client`](https://github.com/p2party/p2party-server/tree/master/clients/evm), which is released from p2party-server.
 
 ## Install

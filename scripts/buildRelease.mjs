@@ -8,16 +8,22 @@
 // <name>-v<version>. It tags, releases and uploads nothing. docs/releasing.md
 // is the whole procedure.
 //
-// The package is built into a fresh staging tree and checked there:
+// The package is built from its commit, archived into a fresh tree, and
+// staged and checked in another:
 // - committed bytes: nothing in the package's folder, scripts/, the root
 //   package.json, lock, tsconfig.json, .npmrc or LICENSE.md differs from the
-//   commit or is untracked, before the build and again before packing; the
-//   staged files are the ones git tracks (packageStage.mjs);
+//   commit or is untracked when it starts. It then builds from `git archive`
+//   of HEAD's commit, never from the working tree: neither an edit made
+//   while it runs nor a file git is told not to look at (skip-worktree)
+//   reaches the tarball, and the staged files are the ones the commit holds
+//   (packageStage.mjs). A committed file the build rewrites (the crypto
+//   build writes a new WASM's SRI) is copied to the working tree, to commit,
+//   and stops it before packing;
 // - release order: it names each package it uses by exact version; each
 //   @p2party package of this repository it uses is released at that version
-//   (its tag exists here), and that package's folder has not changed since
-//   the tag, so the bytes a dependent installs are the ones it was tested
-//   against;
+//   (its tag exists here), and that package's folder has not changed between
+//   the tag and the commit, so the bytes a dependent installs are the ones
+//   it was tested against;
 // - each @p2party package it uses, of this repository or of the one
 //   RELEASED_ELSEWHERE names, is on npm at that version, npm serves its
 //   tarball, and npm's dist.integrity of it is the SHA-512 its GitHub
@@ -55,6 +61,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -78,7 +85,6 @@ import {
   isBuilt,
   packageRoot,
   projectRoot,
-  readManifest,
   releaseTag,
   releaseUrl,
   shortName,
@@ -135,10 +141,11 @@ if (
     `run this in a package: npm run release:pack -w @p2party/<name>, one of ${PACKAGES.join(", ")}`,
   );
 const { version } = manifest;
-const root = packageRoot(name);
 const tag = releaseTag(manifest.name, version);
 const built = isBuilt(manifest);
 const isCrypto = name === "crypto";
+/** The commit this release is built from, fixed when it starts. */
+const commit = git("rev-parse", "HEAD^{commit}");
 
 // --------------------------------------------------------- committed bytes
 
@@ -160,9 +167,10 @@ const RELEASE_INPUTS = [
 
 /**
  * A release ships committed bytes only: nothing modified, staged or
- * untracked in its inputs. Checked before the build and again before
- * packing, since the crypto build rewrites tracked files when its WASM
- * changes. A file .gitignore hides is never staged (packageStage.mjs).
+ * untracked in its inputs when it starts, so the tarball is what the
+ * checkout shows. It is built from the commit archived (archiveCommit), so
+ * nothing changed later, nor a file git does not look at, reaches it. A
+ * file .gitignore hides is never staged (packageStage.mjs).
  */
 const assertCommitted = (when) => {
   const dirty = git(
@@ -176,6 +184,105 @@ const assertCommitted = (when) => {
     fail(
       `${when}, these release inputs differ from the commit; commit them, or remove them, and run release:pack again:\n${dirty}`,
     );
+};
+
+/** Each entry of the commit's tree: its mode, type, object and path. */
+const commitTree = () =>
+  execFileSync("git", ["ls-tree", "-r", "-z", commit], {
+    cwd: projectRoot,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  })
+    .split("\0")
+    .filter(Boolean)
+    .map((line) => {
+      const [mode, type, object] = line.slice(0, line.indexOf("\t")).split(" ");
+      return { mode, type, object, file: line.slice(line.indexOf("\t") + 1) };
+    });
+
+/**
+ * Write the commit into `sourceRoot` with `git archive`, the tree every
+ * build, check and stage of the release reads. A submodule, which an archive
+ * leaves empty, links to the checkout's repository: the crypto build
+ * archives libsodium from it at the commit its pins name. node_modules links
+ * to the checkout's packages, and its @p2party names to the archived
+ * packages, so a package builds against what the commit holds. The crypto
+ * WASM is a build output, not committed: another package's release builds
+ * @p2party/crypto for its declarations only, with the checkout's WASM.
+ */
+const archiveCommit = () => {
+  mkdirSync(sourceRoot);
+  const archive = path.join(releaseRoot, "source.tar");
+  run("git", ["archive", "--format=tar", `--output=${archive}`, commit]);
+  run("tar", ["-xf", archive, "-C", sourceRoot]);
+  rmSync(archive);
+  for (const { type, file } of commitTree())
+    if (type === "commit") {
+      rmSync(path.join(sourceRoot, file), { recursive: true, force: true });
+      symlinkSync(path.join(projectRoot, file), path.join(sourceRoot, file));
+    }
+  const modules = path.join(projectRoot, "node_modules");
+  const linked = path.join(sourceRoot, "node_modules");
+  mkdirSync(path.join(linked, "@p2party"), { recursive: true });
+  for (const entry of readdirSync(modules))
+    if (entry !== "@p2party")
+      symlinkSync(path.join(modules, entry), path.join(linked, entry));
+  for (const entry of readdirSync(path.join(modules, "@p2party")))
+    symlinkSync(
+      PACKAGES.includes(entry)
+        ? path.join(sourceRoot, "packages", entry)
+        : realpathSync(path.join(modules, "@p2party", entry)),
+      path.join(linked, "@p2party", entry),
+    );
+  const wasm = path.join("packages", "crypto", "src", "libcrypto.wasm");
+  if (!isCrypto && existsSync(path.join(projectRoot, wasm)))
+    copyFileSync(path.join(projectRoot, wasm), path.join(sourceRoot, wasm));
+};
+
+/**
+ * The build rewrote no file of the commit. The crypto build writes a new
+ * WASM's SRI into the loader and the README: a file it rewrote is copied to
+ * the working tree, where the checkout still holds the commit's, to commit
+ * before running release:pack again.
+ */
+const assertSourceUnchanged = () => {
+  const files = commitTree().filter(({ type }) => type === "blob");
+  const present = files.filter(({ file }) =>
+    existsSync(path.join(sourceRoot, file)),
+  );
+  const hashes = execFileSync(
+    "git",
+    ["hash-object", "--no-filters", "--stdin-paths"],
+    {
+      cwd: projectRoot,
+      encoding: "utf8",
+      input: present.map(({ file }) => path.join(sourceRoot, file)).join("\n"),
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  )
+    .trim()
+    .split("\n");
+  const rewritten = present.filter(
+    ({ object }, index) => hashes[index] !== object,
+  );
+  const removed = files.filter((file) => !present.includes(file));
+  if (rewritten.length === 0 && removed.length === 0) return;
+  const copied = [];
+  for (const { file, object } of rewritten) {
+    const checkout = path.join(projectRoot, file);
+    const unchanged =
+      existsSync(checkout) &&
+      git("hash-object", "--no-filters", checkout) === object;
+    if (!unchanged) continue;
+    copyFileSync(path.join(sourceRoot, file), checkout);
+    copied.push(file);
+  }
+  fail(
+    `the build rewrote files of the commit${copied.length > 0 ? `; the working tree now holds the rewritten ${copied.join(", ")}: commit them and run release:pack again` : ""}:\n${[
+      ...rewritten.map(({ file }) => `rewritten ${file}`),
+      ...removed.map(({ file }) => `removed ${file}`),
+    ].join("\n")}`,
+  );
 };
 
 // ----------------------------------------------------------- release order
@@ -216,7 +323,12 @@ const assertReleaseOrder = () => {
         `${manifest.name} names ${dependency.name} ${dependency.version}; a release names each dependency by its exact version`,
       );
     if (!dependency.workspace) continue;
-    const workspaceVersion = readManifest(dependency.workspace).version;
+    const workspaceVersion = JSON.parse(
+      readFileSync(
+        path.join(sourceRoot, "packages", dependency.workspace, "package.json"),
+        "utf8",
+      ),
+    ).version;
     if (workspaceVersion !== dependency.version)
       fail(
         `${manifest.name} names ${dependency.name} ${dependency.version}, but packages/${dependency.workspace} is ${workspaceVersion}`,
@@ -226,27 +338,22 @@ const assertReleaseOrder = () => {
       fail(
         `${dependency.name} ${dependency.version} is not released (no tag ${dependencyTag}); release it first`,
       );
-    const changed = [
-      git(
-        "diff",
-        "--name-only",
-        dependencyTag,
-        "--",
-        `packages/${dependency.workspace}`,
-      ),
-      git("status", "--porcelain", "--", `packages/${dependency.workspace}`),
-    ]
-      .filter(Boolean)
-      .join("\n");
+    // The folder at the tag and at the commit: the working tree is not
+    // built from.
+    const changed = git(
+      "diff",
+      "--name-only",
+      dependencyTag,
+      commit,
+      "--",
+      `packages/${dependency.workspace}`,
+    );
     if (changed)
       fail(
         `packages/${dependency.workspace} changed since ${dependencyTag}: release a new version of ${dependency.name} and move ${manifest.name} to it first\n${changed}`,
       );
   }
-  if (
-    tagExists(tag) &&
-    git("rev-parse", `${tag}^{commit}`) !== git("rev-parse", "HEAD")
-  )
+  if (tagExists(tag) && git("rev-parse", `${tag}^{commit}`) !== commit)
     fail(`${tag} already names another commit`);
 };
 
@@ -360,7 +467,7 @@ const assertPublished = async () => {
  * `p2party-crypto-0.1.0.tgz`). The files that record history are exempt.
  */
 const validateDocumentedVersions = () => {
-  const changelog = path.join(root, "CHANGELOG.md");
+  const changelog = path.join(source, "CHANGELOG.md");
   if (!existsSync(changelog)) fail(`packages/${name}/CHANGELOG.md is missing`);
   const released = new Set(
     [...readFileSync(changelog, "utf8").matchAll(/^## \[([^\]]+)\]/gmu)].map(
@@ -376,25 +483,28 @@ const validateDocumentedVersions = () => {
     `(?:@p2party\\/${escape(name)}\`?(?:@|\\s+|"\\s*:\\s*")|(?<![\\w-])${escape(name)}@|(?<![\\w-])${escape(name)}-v|p2party-${escape(name)}-)(${versions})(?!\\d|\\.\\d|-)`,
     "gu",
   );
-  const documentation = git(
-    "ls-files",
-    "*.md",
-    ":!:CHANGELOG.md",
-    ":!:packages/*/CHANGELOG.md",
-    ":!:docs/design-decisions-and-security-findings.md",
-    ":!:docs/protocol-evolution-decision-log.md",
-    ":!:docs/HANDOFF.md",
-    ":!:docs/e2e/**",
-    ":!:docs/rendezvous-prior-art-delta-2026-09.md",
-    ":!:docs/rendezvous-latency-2026-09/**",
-    ":!:research/**",
-    ":!:packages/crypto/libsodium/**",
-    ":!:packages/crypto/src/vendor/**",
-  )
-    .split("\n")
-    .filter(Boolean);
+  const history = [
+    "CHANGELOG.md",
+    "packages/*/CHANGELOG.md",
+    "docs/design-decisions-and-security-findings.md",
+    "docs/protocol-evolution-decision-log.md",
+    "docs/HANDOFF.md",
+    "docs/e2e/**",
+    "docs/rendezvous-prior-art-delta-2026-09.md",
+    "docs/rendezvous-latency-2026-09/**",
+    "research/**",
+    "packages/crypto/libsodium/**",
+    "packages/crypto/src/vendor/**",
+  ];
+  const documentation = git("ls-tree", "-r", "--name-only", "-z", commit)
+    .split("\0")
+    .filter(
+      (file) =>
+        file.endsWith(".md") &&
+        !history.some((pattern) => path.posix.matchesGlob(file, pattern)),
+    );
   for (const relative of documentation) {
-    const absolute = path.join(projectRoot, relative);
+    const absolute = path.join(sourceRoot, relative);
     if (!existsSync(absolute)) continue;
     readFileSync(absolute, "utf8")
       .split("\n")
@@ -525,7 +635,7 @@ const GLUE_EXPORTS = [
 ];
 
 const validateWasmGlue = async (wasmBytes) => {
-  const gluePath = path.join(root, "src", "libcrypto.js");
+  const gluePath = path.join(source, "src", "libcrypto.js");
   delete require.cache[require.resolve(gluePath)];
   const factory = require(gluePath);
   const module = await factory({
@@ -545,7 +655,7 @@ const validateWasmGlue = async (wasmBytes) => {
  * updateWasmIntegrity rewrites the loader's pin: a stale SRI fails every load.
  */
 const syncDocumentedWasm = (integrity) => {
-  const readmePath = path.join(root, "README.md");
+  const readmePath = path.join(source, "README.md");
   const before = readFileSync(readmePath, "utf8");
   const url = `${cdnDirectory(manifest.name, version)}libcrypto.wasm`;
   const after = before
@@ -558,8 +668,8 @@ const syncDocumentedWasm = (integrity) => {
     fail("the crypto README has no CDN URL of the WASM to keep in sync");
   if (!after.includes(integrity))
     fail("the crypto README has no WASM SRI to keep in sync");
-  // A rewrite stops the run before packing (assertCommitted): commit it and
-  // run release:pack again.
+  // A rewrite stops the run before packing (assertSourceUnchanged), which
+  // copies it to the working tree: commit it and run release:pack again.
   if (after !== before) {
     writeFileSync(readmePath, after);
     console.log(`Updated the crypto README's WASM URL and SRI: ${integrity}`);
@@ -797,7 +907,7 @@ console.log("loaded");
   if (name === "session") {
     // The example a reader runs first, against the installed packages.
     copyFileSync(
-      path.join(projectRoot, "examples", "standalone-e2ee.ts"),
+      path.join(sourceRoot, "examples", "standalone-e2ee.ts"),
       path.join(consumerRoot, "standalone-e2ee.ts"),
     );
     const example = run(bun, ["--no-env-file", "run", "standalone-e2ee.ts"], {
@@ -835,6 +945,10 @@ const validatePackList = (packed, stageRoot, released, declarations) => {
 const releaseRoot = realpathSync(
   mkdtempSync(path.join(tmpdir(), `p2party-release-${name}-`)),
 );
+/** The commit, archived: what the release is built from (archiveCommit). */
+const sourceRoot = path.join(releaseRoot, "source");
+/** This package's folder in it. */
+const source = path.join(sourceRoot, "packages", name);
 try {
   const nodeMajor = Number.parseInt(process.versions.node, 10);
   if (nodeMajor !== expectedNodeMajor)
@@ -846,11 +960,29 @@ try {
     `[1/7] ${manifest.name} ${version}: committed sources, release order and documentation`,
   );
   assertCommitted("Before the build");
+  archiveCommit();
+  // The run's names and versions come from the package.json it started
+  // from, which must be the commit's.
+  if (
+    !readFileSync(manifestPath).equals(
+      readFileSync(path.join(source, "package.json")),
+    )
+  )
+    fail(
+      `packages/${name}/package.json is not the commit's, though git reports no change to it (is it marked skip-worktree or assume-unchanged?)`,
+    );
+  console.log(`Building from commit ${commit}, archived`);
   assertReleaseOrder();
   await assertPublished();
   validateDocumentedVersions();
 
-  const loaderPath = path.join(packageRoot("crypto"), "src", "wasmLoader.ts");
+  const loaderPath = path.join(
+    sourceRoot,
+    "packages",
+    "crypto",
+    "src",
+    "wasmLoader.ts",
+  );
   let integrity = readFileSync(loaderPath, "utf8").match(
     /sha512-[A-Za-z0-9+/]{86}==/u,
   )?.[0];
@@ -858,7 +990,7 @@ try {
   if (isCrypto) {
     console.log("[2/7] Compile the production WASM and pin its SRI");
     try {
-      cryptoSourcePins.assertSourcePins(root);
+      cryptoSourcePins.assertSourcePins(source);
     } catch (error) {
       fail(error.message);
     }
@@ -873,14 +1005,14 @@ try {
         `Emscripten ${expectedEmscriptenVersion} is required; found ${banner.split("\n", 1)[0]}`,
       );
     run(npm, ["run", "--silent", "dist:wasm"], {
-      cwd: root,
+      cwd: source,
       env: { EM_CACHE: path.join(releaseRoot, "emscripten-cache") },
     });
-    wasm = readFileSync(path.join(root, "src", "libcrypto.wasm"));
+    wasm = readFileSync(path.join(source, "src", "libcrypto.wasm"));
     validateCryptoProvenance(
       JSON.parse(
         readFileSync(
-          path.join(root, "src", "libcrypto.provenance.json"),
+          path.join(source, "src", "libcrypto.provenance.json"),
           "utf8",
         ),
       ),
@@ -900,10 +1032,10 @@ try {
     // this one uses, the released sources (release order, above).
     for (const dependency of dependencies.filter(({ workspace }) => workspace))
       run(npm, ["run", "--silent", "dist"], {
-        cwd: packageRoot(dependency.workspace),
+        cwd: path.join(sourceRoot, "packages", dependency.workspace),
       });
     run(npm, ["run", "--silent", "dist"], {
-      cwd: root,
+      cwd: source,
       env: { P2PARTY_OUTPUT_DIR: libDir },
     });
   }
@@ -912,6 +1044,7 @@ try {
     name: manifest.name,
     stageRoot,
     libDir,
+    source: { root: sourceRoot, commit },
   });
   if (declarations)
     console.log(
@@ -928,7 +1061,7 @@ try {
   validateLoading(consumerRoot, released);
 
   console.log("[6/7] Pack the staging tree");
-  assertCommitted("After the build");
+  assertSourceUnchanged();
   const packedRoot = path.join(releaseRoot, "packed");
   mkdirSync(packedRoot);
   // npm 12 reports each packed package under its name.
@@ -971,7 +1104,7 @@ try {
     for (const file of ["libcrypto.wasm", "libcrypto.provenance.json"])
       if (
         !readFileSync(path.join(extracted, "package", "lib", file)).equals(
-          readFileSync(path.join(root, "src", file)),
+          readFileSync(path.join(source, "src", file)),
         )
       )
         fail(`lib/${file} changed while packing`);

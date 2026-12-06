@@ -8,6 +8,8 @@
 // the declarations its tsconfig.types.json emits from their JSDoc (types/).
 // Every file staged from the package's folder is one git tracks: an
 // untracked file, even one .gitignore hides (a src/.env.local), never ships.
+// A release stages from its commit, archived (`source`): the files the
+// commit holds, with its bytes, whatever the working tree holds.
 //
 // The staged package.json differs from the workspace's in two ways:
 // - the "p2party-source" condition is gone: it points at src/, which a
@@ -60,14 +62,17 @@ export const readManifest = (name) =>
 
 /**
  * The files git tracks under `relative` (a path from the repository root),
- * with "/" separators. A tracked symlink or submodule is refused: a tarball
- * holds files.
+ * with "/" separators: in `commit` when given, otherwise in git's index. A
+ * tracked symlink or submodule is refused: a tarball holds files.
  */
-export const trackedFiles = (relative) =>
-  execFileSync("git", ["ls-files", "-s", "-z", "--", relative], {
-    cwd: projectRoot,
-    encoding: "utf8",
-  })
+export const trackedFiles = (relative, commit) =>
+  execFileSync(
+    "git",
+    commit
+      ? ["ls-tree", "-r", "-z", commit, "--", relative]
+      : ["ls-files", "-s", "-z", "--", relative],
+    { cwd: projectRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  )
     .split("\0")
     .filter(Boolean)
     .map((line) => {
@@ -78,13 +83,16 @@ export const trackedFiles = (relative) =>
       return file;
     });
 
-/** Copy each tracked file under `relative` to the same path under `stageRoot`
- * less `base`. */
-const stageTracked = (relative, base, stageRoot) => {
-  for (const file of trackedFiles(relative)) {
+/** The checkout, whose tracked files a stage copies unless told otherwise. */
+const CHECKOUT = { root: projectRoot, commit: undefined };
+
+/** Copy each tracked file under `relative` from `source` to the same path
+ * under `stageRoot` less `base`. */
+const stageTracked = (relative, base, stageRoot, source) => {
+  for (const file of trackedFiles(relative, source.commit)) {
     const target = path.join(stageRoot, path.relative(base, file));
     mkdirSync(path.dirname(target), { recursive: true });
-    cpSync(path.join(projectRoot, file), target);
+    cpSync(path.join(source.root, file), target);
   }
 };
 
@@ -157,12 +165,21 @@ export const releaseManifest = (manifest) => {
  * Lay `name` out in `stageRoot`: the release package.json; the built `libDir`
  * as lib/, or for a package without a build the tracked files its
  * package.json lists; the README, CHANGELOG, license and notices; and the
- * declarations an export reaches (the rest are removed).
+ * declarations an export reaches (the rest are removed). The files come
+ * from `source`: `commit` archived at `root` (a release), or by default the
+ * checkout's tracked files.
  */
-export const stagePackage = ({ name, stageRoot, libDir }) => {
-  const root = packageRoot(name);
-  const folder = path.relative(projectRoot, root).split(path.sep).join("/");
-  const workspace = readManifest(name);
+export const stagePackage = ({
+  name,
+  stageRoot,
+  libDir,
+  source = CHECKOUT,
+}) => {
+  const folder = `packages/${shortName(name)}`;
+  const root = path.join(source.root, folder);
+  const workspace = JSON.parse(
+    readFileSync(path.join(root, "package.json"), "utf8"),
+  );
   const manifest = releaseManifest(workspace);
   mkdirSync(stageRoot, { recursive: true });
   writeFileSync(
@@ -171,12 +188,12 @@ export const stagePackage = ({ name, stageRoot, libDir }) => {
   );
   const documents = ["README.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md"];
   for (const file of documents)
-    stageTracked(`${folder}/${file}`, folder, stageRoot);
-  stageTracked("LICENSE.md", "", stageRoot);
+    stageTracked(`${folder}/${file}`, folder, stageRoot, source);
+  stageTracked("LICENSE.md", "", stageRoot, source);
   if (!isBuilt(workspace)) {
     for (const file of workspace.files ?? [])
       if (!documents.includes(file))
-        stageTracked(`${folder}/${file}`, folder, stageRoot);
+        stageTracked(`${folder}/${file}`, folder, stageRoot, source);
     return {
       manifest,
       declarations: emitDeclarations(root, stageRoot, manifest),

@@ -56,16 +56,16 @@ Needs Node 26, npm 12.2.3, Bun 1.4.5 and, for `@p2party/crypto`, Emscripten 7.0.
 
 npm lists a new version some seconds before it serves its tarball, and a new package's first tarball can answer 404 for several minutes more. A check that installs, and the release of a package that uses this one, wait until the tarball is served, not only until `npm view` shows the version: `release:pack` checks it and stops, saying so, when npm lists a dependency it does not serve yet.
 
-`npm run release:pack -w @p2party/<name>` builds the package into a fresh staging tree and checks it there:
+`npm run release:pack -w @p2party/<name>` builds the package from its commit, archived into a fresh tree, stages it in another and checks it there:
 
-- that it ships committed bytes: nothing in the package's folder, `scripts/`, the root `package.json`, `package-lock.json`, `tsconfig.json`, `.npmrc` or `LICENSE.md` is modified, staged or untracked, before the build and again before packing; the files it copies from the package's folder are the ones git tracks, so a file `.gitignore` hides (a `src/.env.local`) never ships;
+- that it ships committed bytes: nothing in the package's folder, `scripts/`, the root `package.json`, `package-lock.json`, `tsconfig.json`, `.npmrc` or `LICENSE.md` is modified, staged or untracked when it starts. It then reads only `git archive` of the commit HEAD named when it started: the packages it builds and builds against, the tooling those builds run, and the files it stages, which are the ones the commit holds, so a file `.gitignore` hides (a `src/.env.local`) never ships. An edit made while it runs, or a file git is told not to look at (`git update-index --skip-worktree`), cannot reach the tarball; a `package.json` that is not the commit's stops it. Before packing, it checks that the build rewrote no file of the commit;
 - the release order above, and that the documentation names no other released version of this package (the CHANGELOG headings are the released versions);
 - for `@p2party/crypto`: Node 26, Emscripten 7.0.1 and every source pin; it compiles the production WASM, writes its SRI into `src/wasmLoader.ts` and into the crypto README with the CDN URL, and checks the provenance and the generated glue;
 - that the runtime modules import only their own files, Node built-ins and the packages they declare, and that only `@p2party/crypto` holds the WASM pin;
 - that an application installs the dependencies from npm, each as the tarball checked against its GitHub release, and that every entry loads by name with the network shut; `@p2party/session` also makes an identity offline and runs `examples/standalone-e2ee.ts`;
 - that the tarball holds exactly the staged files (the package's `files` and nothing else), and that its declarations type-check strictly in an application without the checkout's types.
 
-It writes `p2party-<name>-<version>.tgz` and its `.sha512` to the repository root, and prints the tarball's SHA-512, its npm `dist.integrity` and the SHA-512 of the tar inside. When the compiled WASM differs from the committed one, `@p2party/crypto`'s run rewrites `packages/crypto/src/wasmLoader.ts`, `packages/crypto/README.md` and the generated glue, and stops before packing: commit them and run it again.
+It writes `p2party-<name>-<version>.tgz` and its `.sha512` to the repository root, and prints the tarball's SHA-512, its npm `dist.integrity` and the SHA-512 of the tar inside. When the compiled WASM differs from the committed one, `@p2party/crypto`'s run rewrites `packages/crypto/src/wasmLoader.ts`, `packages/crypto/README.md` and the generated glue in its archive, copies each file it rewrote to the working tree, and stops before packing: commit them and run it again.
 
 ### The same bytes from a local build
 

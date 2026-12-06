@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import {
   appendFileSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -77,13 +78,18 @@ beforeAll(() => {
 
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const releasePack = (name: string, args: string[] = [], registry = "") =>
+const releasePack = (
+  name: string,
+  args: string[] = [],
+  registry = "",
+  env: Record<string, string> = {},
+) =>
   new Promise<{ status: number | null; stdout: string; stderr: string }>(
     (resolve) => {
       // Asynchronous, so a mirror served by this process can answer it.
       const child = spawn("node", ["../../scripts/buildRelease.mjs", ...args], {
         cwd: join(clone, "packages", name),
-        env: { ...process.env, P2PARTY_DRY_RUN_REGISTRY: registry },
+        env: { ...process.env, P2PARTY_DRY_RUN_REGISTRY: registry, ...env },
       });
       let stdout = "";
       let stderr = "";
@@ -194,6 +200,129 @@ stagePackage({ name: "@p2party/wallet", stageRoot: ${JSON.stringify(stage)} });`
   });
 });
 
+// The review's two ways past the committed-bytes check: a file git is told
+// not to look at, and an edit made while release:pack runs, between its
+// check and the staging of the file (tmp/review-2/pack/scripts/toctou.mjs).
+// Both shipped the working tree's bytes; it builds from the commit now.
+describe("release:pack builds from the commit, not the working tree", () => {
+  /** A file of the dry run's tarball. */
+  const packed = (file: string) =>
+    execFileSync(
+      "tar",
+      [
+        "-xzOf",
+        join(clone, "p2party-protocol-0.1.0.dry-run.tgz"),
+        `package/${file}`,
+      ],
+      { encoding: "utf8" },
+    );
+  const committed = (file: string) =>
+    git(clone, "show", `HEAD:packages/protocol/${file}`);
+  const clean = () => {
+    for (const file of readdirSync(clone))
+      if (file.includes(".tgz")) rmSync(join(clone, file));
+    restore();
+  };
+
+  test("a file marked skip-worktree ships as the commit holds it", async () => {
+    const files = [
+      "packages/protocol/README.md",
+      "packages/protocol/src/index.ts",
+    ];
+    appendFileSync(join(clone, files[0]!), "\nNOT IN THE COMMIT\n");
+    appendFileSync(
+      join(clone, files[1]!),
+      "export const notInTheCommit = 1;\n",
+    );
+    git(clone, "update-index", "--skip-worktree", ...files);
+    try {
+      // git reports nothing, so the committed-bytes check cannot see them.
+      expect(git(clone, "status", "--porcelain", "--", "packages")).toBe("");
+      const result = await releasePack("protocol", ["--dry-run"]);
+      if (result.status !== 0) throw new Error(result.stderr);
+      expect(packed("README.md")).toBe(committed("README.md"));
+      expect(packed("lib/protocol.mjs")).not.toContain("notInTheCommit");
+    } finally {
+      git(clone, "update-index", "--no-skip-worktree", ...files);
+      clean();
+    }
+  });
+
+  test("a package.json marked skip-worktree stops it", async () => {
+    const file = "packages/protocol/package.json";
+    writeFileSync(
+      join(clone, file),
+      readFileSync(join(clone, file), "utf8").replace(
+        '"version": "0.1.0"',
+        '"version": "0.1.1"',
+      ),
+    );
+    git(clone, "update-index", "--skip-worktree", file);
+    try {
+      const result = await releasePack("protocol", ["--dry-run"]);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(
+        "packages/protocol/package.json is not the commit's",
+      );
+      expect(result.stdout).not.toContain("[3/7]");
+    } finally {
+      git(clone, "update-index", "--no-skip-worktree", file);
+      clean();
+    }
+  });
+
+  test("an edit made while it runs does not reach the tarball", async () => {
+    const temporary = join(work, "edited-while-running");
+    mkdirSync(temporary);
+    const readme = join(clone, "packages/protocol/README.md");
+    const original = readFileSync(readme, "utf8");
+    // Its own temporary folder, where this test finds the run's.
+    const running = releasePack("protocol", ["--dry-run"], "", {
+      TMPDIR: temporary,
+    });
+    let finished = false;
+    void running.then(() => (finished = true));
+    const until = async (found: () => string | undefined) => {
+      while (!finished) {
+        const hit = found();
+        if (hit) return hit;
+        await Bun.sleep(2);
+      }
+      return undefined;
+    };
+    try {
+      // As the review did: edit the README once the build's lib/ exists,
+      // after the check, and restore it once the README is staged.
+      const releaseRoot = await until(() => {
+        const [folder] = readdirSync(temporary).filter((entry) =>
+          entry.startsWith("p2party-release-protocol-"),
+        );
+        return folder && existsSync(join(temporary, folder, "lib"))
+          ? join(temporary, folder)
+          : undefined;
+      });
+      expect(releaseRoot).toBeDefined();
+      writeFileSync(readme, `${original}\nEDITED WHILE IT RAN\n`);
+      expect(
+        await until(() =>
+          existsSync(join(releaseRoot!, "package", "README.md"))
+            ? "staged"
+            : undefined,
+        ),
+      ).toBe("staged");
+      await Bun.sleep(20);
+      writeFileSync(readme, original);
+      const result = await running;
+      if (result.status !== 0) throw new Error(result.stderr);
+      expect(packed("README.md")).toBe(original);
+    } finally {
+      writeFileSync(readme, original);
+      await running;
+      clean();
+    }
+  });
+});
+
 describe("a dry run cannot pass for a release", () => {
   const registry = "http://127.0.0.1:55871/";
 
@@ -276,7 +405,7 @@ describe("release:pack reads the packages it uses from npm", () => {
   const port = 55872;
   const registry = `http://127.0.0.1:${port}/`;
   let folder: string;
-  let server: { close: () => void };
+  let server: { close: () => void; closeAllConnections: () => void };
 
   /** A tarball of `name` at `version` under its release name, with a
    * .sha512 of `claimed` bytes (its own by default). */
@@ -310,7 +439,7 @@ describe("release:pack reads the packages it uses from npm", () => {
       serveMirror: (
         folder: string,
         port: number,
-      ) => Promise<{ close: () => void }>;
+      ) => Promise<{ close: () => void; closeAllConnections: () => void }>;
     };
     server = await serveMirror(folder, port);
     // net uses crypto and protocol: release:pack wants both tagged here.
@@ -318,6 +447,8 @@ describe("release:pack reads the packages it uses from npm", () => {
       git(clone, "tag", "--force", tag);
   });
   afterAll(() => {
+    // Its kept-alive connections would hold a timer past the file.
+    server?.closeAllConnections();
     server?.close();
     for (const tag of ["crypto-v0.1.0", "protocol-v0.1.0"])
       git(clone, "tag", "--delete", tag);

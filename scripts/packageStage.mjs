@@ -48,6 +48,14 @@ export const RELEASE_ORIGIN =
 export const RELEASE_REPOSITORY = `${RELEASE_ORIGIN}/p2party/p2party-js`;
 export const CDN_ORIGIN = "https://cdn.p2party.com";
 
+/**
+ * The .npmrc of an application that installs @p2party packages
+ * (docs/releasing.md): URLs only when its own package.json lists them, and
+ * no @p2party name from a registry, where anyone may publish one.
+ */
+export const APPLICATION_NPMRC =
+  "allow-remote=root\n@p2party:registry=https://p2party-has-no-registry.invalid/\n";
+
 /** "crypto" for "@p2party/crypto". */
 export const shortName = (name) => name.replace(/^@p2party\//u, "");
 /** The git tag of a package's release: crypto-v0.1.0. */

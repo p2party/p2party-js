@@ -58,6 +58,7 @@ import ts from "typescript";
 import { consumers } from "./packageConsumers.mjs";
 import { validatePackageDeclarations } from "./packageDeclarations.mjs";
 import {
+  APPLICATION_NPMRC,
   PACKAGES,
   RELEASE_ORIGIN,
   cdnDirectory,
@@ -594,7 +595,7 @@ const PUBLIC_NAMES = {
 
 /**
  * Install the package's dependencies the way an application does: every
- * @p2party package by the URL of its release, allow-remote=root. Then check
+ * @p2party package by the URL of its release, with its .npmrc. Then check
  * each release's bytes against its .sha512 asset.
  */
 const installDependencies = async (consumerRoot, stageRoot) => {
@@ -616,7 +617,7 @@ const installDependencies = async (consumerRoot, stageRoot) => {
       2,
     )}\n`,
   );
-  writeFileSync(path.join(consumerRoot, ".npmrc"), "allow-remote=root\n");
+  writeFileSync(path.join(consumerRoot, ".npmrc"), APPLICATION_NPMRC);
   if (dependencies.length > 0)
     run(npm, ["install", "--ignore-scripts", "--no-audit", "--no-fund"], {
       cwd: consumerRoot,

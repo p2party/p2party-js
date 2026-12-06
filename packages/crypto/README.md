@@ -23,7 +23,10 @@ Every `@p2party` package is the tarball of its GitHub release, named by its URL.
 
 ```ini
 allow-remote=root
+@p2party:registry=https://p2party-has-no-registry.invalid/
 ```
+
+The second line points every `@p2party` name at an address that never resolves, so npm never fetches one from the public registry: a package named by a version instead of its release URL fails to install rather than installing whatever is published under that name.
 
 With `root`, npm installs a URL only when the application's own `package.json` lists it, so list every `@p2party` package the application receives, the ones this package uses as well:
 

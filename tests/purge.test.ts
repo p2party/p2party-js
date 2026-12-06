@@ -13,6 +13,7 @@ import {
   LOOKUP_DIRECTORY_KEY,
   ROOM_FILES_DIRECTORY,
   ROOM_RELOAD_DATABASE,
+  forgetStoredRows,
 } from "../src/room/browserStorage";
 
 import type { DatabaseWorkerPort } from "../src/db/api";
@@ -81,6 +82,16 @@ const pageStorage = (rows: Map<string, string>): Storage =>
   }) as Storage;
 let local = new Map<string, string>();
 let session = new Map<string, string>();
+
+// One row of each name, as releases before 0.24.0-room.7 wrote it.
+const releaseRows = {
+  publicKey: "d7".repeat(32),
+  secretKey: "9d".repeat(64),
+  peerId: "8f14e45f-ceea-467a-9ef5-c3a0e1c2d4b6",
+  challengeId: "c9f0f895-fb98-4b91-a6b4-2f4e8e9a7d10",
+  challenge: "c4".repeat(32),
+  signature: "5e".repeat(64),
+};
 
 beforeEach(() => {
   globals.indexedDB = new IDBFactory();
@@ -162,16 +173,12 @@ describe("the account identity, kept and purged locally", () => {
       for (const key of [
         LOOKUP_DIRECTORY_KEY,
         INTRODUCTION_OPERATORS_KEY,
-        "publicKey",
-        "secretKey",
-        "peerId",
-        "challengeId",
-        "challenge",
-        "signature",
         `${roomHex}-onlyConnectWithKnownPeers`,
         "the-page's-own",
       ])
         local.set(key, "1");
+      for (const [key, value] of Object.entries(releaseRows))
+        local.set(key, value);
       for (const key of [
         GROUP_HANDOFF_KEY,
         "p2party.groupReload.v3",
@@ -195,6 +202,74 @@ describe("the account identity, kept and purged locally", () => {
     },
     DERIVATION_TIMEOUT_MS,
   );
+
+  // Each form below is one an earlier release wrote under that name
+  // (src/room/browserStorage.ts names the releases); every release wrote ""
+  // on an identity reset.
+  const written: [string, string, string][] = [
+    ["publicKey", "an Ed25519 key, 0.2.9 to 0.23.0", "d7".repeat(32)],
+    ["publicKey", "an ML-DSA-65 identity, 0.18.x", "01" + "a1".repeat(32)],
+    ["publicKey", "an SLH-DSA identity, 0.18.x", "02" + "a2".repeat(32)],
+    ["publicKey", "an ML-DSA-65 identity, 0.19.0 on", "01" + "b1".repeat(64)],
+    ["publicKey", "an SLH-DSA identity, 0.19.0 on", "02" + "b2".repeat(64)],
+    ["secretKey", "the plaintext key, 0.2.9 to 0.9.2", "9d".repeat(64)],
+    ["peerId", "a UUID", "8f14e45f-ceea-467a-9ef5-c3a0e1c2d4b6"],
+    ["challengeId", "a UUID", "C9F0F895-FB98-4B91-A6B4-2F4E8E9A7D10"],
+    ["challenge", "64 hex", "c4".repeat(32)],
+    ["challenge", "64 hex with 0x", "0x" + "c4".repeat(31)],
+    ["signature", "an Ed25519 signature", "5e".repeat(64)],
+    [
+      "signature",
+      "an ML-DSA-65 proof, 0.18.0 on",
+      "01" + "6d".repeat(1952 + 3309),
+    ],
+    [
+      "signature",
+      "an SLH-DSA-SHA2-192s proof, 0.18.0 on",
+      "02" + "73".repeat(48 + 16224),
+    ],
+    ...["publicKey", "secretKey", "peerId", "challengeId", "challenge"].map(
+      (key): [string, string, string] => [key, "a reset", ""],
+    ),
+    ["signature", "a reset", ""],
+  ];
+  test.each(written)(
+    "purge removes %s in the form a release wrote it: %s",
+    (key, _form, value) => {
+      const rows = new Map([[key, value]]);
+      forgetStoredRows(
+        () => pageStorage(rows),
+        () => pageStorage(new Map()),
+      );
+      expect([...rows.keys()]).toEqual([]);
+    },
+  );
+
+  // The same generic names, holding what no release wrote: the page's own.
+  const foreign: [string, string, string][] = [
+    ["publicKey", "a PEM key", "-----BEGIN PUBLIC KEY-----"],
+    ["publicKey", "31 bytes of hex", "d7".repeat(31)],
+    ["publicKey", "an unknown suite byte", "03" + "b1".repeat(64)],
+    ["publicKey", "a JWK", '{"kty":"OKP","crv":"Ed25519"}'],
+    ["secretKey", "a password", "hunter2"],
+    ["secretKey", "32 bytes of hex", "9d".repeat(32)],
+    ["peerId", "a name", "alice"],
+    ["peerId", "a UUID without dashes", "8f14e45fceea467a9ef5c3a0e1c2d4b6"],
+    ["challengeId", "a number", "42"],
+    ["challenge", "16 bytes of hex", "c4".repeat(16)],
+    ["challenge", "a question", "what is two plus two?"],
+    ["signature", "32 bytes of hex", "5e".repeat(32)],
+    ["signature", "a short ML-DSA-65 proof", "01" + "6d".repeat(1952)],
+    ["signature", "base64", "c2lnbmF0dXJl"],
+  ];
+  test.each(foreign)("purge keeps a page's own %s: %s", (key, _form, value) => {
+    const rows = new Map([[key, value]]);
+    forgetStoredRows(
+      () => pageStorage(rows),
+      () => pageStorage(new Map()),
+    );
+    expect([...rows.entries()]).toEqual([[key, value]]);
+  });
 
   test("a received file the browser will not remove rejects with StorageFailedError", async () => {
     installOpfs(new Map([["leftover", Uint8Array.of(1)]]), {

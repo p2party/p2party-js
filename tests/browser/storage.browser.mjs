@@ -19,7 +19,9 @@
  * - `purge`: received files in the origin-private file system (the rooms'
  *   and an earlier release's), the rooms' reload database, the room rows in
  *   localStorage and the reload handoffs in sessionStorage are all gone
- *   after purge(); the page's own rows stay.
+ *   after purge(); the page's own rows stay, among them two under names
+ *   earlier releases used (`peerId`, `signature`) that hold no value those
+ *   releases wrote.
  *
  * Each case runs in its own browser context, so each starts with empty
  * storage. Playwright is not an SDK dependency: PLAYWRIGHT_MODULE names an
@@ -279,13 +281,17 @@ async function purgeCase(browser) {
       for (const key of [
         "p2party.lookup-directory.v1",
         "p2party.introduction-operators.v1",
-        "publicKey",
-        "secretKey",
-        "challenge",
         "ab".repeat(32) + "-onlyConnectWithKnownPeers",
         "the-page's-own",
       ])
         localStorage.setItem(key, "1");
+      // Rows as earlier releases wrote them, and the page's own rows under
+      // two of the same generic names.
+      localStorage.setItem("publicKey", "d7".repeat(32));
+      localStorage.setItem("secretKey", "9d".repeat(64));
+      localStorage.setItem("challenge", "c4".repeat(32));
+      localStorage.setItem("peerId", "alice");
+      localStorage.setItem("signature", "c2lnbmF0dXJl");
       for (const key of ["p2party.groupReload.v4", "p2party.groupReload.v3"])
         sessionStorage.setItem(key, "1");
       sessionStorage.setItem("the-page's-own", "1");
@@ -362,7 +368,7 @@ try {
   assert.deepEqual(purge.before, ["p2party", "p2party-private-group-reload"]);
   assert.deepEqual(purge.databases, []);
   assert.deepEqual(purge.files, ["the-page's-own"]);
-  assert.deepEqual(purge.local, ["the-page's-own"]);
+  assert.deepEqual(purge.local, ["peerId", "signature", "the-page's-own"]);
   assert.deepEqual(purge.session, ["the-page's-own"]);
   assert.deepEqual(purge.status, { publicKey: "", derivation: null });
   console.log("storage: every case passed");

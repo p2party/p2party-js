@@ -5,6 +5,18 @@ import {
   verifyNativeSignature,
 } from "@p2party/ledger-client/crypto";
 import { bytesEqual, joinBytes } from "../bytes.mjs";
+/** @import { Suite } from "@p2party/ledger-client" */
+
+/**
+ * A spending key opened from a backup. `lock` wipes it, and it signs
+ * nothing after.
+ *
+ * @typedef {object} WalletSigner
+ * @property {Suite} suite
+ * @property {Uint8Array} publicKey
+ * @property {(digest: Uint8Array, context?: Uint8Array) => Uint8Array | Promise<Uint8Array>} sign
+ * @property {() => void} lock
+ */
 
 const ML_PREFIX = Uint8Array.fromHex("020100300b0609608648016503040312");
 const SLH_PREFIX = Uint8Array.fromHex("020100300b0609608648016503040316");
@@ -47,6 +59,15 @@ function mlKeys(encoded) {
     single(both.subarray(34), 0x04),
   );
 }
+/**
+ * Open the spending key of a backup's receive request: its PKCS#8 DER
+ * (RFC 9881 for ML-DSA-65, RFC 9909 for SLH-DSA-SHA2-192s) for `suite`; an
+ * Error for any other encoding or suite.
+ *
+ * @param {Uint8Array} der
+ * @param {Suite} suite
+ * @returns {WalletSigner}
+ */
 export function importSigner(der, suite) {
   const outer = single(der, 0x30);
   const prefix = suite === 1 ? ML_PREFIX : SLH_PREFIX;
@@ -107,6 +128,13 @@ export function importSigner(der, suite) {
 }
 
 // Preserve the original RFC 9881 seed-only and RFC 9909 expanded PKCS#8 backups.
+/**
+ * A new receiving key of `suite` (1, ML-DSA-65, or 2, SLH-DSA-SHA2-192s):
+ * its PKCS#8 DER, which the caller wipes, and its public key.
+ *
+ * @param {Suite} suite
+ * @returns {Promise<{ der: Uint8Array, publicKey: Uint8Array }>}
+ */
 export async function generateNativeReceive(suite) {
   if (suite !== 1 && suite !== 2) throw new Error("Unsupported signing suite");
   if (suite === 1) {

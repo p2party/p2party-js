@@ -18,6 +18,49 @@ import {
   canonicalSnapshot,
 } from "../snapshot.mjs";
 
+/** @import { Hex, Suite } from "@p2party/ledger-client" */
+/** @import { Snapshot } from "../snapshot.mjs" */
+
+/**
+ * A pinned point of the public history: the snapshot at its height and
+ * every unit spent before it.
+ *
+ * @typedef {object} Checkpoint
+ * @property {Snapshot} snapshot
+ * @property {{ id: Hex, suite: Suite, commitment: Hex }[]} spent
+ */
+/**
+ * A spent unit, with the heights the replay saw it created and spent.
+ *
+ * @typedef {object} SpentUnit
+ * @property {Hex} id
+ * @property {Suite} suite
+ * @property {Hex} commitment
+ * @property {Hex} createdHeight
+ * @property {Hex} [spentHeight]
+ */
+/**
+ * What a replay verified: the snapshot at the head, the height each unit
+ * was created at (by unit id) and each spent unit (by commitment).
+ *
+ * @typedef {object} HistoryEvidence
+ * @property {Snapshot} snapshot
+ * @property {Map<Hex, Hex>} created
+ * @property {Map<Hex, SpentUnit>} spent
+ */
+/**
+ * A replay of the public receipts from a checkpoint to a head, page by
+ * page. Any receipt that does not verify ends it with a WalletError.
+ *
+ * @typedef {object} Replay
+ * @property {Hex} height The height replayed so far
+ * @property {(after: Hex, wires: Hex[], signal?: AbortSignal) => Promise<void>} append
+ *   - Replays up to 32 receipts that follow `after`
+ * @property {(snapshot: unknown) => HistoryEvidence} finish Checks that
+ *   the head's snapshot is what the replay computed
+ * @property {() => void} cancel
+ */
+
 const UTF8 = new TextEncoder();
 
 const SUITES = new Map([
@@ -233,6 +276,16 @@ function isHeight(h) {
     BigInt(h) <= 0x7fff_ffff_ffff_ffffn
   );
 }
+/**
+ * Start a replay of the public history from `checkpoint` to the head at
+ * `headHeight`, whose last move is `headMoveId` (null when not checked).
+ *
+ * @param {Checkpoint} checkpoint
+ * @param {Hex} headHeight
+ * @param {Hex | null} headMoveId
+ * @param {bigint} [activationHeight] - The testnet upgrade's, by default
+ * @returns {Replay}
+ */
 export function createReplay(
   checkpoint,
   headHeight,
@@ -321,6 +374,16 @@ export function createReplay(
   };
 }
 // Retain the old single-response validator for version-one clients and regression vectors.
+/**
+ * Replay a whole version-one history response, of at most 256 receipts,
+ * and return the head's snapshot it verified; a WalletError otherwise.
+ *
+ * @param {Checkpoint} checkpoint
+ * @param {unknown} response
+ * @param {AbortSignal} [signal]
+ * @param {bigint} [activationHeight]
+ * @returns {Promise<Snapshot>}
+ */
 export async function verifyPublicHistory(
   checkpoint,
   response,

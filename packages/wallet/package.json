@@ -28,23 +28,55 @@
   "engines": {
     "node": ">=26.13.1"
   },
+  "types": "./types/index.d.mts",
   "exports": {
-    ".": "./src/index.mjs",
-    "./format": "./src/format.mjs",
-    "./snapshot": "./src/snapshot.mjs",
-    "./core": "./src/browser/core.mjs",
-    "./keys": "./src/browser/keys.mjs",
-    "./catch-up": "./src/browser/catch-up.mjs",
-    "./reconcile": "./src/browser/reconcile.mjs",
-    "./public-ledger": "./src/browser/public-ledger.mjs",
-    "./receive": "./src/browser/receive.mjs",
-    "./receive-kit": "./src/browser/receive-kit.mjs",
+    ".": {
+      "types": "./types/index.d.mts",
+      "default": "./src/index.mjs"
+    },
+    "./format": {
+      "types": "./types/format.d.mts",
+      "default": "./src/format.mjs"
+    },
+    "./snapshot": {
+      "types": "./types/snapshot.d.mts",
+      "default": "./src/snapshot.mjs"
+    },
+    "./core": {
+      "types": "./types/browser/core.d.mts",
+      "default": "./src/browser/core.mjs"
+    },
+    "./keys": {
+      "types": "./types/browser/keys.d.mts",
+      "default": "./src/browser/keys.mjs"
+    },
+    "./catch-up": {
+      "types": "./types/browser/catch-up.d.mts",
+      "default": "./src/browser/catch-up.mjs"
+    },
+    "./reconcile": {
+      "types": "./types/browser/reconcile.d.mts",
+      "default": "./src/browser/reconcile.mjs"
+    },
+    "./public-ledger": {
+      "types": "./types/browser/public-ledger.d.mts",
+      "default": "./src/browser/public-ledger.mjs"
+    },
+    "./receive": {
+      "types": "./types/browser/receive.d.mts",
+      "default": "./src/browser/receive.mjs"
+    },
+    "./receive-kit": {
+      "types": "./types/browser/receive-kit.d.mts",
+      "default": "./src/browser/receive-kit.mjs"
+    },
     "./checkpoint-history.json": "./src/browser/checkpoint-history.json",
     "./package.json": "./package.json"
   },
   "sideEffects": false,
   "files": [
     "src",
+    "types",
     "CHANGELOG.md"
   ],
   "publishConfig": {
@@ -53,7 +85,8 @@
   "scripts": {
     "test": "node --test tests/*.node.mjs",
     "release:pack": "node ../../scripts/buildRelease.mjs",
-    "prepublishOnly": "node ../../scripts/refuseDirectPublish.mjs"
+    "prepublishOnly": "node ../../scripts/refuseDirectPublish.mjs",
+    "types": "tsc -p tsconfig.types.json"
   },
   "dependencies": {
     "@p2party/ledger-client": "0.7.2-testnet.2",

@@ -1,16 +1,17 @@
 // Type-check every package as an application sees it. Builds each package
 // (`npm run dist` in every workspace), stages it as its release tarball lays
-// it out (scripts/packageStage.mjs), packs it, installs every tarball into
-// two small consumer projects (moduleResolution "bundler" and "nodenext")
-// and runs tsc on each package's consumer, its deliberate error
-// (scripts/packageConsumers.mjs) and a default import of each entry, which
-// must be refused: no entry has a default export. It also holds the import
-// map each README shows to what the staged builds import
-// (scripts/importMaps.mjs).
+// it out (scripts/packageStage.mjs: the wallet's declarations are emitted
+// from its JSDoc there), packs it, installs every tarball, with the other
+// packages they depend on, into two small consumer projects
+// (moduleResolution "bundler" and "nodenext") and runs tsc on each
+// package's consumer, its deliberate error (scripts/packageConsumers.mjs)
+// and a default import of each entry, which must be refused: no entry has a
+// default export. It also holds the import map each README shows to what
+// the staged builds the CDN serves import (scripts/importMaps.mjs).
 //
 //   node scripts/checkConsumerTypes.mjs [package…]
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -60,9 +61,25 @@ const typecheck = (dir, file) =>
     encoding: "utf8",
   });
 
-// The packages that ship declarations: the wallet ships its JavaScript
-// sources as they are.
-const TYPED = PACKAGES.filter((name) => isBuilt(readManifest(name)));
+// The packages that ship declarations: every one. The wallet ships its
+// JavaScript as it is, with declarations emitted from its JSDoc.
+const TYPED = PACKAGES.filter((name) =>
+  Object.values(readManifest(name).exports ?? {}).some(
+    (target) => typeof target === "object" && target?.types,
+  ),
+);
+// The other packages the typed ones depend on (the wallet's ledger client,
+// jose and qr), installed into each consumer as the lock file has them.
+const THIRD_PARTY = [
+  ...new Set(
+    TYPED.flatMap((name) =>
+      Object.keys(readManifest(name).dependencies ?? {}).filter(
+        (dependency) =>
+          !TYPED.some((typed) => dependency === `@p2party/${typed}`),
+      ),
+    ),
+  ),
+];
 const selected = process.argv.slice(2);
 for (const name of selected)
   if (!TYPED.includes(name)) throw new Error(`No typed package named ${name}`);
@@ -118,8 +135,12 @@ try {
   }
 
   let failed = false;
+  // The packages the CDN serves: the wallet is on npm only.
   const staged = Object.fromEntries(
-    TYPED.map((name) => [name, path.join(work, "stage", name)]),
+    TYPED.filter((name) => isBuilt(readManifest(name))).map((name) => [
+      name,
+      path.join(work, "stage", name),
+    ]),
   );
   const maps = importMapProblems(projectReadmes(projectRoot, staged), staged);
   if (maps.length > 0) {
@@ -140,6 +161,12 @@ try {
         "1",
       ]);
     }
+    for (const dependency of THIRD_PARTY)
+      cpSync(
+        path.join(projectRoot, "node_modules", dependency),
+        path.join(dir, "node_modules", dependency),
+        { recursive: true, dereference: true },
+      );
     writeFileSync(path.join(dir, "package.json"), '{ "type": "module" }\n');
     const compilerOptions = {
       ...options,

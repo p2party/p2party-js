@@ -173,11 +173,20 @@ stagePackage({ name: "@p2party/wallet", stageRoot: ${JSON.stringify(stage)} });`
         .split("\n")
         .filter(Boolean)
         .map((file) => file.slice("packages/wallet/".length));
-      expect(files).toEqual(
-        [...new Set(["LICENSE.md", ...tracked])]
-          .filter((file) => file !== "tests" && !file.startsWith("tests/"))
-          .sort(),
+      // What package.json lists (src/ and the documents), and the
+      // declarations emitted from each module's JSDoc (types/): never the
+      // tests, nor tsconfig.types.json, which emits them.
+      const listed = tracked.filter(
+        (file) =>
+          file.startsWith("src/") ||
+          ["package.json", "README.md", "CHANGELOG.md"].includes(file),
       );
+      const declarations = listed
+        .filter((file) => /^src\/.*\.mjs$/u.test(file))
+        .map((file) =>
+          file.replace(/^src\//u, "types/").replace(/\.mjs$/u, ".d.mts"),
+        );
+      expect(files).toEqual(["LICENSE.md", ...listed, ...declarations].sort());
     } finally {
       rmSync(stage, { recursive: true, force: true });
       restore();

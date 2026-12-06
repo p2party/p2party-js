@@ -24,6 +24,8 @@ The application decides which signing suites are retired for new uses, and passe
 
 The ledger's own formats, signatures and hashes come from [`@p2party/ledger-client`](https://github.com/p2party/p2party-server/tree/master/clients/evm), which is released from p2party-server.
 
+The package is JavaScript with no build. Each entry has TypeScript declarations beside it, emitted from the JSDoc of its sources when the package is packed: the types each entry exports (`OpenedWallet`, `SuiteRules`, `Snapshot` and the rest) are named in its declarations, and `npm run types -w @p2party/wallet` emits them in a checkout.
+
 ## Install
 
 ```sh

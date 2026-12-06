@@ -1,11 +1,42 @@
 import { sha512 } from "./bytes.mjs";
 import { CHAIN, WalletError, exactFields } from "./format.mjs";
+/** @import { Hex, Owner, Suite } from "@p2party/ledger-client" */
+
+/**
+ * One unit of the testnet in a snapshot.
+ *
+ * @typedef {object} SnapshotUnit
+ * @property {Hex} id
+ * @property {Suite} suite
+ * @property {Hex} commitment
+ * @property {Hex} weight
+ */
+/**
+ * Every unspent unit of the testnet at one height.
+ *
+ * @typedef {object} Snapshot
+ * @property {1} version
+ * @property {Hex} chainId
+ * @property {Hex} genesisHash
+ * @property {Hex} height
+ * @property {SnapshotUnit[]} units
+ */
 
 const UTF8 = new TextEncoder();
 
 // The server's canonical decoded-genesis fingerprint differs from the downloadable file's byte checksum.
+/** The decoded genesis the snapshots name. */
 export const CANONICAL_GENESIS =
   "0x6bd2366c1034c93827cb1a79118f3cd18d403a35865e4baed5f2d3b3f6adab21";
+/**
+ * How many of a snapshot's units `accounts` own, and at what height, both
+ * as decimal strings; a WalletError for a snapshot that is not complete
+ * and valid.
+ *
+ * @param {unknown} snapshot - A {@link Snapshot}
+ * @param {readonly Owner[]} accounts
+ * @returns {{ amount: string, height: string }}
+ */
 export function reportedBalance(snapshot, accounts) {
   if (
     !exactFields(snapshot, [
@@ -67,6 +98,13 @@ export function reportedBalance(snapshot, accounts) {
 }
 
 // A replica may return the same complete output set in a different row order.
+/**
+ * A snapshot in its one canonical text: the same units in any order give
+ * the same text.
+ *
+ * @param {Snapshot} snapshot
+ * @returns {string}
+ */
 export function canonicalSnapshot(snapshot) {
   const rows = snapshot.units.map(({ id, suite, commitment, weight }) => [
     id,
@@ -84,6 +122,12 @@ export function canonicalSnapshot(snapshot) {
   ]);
 }
 
+/**
+ * The SHA-512 of a snapshot's canonical text, in hex.
+ *
+ * @param {Snapshot} snapshot
+ * @returns {Promise<string>}
+ */
 export async function snapshotFingerprint(snapshot) {
   return (await sha512(UTF8.encode(canonicalSnapshot(snapshot)))).toHex();
 }

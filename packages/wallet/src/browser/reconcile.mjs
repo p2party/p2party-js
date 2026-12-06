@@ -1,5 +1,32 @@
+/** @import { Hex, Owner, Unit } from "@p2party/ledger-client" */
+/** @import { Snapshot } from "../snapshot.mjs" */
+/** @import { SpentUnit } from "./public-ledger.mjs" */
+
+/**
+ * What became of one receive request. Heights are decimal strings.
+ * `verified` says whether the public history was replayed: without it, a
+ * request with no unit is "unknown", not "awaiting".
+ *
+ * @typedef {object} ReceiveStatus
+ * @property {string} height The snapshot's height
+ * @property {boolean} verified
+ * @property {"received" | "spent" | "awaiting" | "unknown"} state
+ * @property {Hex} [unitId]
+ * @property {Readonly<Unit>} [unit] The unit, when received and verified
+ * @property {string} [receivedHeight]
+ * @property {string} [spentHeight]
+ */
+
 // Match every backed-up request locally. A bare unspent snapshot cannot distinguish a
 // previously spent request from one that has never received a unit.
+/**
+ * The status of each of `accounts`, keyed `"<suite>:<commitment>"`.
+ *
+ * @param {readonly Owner[]} accounts
+ * @param {{ snapshot: Snapshot, created?: Map<Hex, Hex>, spent?: Map<Hex, SpentUnit> }} evidence
+ *   - A snapshot, and what a replay of the public history verified
+ * @returns {Map<string, Readonly<ReceiveStatus>>}
+ */
 export function reconcileReceives(accounts, { snapshot, created, spent }) {
   const verified = Boolean(created && spent);
   const height = BigInt(snapshot.height).toString();

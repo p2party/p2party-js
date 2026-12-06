@@ -23,6 +23,52 @@ import { reportedBalance, snapshotFingerprint } from "../snapshot.mjs";
 import { prepareKit } from "./receive-kit.mjs";
 import { serializePaymentRequest } from "./receive.mjs";
 import { importSigner } from "./keys.mjs";
+/** @import { Hex, Owner, Suite, Unit } from "@p2party/ledger-client" */
+/** @import { ReviewedPayment, SuiteRules } from "../format.mjs" */
+/** @import { PendingBackup } from "./receive-kit.mjs" */
+/** @import { TransferRequest } from "./receive.mjs" */
+
+/**
+ * One receive request of an opened wallet, with its read handle.
+ *
+ * @typedef {Owner & { readHandle: Hex }} ReceiveAccount
+ */
+/**
+ * A signed transfer, ready to send: its wire bytes and the ids they give.
+ * A version-1 transfer also names the receive request that spends.
+ *
+ * @typedef {object} SignedTransfer
+ * @property {Hex} chainId
+ * @property {Hex} moveId
+ * @property {Hex} inputId
+ * @property {Hex} outputId
+ * @property {Hex} wire
+ * @property {Owner} recipient
+ * @property {Suite} [suite]
+ * @property {Hex} [commitment]
+ * @property {Hex} [readHandle]
+ */
+/**
+ * A wallet opened from its backup, in this tab's memory only. `lock` wipes
+ * its keys; after it, every method that needs a key fails.
+ *
+ * @typedef {object} OpenedWallet
+ * @property {readonly ReceiveAccount[]} accounts
+ * @property {readonly Owner[]} owners Each request's owner and its
+ *   upgraded owner
+ * @property {(commitment: Hex) => Owner} upgradedOwner
+ * @property {number} revision
+ * @property {string} walletId
+ * @property {(request: TransferRequest) => ReviewedPayment} reviewTransfer
+ * @property {(suite: Suite) => Promise<PendingBackup>} prepareReceive
+ * @property {(commitment: Hex, version?: 1 | 2) => string} paymentRequest
+ * @property {(snapshot: unknown) => Promise<{ amount: string, height: string, fingerprint: string }>} balance
+ * @property {(commitment: Hex) => Promise<SignedTransfer>} prove Proves
+ *   that the wallet holds a request's key, on a chain of its own
+ * @property {(request: TransferRequest, headHeight?: Hex | bigint) => Promise<SignedTransfer>} signPayment
+ * @property {(input: Unit, height: bigint) => Promise<SignedTransfer>} claimUnit
+ * @property {() => void} lock
+ */
 
 function release(records) {
   for (const { signer, nonce } of records.values()) {
@@ -34,6 +80,16 @@ function release(records) {
 
 // Kept in one tab's JS memory only. Loading a replacement fails atomically at the caller.
 // `rules`: the suites the application retired (readSuiteRules of format.mjs).
+/**
+ * Open a wallet from its backup and recovery code, checking every key
+ * against the request it makes; a WalletError otherwise.
+ *
+ * @param {string} archive
+ * @param {string} code
+ * @param {SuiteRules} rules
+ * @param {(opened: number, total: number) => void} [progress]
+ * @returns {Promise<OpenedWallet>}
+ */
 export async function restoreWallet(archive, code, rules, progress) {
   readSuiteRules(rules);
   const { key, data } = await unpackArchive(archive, code);
@@ -87,6 +143,13 @@ export async function restoreWallet(archive, code, rules, progress) {
 const reopen = (rules) => (archive, code) =>
   restoreWallet(archive, code, rules);
 
+/**
+ * A new wallet's first backup, with one receive request of `suite`.
+ *
+ * @param {Suite} suite
+ * @param {SuiteRules} rules
+ * @returns {Promise<PendingBackup>}
+ */
 export function prepareNewWallet(suite, rules) {
   return prepareKit(suite, rules, null, reopen(rules));
 }

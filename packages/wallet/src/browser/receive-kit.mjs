@@ -11,6 +11,31 @@ import {
   unpackArchive,
 } from "../format.mjs";
 import { generateNativeReceive } from "./keys.mjs";
+/** @import { Suite } from "@p2party/ledger-client" */
+/** @import { SuiteRules } from "../format.mjs" */
+/** @import { OpenedWallet } from "./core.mjs" */
+
+/**
+ * A backup with one more receive request, not yet in use: the person saves
+ * `archive` as `filename`, and `confirm` opens the wallet from the file
+ * they chose and the code they typed, which must be the same. `cancel`, or
+ * a confirmed backup, ends it: `archive` is then null.
+ *
+ * @typedef {object} PendingBackup
+ * @property {string | null} archive
+ * @property {string} filename
+ * @property {() => string} getRecoveryCode A new wallet's code, once;
+ *   an existing wallet keeps its own
+ * @property {() => void} cancel
+ * @property {(fileContents: string, code: string) => Promise<OpenedWallet>} confirm
+ */
+/**
+ * The opened wallet's backup that a new receive request extends.
+ *
+ * @typedef {object} BackupBase
+ * @property {Uint8Array} key
+ * @property {string | null} archive
+ */
 
 const codeFor = (bytes) => "P2W1-" + bytes.toBase64(BASE64URL);
 async function freshRecord(suite, rules) {
@@ -33,6 +58,19 @@ async function freshRecord(suite, rules) {
 // The caller gets only ciphertext until a reselected file and separately entered code
 // reopen all private records. Cancelling/retrying cannot mutate an already open wallet.
 // `rules`: the suites the application retired (readSuiteRules of format.mjs).
+/**
+ * A backup with a new receive request of `suite`: a new wallet's when
+ * `base` is null, otherwise the opened wallet's with one more.
+ *
+ * @param {Suite} suite
+ * @param {SuiteRules} rules
+ * @param {BackupBase | null} base
+ * @param {(archive: string, code: string) => Promise<OpenedWallet>} restore
+ *   - Opens the confirmed backup
+ * @param {(confirmed: boolean) => void} [onClose] - Called once, when the
+ *   pending backup ends
+ * @returns {Promise<PendingBackup>}
+ */
 export async function prepareKit(suite, rules, base, restore, onClose) {
   readSuiteRules(rules);
   const key = base
@@ -123,6 +161,13 @@ export async function prepareKit(suite, rules, base, restore, onClose) {
   }
 }
 
+/**
+ * The file name of a wallet's backup at a revision.
+ *
+ * @param {string} walletId
+ * @param {number} revision
+ * @returns {string}
+ */
 export function archiveFilename(walletId, revision) {
   return "p2party-testnet1-" + walletId + "-r" + revision + ".jwe";
 }

@@ -4,7 +4,8 @@
 // check reads exactly what a release ships.
 //
 // A package with a `dist` script ships its build (lib/); one without, such as
-// @p2party/wallet, ships the files its package.json lists, as they are.
+// @p2party/wallet, ships the files its package.json lists, as they are, and
+// the declarations its tsconfig.types.json emits from their JSDoc (types/).
 // Every file staged from the package's folder is one git tracks: an
 // untracked file, even one .gitignore hides (a src/.env.local), never ships.
 //
@@ -18,7 +19,9 @@
 import { execFileSync } from "node:child_process";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   statSync,
   writeFileSync,
@@ -85,6 +88,48 @@ const stageTracked = (relative, base, stageRoot) => {
   }
 };
 
+/**
+ * The declarations of a package without a build, emitted from its sources'
+ * JSDoc by its tsconfig.types.json into `stageRoot`/types/; none when it
+ * has no such file. Every `types` its exports name must be among them.
+ */
+const emitDeclarations = (root, stageRoot, manifest) => {
+  const config = path.join(root, "tsconfig.types.json");
+  if (!existsSync(config)) return undefined;
+  const outDir = path.join(stageRoot, "types");
+  try {
+    execFileSync(
+      process.execPath,
+      [
+        path.join(projectRoot, "node_modules", "typescript", "bin", "tsc"),
+        "-p",
+        config,
+        "--outDir",
+        outDir,
+      ],
+      { cwd: root, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" },
+    );
+  } catch (error) {
+    throw new Error(
+      `${manifest.name}'s declarations did not emit\n${error.stdout ?? ""}${error.stderr ?? ""}`,
+      { cause: error },
+    );
+  }
+  const retained = readdirSync(outDir, { recursive: true })
+    .map((file) => `types/${String(file).split(path.sep).join("/")}`)
+    .filter((file) => /\.d\.[cm]?ts$/u.test(file))
+    .sort();
+  const named = [manifest.types, ...Object.values(manifest.exports ?? {})]
+    .map((target) => (typeof target === "object" ? target?.types : target))
+    .filter((target) => typeof target === "string" && target.includes(".d."));
+  for (const target of named)
+    if (!retained.includes(target.slice(2)))
+      throw new Error(
+        `${manifest.name} names ${target}, which was not emitted`,
+      );
+  return { retained, removed: 0, removedBytes: 0 };
+};
+
 const withoutSourceCondition = (value) => {
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(
@@ -132,7 +177,10 @@ export const stagePackage = ({ name, stageRoot, libDir }) => {
     for (const file of workspace.files ?? [])
       if (!documents.includes(file))
         stageTracked(`${folder}/${file}`, folder, stageRoot);
-    return { manifest, declarations: undefined };
+    return {
+      manifest,
+      declarations: emitDeclarations(root, stageRoot, manifest),
+    };
   }
   // Only what package.json lists: a worker the entries inline, and the
   // source maps, stay out.

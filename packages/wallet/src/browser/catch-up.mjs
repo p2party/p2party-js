@@ -1,12 +1,32 @@
 import { CHAIN, WalletError, exactFields } from "../format.mjs";
 import { CANONICAL_GENESIS } from "../snapshot.mjs";
 import { createReplay } from "./public-ledger.mjs";
+/** @import { Hex } from "@p2party/ledger-client" */
+/** @import { Checkpoint, HistoryEvidence } from "./public-ledger.mjs" */
+
+/**
+ * A catch-up with a validator: `accept` takes each message it sends and
+ * returns the acknowledgement to send back, or, after the last page, the
+ * evidence it verified. Any message out of turn cancels it with a
+ * WalletError.
+ *
+ * @typedef {object} CatchUpSession
+ * @property {() => void} cancel
+ * @property {(message: unknown, signal?: AbortSignal) => Promise<{ ack: { type: string, nonce: string, height: Hex } } | { evidence: HistoryEvidence }>} accept
+ */
 
 const kind = "p2party.wallet.catchup.";
 const isNonce = (value) =>
   typeof value === "string" &&
   value.length === 64 &&
   /^[0-9a-f]{64}$/.test(value);
+/**
+ * A catch-up from `checkpoint` to the validator's head.
+ *
+ * @param {Checkpoint} checkpoint
+ * @param {bigint} [activationHeight]
+ * @returns {CatchUpSession}
+ */
 export function catchUpSession(checkpoint, activationHeight) {
   let nonce,
     stream,

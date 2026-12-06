@@ -109,7 +109,9 @@ describe("the published manifest", () => {
 // Under NodeNext, TypeScript reads a .d.ts of a package without
 // "type": "module" as CommonJS, and accepts a default import that Node then
 // refuses. Each entry's types is an .d.mts, an ES module declaration that the
-// build writes beside the entry's .d.ts (scripts/rollupPackage.mjs).
+// build writes beside the entry's .d.ts (scripts/rollupPackage.mjs). The
+// wallet, which ships its JavaScript as it is, names the declarations
+// emitted from its JSDoc in types/ (scripts/packageStage.mjs).
 describe("the declarations an entry names", () => {
   test.each(PACKAGES)("@p2party/%s names ES module declarations", (name) => {
     const { exports } = JSON.parse(
@@ -121,8 +123,33 @@ describe("the declarations an entry names", () => {
       if (types === undefined) continue;
       expect([subpath, types]).toEqual([
         subpath,
-        expect.stringMatching(/^\.\/lib\/[\w/]+\.d\.mts$/u),
+        name === "wallet"
+          ? expect.stringMatching(/^\.\/types\/[\w/-]+\.d\.mts$/u)
+          : expect.stringMatching(/^\.\/lib\/[\w/]+\.d\.mts$/u),
       ]);
     }
   });
+
+  test.each(PACKAGES)(
+    "every module entry of @p2party/%s names its declarations",
+    (name) => {
+      const { exports } = JSON.parse(
+        readFileSync(join(ROOT, "packages", name, "package.json"), "utf8"),
+      ) as { exports: Record<string, unknown> };
+      const untyped = Object.entries(exports)
+        .filter(([, target]) => {
+          // A module entry: its file is JavaScript, not WASM or JSON.
+          const file =
+            typeof target === "string"
+              ? target
+              : (target as { default?: string }).default;
+          return (
+            /\.m?js$/u.test(file ?? "") &&
+            (typeof target === "string" || !("types" in (target as object)))
+          );
+        })
+        .map(([subpath]) => subpath);
+      expect(untyped).toEqual([]);
+    },
+  );
 });

@@ -200,6 +200,103 @@ type LaneSession = Parameters<typeof ControlLane.create>[0];
 // @ts-expect-error exportSecret is a method of the session
 export const notALaneSession: LaneSession = { exportSecret: 42 };
 `,
+  wallet: `import { VERSION } from "@p2party/wallet";
+import {
+  WalletError,
+  readSuiteRules,
+  unpackArchive,
+  type SuiteRules,
+  type WalletData,
+} from "@p2party/wallet/format";
+import {
+  canonicalSnapshot,
+  snapshotFingerprint,
+  type Snapshot,
+} from "@p2party/wallet/snapshot";
+import {
+  prepareNewWallet,
+  restoreWallet,
+  type OpenedWallet,
+} from "@p2party/wallet/core";
+import {
+  generateNativeReceive,
+  importSigner,
+  type WalletSigner,
+} from "@p2party/wallet/keys";
+import { catchUpSession, type CatchUpSession } from "@p2party/wallet/catch-up";
+import {
+  reconcileReceives,
+  type ReceiveStatus,
+} from "@p2party/wallet/reconcile";
+import {
+  createReplay,
+  verifyPublicHistory,
+  type Checkpoint,
+  type HistoryEvidence,
+} from "@p2party/wallet/public-ledger";
+import {
+  composeTransfer,
+  parsePaymentRequest,
+  requestQrDataUrl,
+  type PaymentRequest,
+  type TransferRequest,
+} from "@p2party/wallet/receive";
+import { prepareKit, type PendingBackup } from "@p2party/wallet/receive-kit";
+
+export const version: string = VERSION;
+const rules: SuiteRules = { retiredReceives: [], retiredSignatures: [3, 4] };
+
+export async function openAndExtend(
+  archive: string,
+  code: string,
+): Promise<string> {
+  const wallet: OpenedWallet = await restoreWallet(archive, code, rules);
+  const pending: PendingBackup = await wallet.prepareReceive(1);
+  const name: string = pending.filename;
+  pending.cancel();
+  wallet.lock();
+  return name;
+}
+
+export const values = [
+  readSuiteRules,
+  unpackArchive,
+  canonicalSnapshot,
+  snapshotFingerprint,
+  prepareNewWallet,
+  importSigner,
+  generateNativeReceive,
+  catchUpSession,
+  reconcileReceives,
+  createReplay,
+  verifyPublicHistory,
+  parsePaymentRequest,
+  requestQrDataUrl,
+  composeTransfer,
+  prepareKit,
+] as const;
+export type Types = [
+  WalletData,
+  Snapshot,
+  WalletSigner,
+  CatchUpSession,
+  ReceiveStatus,
+  Checkpoint,
+  HistoryEvidence,
+  PaymentRequest,
+  TransferRequest,
+];
+export const failure: Error = new WalletError("words for a person");
+
+// @ts-expect-error the retired suites are lists of suite ids
+export const notRules: SuiteRules = { retiredReceives: "1", retiredSignatures: [] };
+// @ts-expect-error a signer's public key is bytes
+export const notAKey: WalletSigner["publicKey"] = "0x00";
+// @ts-expect-error a receive request's state is one of four
+export const notAState: ReceiveStatus["state"] = "pending";
+// @ts-expect-error a wallet's revision is a number
+export const notARevision: OpenedWallet["revision"] = "1";
+`,
 };
 
 export const wrongs = {
@@ -209,6 +306,7 @@ export const wrongs = {
   net: `import type { IceObservation } from "@p2party/net";\nexport const notAnObservation: IceObservation = 42;\n`,
   rendezvous: `import type { StoreDescriptorV1 } from "@p2party/rendezvous";\nexport const notADescriptor: StoreDescriptorV1 = 42;\n`,
   rooms: `import type { DynamicGroupState } from "@p2party/rooms";\nexport const notAState: DynamicGroupState = 42;\n`,
+  wallet: `import type { Snapshot } from "@p2party/wallet/snapshot";\nexport const notASnapshot: Snapshot = 42;\n`,
 };
 
 /**

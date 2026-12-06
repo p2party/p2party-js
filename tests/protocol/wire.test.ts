@@ -16,7 +16,13 @@ import {
   DECRYPTED_LEN,
   CHUNK_LEN,
   WIRE_CHUNK_FRAME_LEN,
+  WIRE_AEAD_TAG_LEN,
+  WIRE_HASH_LEN,
 } from "../../src/protocol/wire";
+import {
+  crypto_aead_chacha20poly1305_ietf_ABYTES,
+  crypto_hash_sha512_BYTES,
+} from "../../src/crypto/interfaces";
 
 const h = readFileSync(
   new URL("../../src/crypto/utils.h", import.meta.url),
@@ -29,6 +35,11 @@ const cDefine = (name: string): number => {
 };
 
 describe("protocol-v4 wire constants (C == TS)", () => {
+  test("the wire's hash and tag lengths are the cryptography module's", () => {
+    expect(WIRE_HASH_LEN).toBe(crypto_hash_sha512_BYTES);
+    expect(WIRE_AEAD_TAG_LEN).toBe(crypto_aead_chacha20poly1305_ietf_ABYTES);
+  });
+
   test("the 1-byte frame tags byte-match the C side", () => {
     expect(cDefine("PROTOCOL_VERSION")).toBe(PROTOCOL_VERSION);
     expect(cDefine("FRAME_TYPE_LEN")).toBe(FRAME_TYPE_LEN);

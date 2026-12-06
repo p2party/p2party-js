@@ -3,6 +3,7 @@ import type {
   WorkerMethodReturnTypes,
   IdentityDerivation,
   IdentityEd25519KeyMaterial,
+  PurgeTargets,
 } from "./types";
 import {
   DATABASE_UPGRADE_BLOCKED,
@@ -210,4 +211,6 @@ export const setIdentityDerivation = (derivation: IdentityDerivation) =>
 export const deleteIdentityDerivation = () =>
   callWorker("deleteIdentityDerivation");
 
-export const deleteDB = () => callWorker("deleteDB");
+/** Delete the identity database and the given databases and directories. */
+export const deleteDB = (targets: PurgeTargets) =>
+  callWorker("deleteDB", targets);

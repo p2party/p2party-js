@@ -743,3 +743,29 @@ describe("db.worker reads the identity an older release stored", () => {
     expect(set.result).toBe(2n);
   });
 });
+
+describe("deleteDB takes its targets from the caller", () => {
+  test("it deletes the identity database and the named ones", async () => {
+    const other = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open("p2party-test-upper-layer", 1);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    other.onversionchange = () => other.close();
+    await getDB();
+    const response = await callWorker("deleteDB", [
+      { databases: ["p2party-test-upper-layer"], fileDirectories: [] },
+    ]);
+    expect(response.error).toBeUndefined();
+    const left = (await indexedDB.databases()).map(({ name }) => name);
+    expect(left).not.toContain("p2party-test-upper-layer");
+    expect(left).toHaveLength(0);
+  });
+
+  test("it refuses targets that are not lists of names", async () => {
+    const response = await callWorker("deleteDB", [
+      { databases: "p2party-test-upper-layer", fileDirectories: [] },
+    ]);
+    expect(response.error).toBeDefined();
+  });
+});

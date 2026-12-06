@@ -63,7 +63,17 @@ export type WorkerMessages =
       args: [derivation: IdentityDerivation];
     }
   | { id: number; method: "deleteIdentityDerivation"; args: [] }
-  | { id: number; method: "deleteDB"; args: [] };
+  | { id: number; method: "deleteDB"; args: [targets: PurgeTargets] };
+
+/**
+ * What a full purge deletes besides the identity database: the IndexedDB
+ * databases and the origin-private directories of the layers above, which
+ * the caller names. The worker deletes the directories first.
+ */
+export interface PurgeTargets {
+  readonly databases: readonly string[];
+  readonly fileDirectories: readonly string[];
+}
 
 export interface WorkerMethodReturnTypes {
   getIdentityEd25519: IdentityEd25519 | undefined;

@@ -34,7 +34,7 @@ import {
   StorageFailedError,
 } from "../session/db/dbErrors";
 import type { IdentityDerivation } from "../session/db/types";
-import { forgetStoredRows } from "../rooms/browserStorage";
+import { forgetStoredRows, ROOM_PURGE_TARGETS } from "../rooms/browserStorage";
 import { CHUNK_LEN } from "../protocol/wire";
 import {
   createRecoverableIdentityWith,
@@ -189,7 +189,7 @@ const purge = async (): Promise<void> => {
       async () =>
         await runTerminalSettlement("Full purge did not fully settle", [
           deleteIdentity,
-          () => deleteDB(),
+          () => deleteDB(ROOM_PURGE_TARGETS),
           () => forgetStoredRows(),
         ]),
     );

@@ -17,13 +17,9 @@ import {
 } from "./dbErrors";
 import type { FileRemovalFailure } from "./dbErrors";
 import { getWrapKey, wrapSecret, unwrapSecret } from "./ratchetWrap";
-import {
-  RETIRED_FILE_DIRECTORIES,
-  ROOM_FILES_DIRECTORY,
-  ROOM_RELOAD_DATABASE,
-} from "../../rooms/browserStorage";
 
 import type {
+  PurgeTargets,
   IdentityDerivation,
   IdentityEd25519,
   IdentityEd25519KeyMaterial,
@@ -533,28 +529,29 @@ async function removeAllStoredFiles(
   return failures;
 }
 
-// Every directory of received files: the rooms', and those of earlier
-// releases.
-const RECEIVED_FILE_DIRECTORIES = [
-  ROOM_FILES_DIRECTORY,
-  ...RETIRED_FILE_DIRECTORIES,
-] as const;
+const names = (value: unknown): readonly string[] => {
+  if (!Array.isArray(value) || !value.every((v) => typeof v === "string"))
+    throw new TypeError("p2party: purge targets must be lists of names");
+  return value as readonly string[];
+};
 
 // A full wipe. It does everything it can, and then reports each received file
 // it could not remove: a purge never reports done while plaintext it tried to
-// remove is still on disk. Both databases are deleted either way. A room's
+// remove is still on disk. Every database is deleted either way. A room's
 // reload database closes itself when asked to (GroupReload).
-async function fnDeleteDB(): Promise<void> {
+async function fnDeleteDB(targets: PurgeTargets): Promise<void> {
+  const databases = names(targets?.databases);
+  const fileDirectories = names(targets?.fileDirectories);
   let leftBehind: FileRemovalFailure[] = [];
   try {
-    for (const directory of RECEIVED_FILE_DIRECTORIES)
+    for (const directory of fileDirectories)
       leftBehind.push(...(await removeAllStoredFiles(directory)));
   } catch (error) {
     // The directory could not be reached at all: no file can be named.
     leftBehind = [{ path: "", error: thrownError(error) }];
   }
 
-  for (const name of [dbName, ROOM_RELOAD_DATABASE])
+  for (const name of [dbName, ...databases])
     await deleteDB(name, {
       blocked() {
         console.error(`p2party: deleting the ${name} database is blocked`);
@@ -592,7 +589,7 @@ onmessage = async (e: MessageEvent) => {
         result = undefined;
         break;
       case "deleteDB":
-        await fnDeleteDB();
+        await fnDeleteDB(...message.args);
         result = undefined;
         break;
       default:

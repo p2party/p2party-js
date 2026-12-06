@@ -7,6 +7,7 @@ import {
 } from "../session";
 import { nativeContactProvider, requireSigningAlgorithm } from "./signing";
 import { connectBlindPeer } from "./blindConnection";
+import { roomBlindRendezvous } from "./services";
 import { connectionAttempt } from "./connectionTimeline";
 import {
   connectionProblemWords,
@@ -671,6 +672,10 @@ export async function meetGroup({
       : Math.min(VOLUNTEER_INTRO_MS, entry.expires - Date.now());
   if (life <= 0) throw Error("The invitation expired.");
   const active = AbortSignal.any([signal, AbortSignal.timeout(life)]);
+  // The introduction module loads while the seat is reserved: a guest's
+  // reservation may first solve the operator's admission work.
+  const loading = roomBlindRendezvous().load();
+  loading.catch(() => {});
   let seat: string | undefined;
   const service = entry.service;
   const pair = service?.kind === "operators" ? service.operators : undefined;
@@ -712,6 +717,7 @@ export async function meetGroup({
   try {
     peer = await connectBlindPeer({
       invite,
+      loading,
       seat,
       access:
         pair && scopedSeats

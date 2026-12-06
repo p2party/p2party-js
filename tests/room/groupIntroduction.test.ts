@@ -36,6 +36,7 @@ import {
   reserveHosted,
 } from "../../src/room/hostedBlindChat";
 import { groupOpenings } from "../../src/room/groupOpenings";
+import { roomBlindRendezvous } from "../../src/room/services";
 import { encodePrivateFields } from "../../src/room/privateInviteFields";
 import {
   BLIND_GROUP_INVITE_PREFIX,
@@ -143,6 +144,65 @@ test("a failed direct path stops the current introduction after one guest reserv
     expect(entered).toHaveLength(before);
   } finally {
     direct.mockRestore();
+    gateway.mockRestore();
+  }
+});
+
+test("a guest's introduction module loads while its reservation solves the admission work", async () => {
+  const entry = newGroupEntry("a".repeat(32), "b".repeat(64), false);
+  entry.authority = { anchor: "", parent: "", verifier: "" };
+  const group = {
+    activeIntroduction: () => ({ entry }),
+    cancelInvite: () => {},
+    enteredThrough: () => {},
+  } as unknown as DynamicGroup;
+  const seats = { host: checkoutKey(), guest: checkoutKey() };
+  const order: string[] = [];
+  const gateway = spyOn(globalThis, "fetch").mockImplementation((async (
+    url: RequestInfo | URL,
+    init?: RequestInit,
+  ) => {
+    if (new URL(String(url)).pathname !== "/service/reserve")
+      throw new Error("Unexpected request");
+    if (!JSON.parse(String(init?.body)).work) {
+      order.push("work asked");
+      return Response.json(
+        {
+          error: "Solve the admission work first.",
+          code: "puzzle_required",
+          challenge: "p2party admission SHA-512 vector 1",
+          difficulty: 12,
+          expiresAt: 1,
+        },
+        { status: 428 },
+      );
+    }
+    order.push("work done");
+    return Response.json({ price: 0, participants: seats });
+  }) as unknown as typeof globalThis.fetch);
+  const introduction = roomBlindRendezvous();
+  const load = spyOn(introduction, "load").mockImplementation(() => {
+    order.push("module loading");
+    return Promise.reject(new Error("No blind-discovery module in tests"));
+  });
+  const direct = spyOn(connection, "connectBlindPeer").mockRejectedValue(
+    new IntroductionError("direct"),
+  );
+  try {
+    await expect(
+      meetGroup({
+        group,
+        entry,
+        host: false,
+        lookup: false,
+        signal: AbortSignal.timeout(3000),
+      }),
+    ).rejects.toBeInstanceOf(IntroductionError);
+    expect(order).toEqual(["module loading", "work asked", "work done"]);
+    expect(load).toHaveBeenCalledTimes(1);
+  } finally {
+    direct.mockRestore();
+    load.mockRestore();
     gateway.mockRestore();
   }
 });

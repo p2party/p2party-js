@@ -17,7 +17,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { APPLICATION_NPMRC } from "../../scripts/packageStage.mjs";
+const releaseNames: string = "../../scripts/releaseNames.mjs";
+const { APPLICATION_NPMRC } = (await import(releaseNames)) as {
+  APPLICATION_NPMRC: string;
+};
 
 const ROOT = join(import.meta.dir, "../..");
 const NOWHERE = "https://p2party-has-no-registry.invalid/";

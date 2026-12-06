@@ -41,10 +41,6 @@
     "noEmit": true,
     "preserveConstEnums": true,
 
-    "paths": {
-      "@libcrypto": ["./src/crypto"]
-    },
-
     "types": ["@types/node"]
   },
   "include": ["src"],

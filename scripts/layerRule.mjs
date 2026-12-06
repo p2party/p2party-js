@@ -12,7 +12,12 @@
 //   "../session" would resolve to lib/session.js beside lib/session/;
 // - nothing in src/ imports outside src/ except the package.json, so the
 //   store server in server/ stays out of every client bundle, and nothing
-//   imports the package by its own name, which would reach every layer.
+//   imports the package by its own name, which would reach every layer;
+// - any other import names a Node built-in ("node:…") or a package that
+//   package.json declares, never a path alias, which would reach a layer
+//   unseen;
+// - a path separates its parts with "/" only: TypeScript and rollup also
+//   take a backslash as a separator, and path.resolve here would not.
 //
 // Checked: import and export-from declarations, dynamic import() (a template
 // literal without expressions, or a const declared with a string, counts as
@@ -21,11 +26,28 @@
 // path references.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = path.join(ROOT, "src");
 const PACKAGE_JSON = path.join(ROOT, "package.json");
 const SELF = /^p2party(?:\/|$)/u;
+const manifest = JSON.parse(readFileSync(PACKAGE_JSON, "utf8"));
+/** The packages src/ may import by name: the ones package.json declares. */
+const DECLARED = new Set(
+  [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+  ].flatMap((field) => Object.keys(manifest[field] ?? {})),
+);
+/** "idb" for "idb", "@scope/name" for "@scope/name/deep". */
+const packageName = (specifier) =>
+  specifier
+    .split("/")
+    .slice(0, specifier.startsWith("@") ? 2 : 1)
+    .join("/");
 
 /** Each layer of src/ and the layers it may import besides itself. */
 export const LAYERS = {
@@ -97,7 +119,24 @@ const rule = {
         });
         return;
       }
-      if (!specifier.startsWith(".") && !path.isAbsolute(specifier)) return;
+      if (specifier.includes("\\")) {
+        context.report({
+          node,
+          message: `An import path in src/ separates its parts with '/' only (docs/layers.md); '${specifier}' does not.`,
+        });
+        return;
+      }
+      if (!specifier.startsWith(".") && !path.isAbsolute(specifier)) {
+        if (
+          !specifier.startsWith("node:") &&
+          !DECLARED.has(packageName(specifier))
+        )
+          context.report({
+            node,
+            message: `'${specifier}' is neither a Node built-in ('node:…') nor a package that package.json declares; src/ uses no path aliases (docs/layers.md).`,
+          });
+        return;
+      }
       const target = path.resolve(path.dirname(file), specifier);
       const relative = path.relative(SRC, target);
       if (relative.startsWith("..") || path.isAbsolute(relative)) {

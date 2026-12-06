@@ -74,6 +74,13 @@ describe("layer rule", () => {
     ["src/entries/x.ts", 'import "../../server/store/storeCore";'],
     ["src/entries/x.ts", 'import "../../tests/support/fake";'],
     ["src/session/x.ts", 'import "p2party/room";'],
+    // A path alias or an undeclared package, which the rule cannot place.
+    ["src/rooms/x.ts", 'export { sha512 } from "@libcrypto";'],
+    ["src/protocol/x.ts", 'import "@libcrypto/wasmLoader";'],
+    ["src/session/x.ts", 'import "crypto";'],
+    // A backslash, which TypeScript and rollup read as a separator.
+    ["src/crypto/x.ts", 'export * from "..\\\\rooms\\\\sdk";'],
+    ["src/rooms/x.ts", 'export * from "..\\\\session\\\\session";'],
     // A layer by its folder, which the package resolves to its bundle.
     ["src/entries/x.ts", 'export * from "../session";'],
     ["src/rooms/sdk.ts", 'export * from "../crypto";'],
@@ -92,6 +99,9 @@ describe("layer rule", () => {
   test.each([
     ["src/crypto/x.ts", 'import "./interfaces";'],
     ["src/crypto/x.ts", 'import pkg from "../../package.json";'],
+    ["src/session/db/x.ts", 'import { openDB } from "idb";'],
+    ["src/session/db/x.ts", 'import type { DBSchema } from "idb/build/entry";'],
+    ["src/crypto/x.ts", 'import { readFile } from "node:fs/promises";'],
     [
       "src/crypto/x.ts",
       'const fs = "node:fs/promises";\nexport const f = () => import(fs);',

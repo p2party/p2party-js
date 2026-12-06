@@ -183,31 +183,37 @@ describe("the door's PIN session", () => {
     await Promise.all([a.destroy(), h!.destroy()]);
   });
 
-  test("50 concurrent wrong-PIN knocks start at most the window's handshakes; the rest are busy", async () => {
+  /** One knock with a wrong PIN: "refused" after its handshake, or "busy"
+   * when the door turned it away before one. */
+  const wrongKnock = async (refusals: DoorRefusals) => {
+    const { arrival, holder } = knockPair();
+    const [a] = await Promise.allSettled([
+      openDoorSession(arrival, options(key())).then(async (c) => {
+        await c.receive();
+      }),
+      holdDoorSession(holder, { ...options(), refusals }),
+    ]);
+    const reason = (a as PromiseRejectedResult).reason as Error;
+    return reason instanceof DoorKnockEnded && reason.reason === "busy"
+      ? "busy"
+      : "refused";
+  };
+
+  test("50 wrong-PIN knocks, two in flight at a time, start the window's 30 handshakes; the rest are busy", async () => {
     let now = 5_000_000;
     const limit = 30;
     const refusals = new DoorRefusals(limit, 300_000, () => now);
     holderHandshakes.count = 0;
-    const knocks = Array.from({ length: 50 }, () => knockPair());
-    const outcomes = await Promise.all(
-      knocks.map(async ({ arrival, holder }) => {
-        const [a] = await Promise.allSettled([
-          openDoorSession(arrival, options(key())).then(async (c) => {
-            await c.receive();
-          }),
-          holdDoorSession(holder, { ...options(), refusals }),
-        ]);
-        const reason = (a as PromiseRejectedResult).reason as Error;
-        return reason instanceof DoorKnockEnded && reason.reason === "busy"
-          ? "busy"
-          : "refused";
-      }),
-    );
-    const handshakes = holderHandshakes.count;
-    expect(handshakes).toBeLessThanOrEqual(limit);
-    expect(handshakes).toBeGreaterThan(0);
-    expect(outcomes.filter((r) => r === "busy").length).toBe(50 - handshakes);
-    expect(outcomes.filter((r) => r === "refused").length).toBe(handshakes);
+    // Two at a time, as many as may be in flight: each pair ends before the
+    // next knocks, so only the window turns a knock away.
+    const outcomes: string[] = [];
+    for (let pair = 0; pair < 25; pair++)
+      outcomes.push(
+        ...(await Promise.all([wrongKnock(refusals), wrongKnock(refusals)])),
+      );
+    expect(holderHandshakes.count).toBe(limit);
+    expect(outcomes.slice(0, limit)).toEqual(Array(limit).fill("refused"));
+    expect(outcomes.slice(limit)).toEqual(Array(50 - limit).fill("busy"));
     // After the window, a right PIN still gets in.
     now += 300_001;
     const { arrival, holder } = knockPair();
@@ -217,6 +223,18 @@ describe("the door's PIN session", () => {
     ]);
     expect(h).toBeDefined();
     await Promise.all([a.destroy(), h!.destroy()]);
+  });
+
+  test("50 concurrent wrong-PIN knocks start two handshakes, as many as may be in flight; the rest are busy", async () => {
+    const refusals = new DoorRefusals(30, 300_000, () => 5_000_000);
+    holderHandshakes.count = 0;
+    const outcomes = await Promise.all(
+      Array.from({ length: 50 }, () => wrongKnock(refusals)),
+    );
+    expect(holderHandshakes.count).toBe(2);
+    expect(outcomes.filter((r) => r === "refused").length).toBe(2);
+    expect(outcomes.filter((r) => r === "busy").length).toBe(48);
+    expect(refusals.busy).toBe(false);
   });
 });
 

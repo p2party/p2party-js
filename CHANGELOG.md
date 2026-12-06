@@ -56,6 +56,7 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ### Tests
 
+- **The door's window of 30 refusals is tested by itself.** The test of 50 concurrent wrong-PIN knocks passed with no window at all: the cap of two knocks in flight turned 48 away first. The knocks now arrive two at a time, so only the window can refuse them, and exactly 30 handshakes run before the door is busy (`packages/rooms/tests/doorSession.test.ts`); a second test holds 50 concurrent knocks to two handshakes.
 - **The link-door browser suite measures the join, not the server's knock limit.** A signaling server admits 10 door knocks a minute from one address, and on a local stack every page knocks from 127.0.0.1, so a `roomLinkDoor` run started within a minute of another waited out the server's budget (about 35 s a join). The harness notes each run's last knock per server, `knockWindow` waits a minute after it before the suite starts, each measured arrival fails if the server turned a knock away as busy, and the revoked-door case asserts `DoorAbsent`. `roomSeats`, which knocks twice per case, still exceeds the budget on its own.
 
 ## [0.24.1] - 2026-12-06

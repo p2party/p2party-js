@@ -47,7 +47,7 @@
  *    upstream's memset_zero before returning. Upstream leaves its 115 KiB
  *    Karatsuba buffer unwiped.
  *
- * Equivalence. tests/crypto/hqc5Gf2x.test.ts compares this file against
+ * Equivalence. tests/cryptography/hqc5Gf2x.test.ts compares this file against
  * the vendored ref/gf2x.c on random dense, sparse and edge-case operands, both
  * compiled natively and to WebAssembly, and checks upstream's v5.1.0 KAT plus a
  * chain of KEM vectors produced by the reference build.

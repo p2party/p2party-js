@@ -72,12 +72,18 @@ export const tarballName = (name, version) =>
 export const dryRunTarballName = (name, version) =>
   `p2party-${shortName(name)}-${version}.dry-run.tgz`;
 /**
- * The dependencies of a manifest that a release cannot name, as "name
- * wanted": a release names each package it uses by its exact version on npm,
- * never a range or a URL.
+ * The dependencies, peer and optional dependencies of a manifest that a
+ * release cannot name, as "name wanted": a release names each package it
+ * uses, or may use beside it, by its exact version on npm, never a range or
+ * a URL.
  */
 export const inexactDependencies = (manifest) =>
-  Object.entries(manifest.dependencies ?? {})
+  [
+    manifest.dependencies,
+    manifest.peerDependencies,
+    manifest.optionalDependencies,
+  ]
+    .flatMap((field) => Object.entries(field ?? {}))
     .filter(([, wanted]) => !EXACT_VERSION.test(wanted))
     .map(([dependency, wanted]) => `${dependency} ${wanted}`);
 /** A package's GitHub release asset, in this repository or the one

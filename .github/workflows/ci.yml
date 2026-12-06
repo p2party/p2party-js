@@ -80,12 +80,12 @@ jobs:
 
       # The WASM is not in git: the checks below read the one compiled here
       # from the pinned sources, which must reproduce the committed glue,
-      # provenance and loader pin.
+      # provenance, loader pin and README.
       - name: Compile the WASM from its pinned sources
         run: npm run dist:wasm
 
       - name: Verify generated crypto sources are reproducible
-        run: git diff --exit-code -- packages/crypto/src/libcrypto.js packages/crypto/src/libcrypto.d.ts packages/crypto/src/libcrypto.provenance.json packages/crypto/src/wasmLoader.ts
+        run: git diff --exit-code -- packages/crypto/src/libcrypto.js packages/crypto/src/libcrypto.d.ts packages/crypto/src/libcrypto.provenance.json packages/crypto/src/wasmLoader.ts packages/crypto/README.md
 
       # @p2party/crypto uses no other package, so its release check runs on
       # every change: it compiles the WASM again, from the commit archived.

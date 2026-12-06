@@ -61,6 +61,18 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      # A release is of a commit on master: a tag anywhere else is refused
+      # before anything is installed or built.
+      - name: Verify the tag names a commit on master
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse --verify "refs/tags/${GITHUB_REF_NAME}^{commit}")"
+          test "$(git rev-parse HEAD)" = "$commit"
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/master; then
+            echo "::error::${GITHUB_REF_NAME} names ${commit}, which is not on master: a release is of a commit on master."
+            exit 1
+          fi
+
       - name: Fetch the exact libsodium release object
         run: git -C packages/crypto/libsodium fetch --depth=1 origin 05de1ce8088d4281a6264800070baf4ddf17b6a4
 
@@ -191,9 +203,10 @@ jobs:
           test -n "$PACKED_SHA512"
           test "$(sha512sum "$tarball" | cut -d ' ' -f 1)" = "$PACKED_SHA512"
           sha512sum --check --strict "${tarball}.sha512"
-          # A release names each package it uses by its exact version:
-          # never a range, a URL or a dry run's local registry.
-          tar -xzOf "$tarball" package/package.json | jq -e '[.dependencies // {} | .[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$") | not)] | length == 0' > /dev/null
+          # A release names each package it uses, or may use beside it, by
+          # its exact version: never a range, a URL or a dry run's local
+          # registry.
+          tar -xzOf "$tarball" package/package.json | jq -e '[.dependencies, .peerDependencies, .optionalDependencies | values | .[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$") | not)] | length == 0' > /dev/null
 
       # Releases are immutable: one that exists must hold exactly these two
       # files, and is never repaired.
@@ -267,9 +280,10 @@ jobs:
           test -n "$PACKED_SHA512"
           test "$(sha512sum "$tarball" | cut -d ' ' -f 1)" = "$PACKED_SHA512"
           sha512sum --check --strict "${tarball}.sha512"
-          # A release names each package it uses by its exact version:
-          # never a range, a URL or a dry run's local registry.
-          tar -xzOf "$tarball" package/package.json | jq -e '[.dependencies // {} | .[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$") | not)] | length == 0' > /dev/null
+          # A release names each package it uses, or may use beside it, by
+          # its exact version: never a range, a URL or a dry run's local
+          # registry.
+          tar -xzOf "$tarball" package/package.json | jq -e '[.dependencies, .peerDependencies, .optionalDependencies | values | .[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$") | not)] | length == 0' > /dev/null
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -354,6 +368,9 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26.14.0"
+          # No cache: a job with the CDN secrets restores nothing another
+          # run saved.
+          package-manager-cache: false
 
       - *install-npm
 

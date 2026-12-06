@@ -82,6 +82,56 @@ const stubs = (dir: string, commands: Record<string, string>) => {
 };
 
 describe("the build job", () => {
+  const onMaster = named(build, "Verify the tag names a commit on master");
+  /** The step in a repository with master, and a tag on `tagged` ("master"
+   * or "branch", a commit beside master) checked out. */
+  const runOnMaster = (tagged: "master" | "branch") => {
+    const dir = mkdtempSync(join(tmpdir(), "p2party-tag-on-master-"));
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+    try {
+      git("init", "--quiet", "--initial-branch=master");
+      const commit = (message: string) =>
+        git(
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@example.invalid",
+          "commit",
+          "--quiet",
+          "--allow-empty",
+          "-m",
+          message,
+        );
+      commit("first");
+      commit("on master");
+      git("update-ref", "refs/remotes/origin/master", "master");
+      git("checkout", "--quiet", "-b", "branch", "HEAD~1");
+      commit("beside master");
+      git("checkout", "--quiet", "--detach", tagged);
+      git("tag", "-a", "-m", "release", "rooms-v0.1.0");
+      return spawnSync("bash", ["-c", onMaster], {
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...process.env, GITHUB_REF_NAME: "rooms-v0.1.0" },
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("refuses a tag whose commit is not on master, before it installs anything", () => {
+    expect(runOnMaster("master").status).toBe(0);
+    const beside = runOnMaster("branch");
+    expect(beside.status).not.toBe(0);
+    expect(beside.stdout).toContain("which is not on master");
+    const verify = index(build, (step) => step.run === onMaster);
+    expect(verify).toBeLessThan(
+      index(build, (step) => runs(step, "npm install --global")),
+    );
+    expect(verify).toBeLessThan(index(build, (step) => runs(step, "npm ci")));
+  });
+
   test("reads only, and runs every check before it packs", () => {
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(build.permissions).toEqual({ contents: "read" });
@@ -129,13 +179,17 @@ describe("the publish job", () => {
   );
 
   /** A tarball as npm packs one: package/package.json, with `dependencies`. */
-  const tarball = (dir: string, dependencies: Record<string, string>) => {
+  const tarball = (
+    dir: string,
+    dependencies: Record<string, string>,
+    field = "dependencies",
+  ) => {
     const tree = mkdtempSync(join(tmpdir(), "p2party-publish-tree-"));
     try {
       mkdirSync(join(tree, "package"));
       writeFileSync(
         join(tree, "package", "package.json"),
-        JSON.stringify({ name: "@p2party/rooms", dependencies }),
+        JSON.stringify({ name: "@p2party/rooms", [field]: dependencies }),
       );
       const file = join(dir, "p2party-rooms-0.1.0.tgz");
       execFileSync("tar", ["-czf", file, "-C", tree, "package"]);
@@ -224,6 +278,32 @@ describe("the publish job", () => {
       expect(
         runCheck((dir) => tarball(dir, { "@p2party/session": wanted })),
       ).not.toBe(0);
+  });
+
+  test("is the release scripts' check: peer and optional dependencies too", async () => {
+    const { inexactDependencies } = (await import(
+      // @ts-expect-error: a script of the repository, not a typed module
+      "../../scripts/releaseNames.mjs"
+    )) as { inexactDependencies: (manifest: object) => string[] };
+    expect(
+      inexactDependencies({
+        dependencies: { a: "1.2.3" },
+        peerDependencies: { b: "^1.0.0", c: "0.7.2-testnet.2" },
+        optionalDependencies: { d: "latest" },
+      }),
+    ).toEqual(["b ^1.0.0", "d latest"]);
+  });
+
+  test("holds peer and optional dependencies to exact versions too", () => {
+    for (const field of ["peerDependencies", "optionalDependencies"]) {
+      expect(runCheck((dir) => tarball(dir, RELEASED, field))).toBe(0);
+      for (const wanted of ["^0.1.0", "latest", "file:../session"])
+        expect(
+          runCheck((dir) =>
+            tarball(dir, { "@p2party/session": wanted }, field),
+          ),
+        ).not.toBe(0);
+    }
   });
 });
 
@@ -508,6 +588,16 @@ describe("the CDN job", () => {
     expect(cdn.env?.PACKED_SHA512).toBe("${{ needs.build.outputs.sha512 }}");
   });
 
+  test("restores no cache into the job with the secrets", () => {
+    const setup = cdn.steps.filter((step) =>
+      step.uses?.startsWith("actions/setup-node@"),
+    );
+    expect(setup.map((step) => step.with?.["package-manager-cache"])).toEqual([
+      false,
+    ]);
+    expect(setup[0]?.with?.cache).toBeUndefined();
+  });
+
   test("reads its secrets from the cdn environment, and does not wait for npm", () => {
     expect(cdn.environment).toBe("cdn");
     expect(cdn.needs).toEqual(["build", "publish"]);
@@ -651,6 +741,18 @@ describe("every workflow", () => {
       if (run?.includes("gh release create"))
         expect(run).toContain("--verify-tag");
     }
+  });
+
+  test("checks that the WASM build reproduces the committed crypto files and README", () => {
+    for (const job of [build, ci.jobs.verify!])
+      expect(
+        job.steps.find(
+          (step) =>
+            step.name === "Verify generated crypto sources are reproducible",
+        )?.run,
+      ).toBe(
+        "git diff --exit-code -- packages/crypto/src/libcrypto.js packages/crypto/src/libcrypto.d.ts packages/crypto/src/libcrypto.provenance.json packages/crypto/src/wasmLoader.ts packages/crypto/README.md",
+      );
   });
 
   test("compiles the WASM before a check or a release reads it", () => {

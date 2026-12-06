@@ -508,8 +508,8 @@ script in and `window.p2party` is there — no npm, no bundler, no build:
 <title>p2party in one file</title>
 
 <script
-  src="https://cdn.p2party.com/@0.24.0/p2party.min.js"
-  integrity="sha512-sdIr5tO3dxTAA6I68aRp33Zh/op6WhmkUZpwBUOVOx4yJgYnNHPT0rUFW2K3UV+el3NYPAFQYVbJS2KmL+QncQ=="
+  src="https://cdn.p2party.com/@0.24.1/p2party.min.js"
+  integrity="sha512-YDIwCY1pyxPJ9ETsSqiJTuId/8pzYcbLnshIEykAk7F0uXTObzZdONU85lJSdxoQY7uNyZGSiCnaqgpN8lQGvQ=="
   crossorigin="anonymous"
 ></script>
 

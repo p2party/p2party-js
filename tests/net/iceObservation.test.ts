@@ -4,7 +4,7 @@ import {
   reportIceStats,
   type IceObservation,
 } from "../../src/net/iceObservation";
-import { boundedWindowBytes } from "../../src/rendezvous/windowRead";
+import { readBoundedBody } from "../../src/net/boundedBody";
 
 test("ICE reports contain aggregate candidate types and the selected pair only", async () => {
   let samples = 0;
@@ -157,7 +157,7 @@ test("consumed store bytes include a partial window without Content-Length", asy
     }),
   );
   await expect(
-    boundedWindowBytes(response, 4, (n) => {
+    readBoundedBody(response, 4, (n) => {
       bytes += n;
     }),
   ).rejects.toThrow("exceeds limit");

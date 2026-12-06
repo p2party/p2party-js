@@ -1,7 +1,7 @@
 import { RELAY_GRANT_PATH } from "../protocol/wire";
 import { readAdmissionChallenge, solveAdmissionWork } from "./admissionWork";
 import type { TurnCredentials } from "./turnCredentials";
-import { boundedWindowBytes } from "../rendezvous/windowRead";
+import { readBoundedBody } from "./boundedBody";
 
 const MAX_TURN_URLS = 16;
 const MAX_TURN_URL_CHARS = 2048;
@@ -179,7 +179,7 @@ function relayPost(endpoint: URL, fetchImpl: RelayFetch) {
       response.status >= 500;
     let result: unknown;
     try {
-      const bytes = await boundedWindowBytes(response, 64 * 1024);
+      const bytes = await readBoundedBody(response, 64 * 1024);
       result = JSON.parse(
         new TextDecoder("utf-8", { fatal: true }).decode(bytes),
       );

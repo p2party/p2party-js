@@ -51,9 +51,9 @@ import {
 import {
   WINDOW_READ_HEADER,
   WINDOW_READ_MAX_BYTES,
-  boundedWindowBytes,
   decodeWindowRead,
 } from "./windowRead";
+import { readBoundedBody } from "../net/boundedBody";
 import { bytesEqual } from "./canonicalSchema";
 import {
   allocationAppendSignedMessage,
@@ -2750,11 +2750,7 @@ export class PrototypeStoreClient {
           bytes = new Uint8Array(await response.arrayBuffer());
           this.#onDownloaded?.(bytes.byteLength);
         } else
-          bytes = await boundedWindowBytes(
-            response,
-            maxBytes,
-            this.#onDownloaded,
-          );
+          bytes = await readBoundedBody(response, maxBytes, this.#onDownloaded);
       } catch {
         // The deadline covers the body too: a store that sends headers and
         // then stops writing is the same stall as one that never answered.

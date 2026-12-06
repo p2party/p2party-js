@@ -1,11 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
+import { loadDirectory, pick } from "../../src/net/directory";
 import {
-  loadDirectory,
-  pick,
   readServerDescriptor,
   relayAddresses,
   type ServerDescriptor,
-} from "../../src/net/directory";
+} from "../../src/protocol/serverDescriptor";
 import fixture from "../fixtures/server-descriptor-v1.json";
 
 if (fixture.v !== 1) throw Error("The shared directory fixture must be v1");
@@ -56,7 +55,9 @@ test("the browser verifies the origin-bound descriptor produced by p2party-serve
  * serves that this SDK does not read fails here.
  */
 const served = ["signaling", "validator"].map((name) =>
-  Bun.file(new URL(`../fixtures/served-descriptor-${name}.json`, import.meta.url)),
+  Bun.file(
+    new URL(`../fixtures/served-descriptor-${name}.json`, import.meta.url),
+  ),
 );
 
 test("the descriptors p2party-server serves are read as served", async () => {

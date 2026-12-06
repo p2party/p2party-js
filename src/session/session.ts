@@ -4,11 +4,13 @@ export {
   pick,
   pickForRoom,
   roomInstanceScore,
+} from "../net/directory";
+export {
   readServerDescriptor,
   relayAddresses,
   type DirectoryRoles,
   type ServerDescriptor,
-} from "../net/directory";
+} from "../protocol/serverDescriptor";
 import libcrypto from "../crypto/libcrypto";
 import {
   openConfirmedMessageChannel,
@@ -54,8 +56,8 @@ export {
   type RelaySignaling,
 } from "../net/signalingRelayIssuer";
 export type { TurnCredentials } from "../net/turnCredentials";
+export { canonicalIp } from "../protocol/ip";
 export {
-  canonicalIp,
   observeIceConnection,
   selectedIcePair,
   throughRelay,

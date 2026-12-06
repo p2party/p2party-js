@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ServerDescriptor } from "../../src/net/directory";
+import type { ServerDescriptor } from "../../src/protocol/serverDescriptor";
 import type { DoorInstance } from "../../src/rooms/doorAdmission";
 import type { IntroductionLookup } from "../../src/rooms/introductionLookup";
 import {

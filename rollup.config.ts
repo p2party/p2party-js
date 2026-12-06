@@ -125,7 +125,7 @@ const wordSuggestionsConfig = {
 // holds one copy of it and one WASM loader.
 const roomExternals = new Map(
   ["crypto", "protocol", "session", "net"].map((layer) => [
-    path.resolve("src", layer),
+    path.resolve("src", layer, "index"),
     "p2party/session",
   ]),
 );

@@ -1,7 +1,11 @@
 /**
- * p2party/session: everything below the rooms. The session itself, the
- * network clients, the wire formats and the cryptography they use, as one
- * module. The room build replaces these layers with this entry, so they are
- * listed once, in src/rooms/sdk.ts.
+ * p2party/session: everything under the rooms, as one module. The session's
+ * API, the network clients, the wire formats, and the cryptography the room
+ * build takes from here (src/crypto/index.ts) so that a page holds one copy
+ * of it and one WASM loader. The room build replaces each of these indices
+ * with this entry.
  */
-export * from "../rooms/sdk";
+export * from "../session/index";
+export * from "../protocol/index";
+export * from "../net/index";
+export * from "../crypto/index";

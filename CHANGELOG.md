@@ -20,7 +20,7 @@ The sources are in layers, and the lint refuses an import that points up. No wir
 ### API
 
 - `p2party/room` exports `createGroupEnvelopes`, `GroupEnvelopeUnknownKey`, `createOneRoomDoor`, `deriveOneRoomDoor`, `oneRoomLocator`, `oneRoomLocatorCommitment` and `ONE_ROOM_KEY_DOMAIN`; `p2party/session` no longer does. A room's envelope `module` option takes this module or `sdkGroupEnvelopes()`, no longer the `p2party/session` namespace.
-- `p2party/session` adds `loadSessionCrypto` and the cryptography the rooms use: `sha512`, `concatBytes`, `hkdfSha512Extract`, `hkdfSha512Expand`, `selectMessageMlKem`, `acquireMessageHqc`, `AsyncMutex`, `argon2`, `argon2Module` and `ENGLISH_WORDLIST`.
+- `p2party/session` newly exports `loadSessionCrypto`, `sha512`, `concatBytes`, `hkdfSha512Extract`, `hkdfSha512Expand`, `selectMessageMlKem`, `acquireMessageHqc`, `AsyncMutex`, `argon2`, `argon2Module`, `ENGLISH_WORDLIST` and the types `LibCrypto`, `MlKemKeyPair`, `MlKemEncapsulation` and `MlKemDecapsulation`. Why: the group envelopes and door keys now live in `p2party/room`, which takes every layer under it from `p2party/session` so that a page holds one copy of the cryptography and one WASM loader, and these are what they use. They are not part of the session API and are not documented; the `@p2party/crypto` package of the next phase replaces them. `src/rooms/sdk.ts` lists by name what the rooms use.
 - `p2party/room` modules are under `lib/rooms/`.
 
 ## [0.24.1] - 2026-12-06

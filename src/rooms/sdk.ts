@@ -1,10 +1,76 @@
 /**
- * The layers below rooms, as one module. Room code reaches them only through
- * here. The room build replaces each of these layers with p2party/session,
- * which exports this module, so a page holds one copy of them and one WASM
- * loader.
+ * What rooms use of the layers under them, by name. Room code reaches those
+ * layers only through here, and this module only through their index paths.
+ * The room build replaces each index with p2party/session, which exports all
+ * four, so a page holds one copy of them and one WASM loader.
  */
-export * from "../crypto";
-export * from "../protocol";
-export * from "../session";
-export * from "../net";
+export {
+  AsyncMutex,
+  ENGLISH_WORDLIST,
+  acquireMessageHqc,
+  argon2,
+  argon2Module,
+  concatBytes,
+  hkdfSha512Expand,
+  hkdfSha512Extract,
+  selectMessageMlKem,
+  sha512,
+  type LibCrypto,
+  type MlKemDecapsulation,
+  type MlKemEncapsulation,
+  type MlKemKeyPair,
+} from "../crypto/index";
+export {
+  DOOR_PROTOCOL_VERSION,
+  WIRE_CHUNK_FRAME_LEN,
+  canonicalIp,
+  readServerDescriptor,
+  type ServerDescriptor,
+} from "../protocol/index";
+export {
+  MAX_SESSION_HANDSHAKE_FRAME_BYTES,
+  contactProofBytes,
+  contactSuites,
+  createSession,
+  generateContactSigningKey,
+  generateSessionAgreementKey,
+  generateSessionIdentity,
+  isContactPqSuite,
+  isSigningProofHex,
+  loadSessionCrypto,
+  readSigningIdentityId,
+  setAllowedIdentitySigningSuites,
+  signContactDigest,
+  signingIdentityId,
+  verifyContactDigest,
+  type ContactSignatureProvider,
+  type ContactSigningKey,
+  type GeneratedSessionIdentity,
+  type IdentitySigningSuite,
+  type P2PartySession,
+  type RoomFileProgress,
+  type SessionAgreementKey,
+  type SessionContactAuthentication,
+  type SessionCryptoOptions,
+} from "../session/index";
+export {
+  HOSTED_RELAY_LIFETIME_MS,
+  RelayRefusal,
+  createSignalingRelayIssuer,
+  handleRelayReply,
+  hasRelayCandidate,
+  loadDirectory,
+  observeIceConnection,
+  pickForRoom,
+  readRelayGrant,
+  relayElapsedMs,
+  retryRelayReturn,
+  selectedIcePair,
+  solveAdmissionWork,
+  throughRelay,
+  type AdmissionChallenge,
+  type IceObservation,
+  type RelayIssuer,
+  type RelayReply,
+  type TurnCredentials,
+} from "../net/index";

@@ -36,7 +36,6 @@ import typescript from "@rollup/plugin-typescript";
 
 const isDist = process.env.NODE_ENV === "production";
 const dir = process.env.P2PARTY_OUTPUT_DIR ?? "lib";
-const manifest = JSON.parse(readFileSync("package.json", "utf8"));
 // The output is built from nothing, so a file whose source is gone does not
 // linger in lib/ and ship.
 rmSync(dir, { recursive: true, force: true });
@@ -121,7 +120,6 @@ export const packageConfig = ({
         builtText(file),
       ]),
     ),
-    "process.env.P2PARTY_VERSION": JSON.stringify(manifest.version),
     "process.env.NODE_ENV": JSON.stringify(
       isDist ? "production" : "development",
     ),

@@ -10,3 +10,4 @@ export * from "./metadata";
 export * from "./messageTypes";
 export * from "./serverDescriptor";
 export * from "./ip";
+export { VERSION } from "./version";

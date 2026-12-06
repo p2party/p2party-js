@@ -8,7 +8,7 @@
  * purges that delete it and what the layers above it name. It opens no
  * connection.
  */
-import { version } from "../package.json";
+import { VERSION } from "./version";
 import { setWasmSourceUrl } from "@p2party/crypto";
 import {
   setAllowedIdentitySigningSuites,
@@ -250,7 +250,7 @@ export const p2party = {
   DatabaseWorkerError,
   /** Payload bytes in one wire cell. */
   MAX_CHUNK_SIZE: CHUNK_LEN,
-  VERSION: version,
+  VERSION,
 };
 
 export {

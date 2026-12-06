@@ -5,6 +5,8 @@
  * pinned by SHA-512) for the rest.
  */
 
+export { VERSION } from "./version";
+
 // The WASM module and its loader.
 export { default as libcrypto, type LibCrypto } from "./libcrypto";
 export { setWasmSourceUrl, wasmLoader } from "./wasmLoader";

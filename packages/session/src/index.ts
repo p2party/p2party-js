@@ -12,3 +12,4 @@ export {
   type HandshakeStep,
 } from "./handshakeFrame";
 export { verifyIdentityCrossSig } from "./identityCrossSig";
+export { VERSION } from "./version";

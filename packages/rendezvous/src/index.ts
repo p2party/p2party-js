@@ -122,3 +122,4 @@ export {
   type StoreWitnessRecordV1,
 } from "./storeWire";
 export { encodeWindowRead, WINDOW_READ_HEADER } from "./windowRead";
+export { VERSION } from "./version";

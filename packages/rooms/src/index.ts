@@ -85,3 +85,4 @@ export * from "./signing";
 export * from "./volunteerChannels";
 export * from "./volunteerLimits";
 export * from "./volunteerTransport";
+export { VERSION } from "./version";

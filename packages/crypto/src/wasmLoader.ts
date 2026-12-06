@@ -1,5 +1,5 @@
 import { messageKemWorkerBytes } from "./messageKemWorkerBytes";
-import { version as packageVersion } from "../package.json";
+import { VERSION } from "./version";
 import libcrypto from "./libcrypto";
 import { secureRandomUint32 } from "./random";
 
@@ -7,10 +7,9 @@ if (typeof WebAssembly != "object") {
   throw new Error("no native wasm support detected");
 }
 
-const wasmVersion = process.env.P2PARTY_VERSION ?? packageVersion;
 // The CDN directory of this release of @p2party/crypto.
 const defaultWasmUrl = new URL(
-  `https://cdn.p2party.com/crypto@${wasmVersion}/libcrypto.wasm`,
+  `https://cdn.p2party.com/crypto@${VERSION}/libcrypto.wasm`,
 );
 let wasmUrl = defaultWasmUrl;
 let wasmLoadStarted = false;
@@ -165,12 +164,12 @@ const fetchWasm = async (): Promise<ArrayBuffer> => {
   const resp = await fetch(wasmUrl, cdnRequest);
   if (!resp.ok)
     throw new Error(
-      `Unable to load p2party ${wasmVersion} WASM: HTTP ${String(resp.status)}`,
+      `Unable to load p2party ${VERSION} WASM: HTTP ${String(resp.status)}`,
     );
   const bytes = await resp.arrayBuffer();
   if (!(await isPinnedWasm(bytes)))
     throw new Error(
-      `p2party ${wasmVersion} WASM from ${wasmUrl.href} failed its SHA-512 integrity check`,
+      `p2party ${VERSION} WASM from ${wasmUrl.href} failed its SHA-512 integrity check`,
     );
   return bytes;
 };

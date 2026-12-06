@@ -29,6 +29,7 @@
     "node": ">=26.13.1"
   },
   "exports": {
+    ".": "./src/index.mjs",
     "./format": "./src/format.mjs",
     "./snapshot": "./src/snapshot.mjs",
     "./core": "./src/browser/core.mjs",

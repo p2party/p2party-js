@@ -8,6 +8,7 @@ Version 0.1.0. The testnet is a test network: its units have no value.
 
 | Entry                                     | What it does                                                                                                                                                                     |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@p2party/wallet`                         | `VERSION`, this package's version.                                                                                                                                               |
 | `@p2party/wallet/format`                  | The backup: a JSON Web Encryption archive under AES-256-GCM, whose key is the recovery code itself (`P2W1-…`), and the checks that open it. The signing suites a wallet may use. |
 | `@p2party/wallet/core`                    | `prepareNewWallet` and `restoreWallet`: a new wallet with its first backup, or a wallet opened from one.                                                                         |
 | `@p2party/wallet/keys`                    | `importSigner` and `generateNativeReceive`: spending keys from a backup and new receiving keys. ML-DSA-65 uses Web Crypto where it exists.                                       |

@@ -12,6 +12,7 @@
 // CommonJS module's, because the packages are not "type": "module".
 export const consumers = {
   crypto: `import {
+  VERSION,
   generateMnemonic,
   libcrypto,
   newKeyPair,
@@ -22,6 +23,8 @@ export const consumers = {
   type MnemonicValidation,
   type SignKeyPair,
 } from "@p2party/crypto";
+
+export const version: string = VERSION;
 
 export const values = [
   generateMnemonic,
@@ -41,6 +44,7 @@ export const notAPair: SignKeyPair = 42;
 export const notAValidation: MnemonicValidation = "valid";
 `,
   protocol: `import {
+  VERSION,
   DOOR_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   canonicalIp,
@@ -49,6 +53,8 @@ export const notAValidation: MnemonicValidation = "valid";
   type MimeType,
   type ServerDescriptor,
 } from "@p2party/protocol";
+
+export const version: string = VERSION;
 
 export const values = [
   DOOR_PROTOCOL_VERSION,
@@ -64,6 +70,7 @@ export const notADescriptor: ServerDescriptor = "descriptor";
 export const notAVersion: typeof PROTOCOL_VERSION = "4";
 `,
   session: `import {
+  VERSION,
   createSession,
   generateSessionIdentity,
   restoreSession,
@@ -72,6 +79,8 @@ export const notAVersion: typeof PROTOCOL_VERSION = "4";
   type P2PartySession,
   type PqMode,
 } from "@p2party/session";
+
+export const version: string = VERSION;
 import {
   createRecoverableIdentity,
   p2party,
@@ -112,12 +121,15 @@ export const notAMode: PqMode = "not-a-mode";
 export const notAStatus: IdentityBackupStatus = "backed-up";
 `,
   net: `import {
+  VERSION,
   loadDirectory,
   observeIceConnection,
   readRelayGrant,
   solveAdmissionWork,
   type IceObservation,
 } from "@p2party/net";
+
+export const version: string = VERSION;
 
 export const values = [
   loadDirectory,
@@ -131,11 +143,14 @@ export type Types = [IceObservation];
 export const notAnObservation: IceObservation = 42;
 `,
   rendezvous: `import {
+  VERSION,
   PrototypeStoreClient,
   runBlindRendezvousPrototype,
   type DeliveryProfileV1,
   type StoreDescriptorV1,
 } from "@p2party/rendezvous";
+
+export const version: string = VERSION;
 
 export const values = [PrototypeStoreClient, runBlindRendezvousPrototype] as const;
 export type Types = [DeliveryProfileV1, StoreDescriptorV1];
@@ -144,6 +159,7 @@ export type Types = [DeliveryProfileV1, StoreDescriptorV1];
 export const notADescriptor: StoreDescriptorV1 = 42;
 `,
   rooms: `import {
+  VERSION,
   ControlLane,
   configureRoom,
   createDynamicGroup,
@@ -158,6 +174,8 @@ export const notADescriptor: StoreDescriptorV1 = 42;
   type DynamicGroupState,
   type GroupEnvelopes,
 } from "@p2party/rooms";
+
+export const version: string = VERSION;
 import { suggestRoomWords } from "@p2party/rooms/words";
 
 export const values = [

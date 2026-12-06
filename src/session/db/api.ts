@@ -142,16 +142,26 @@ export const createDatabaseClient = (
   return { call };
 };
 
-const workerSrc = process.env.INDEXEDDB_WORKER_JS ?? "";
-const workerBlob = new Blob([workerSrc], {
-  type: "application/javascript",
-});
-let client = createDatabaseClient(
-  new Worker(URL.createObjectURL(workerBlob), {
-    type: "module",
-  }) as unknown as DatabaseWorkerPort,
-  workerSrc.length > 0,
-);
+type DatabaseClient = ReturnType<typeof createDatabaseClient>;
+
+// The worker starts on the first database call, not when the module loads,
+// so the entry imports where there is no Worker (Node, a server-side render)
+// and a page that never touches the identity starts no thread.
+let client: DatabaseClient | undefined;
+const databaseClient = (): DatabaseClient => {
+  if (client) return client;
+  const workerSrc = process.env.INDEXEDDB_WORKER_JS ?? "";
+  const workerBlob = new Blob([workerSrc], {
+    type: "application/javascript",
+  });
+  client = createDatabaseClient(
+    new Worker(URL.createObjectURL(workerBlob), {
+      type: "module",
+    }) as unknown as DatabaseWorkerPort,
+    workerSrc.length > 0,
+  );
+  return client;
+};
 
 /**
  * Test seam: send every database call to `port` (an in-process worker) until
@@ -167,11 +177,13 @@ export const useDatabaseWorkerForTests = (
   };
 };
 
-const callWorkerOwned = (
+// Async, so a worker that cannot start (no Worker here) rejects the call
+// instead of throwing from it. The message is still posted synchronously.
+const callWorkerOwned = async (
   method: WorkerMessages["method"],
   args: readonly unknown[],
   transfer: Transferable[] = [],
-): Promise<unknown> => client.call(method, args, transfer);
+): Promise<unknown> => databaseClient().call(method, args, transfer);
 
 function callWorker<M extends WorkerMessages["method"]>(
   method: M,

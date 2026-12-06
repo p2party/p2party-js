@@ -2740,14 +2740,16 @@ export async function createDynamicGroup(
     if (f.kind === "path-request" && v.host === self) {
       if (f.prepared === true) protectedBackups.add(from);
       else protectedBackups.delete(from);
-      if (v.members.length === 2 && !standbyAcknowledged) {
-        issuingDelegation = "";
-        void prepareStandby();
-      }
       if (f.grant) {
         const grant = await checkDirect(v, f.grant);
         if (grant.from !== from || v !== view) return;
         consents.set(from, grant);
+      }
+      // After its consent is stored: while this coordinator allows direct
+      // links, a member without one is no standby.
+      if (v.members.length === 2 && !standbyAcknowledged) {
+        issuingDelegation = "";
+        void prepareStandby();
       }
       scheduleDirectory();
       return;

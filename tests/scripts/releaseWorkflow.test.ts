@@ -552,6 +552,20 @@ describe("every workflow", () => {
     }
   });
 
+  test("compiles the WASM before a check or a release reads it", () => {
+    // release:pack compiles the crypto WASM in its own tree, from the
+    // commit archived: the checkout's checks need their own.
+    for (const job of [build, ci.jobs.verify!]) {
+      const compile = index(job, (step) => runs(step, "npm run dist:wasm"));
+      expect(compile).toBeLessThan(
+        index(job, (step) => runs(step, "npm run check")),
+      );
+      expect(compile).toBeLessThan(
+        index(job, (step) => runs(step, "release:pack")),
+      );
+    }
+  });
+
   test("sets up one Node, the version every job that packs checks", () => {
     const versions = new Set(
       steps

@@ -62,9 +62,18 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      # The WASM is not in git: the checks below read the one compiled here
+      # from the pinned sources, which must reproduce the committed glue,
+      # provenance and loader pin.
+      - name: Compile the WASM from its pinned sources
+        run: npm run dist:wasm
+
+      - name: Verify generated crypto sources are reproducible
+        run: git diff --exit-code -- packages/crypto/src/libcrypto.js packages/crypto/src/libcrypto.d.ts packages/crypto/src/libcrypto.provenance.json packages/crypto/src/wasmLoader.ts
+
       # @p2party/crypto uses no other package, so its release check runs on
-      # every change: it compiles the WASM from the pinned sources. The other
-      # packages are packed and type-checked by npm run check below.
+      # every change: it compiles the WASM again, from the commit archived.
+      # The other packages are packed and type-checked by npm run check below.
       - name: Build and validate the crypto release tarball
         run: npm run release:pack -w @p2party/crypto
 
@@ -75,9 +84,6 @@ jobs:
           path: p2party-crypto-*.tgz*
           if-no-files-found: error
           retention-days: 7
-
-      - name: Verify generated crypto sources are reproducible
-        run: git diff --exit-code -- packages/crypto/src/libcrypto.js packages/crypto/src/libcrypto.d.ts packages/crypto/src/libcrypto.provenance.json packages/crypto/src/wasmLoader.ts
 
       - name: Verify source and standalone API
         run: npm run check

@@ -505,6 +505,59 @@ describe("release:pack reads the packages it uses from npm", () => {
     expect(result.stdout).not.toContain("[3/7]");
   });
 
+  test("a crypto tarball npm serves with other bytes than it names stops the build", async () => {
+    // npm's record and the GitHub release agree on each tarball, and npm
+    // serves protocol's, but other bytes for crypto's: the WASM a dependent
+    // builds @p2party/crypto with is read from that tarball.
+    const named = "the tarball npm names";
+    const hex = createHash("sha512").update(named).digest("hex");
+    const record = (short: string, origin: string) => ({
+      name: `@p2party/${short}`,
+      "dist-tags": { latest: "0.1.0" },
+      versions: {
+        "0.1.0": {
+          name: `@p2party/${short}`,
+          version: "0.1.0",
+          dist: {
+            tarball: `${origin}/${short}.tgz`,
+            integrity: `sha512-${Uint8Array.fromHex(hex).toBase64()}`,
+          },
+        },
+      },
+    });
+    const registry = Bun.serve({
+      port: 57874,
+      hostname: "127.0.0.1",
+      fetch: (request) => {
+        const { pathname, origin } = new URL(request.url);
+        const short = /^\/@p2party\/(crypto|protocol)$/u.exec(
+          decodeURIComponent(pathname),
+        )?.[1];
+        if (short) return Response.json(record(short, origin));
+        if (pathname === "/protocol.tgz") return new Response(named);
+        if (pathname === "/crypto.tgz") return new Response("other bytes");
+        if (pathname.endsWith(".tgz.sha512"))
+          return new Response(`${hex}  ${pathname.split("/").at(-1)}\n`);
+        return new Response("not here", { status: 404 });
+      },
+    });
+    try {
+      const result = await releasePack(
+        "net",
+        ["--dry-run"],
+        "http://127.0.0.1:57874/",
+      );
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toContain("[3/7]");
+      expect(result.stderr).toContain(
+        "crypto.tgz is not the tarball of @p2party/crypto 0.1.0 that npm and its GitHub release name",
+      );
+    } finally {
+      await registry.stop(true);
+      restore();
+    }
+  });
+
   test("a dependency npm lists but does not serve yet stops it", async () => {
     // npm lists a new version before its tarball answers: a registry whose
     // record and GitHub release agree, and whose tarball is a 404.

@@ -206,9 +206,7 @@ const commitTree = () =>
  * leaves empty, links to the checkout's repository: the crypto build
  * archives libsodium from it at the commit its pins name. node_modules links
  * to the checkout's packages, and its @p2party names to the archived
- * packages, so a package builds against what the commit holds. The crypto
- * WASM is a build output, not committed: another package's release builds
- * @p2party/crypto for its declarations only, with the checkout's WASM.
+ * packages, so a package builds against what the commit holds.
  */
 const archiveCommit = () => {
   mkdirSync(sourceRoot);
@@ -234,9 +232,6 @@ const archiveCommit = () => {
         : realpathSync(path.join(modules, "@p2party", entry)),
       path.join(linked, "@p2party", entry),
     );
-  const wasm = path.join("packages", "crypto", "src", "libcrypto.wasm");
-  if (!isCrypto && existsSync(path.join(projectRoot, wasm)))
-    copyFileSync(path.join(projectRoot, wasm), path.join(sourceRoot, wasm));
 };
 
 /**
@@ -450,10 +445,35 @@ const assertPublished = async () => {
         `${registry} lists ${dependency.name} ${dependency.version} but does not serve its tarball yet (${served ? `HTTP ${String(served.status)}` : "no answer"}): npm takes some minutes to serve a new version; run release:pack again shortly`,
       );
     dependency.integrity = integrity;
+    dependency.tarball = dist.tarball;
     console.log(
       `${dependency.name} ${dependency.version}: ${registry} and its GitHub release hold the same tarball (${integrity})`,
     );
   }
+};
+
+/**
+ * The WASM of the @p2party/crypto release this package uses, read from its
+ * tarball on npm, which must hold the bytes npm and the GitHub release agree
+ * on (assertPublished). The WASM is a build output, not committed: this
+ * release builds @p2party/crypto for its declarations only, and that build
+ * copies the WASM it ships beside them.
+ */
+const releasedWasm = async (dependency) => {
+  const response = await fetch(dependency.tarball).catch(() => undefined);
+  if (!response?.ok)
+    fail(
+      `${dependency.tarball} answered ${response ? `HTTP ${String(response.status)}` : "nothing"}`,
+    );
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (sri(bytes) !== dependency.integrity)
+    fail(
+      `${dependency.tarball} is not the tarball of ${dependency.name} ${dependency.version} that npm and its GitHub release name`,
+    );
+  return execFileSync("tar", ["-xzOf", "-", "package/lib/libcrypto.wasm"], {
+    input: bytes,
+    maxBuffer: 64 * 1024 * 1024,
+  });
 };
 
 // ----------------------------------------------------------- documentation
@@ -1030,10 +1050,17 @@ try {
   if (built) {
     // The declarations are emitted against the built lib/ of the packages
     // this one uses, the released sources (release order, above).
-    for (const dependency of dependencies.filter(({ workspace }) => workspace))
-      run(npm, ["run", "--silent", "dist"], {
-        cwd: path.join(sourceRoot, "packages", dependency.workspace),
-      });
+    for (const dependency of dependencies.filter(
+      ({ workspace }) => workspace,
+    )) {
+      const folder = path.join(sourceRoot, "packages", dependency.workspace);
+      if (dependency.workspace === "crypto")
+        writeFileSync(
+          path.join(folder, "src", "libcrypto.wasm"),
+          await releasedWasm(dependency),
+        );
+      run(npm, ["run", "--silent", "dist"], { cwd: folder });
+    }
     run(npm, ["run", "--silent", "dist"], {
       cwd: source,
       env: { P2PARTY_OUTPUT_DIR: libDir },

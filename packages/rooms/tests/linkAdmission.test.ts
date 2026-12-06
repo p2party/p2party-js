@@ -641,9 +641,7 @@ describe("who an arrival answers", () => {
     const none = await room.arrival("None");
     const refused = room.admit(none, { request, room: known });
     await expect(refused).rejects.toBeInstanceOf(LinkTooOld);
-    await expect(refused).rejects.toThrow(
-      "This link is too old for this room. Ask for a new link.",
-    );
+    await expect(refused).rejects.toMatchObject({ problem: "link-too-old" });
     expect(none.seen.answered).toBe(0);
     // A holder that strips the proof's announcement from the offer: the
     // coordinator learns, sealed, that the arrival saw another offer than

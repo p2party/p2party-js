@@ -15,6 +15,37 @@ Version 0.1.0. [Changelog](CHANGELOG.md) Â· [Room API](../../docs/room-api.md) Â
 
 It imports `@p2party/crypto`, `@p2party/protocol`, `@p2party/session` and `@p2party/net` by name and never bundles them, so an application holds one copy of each and one WebAssembly loader.
 
+## Codes, not words
+
+A room tells the page what happens and what failed as codes, never as sentences, so each application words them in its own language and tone. No error's own text is meant for a person.
+
+- **Failures** are a `ConnectionProblem` (every code is in `CONNECTION_PROBLEMS`): `problemOf(error)` gives the code of any error, mapping one the room did not raise to `introduction`, `slow` or `failed`, and `retryHelps(problem)` says whether another attempt can help. `createDynamicGroup({ onError })` receives the code alone. An entry rejects with an `IntroductionError` (`DoorAbsent`, `DoorPinRefused`, `AdmissionEnded` and the rest), whose `problem` is the code.
+- **Steps** are reported as a `RoomStepReport`, `{ code?, problem?, retryAt? }`: `code` is a `RoomStepCode` (all in `ROOM_STEP_CODES`), `problem` a failure that caused the step, and `retryAt` when the room tries again by itself (an introduction that is `full`). `enterGroup` and `listenForGuest` call `onStep(report)`, and an empty report means the step ended; `enterThroughDoor` and `joinByLink` call `onStep(step, report)`, with `step` one of `finding`, `checking`, `confirming`, `waiting`, `retrying`, `direct` and, for a link, `introducing`. `connectBlindPeer` reports its stage (`discovery`, `identity`, `exchange`, `route`, `certificate`, `handshake`), and a `DoorKnockEnded` has a `code` (`absent`, `refused`, `busy`, `done`, `interrupted`).
+- **A volunteer's introduction** ends with a `VolunteerProblem`: `expired`, `unreachable`, `limit`, `link` or `failed`.
+
+p2party.com keeps its words for every code in one table of its own.
+
+## Across a reload
+
+A room keeps its member's identity and its records in IndexedDB (`GroupReload`), and the page decides how long a reload may take and where it keeps what opens the room again. The room names no storage key and keeps no timing.
+
+```js
+import { GroupReload, readVaultClaim } from "@p2party/rooms";
+
+const lifetime = { lifetimeMs: 15 * 60_000 }; // the page's choice
+const vault = await GroupReload.create(identity, certificate, lifetime);
+// Leaving: the page's own state, with the claim that opens the vault once.
+const snapshot = vault.snapshot({ state: room.checkpoint() });
+// Back again: read what was kept, then open the vault with it.
+const claim = readVaultClaim(kept, lifetime);
+const { vault: again, identity: same } = await GroupReload.restore(
+  claim,
+  lifetime,
+);
+```
+
+`snapshot` returns the page's object with `id`, `claim`, `key` (hex) and `expires` added, or `undefined` once the vault has expired; nothing is stored. `restore` spends the claim, so a copy of the tab cannot open the vault a second time. `renew()` extends the vault by its lifetime. p2party.com keeps its snapshots in sessionStorage under `GROUP_HANDOFF_KEY`, which `purge()` removes with the keys of earlier releases (`RETIRED_HANDOFF_KEYS`).
+
 ## Install
 
 Every `@p2party` package is the tarball of its GitHub release, named by its URL. npm 12 installs a package from a URL only when `allow-remote` lets it. Set, in the application's `.npmrc`:

@@ -36,6 +36,7 @@ import {
   packet,
   until,
   type VolunteerOptions,
+  type VolunteerProblem,
   type VolunteerRole,
   type VolunteerStatus,
   type VolunteerEndpointStatus,
@@ -47,6 +48,7 @@ export type {
   VolunteerRole,
   VolunteerDescription,
   VolunteerContact,
+  VolunteerProblem,
   VolunteerStatus,
 } from "./volunteerChannels";
 
@@ -60,6 +62,14 @@ const VOLUNTEER_LINK_MS = 20_000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
+const EXPIRED = "This introduction expired.";
+const LIMIT = "The volunteer's introduction limit was reached.";
+/** The code of a failure a volunteer link reports by its message: a record
+ * that broke the limit or arrived after the introduction expired, or
+ * anything else. */
+const linkFailure = (message: string): VolunteerProblem =>
+  message === LIMIT ? "limit" : message === EXPIRED ? "expired" : "failed";
+
 export function introductionLifecycle(
   options: VolunteerOptions,
   end: () => void,
@@ -68,20 +78,25 @@ export function introductionLifecycle(
   const controller = new AbortController();
   let bound = true;
   const timer = setTimeout(
-    () => stop("expired", "This introduction expired."),
+    () => stop("expired", "expired", EXPIRED),
     expires - Date.now(),
   );
-  function stop(status: VolunteerStatus, reason?: string) {
+  /** End the introduction. `problem` is what the page is told; `reason`
+   * stays in the abort error, for developers. */
+  function stop(
+    status: VolunteerStatus,
+    problem?: VolunteerProblem,
+    reason?: string,
+  ) {
     if (controller.signal.aborted) return;
     clearTimeout(timer);
     controller.abort(new Error(reason ?? "The connection is closed."));
     end();
     options.onStatus?.(status);
-    if (reason) options.onError?.(reason);
+    if (problem) options.onError?.(problem);
   }
   function check() {
-    if (bound && Date.now() >= expires)
-      stop("expired", "This introduction expired.");
+    if (bound && Date.now() >= expires) stop("expired", "expired", EXPIRED);
     controller.signal.throwIfAborted();
   }
   return {
@@ -129,7 +144,8 @@ export function createVolunteerRelay(
   let bytes = 0,
     frames = 0,
     forwarding = false;
-  const fail = (why: string) => life.stop("failed", why);
+  const fail = (problem: VolunteerProblem, why: string) =>
+    life.stop("failed", problem, why);
   function record(role: VolunteerRole, data: Uint8Array<ArrayBuffer>) {
     life.check();
     const own = legs.get(role)!,
@@ -175,8 +191,7 @@ export function createVolunteerRelay(
     else if (data[0] === CHUNK && data.length > 65 && own.application === 1)
       own.application = 2;
     else throw new Error("Unexpected introduction record.");
-    if (frames >= 32 || bytes + data.length > budget)
-      throw new Error("The volunteer's introduction limit was reached.");
+    if (frames >= 32 || bytes + data.length > budget) throw new Error(LIMIT);
     peer.link.send(data);
     bytes += data.length;
     frames++;
@@ -192,7 +207,7 @@ export function createVolunteerRelay(
       const link = new VolunteerLink({
         initiator: true,
         onRecord: (data) => record(role, data),
-        onFailure: (message) => fail(message),
+        onFailure: (message) => fail(linkFailure(message), message),
       });
       legs.set(role, {
         link,
@@ -204,7 +219,7 @@ export function createVolunteerRelay(
       try {
         return await link.local("offer", life.signal, GATHER_MS);
       } catch (error) {
-        fail("Could not gather a volunteer link.");
+        fail("failed", "Could not gather a volunteer link.");
         throw error;
       }
     },
@@ -221,6 +236,7 @@ export function createVolunteerRelay(
         const timer = setTimeout(
           () =>
             fail(
+              "unreachable",
               "The endpoint could not reach the volunteer within 20 seconds.",
             ),
           VOLUNTEER_LINK_MS,
@@ -230,7 +246,7 @@ export function createVolunteerRelay(
           () => clearTimeout(timer),
         );
       } catch (error) {
-        fail("The browser could not apply this endpoint's answer.");
+        fail("failed", "The browser could not apply this endpoint's answer.");
         throw error;
       }
     },
@@ -321,7 +337,8 @@ export async function createVolunteerEndpoint(
     forgetIdentity();
     if (session) void session.destroy().catch(() => {});
   });
-  const fail = (message: string) => life.stop("failed", message);
+  const fail = (problem: VolunteerProblem, message: string) =>
+    life.stop("failed", problem, message);
 
   async function negotiate(contactPin: VolunteerContact, relay: VolunteerLink) {
     options.onStatus?.("contacting-volunteer");
@@ -344,6 +361,7 @@ export async function createVolunteerEndpoint(
     const timer = setTimeout(
       () =>
         fail(
+          "failed",
           "The two people could not authenticate their introduction within 30 seconds.",
         ),
       NEGOTIATION_MS,
@@ -477,8 +495,9 @@ export async function createVolunteerEndpoint(
           routed.push(data);
         },
         onFailure(reason) {
-          if (!started) fail("The direct connection to the volunteer closed.");
-          else if (!finished) fail(reason);
+          if (!started)
+            fail("link", "The direct connection to the volunteer closed.");
+          else if (!finished) fail(linkFailure(reason), reason);
           else life.stop("complete");
         },
       });
@@ -486,7 +505,7 @@ export async function createVolunteerEndpoint(
         await hop.remote(offer, "offer", life.signal);
         return await hop.local("answer", life.signal, GATHER_MS);
       } catch (error) {
-        fail("The volunteer offer could not be answered.");
+        fail("failed", "The volunteer offer could not be answered.");
         throw error;
       }
     },
@@ -498,7 +517,10 @@ export async function createVolunteerEndpoint(
         );
       connecting ??= negotiate(peer, hop).catch((error: unknown) => {
         if (!life.closed)
-          fail("The peers could not authenticate their introduction.");
+          fail(
+            "failed",
+            "The peers could not authenticate their introduction.",
+          );
         throw error;
       });
       return connecting;

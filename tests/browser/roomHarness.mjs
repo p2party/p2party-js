@@ -543,6 +543,8 @@ async function start(a) {
     };
   };
   if (a.cut) window.installCut(a.cut);
+  // How long a reload may take, as the page decides it (a site's timing).
+  const RELOAD = { lifetimeMs: 15 * 60_000 };
   window.steps = [];
   window.chat = [];
   window.files = [];
@@ -561,7 +563,7 @@ async function start(a) {
   window.seat = api.memorySeat();
   if (a.vault && !a.resume) {
     const { identity, certificate } = await window.seat.own();
-    window.seat = await api.GroupReload.create(identity, certificate);
+    window.seat = await api.GroupReload.create(identity, certificate, RELOAD);
   }
   window.reopen = async () => {
     window.room?.close();
@@ -586,14 +588,18 @@ async function start(a) {
           },
           words: a.arrive,
         };
-      if (state || joining)
-        window.vault?.handoff({
+      const snapshot =
+        (state || joining) &&
+        window.vault?.snapshot({
           ...(state ? { state } : joining),
           discovery: "blind",
           recovery: !!a.recovery,
           lookup: false,
           inviterOnly: false,
         });
+      // Kept where a reload of this tab finds it, as a site keeps it.
+      if (snapshot)
+        sessionStorage.setItem(api.GROUP_HANDOFF_KEY, JSON.stringify(snapshot));
       window.room?.close();
       window.vault?.close(true);
     });
@@ -635,12 +641,12 @@ async function start(a) {
         host: true,
         lookup: false,
         signal: controller.signal,
-        onStep: (message, problem) =>
-          message &&
+        onStep: ({ code, problem }) =>
+          (code || problem) &&
           window.steps.push([
             "host",
             Math.round(performance.now()),
-            problem ?? message,
+            problem ?? code,
           ]),
       })
       .catch((error) => {
@@ -654,10 +660,12 @@ async function start(a) {
   };
   if (a.resume) {
     // After a reload: the room as the page left it, then back to its seat.
-    const handoff = api.takeGroupHandoff();
+    const kept = sessionStorage.getItem(api.GROUP_HANDOFF_KEY);
+    sessionStorage.removeItem(api.GROUP_HANDOFF_KEY);
+    const handoff = kept ? JSON.parse(kept) : undefined;
     if (!handoff?.state && !handoff?.words)
       throw new Error("The reload found no handoff.");
-    const restored = await api.GroupReload.restore(handoff);
+    const restored = await api.GroupReload.restore(handoff, RELOAD);
     window.vault = restored.vault;
     window.steps.push(["restored", Math.round(performance.now())]);
     if (!handoff.state) {
@@ -727,8 +735,8 @@ async function start(a) {
         privateMs: a.link.privateMs,
         patienceMs: a.link.patienceMs ?? 60_000,
         signal: AbortSignal.timeout(120_000),
-        onStep: (step, detail) =>
-          window.steps.push([step, Math.round(performance.now()), detail]),
+        onStep: (step, report) =>
+          window.steps.push([step, Math.round(performance.now()), report]),
       })
       .then((joined) => {
         window.path = joined.path;
@@ -761,6 +769,7 @@ async function start(a) {
           (window.vault ??= await api.GroupReload.create(
             identity,
             certificate,
+            RELOAD,
           )),
       }),
       ...(a.seatWaitMs && { seatWaitMs: a.seatWaitMs }),
@@ -803,7 +812,7 @@ async function start(a) {
           ).join(""),
         });
       },
-      onError: (text) => window.errors.push(text),
+      onError: (problem) => window.errors.push(problem),
     };
   }
 }

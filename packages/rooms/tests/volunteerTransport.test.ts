@@ -17,13 +17,17 @@ import {
 describe("volunteer transport boundaries", () => {
   test("opening an offline relay allocates no peer connections and expires", async () => {
     const states: VolunteerStatus[] = [];
+    const problems: string[] = [];
     const relay = createVolunteerRelay({
       expiresAt: Date.now() + 60,
       onStatus: (s) => states.push(s),
+      onError: (problem) => problems.push(problem),
     });
     expect(states).toEqual(["waiting"]);
     await Bun.sleep(85);
     expect(states).toEqual(["waiting", "expired"]);
+    // The page hears a code, never a sentence.
+    expect(problems).toEqual(["expired"]);
     await expect(relay.createOffer("initiator")).rejects.toThrow("expired");
     relay.close();
     expect(states.at(-1)).toBe("expired");

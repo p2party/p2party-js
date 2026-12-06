@@ -16,7 +16,11 @@
  * (`abandonInvite`) and leaves one that the room is already certifying to
  * finish.
  */
-import { describeProblem, type ConnectionProblem } from "./connectionProblems";
+import {
+  problemOf,
+  retryHelps,
+  type RoomStepReport,
+} from "./connectionProblems";
 import { enterThroughDoor, type DoorArrival } from "./doorAdmission";
 import type { DynamicGroup } from "./dynamicGroupTransport";
 import type { GroupEntry } from "./groupIntroduction";
@@ -30,10 +34,10 @@ export const LINK_PRIVATE_MS = 6000;
 
 /**
  * Where a join by link is: `introducing` (the private introduction, with
- * its own wording as `detail`), then, if the link's door is tried, the
- * steps of any door (`finding`, `checking`, `confirming`, `waiting`,
- * `retrying`). `retrying` is also an attempt of the whole entry that failed
- * and is tried again.
+ * its own report), then, if the link's door is tried, the steps of any
+ * door (`finding`, `checking`, `confirming`, `waiting`, `retrying`).
+ * `retrying` is also an attempt of the whole entry that failed and is tried
+ * again, with its `problem`.
  */
 export type LinkStep =
   "introducing" | Parameters<NonNullable<DoorArrival["onStep"]>>[0];
@@ -61,7 +65,7 @@ export type LinkArrival = Pick<DoorArrival, "connect"> & {
   /** How long the entry keeps trying (10 minutes). */
   patienceMs?: number;
   signal: AbortSignal;
-  onStep?(step: LinkStep, detail?: string, problem?: ConnectionProblem): void;
+  onStep?(step: LinkStep, report?: RoomStepReport): void;
   /** The private introduction: groupIntroduction.ts `enterGroup` unless a
    * test passes its own. */
   introduce?: (typeof import("./groupIntroduction"))["enterGroup"];
@@ -79,7 +83,7 @@ export type LinkJoin = {
 function worst(error: unknown): unknown {
   if (!(error instanceof AggregateError)) return error;
   return (
-    error.errors.find((e) => !describeProblem(e).retry) ?? error.errors.at(-1)
+    error.errors.find((e) => !retryHelps(problemOf(e))) ?? error.errors.at(-1)
   );
 }
 
@@ -123,8 +127,7 @@ export async function joinByLink(options: LinkArrival): Promise<LinkJoin> {
       lookup: options.lookup,
       lookupUrls: options.lookupUrls,
       signal: AbortSignal.any([active, privately.signal]),
-      onStep: (detail, problem) =>
-        options.onStep?.("introducing", detail, problem),
+      onStep: (report) => options.onStep?.("introducing", report),
     }).then((): LinkJoin => ({ group: mine, path: "introduction" }));
     const over = introduction.then(
       () => {
@@ -196,9 +199,9 @@ export async function joinByLink(options: LinkArrival): Promise<LinkJoin> {
         signal.throwIfAborted();
         current?.close();
         current = undefined;
-        const { retry, message, problem } = describeProblem(error);
-        if (!retry || Date.now() + wait > deadline) throw error;
-        options.onStep?.("retrying", message, problem);
+        const problem = problemOf(error);
+        if (!retryHelps(problem) || Date.now() + wait > deadline) throw error;
+        options.onStep?.("retrying", { problem });
         await pause(wait, signal);
         wait = Math.min(15_000, wait * 2);
       }

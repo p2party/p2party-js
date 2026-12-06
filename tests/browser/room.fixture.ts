@@ -23,7 +23,7 @@ export {
   memberDigest,
   verifyRollingChain,
   GroupReload,
-  takeGroupHandoff,
+  GROUP_HANDOFF_KEY,
   memorySeat,
   joinByLink,
   newGroupEntry,
@@ -34,7 +34,10 @@ export {
   listenForGuest,
   ROLLING_VERSION,
 } from "../../packages/rooms/src/index";
-export { fakeGroupEnvelopeModule, newFakeStats } from "../../packages/rooms/tests/support/roomTesting";
+export {
+  fakeGroupEnvelopeModule,
+  newFakeStats,
+} from "../../packages/rooms/tests/support/roomTesting";
 // A file receiver on its own, over the origin-private file system
 // (roomFiles.browser.mjs).
 export {

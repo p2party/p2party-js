@@ -3,8 +3,11 @@ import { isVolunteerInviteFragment } from "./volunteerLimits";
 import { ROLLING_VERSION } from "./rollingGroupProtocol";
 import { roomPublicOrigin } from "./environment";
 import { VOLUNTEER_MAX_SDP } from "./volunteerLimits";
-import { RETIRED_HANDOFF_KEYS } from "./browserStorage";
-export { LOOKUP_DIRECTORY_KEY, GROUP_HANDOFF_KEY } from "./browserStorage";
+export {
+  LOOKUP_DIRECTORY_KEY,
+  GROUP_HANDOFF_KEY,
+  RETIRED_HANDOFF_KEYS,
+} from "./browserStorage";
 
 /** How a room's link begins (groupEntryLink). */
 export const BLIND_GROUP_INVITE_PREFIX = "p2party-group-blind-v5.";
@@ -12,9 +15,10 @@ export const BLIND_GROUP_INVITE_PREFIX = "p2party-group-blind-v5.";
 export const ROLLING_GROUP_INVITE_PREFIX = `p2party-private-group-v${ROLLING_VERSION}.`;
 
 /**
- * Every earlier room link, code and reload handoff. This release opens
- * none of them and reads none of their contents: it only recognises them,
- * so an application can say the room is from an earlier release.
+ * Every earlier room link and code. This release opens none of them and
+ * reads none of their contents: it only recognises them, so an application
+ * can say the room is from an earlier release. (The tab storage keys of
+ * earlier releases' reloads are RETIRED_HANDOFF_KEYS.)
  */
 const RETIRED = {
   /** How a code began, bare or as a link's fragment: peer-hosted rooms
@@ -23,8 +27,6 @@ const RETIRED = {
   /** How a link's fragment began for the site's words-and-PIN rooms: their
    * capability, one device's address, their name. */
   fragments: [/^v\d+\./u, /^local\./u, /^name(?:-v\d+)?=/u],
-  /** Where a tab kept a reload's handoff. */
-  handoffs: RETIRED_HANDOFF_KEYS,
 } as const;
 
 /**
@@ -45,28 +47,6 @@ export function isRetiredRoomLink(input: string): boolean {
   return [...RETIRED.codes, ...RETIRED.fragments].some((form) =>
     form.test(fragment),
   );
-}
-
-/**
- * Remove the reload handoffs earlier releases left in this tab's storage.
- * True when there was one: the page was reloaded out of a room of an
- * earlier release, which this release cannot restore. It never throws.
- */
-export function forgetRetiredHandoffs(
-  storage: () => Storage = () => sessionStorage,
-): boolean {
-  let found = false;
-  try {
-    const tab = storage();
-    for (const key of RETIRED.handoffs)
-      if (tab.getItem(key) !== null) {
-        found = true;
-        tab.removeItem(key);
-      }
-  } catch {
-    // Private browsing can refuse the page its tab storage.
-  }
-  return found;
 }
 
 export const MAX_GROUP_CODE = 4 * Math.ceil((2 * VOLUNTEER_MAX_SDP + 1024) / 3);

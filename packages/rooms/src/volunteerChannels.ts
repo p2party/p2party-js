@@ -36,12 +36,23 @@ export type VolunteerEndpointStatus =
   | "contacting-volunteer"
   | "volunteer-unconfirmed"
   | "waiting-for-person";
+/**
+ * Why a volunteer's introduction ended: `expired` (its time ran out),
+ * `unreachable` (an endpoint did not reach the volunteer within 20 s),
+ * `limit` (the volunteer's byte or record limit was reached), `link` (the
+ * guest's direct connection to the volunteer closed before it started),
+ * or `failed` (anything else).
+ */
+export type VolunteerProblem =
+  "expired" | "unreachable" | "limit" | "link" | "failed";
+
 export type VolunteerOptions<
   Status extends VolunteerEndpointStatus = VolunteerStatus,
 > = {
   expiresAt?: number;
   onStatus?: (value: Status) => void;
-  onError?: (message: string) => void;
+  /** Why the introduction ended, as a code for the page to word. */
+  onError?: (problem: VolunteerProblem) => void;
 };
 
 // Only these short control records are interpreted by the volunteer. The other

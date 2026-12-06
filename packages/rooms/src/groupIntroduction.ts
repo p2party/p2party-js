@@ -10,11 +10,9 @@ import { connectBlindPeer } from "./blindConnection";
 import { roomBlindRendezvous } from "./services";
 import { connectionAttempt } from "./connectionTimeline";
 import {
-  connectionProblemWords,
   IntroductionError,
   problemOf,
-  roomStepWords,
-  type ConnectionProblem,
+  type RoomStepReport,
 } from "./connectionProblems";
 import {
   blindSecretBytes,
@@ -508,7 +506,9 @@ type Meet = {
   signal: AbortSignal;
   hostSeat?: string;
   opening?: GroupOpening;
-  onStep?: (message: string, problem?: ConnectionProblem) => void;
+  /** The introduction's progress, as codes for the page to word; an empty
+   * report clears what was shown. */
+  onStep?: (report: RoomStepReport) => void;
   reconnect?: string;
   /** Reuse one certified room opening to recover the existing member identity. */
   roomReturn?: boolean;
@@ -571,19 +571,19 @@ export async function listenForGuest(options: Meet) {
         continue;
       }
       try {
-        options.onStep?.(roomStepWords["guest-opened"]);
+        options.onStep?.({ code: "guest-opened" });
         await meetGroup({ ...options, opening });
-        options.onStep?.("");
+        options.onStep?.({});
       } catch (error) {
         signal.throwIfAborted();
-        // The code and its wording, never the error's own text.
+        // The code, never the error's own text.
         const problem =
           error instanceof IntroductionError
             ? error.problem
             : problemOf(error) === "slow"
               ? "slow"
               : "introduction-ended";
-        options.onStep?.(connectionProblemWords[problem], problem);
+        options.onStep?.({ problem });
       }
     }
     return;
@@ -621,16 +621,15 @@ export async function enterGroup(options: Meet) {
       options.signal,
     );
   const openings = await groupOpenings(options.entry, options.membersOnly);
-  options.onStep?.(roomStepWords.finding);
+  options.onStep?.({ code: "finding" });
   const { opening, claim } = await openings.claim(options.signal, (reset) =>
     options.onStep?.(
       reset === undefined
-        ? roomStepWords["free-introduction"]
-        : `${connectionProblemWords.full} This tab will try again at ${new Date(reset).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZoneName: "short" })}.`,
-      reset === undefined ? undefined : "full",
+        ? { code: "free-introduction" }
+        : { problem: "full", retryAt: reset },
     ),
   );
-  options.onStep?.(roomStepWords["member-online"]);
+  options.onStep?.({ code: "member-online" });
   try {
     await meetGroup({ ...options, opening });
   } finally {
@@ -701,7 +700,7 @@ export async function meetGroup({
   } else if (!service) {
     const reservation = reserve
       ? await reserveSponsored(checkout, active, () =>
-          onStep?.(roomStepWords["free-introduction-retry"]),
+          onStep?.({ code: "free-introduction-retry" }),
         )
       : await waitingSeats(checkout, active);
     seat = host ? reservation.host : reservation.guest;
@@ -732,9 +731,9 @@ export async function meetGroup({
       // R1: every ICE configuration of the room passes its filter.
       filterLookup: (urls) => group.filterLookup(urls),
       signal: active,
-      onProgress: onStep,
+      onProgress: (stage) => onStep?.({ code: stage }),
     });
-    onStep?.(roomStepWords.confirming);
+    onStep?.({ code: "confirming" });
     const ticket = entry.authority
       ? await introductionCommitment(introductionContact(entry))
       : undefined;

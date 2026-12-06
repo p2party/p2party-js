@@ -37,7 +37,6 @@ import { roomWasmBinary } from "./services";
 import { roomCryptoEnabled } from "./cryptoPolicy";
 import { certificatePin } from "./volunteerTransport";
 import { GROUP_SESSION_POLICY } from "./groupMessagePolicy";
-import { ROOM_RELOAD_MINUTES } from "./reloadWindow";
 import {
   deadline,
   deferred,
@@ -128,7 +127,6 @@ import {
 import { sameMember as same } from "./rollingGroupRecords";
 import {
   AdmissionEnded,
-  connectionProblemWords,
   problemOf,
   type ConnectionProblem,
 } from "./connectionProblems";
@@ -150,6 +148,9 @@ import {
 } from "./groupEnvelopeApi";
 // Texts in flight per recipient, and how long one waits before a resend.
 const TEXT_WINDOW = 8;
+/** How long a coordinator keeps a seat nobody took, unless `seatWaitMs`
+ * says otherwise. */
+const SEAT_WAIT_MS = 15 * 60_000;
 const RESEND_MS = 2500;
 /** How often a link that runs over an operator's relay checks whether the
  * browser moved it to a direct path, which returns the grant. */
@@ -338,8 +339,8 @@ export type DynamicGroupOptions = {
   name?: string;
   useStun?: boolean | "auto";
   recovery?: boolean;
-  /** How long this browser, as coordinator, keeps a seat nobody took (the
-   * reload window, 15 minutes). */
+  /** How long this browser, as coordinator, keeps a seat nobody took
+   * (15 minutes). A page that lets a reload take longer passes its own. */
   seatWaitMs?: number;
   recoveryOperators?: import("./introductionOperators").OperatorPair;
   /** The identity this browser already used for the room, with what it
@@ -365,9 +366,9 @@ export type DynamicGroupOptions = {
     progress: FileProgress | null,
     transferId?: string,
   ) => void | Promise<void>;
-  /** A failure to show: plain wording, and its stable code
-   * (connectionProblems.ts). Never an internal error's text. */
-  onError?: (text: string, problem: ConnectionProblem) => void;
+  /** A failure to show, as its stable code (connectionProblems.ts) for the
+   * page to word. Never an internal error's text. */
+  onError?: (problem: ConnectionProblem) => void;
   /** The per-recipient envelope implementation. Defaults to the SDK's. */
   envelopes?: GroupEnvelopeModule | (() => Promise<GroupEnvelopeModule>);
   /** The room's words-and-PIN door. */
@@ -716,7 +717,7 @@ export async function createDynamicGroup(
   const removalGrace = ROLLING_PROBE_GRACE_MS;
   // How long a seat nobody took waits for its browser: as long as a reload
   // may still return as that identity.
-  const seatWaitMs = options.seatWaitMs ?? ROOM_RELOAD_MINUTES * 60_000;
+  const seatWaitMs = options.seatWaitMs ?? SEAT_WAIT_MS;
   let removalTimer: ReturnType<typeof setTimeout> | undefined,
     removalTries = 0;
   const signedLeaves = new Map<string, RollingLeave>();
@@ -1035,8 +1036,7 @@ export async function createDynamicGroup(
   }
   let serialized: Promise<void> = Promise.resolve(),
     previousStatus = "";
-  const error = (problem: ConnectionProblem) =>
-    options.onError?.(connectionProblemWords[problem], problem);
+  const error = (problem: ConnectionProblem) => options.onError?.(problem);
   function live() {
     if (closed) throw new Error("The group is closed.");
   }

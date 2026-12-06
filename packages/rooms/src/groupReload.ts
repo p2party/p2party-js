@@ -1,21 +1,23 @@
+/**
+ * What a room keeps across a reload of its page: its member's identity and
+ * connection certificate, sealed in IndexedDB (ROOM_RELOAD_DATABASE), and
+ * the room's own records beside them (`put`, `get`, `list`, the chat
+ * history and its attachments).
+ *
+ * The page decides how long a reload may take (`lifetimeMs`), where it keeps
+ * what opens the vault again, and when to use it. `snapshot` hands it a
+ * {@link VaultClaim} and the page's own state in one object, which it keeps
+ * where it likes (p2party.com keeps it in sessionStorage under
+ * GROUP_HANDOFF_KEY, which `purge()` removes); `GroupReload.restore` opens
+ * the vault from that claim once. The room names no storage key and keeps
+ * no timing of its own.
+ */
 import { contactSuites, isContactPqSuite } from "@p2party/session";
 import type { GroupIdentity } from "./groupSigningIdentity";
 import type { GeneratedSessionIdentity } from "@p2party/session";
-import {
-  freshRoomReload,
-  isDocumentReload,
-  roomReloadDeadline,
-} from "./reloadWindow";
 import type { GroupChatMessage } from "./privateGroupChatHistory";
-import type { GroupCheckpoint } from "./dynamicGroupTransport";
 import { hex, unhex } from "./volunteerChannels";
-import { BLIND_GROUP_INVITE_PREFIX } from "./privateGroupInviteRoute";
-import { roomPublicOrigin } from "./environment";
-import { ROLLING_VERSION } from "./rollingGroupProtocol";
-import {
-  GROUP_HANDOFF_KEY as handoffKey,
-  ROOM_RELOAD_DATABASE,
-} from "./browserStorage";
+import { ROOM_RELOAD_DATABASE } from "./browserStorage";
 
 const fields = [
   "ed25519PublicKey",
@@ -39,43 +41,64 @@ type SavedMessage = Omit<GroupChatMessage, "attachment"> & {
   attachment?: { file?: File; mimeType: string };
 };
 const filePartBytes = 256 * 1024;
-type TabHandoff = {
-  historyKey?: string;
-  consentGeneration?: string;
-  lookupSession?: import("./roomLookup").RoomLookupSession;
+
+/**
+ * What opens a vault again, once: its row, the row's current claim, the key
+ * that unseals its identity (hex), and until when (milliseconds since 1970).
+ * A page keeps it only where a reload of the same tab finds it.
+ */
+export type VaultClaim = {
   id: string;
   claim: string;
   key: string;
-  path: string;
   expires: number;
-  custom?: Extract<
-    import("./roomOptions").BlindService,
-    { kind: "custom" | "operators" }
-  >;
-  discovery: "blind" | "exchange";
-  recovery: boolean;
-  lookup: boolean;
-  inviterOnly: boolean;
 };
-/** A member's room, as its tab left it. */
-export type GroupHandoff = TabHandoff & { state: GroupCheckpoint };
+
+/** How long a page lets a reload take: the vault's rows live this long,
+ * from their creation and from each `renew`. */
+export type VaultLifetime = { lifetimeMs: number };
+
+const lifetimeOf = (lifetime: VaultLifetime) => {
+  const lifetimeMs = (lifetime as Partial<VaultLifetime> | undefined)
+    ?.lifetimeMs;
+  if (
+    typeof lifetimeMs !== "number" ||
+    !Number.isSafeInteger(lifetimeMs) ||
+    lifetimeMs <= 0
+  )
+    throw RangeError("A vault's lifetime is a positive number of ms.");
+  return lifetimeMs;
+};
+
+/** Whether `expires` is still ahead, and no later than a vault of this
+ * lifetime made now could last: a claim from further ahead was not made by
+ * this page. */
+const fresh = (expires: number, lifetimeMs: number) =>
+  Number.isSafeInteger(expires) &&
+  expires > Date.now() &&
+  expires <= Date.now() + lifetimeMs;
+
 /**
- * A join this tab had not seen through: the invitation, and until when
- * the room may still hold a seat for the identity kept with it. The tab
- * returns as that identity, so a room that had already added it gives it
- * the same seat.
+ * The vault claim in a value a page kept, when it is one and still fresh;
+ * otherwise undefined. Read it before {@link GroupReload.restore}: a value
+ * from storage may be anything.
  */
-export type SeatHandoff = TabHandoff & {
-  joining: { version: typeof ROLLING_VERSION; link: string; until: number };
-};
-type SavedHandoff = GroupHandoff | SeatHandoff;
-/** What the vault adds to a handoff: where the identity is and its claim. */
-type VaultFields = "id" | "claim" | "key" | "path" | "expires";
-const formatOf = (h: Partial<GroupHandoff & SeatHandoff>) =>
-  h.state?.version ?? h.joining?.version;
-/** The invitation a saved tab came in by, in its certified form. */
-const linkOf = (h: Partial<GroupHandoff & SeatHandoff>) =>
-  h.state?.introduction?.link ?? h.joining?.link;
+export function readVaultClaim(
+  value: unknown,
+  lifetime: VaultLifetime,
+): VaultClaim | undefined {
+  const v = value as Partial<VaultClaim> | null;
+  return typeof v === "object" &&
+    v !== null &&
+    typeof v.id === "string" &&
+    typeof v.claim === "string" &&
+    typeof v.key === "string" &&
+    /^[0-9a-f]{64}$/u.test(v.key) &&
+    typeof v.expires === "number" &&
+    fresh(v.expires, lifetimeOf(lifetime))
+    ? (v as VaultClaim)
+    : undefined;
+}
 let database: Promise<IDBDatabase> | undefined;
 const request = <T>(r: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
@@ -127,63 +150,6 @@ const done = (tx: IDBTransaction) =>
     tx.onabort = () =>
       reject(requestError ?? tx.error ?? Error("Browser storage unavailable."));
   });
-function liveHandoffs(): SavedHandoff[] {
-  const raw = sessionStorage.getItem(handoffKey);
-  if (!raw) return [];
-  const saved = JSON.parse(raw);
-  // A pre-upgrade document stored one reload claim in the same slot.
-  return (Array.isArray(saved) ? saved : [saved]).filter(
-    (h) =>
-      h &&
-      freshRoomReload(h.expires) &&
-      /^[0-9a-f]{64}$/.test(h.key) &&
-      typeof h.claim === "string" &&
-      formatOf(h) === ROLLING_VERSION,
-  );
-}
-function keepHandoffs(entries: SavedHandoff[]) {
-  if (entries.length)
-    sessionStorage.setItem(
-      handoffKey,
-      JSON.stringify(entries.length === 1 ? entries[0] : entries),
-    );
-  else sessionStorage.removeItem(handoffKey);
-}
-export function takeGroupHandoff(
-  fragment = location.hash,
-  traversed = false,
-): SavedHandoff | undefined {
-  try {
-    const saved = liveHandoffs();
-    const navigation = window.navigation;
-    const here = navigation?.currentEntry?.key;
-    const path = location.pathname + location.search;
-    const match = saved.findLast((h) => {
-      if (fragment) {
-        // A new child tab can inherit a copy of sessionStorage. It cannot
-        // inherit the opener's same-origin navigation history entry key.
-        return (
-          fragment.startsWith("#" + BLIND_GROUP_INVITE_PREFIX) &&
-          linkOf(h) === roomPublicOrigin() + "/" + fragment &&
-          !!h.historyKey &&
-          navigation?.entries().some((entry) => entry.key === h.historyKey)
-        );
-      }
-      return (
-        h.path === path &&
-        (isDocumentReload() ||
-          traversed ||
-          navigation?.activation?.navigationType === "traverse") &&
-        (h.historyKey ? here === h.historyKey : isDocumentReload())
-      );
-    });
-    keepHandoffs(saved.filter((h) => h !== match));
-    return match;
-  } catch {
-    /* An unavailable or malformed checkpoint cannot authorize a member. */
-  }
-  return undefined;
-}
 export class GroupReload {
   private closed = false;
   private fileCloning = true;
@@ -191,8 +157,16 @@ export class GroupReload {
     private db: IDBDatabase,
     private row: VaultRow,
     private secret: Uint8Array<ArrayBuffer>,
+    private lifetimeMs: number,
   ) {}
-  static async create(identity: GroupIdentity, certificate: RTCCertificate) {
+  /** A new vault for this identity and certificate, which lives
+   * `lifetimeMs` from now and from each `renew`. */
+  static async create(
+    identity: GroupIdentity,
+    certificate: RTCCertificate,
+    lifetime: VaultLifetime,
+  ) {
+    const lifetimeMs = lifetimeOf(lifetime);
     const db = await open(),
       secret = crypto.getRandomValues(new Uint8Array(32)),
       iv = crypto.getRandomValues(new Uint8Array(12));
@@ -221,7 +195,7 @@ export class GroupReload {
       const row = {
         id: crypto.randomUUID(),
         claim: crypto.randomUUID(),
-        expires: roomReloadDeadline(),
+        expires: Date.now() + lifetimeMs,
         certificate,
         iv,
         keys: sealed,
@@ -229,13 +203,19 @@ export class GroupReload {
       const tx = db.transaction("vault", "readwrite");
       tx.objectStore("vault").add(row);
       await done(tx);
-      return new GroupReload(db, row, secret);
+      return new GroupReload(db, row, secret, lifetimeMs);
     } finally {
       plain.fill(0);
     }
   }
-  static async restore(h: SavedHandoff) {
-    if (!freshRoomReload(h.expires))
+  /**
+   * Open the vault a claim names, once: the claim is spent, so a copy of
+   * the tab cannot open it a second time. `lifetime` is the one the vault
+   * was made with.
+   */
+  static async restore(h: VaultClaim, lifetime: VaultLifetime) {
+    const lifetimeMs = lifetimeOf(lifetime);
+    if (!readVaultClaim(h, lifetime))
       throw Error("The time to return to this group expired.");
     const db = await open(),
       tx = db.transaction("vault", "readwrite"),
@@ -248,7 +228,7 @@ export class GroupReload {
     row.claim = crypto.randomUUID();
     store.put(row);
     await completion;
-    const vault = new GroupReload(db, row, unhex(h.key));
+    const vault = new GroupReload(db, row, unhex(h.key), lifetimeMs);
     return { vault, ...(await vault.own()) };
   }
   /** The identity this vault holds, read again. A room session wipes its
@@ -320,32 +300,32 @@ export class GroupReload {
       plain.fill(0);
     }
   }
+  /** Extend the vault's life to `lifetimeMs` from now (at most once in
+   * ten seconds). */
   renew() {
-    const expires = roomReloadDeadline();
+    const expires = Date.now() + this.lifetimeMs;
     if (expires - this.row.expires < 10_000) return;
     this.row.expires = expires;
     const tx = this.db.transaction("vault", "readwrite");
     tx.objectStore("vault").put(this.row);
   }
-  handoff(
-    state: Omit<GroupHandoff, VaultFields> | Omit<SeatHandoff, VaultFields>,
-  ) {
-    if (!freshRoomReload(this.row.expires)) return false;
-    try {
-      const entry: SavedHandoff = {
-        ...state,
-        id: this.row.id,
-        claim: this.row.claim,
-        key: hex(this.secret),
-        path: location.pathname + location.search,
-        historyKey: window.navigation?.currentEntry?.key,
-        expires: this.row.expires,
-      };
-      keepHandoffs([...liveHandoffs().filter((h) => h.id !== entry.id), entry]);
-      return true;
-    } catch {
-      return false;
-    }
+  /**
+   * The page's `state` with the claim that opens this vault again, for the
+   * page to keep where a reload of this tab finds it; undefined once the
+   * vault has expired. Nothing is stored: the page decides where.
+   */
+  snapshot<T extends object>(
+    state: T,
+  ): (Omit<T, keyof VaultClaim> & VaultClaim) | undefined {
+    if (this.closed || !fresh(this.row.expires, this.lifetimeMs))
+      return undefined;
+    return {
+      ...state,
+      id: this.row.id,
+      claim: this.row.claim,
+      key: hex(this.secret),
+      expires: this.row.expires,
+    };
   }
   async put(path: (string | number)[], value: unknown) {
     return this.putAll([[path, value]]);

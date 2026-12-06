@@ -65,7 +65,6 @@ export * from "./privateGroupInviteRoute";
 export * from "./privateGroupRoster";
 export * from "./privateInviteFields";
 export * from "./purge";
-export * from "./reloadWindow";
 export * from "./rollingGroupContext";
 export * from "./rollingGroupDelivery";
 export * from "./rollingGroupInvite";

@@ -1,76 +1,97 @@
 /**
- * Every failure a room shows a person, as a stable code with plain wording.
- * This is the one place such wording lives: the room hands a page these
- * sentences and their codes, never the text of an internal error. The
- * wording says what a person sees and can do, never the mechanism: no
- * phrase names a door, a coordinator, an operator, STUN or TURN.
+ * What a room reports to a page, as stable codes and never as wording: why
+ * something failed (a ConnectionProblem) and what is happening while a room
+ * connects (a RoomStepCode, in a RoomStepReport). The page words each code
+ * in its own language and tone; p2party.com keeps its words in its own
+ * tables. An internal error's text never reaches a person: problemOf maps
+ * any failure to a code.
  */
-export const connectionProblemWords = {
-  missing:
-    "We couldn't find the other person. Check that they have the invitation open, then try again.",
-  slow: "This connection is too slow for a private introduction. Try another network.",
-  direct:
-    "Your two networks won't let these browsers connect directly. Try again with one of you on another network.",
-  "relay-busy":
-    "Your two networks won't let these browsers connect directly, and the relay is busy. Try again in a minute, or with one of you on another network (for example Wi-Fi instead of mobile data).",
-  "relay-unreachable":
-    "This network blocks the connection entirely. Try another network.",
-  full: "Private introductions are full right now.",
-  "door-absent":
-    "Nobody who can let you in is online now. This page keeps trying.",
-  "door-pin": "The PIN did not match. Check the room's words and PIN.",
-  "door-squatted":
-    "Someone else is using these words or this link right now. It may not be the room you expect.",
-  "door-unproven":
-    "The room you reached could not prove who admits its members. You were not added to it.",
-  "door-stale":
-    "The words for this room changed, or this link is out of date. Ask a member for new ones.",
-  "link-too-old": "This link is too old for this room. Ask for a new link.",
-  introduction:
-    "The introduction service could not be reached. This page keeps trying.",
-  "introduction-ended":
-    "The introduction stopped before the guest joined. The same invitation is still open.",
-  link: "The connection to the room dropped. This page is reconnecting.",
-  encryption:
-    "This browser could not start the room's encryption. It keeps trying.",
-  unsent: "A queued message could not be sent yet. This page keeps trying.",
-  "seat-lost":
-    "The room couldn't restore your place. Ask a member for a new invitation.",
-  retired: "This tab's membership was retired.",
-  expired: "This invitation expired. Ask for a new one.",
-  "door-suite":
-    "This room uses a method this version does not know. Update, then join again.",
-  failed: "Something went wrong while connecting. Try again.",
-} as const;
 
-export type ConnectionProblem = keyof typeof connectionProblemWords;
+/** Every failure a room reports, by code. */
+export const CONNECTION_PROBLEMS = [
+  "missing",
+  "slow",
+  "direct",
+  "relay-busy",
+  "relay-unreachable",
+  "full",
+  "door-absent",
+  "door-pin",
+  "door-squatted",
+  "door-unproven",
+  "door-stale",
+  "link-too-old",
+  "introduction",
+  "introduction-ended",
+  "link",
+  "encryption",
+  "unsent",
+  "seat-lost",
+  "retired",
+  "expired",
+  "door-suite",
+  "failed",
+] as const;
 
-/** What a page may show while a room connects, in the same plain words:
- * the steps the room reports (`onStep`), and why a way in ended. */
-export const roomStepWords = {
-  "guest-opened": "A guest opened the link. Setting up the introduction…",
-  finding: "Finding the room’s current host…",
-  "free-introduction": "Waiting for a free introduction…",
-  "free-introduction-retry":
-    "Waiting for a free introduction. This tab will try again automatically…",
-  "member-online": "Waiting for a member to come online…",
-  confirming: "Secure connection ready. The room is confirming you…",
-  "no-relay-free":
-    "No relay is free right now. This attempt connects directly.",
-  "no-relay": "No relay was offered. This attempt connects directly.",
-  absent: "Nobody who can let you in is online now.",
-  refused: "The PIN did not match.",
-  busy: "The room is busy. Try again shortly.",
-  done: "The way into the room closed.",
-  interrupted: "The way into the room was interrupted.",
-} as const;
+export type ConnectionProblem = (typeof CONNECTION_PROBLEMS)[number];
+
+/**
+ * What a room reports while it connects, by code:
+ * - an introduction's progress: `guest-opened`, `finding`,
+ *   `free-introduction`, `free-introduction-retry`, `member-online`,
+ *   `confirming`, and the stages of the private introduction itself
+ *   (`discovery`, `identity`, `exchange`, `route`, `certificate`,
+ *   `handshake`);
+ * - an attempt that runs without a relay: `no-relay-free` (the relay is
+ *   busy), `no-relay` (none was offered);
+ * - why a knock at a door ended: `absent`, `refused`, `busy`, `done`,
+ *   `interrupted`.
+ */
+export const ROOM_STEP_CODES = [
+  "guest-opened",
+  "finding",
+  "free-introduction",
+  "free-introduction-retry",
+  "member-online",
+  "confirming",
+  "discovery",
+  "identity",
+  "exchange",
+  "route",
+  "certificate",
+  "handshake",
+  "no-relay-free",
+  "no-relay",
+  "absent",
+  "refused",
+  "busy",
+  "done",
+  "interrupted",
+] as const;
+
+export type RoomStepCode = (typeof ROOM_STEP_CODES)[number];
+
+/**
+ * One report of a room's progress, for a page to word. Each field is
+ * optional: an empty report means the step in progress has ended and there
+ * is nothing to show.
+ */
+export type RoomStepReport = {
+  /** What is happening. */
+  readonly code?: RoomStepCode;
+  /** What went wrong, when something did. */
+  readonly problem?: ConnectionProblem;
+  /** When the room tries again by itself, in milliseconds since 1970, when
+   * it knows (introductions that are `full`). */
+  readonly retryAt?: number;
+};
 
 export class IntroductionError extends Error {
   constructor(
     readonly problem: ConnectionProblem,
     cause?: unknown,
   ) {
-    super(connectionProblemWords[problem], { cause });
+    super(`p2party room: ${problem}`, { cause });
   }
 }
 
@@ -147,9 +168,13 @@ const FINAL: ReadonlySet<ConnectionProblem> = new Set([
   "retired",
   "expired",
 ]);
+
+/** Whether another attempt can help with a problem. */
+export const retryHelps = (problem: ConnectionProblem): boolean =>
+  !FINAL.has(problem);
+
 /**
- * The code of any failure, for a page to show with
- * {@link connectionProblemWords}. An error the room did not word itself (a
+ * The code of any failure. An error the room did not raise itself (a
  * browser's, the introduction module's, a programming error) maps to a
  * general code: its own text never reaches a person.
  */
@@ -165,15 +190,6 @@ export function problemOf(error: unknown): ConnectionProblem {
   )
     return "introduction";
   return "failed";
-}
-/** What a page shows for a failure, and whether trying again can help. */
-export function describeProblem(error: unknown) {
-  const problem = problemOf(error);
-  return {
-    problem,
-    message: connectionProblemWords[problem],
-    retry: !FINAL.has(problem),
-  };
 }
 
 export function discoveryProblem(scanned: number, missed: number) {

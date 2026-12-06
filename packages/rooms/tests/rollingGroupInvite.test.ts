@@ -17,7 +17,7 @@ import {
 import {
   BLIND_GROUP_INVITE_PREFIX,
   GROUP_HANDOFF_KEY,
-  forgetRetiredHandoffs,
+  RETIRED_HANDOFF_KEYS,
   isPrivateGroupInviteFragment,
   isRetiredRoomLink,
   peerInviteFragment,
@@ -283,23 +283,14 @@ test("this release's labels, and every earlier room link and handoff, recognised
   expect(
     isRetiredRoomLink("https://example.org/#p2party-group-blind-v4.a"),
   ).toBe(false);
-  const tab = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => tab.get(key) ?? null,
-    removeItem: (key: string) => void tab.delete(key),
-  } as Storage;
-  expect(forgetRetiredHandoffs(() => storage)).toBe(false);
-  tab.set(GROUP_HANDOFF_KEY, "[]");
-  tab.set("p2party.groupReload.v3", "[]");
-  tab.set("p2party.roomReload.v1", "1234");
-  expect(forgetRetiredHandoffs(() => storage)).toBe(true);
-  expect([...tab.keys()]).toEqual([GROUP_HANDOFF_KEY]);
-  expect(forgetRetiredHandoffs(() => storage)).toBe(false);
-  expect(
-    forgetRetiredHandoffs(() => {
-      throw new DOMException("refused", "SecurityError");
-    }),
-  ).toBe(false);
+  // Where 0.24.1 and earlier releases kept a reload's handoff, for a page
+  // to recognise and for purge() to remove.
+  expect(RETIRED_HANDOFF_KEYS).toEqual([
+    "p2party.groupReload.v1",
+    "p2party.groupReload.v2",
+    "p2party.groupReload.v3",
+    "p2party.roomReload.v1",
+  ]);
 });
 
 test("a room link opens on the origin's root or on the page an application names", () => {

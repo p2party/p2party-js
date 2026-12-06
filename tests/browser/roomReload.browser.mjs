@@ -96,7 +96,7 @@ async function settle(peer, count) {
   const stuck = await wait(
     peer,
     (count) =>
-      window.errors.some((e) => /restore your place/u.test(e)) ||
+      window.errors.includes("seat-lost") ||
       (window.current?.phase === "ready" &&
         window.current.canSend &&
         window.current.members.length === count &&
@@ -110,7 +110,7 @@ async function settle(peer, count) {
   );
   return peer.p.evaluate(
     (stuck) => ({
-      lost: stuck || window.errors.some((e) => /restore your place/u.test(e)),
+      lost: stuck || window.errors.includes("seat-lost"),
       stuck,
       errors: window.errors,
       steps: window.steps,

@@ -1,15 +1,15 @@
 /**
- * No dead ends, and no internal text: every failure a room shows has a
- * stable code with plain wording in one module, attempts that can succeed
- * are made again, and a final problem says so.
+ * No dead ends, and no wording: every failure a room reports is a stable
+ * code, and every step it reports is a code, for the page to word; no
+ * internal error's text reaches a page; attempts that can succeed are made
+ * again, and a final problem says so.
  */
 import { wasmBinary } from "./support/environment";
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import * as envelopes from "../src/groupEnvelopes";
 import {
-  connectionProblemWords,
-  describeProblem,
+  CONNECTION_PROBLEMS,
   DoorAbsent,
   DoorCoordinatorUnproven,
   DoorNotCurrent,
@@ -19,7 +19,9 @@ import {
   LinkTooOld,
   AdmissionEnded,
   problemOf,
-  roomStepWords,
+  retryHelps,
+  ROOM_STEP_CODES,
+  type RoomStepReport,
 } from "../src/connectionProblems";
 import { DoorKnockEnded } from "../src/doorSignaling";
 import { DoorSuiteUnknown } from "../src/rollingGroupRecords";
@@ -41,8 +43,14 @@ const sources = Object.fromEntries(
     .map((f) => [f, readFileSync(new URL(f, dir), "utf8")]),
 );
 
-describe("failures have stable codes and plain wording", () => {
-  test("an internal error's text never becomes the message", () => {
+/** What a page reads from a failure: its code and whether to try again. */
+const described = (error: unknown) => {
+  const problem = problemOf(error);
+  return { problem, retry: retryHelps(problem) };
+};
+
+describe("failures have stable codes and no wording", () => {
+  test("an internal error's text never becomes the code", () => {
     // What a phone showed verbatim on 5 December 2026.
     const internal = Object.assign(
       Error(
@@ -50,9 +58,8 @@ describe("failures have stable codes and plain wording", () => {
       ),
       { name: "PrototypeConfigError" },
     );
-    expect(describeProblem(internal)).toEqual({
+    expect(described(internal)).toEqual({
       problem: "introduction",
-      message: connectionProblemWords.introduction,
       retry: true,
     });
     for (const error of [
@@ -61,17 +68,14 @@ describe("failures have stable codes and plain wording", () => {
       new TypeError("undefined is not a function"),
       "a string",
       undefined,
-    ]) {
-      const { message } = describeProblem(error);
-      expect(Object.values<string>(connectionProblemWords)).toContain(message);
-      expect(message).not.toMatch(/blindRendezvous|webrtcProvider|undefined/u);
-    }
+    ])
+      expect(CONNECTION_PROBLEMS).toContain(problemOf(error));
     expect(problemOf(new DOMException("late", "TimeoutError"))).toBe("slow");
     expect(problemOf(Error("anything else"))).toBe("failed");
   });
 
   test("each door failure has its code, and says whether another try can help", () => {
-    const cases: [Error, string, boolean][] = [
+    const cases: [IntroductionError, string, boolean][] = [
       [new DoorAbsent(), "door-absent", true],
       [new DoorPinRefused(), "door-pin", false],
       [new DoorSquatted(), "door-squatted", false],
@@ -85,24 +89,34 @@ describe("failures have stable codes and plain wording", () => {
       [new IntroductionError("slow"), "slow", true],
     ];
     for (const [error, problem, retry] of cases) {
-      const words: string = connectionProblemWords[problem as "direct"];
-      expect(describeProblem(error)).toEqual({
+      expect(described(error)).toEqual({
         problem: problem as "direct",
-        message: words as never,
         retry,
       });
-      expect(error.message).toBe(words);
+      expect(error.problem).toBe(problem as "direct");
+      // A developer reads the code in the message; a page never shows it.
+      expect(error.message).toBe(`p2party room: ${problem}`);
     }
-    expect(connectionProblemWords["link-too-old"]).toBe(
-      "This link is too old for this room. Ask for a new link.",
-    );
+    // The final problems: another attempt cannot fix them.
+    expect(
+      CONNECTION_PROBLEMS.filter((problem) => !retryHelps(problem)),
+    ).toEqual([
+      "door-pin",
+      "door-squatted",
+      "door-unproven",
+      "door-stale",
+      "link-too-old",
+      "retired",
+      "expired",
+      "door-suite",
+    ]);
   });
 
-  test("the room hands a page codes from the one table, never an error's own text", () => {
+  test("the room hands a page codes, never words", () => {
     const transport = sources["dynamicGroupTransport.ts"];
-    // The transport's only way to tell the page: a code, worded there.
+    // The transport's only way to tell the page: a code.
     expect(transport).toContain(
-      "options.onError?.(connectionProblemWords[problem], problem);",
+      "const error = (problem: ConnectionProblem) => options.onError?.(problem);",
     );
     expect(transport.split("options.onError").length - 1).toBe(1);
     const told = [
@@ -113,16 +127,21 @@ describe("failures have stable codes and plain wording", () => {
       expect(argument).toMatch(
         /^(?:"[a-z-]+"|admissionRefusal \? problemOf\(admissionRefusal\) : "link")\)?$/u,
       );
-    // An introduction's failure reaches its page the same way.
-    const introduction = sources["groupIntroduction.ts"];
-    expect(introduction).toContain(
-      "options.onStep?.(connectionProblemWords[problem], problem);",
-    );
-    expect(introduction).not.toMatch(/onStep\?\.\([^;]*\.message/u);
     // Every code the transport names exists.
     for (const [, code] of transport.matchAll(/\n\s+error\("([a-z-]+)"\)/gu))
-      expect(Object.keys(connectionProblemWords)).toContain(code);
+      expect(CONNECTION_PROBLEMS).toContain(code as "link");
     expect(transport).not.toContain("cause.message");
+    // An introduction reports codes the same way.
+    const introduction = sources["groupIntroduction.ts"];
+    expect(introduction).toContain("options.onStep?.({ problem });");
+    expect(introduction).not.toMatch(/onStep\?\.\([^;]*\.message/u);
+    // Every step code a module reports exists.
+    for (const [file, source] of Object.entries(sources))
+      for (const [, code] of source.matchAll(/\bcode: "([a-z-]+)"/gu))
+        expect([file, ROOM_STEP_CODES]).toEqual([
+          file,
+          expect.arrayContaining([code as "done"]),
+        ]);
   });
 });
 
@@ -181,7 +200,7 @@ describe("no dead ends at the door", () => {
     room: Room,
     arrival: Awaited<ReturnType<Room["arrival"]>>,
     knocks: { count: number },
-    steps: [string, string | undefined][],
+    steps: [string, RoomStepReport | undefined][],
   ) =>
     enterThroughDoor({
       wasmBinary,
@@ -195,7 +214,7 @@ describe("no dead ends at the door", () => {
       patienceMs: 20_000,
       retryMs: 1,
       busyMs: 1,
-      onStep: (step, detail) => steps.push([step, detail]),
+      onStep: (step, report) => steps.push([step, report]),
     });
 
   test("an admission that fails is made again, and the page is told it is retrying", async () => {
@@ -209,18 +228,16 @@ describe("no dead ends at the door", () => {
       return accept(...args);
     };
     const knocks = { count: 0 };
-    const steps: [string, string | undefined][] = [];
+    const steps: [string, RoomStepReport | undefined][] = [];
     const entry = await enter(room, arrival, knocks, steps);
     expect(entry.origin).toBe(origin);
     expect(knocks.count).toBe(2);
     expect(room.view.members.length).toBe(2);
     const retrying = steps.filter(([step]) => step === "retrying");
     expect(retrying.length).toBe(1);
-    // Plain wording from the table, not the error that caused it.
-    expect(Object.values<string>(connectionProblemWords)).toContain(
-      retrying[0][1]!,
-    );
-    expect(retrying[0][1]).not.toContain("quorum");
+    // A code, not the error that caused it.
+    expect(retrying[0][1]).toEqual({ problem: "introduction-ended" });
+    expect(JSON.stringify(retrying)).not.toContain("quorum");
   }, 30_000);
 
   test("a problem another try cannot fix ends the entry at once, with its code", async () => {
@@ -231,51 +248,38 @@ describe("no dead ends at the door", () => {
     void real;
     room.fresh = async () => [];
     const knocks = { count: 0 };
-    const steps: [string, string | undefined][] = [];
+    const steps: [string, RoomStepReport | undefined][] = [];
     const failed = enter(room, arrival, knocks, steps);
     await expect(failed).rejects.toBeInstanceOf(IntroductionError);
     const error = await failed.catch((e: unknown) => e);
-    expect(describeProblem(error)).toEqual({
-      problem: "door-stale",
-      message: connectionProblemWords["door-stale"],
-      retry: false,
-    });
+    expect(described(error)).toEqual({ problem: "door-stale", retry: false });
     expect(knocks.count).toBe(1);
     expect(steps.some(([step]) => step === "retrying")).toBe(false);
   }, 30_000);
 
-  test("no phrase a page shows names the mechanism", () => {
-    const mechanism = /door|coordinator|operator|stun|turn/iu;
-    const shown = [
-      ...Object.values(connectionProblemWords),
-      ...Object.values(roomStepWords),
-      ...[
-        new DoorAbsent(),
-        new DoorPinRefused(),
-        new DoorSquatted(),
-        new DoorCoordinatorUnproven(),
-        new DoorNotCurrent(),
-        new LinkTooOld(),
-        new AdmissionEnded("link"),
-        new AdmissionEnded("retired"),
-        new AdmissionEnded("introduction-ended"),
-        new DoorSuiteUnknown(),
-        Error("door operator coordinator STUN TURN"),
-      ].map((error) => describeProblem(error).message),
-      ...(
-        ["absent", "refused", "busy", "busy-server", "done", "gone"] as const
-      ).map((reason) => new DoorKnockEnded(reason).message),
-    ];
-    for (const phrase of shown) expect(phrase).not.toMatch(mechanism);
-    expect(describeProblem(new DoorSuiteUnknown())).toEqual({
+  test("no module words what a page shows", () => {
+    expect(described(new DoorSuiteUnknown())).toEqual({
       problem: "door-suite",
-      message: connectionProblemWords["door-suite"],
       retry: false,
     });
-    // A step's words come from the table: no module words one itself.
+    expect(
+      (
+        ["absent", "refused", "busy", "busy-server", "done", "gone"] as const
+      ).map((reason) => new DoorKnockEnded(reason).code),
+    ).toEqual(["absent", "refused", "busy", "busy", "done", "interrupted"]);
+    // A step or a failure reaches a page as a code: no module passes a
+    // sentence to onStep, onProgress or onError.
     for (const [file, source] of Object.entries(sources))
-      for (const [call] of source.matchAll(/onStep\?\.\([^;]*?"[A-Z][^"]*"/gu))
+      for (const [call] of source.matchAll(
+        /\bon(?:Step|Progress|Error)\?\.\([^;]*?["`][A-Z][^"`]*["`]/gu,
+      ))
         throw new Error(`${file} words a step itself: ${call}`);
+    // And no wording table is left in the rooms.
+    for (const [file, source] of Object.entries(sources))
+      expect([file, source]).not.toEqual([
+        file,
+        expect.stringMatching(/connectionProblemWords|roomStepWords/u),
+      ]);
   });
 });
 
@@ -285,5 +289,5 @@ test("an admission that ends says so by name, with why", () => {
   expect(ended.name).toBe("AdmissionEnded");
   expect(ended.cause).toBe(closed);
   expect(ended).toBeInstanceOf(IntroductionError);
-  expect(describeProblem(ended).problem).toBe("link");
+  expect(problemOf(ended)).toBe("link");
 });

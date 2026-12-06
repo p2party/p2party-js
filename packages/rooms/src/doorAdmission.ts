@@ -75,11 +75,12 @@ import {
 } from "./linkDoor";
 import { ControlLane } from "./controlLane";
 import {
-  describeProblem,
   DoorAbsent,
   DoorPinRefused,
   DoorSquatted,
-  roomStepWords,
+  problemOf,
+  retryHelps,
+  type RoomStepReport,
 } from "./connectionProblems";
 import type { AdmissionDoor } from "./linkAdmission";
 import { OperatorRelay } from "./operatorRelay";
@@ -1097,12 +1098,14 @@ export type DoorArrival = DoorAddress & {
    * `retrying` (an attempt failed and another follows, with backoff),
    * `direct` (the operator refused this attempt a relay, `relay_busy`
    * included: it runs without one).
-   * `detail` is plain wording to show.
+   * `report` says why, in codes for the page to word: with `retrying`, the
+   * knock's end (`code`) or the attempt's `problem`; with `waiting`,
+   * `door-absent`; with `direct`, `no-relay-free` or `no-relay`.
    */
   onStep?(
     step:
       "finding" | "checking" | "confirming" | "waiting" | "retrying" | "direct",
-    detail?: string,
+    report?: RoomStepReport,
   ): void;
   /** For tests: open a door socket another way. */
   connect?(url: string, origin: string): Promise<DoorSignaling>;
@@ -1266,7 +1269,7 @@ export async function enterThroughDoor(
             // A failure another attempt cannot fix ends the entry. Anything
             // else (a link that did not open, a room that was busy, a holder
             // that went away) is tried again, like a busy door.
-            else if (!describeProblem(error).retry) throw error;
+            else if (!retryHelps(problemOf(error))) throw error;
             else ended = new DoorKnockEnded("gone");
             failure = error;
           } finally {
@@ -1287,15 +1290,15 @@ export async function enterThroughDoor(
           options.onStep?.(
             "retrying",
             failure instanceof DoorKnockEnded || !failure
-              ? ended.message
-              : describeProblem(failure).message,
+              ? { code: ended.code }
+              : { problem: problemOf(failure) },
           );
           await waitForService(wait, signal);
         }
       }
       if (Date.now() + (options.retryMs ?? 30_000) > until)
         throw new DoorAbsent();
-      options.onStep?.("waiting", new DoorAbsent().message);
+      options.onStep?.("waiting", { problem: new DoorAbsent().problem });
       await waitForService(options.retryMs ?? 30_000, signal);
     }
   }
@@ -1338,12 +1341,9 @@ async function knockOnce(
   // over the operator's relay, if it has one for an accepted arrival.
   const relay = door.relay
     ? await OperatorRelay.request(socket, origin, options.signal, (code) =>
-        options.onStep?.(
-          "direct",
-          code === "relay_busy"
-            ? roomStepWords["no-relay-free"]
-            : roomStepWords["no-relay"],
-        ),
+        options.onStep?.("direct", {
+          code: code === "relay_busy" ? "no-relay-free" : "no-relay",
+        }),
       )
     : undefined;
   let carrier: IntroductionCarrier | undefined;

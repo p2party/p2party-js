@@ -35,10 +35,13 @@ export const LOOKUP_DIRECTORY_KEY = "p2party.lookup-directory.v1";
 /** localStorage: the introduction operators a page chose. */
 export const INTRODUCTION_OPERATORS_KEY = "p2party.introduction-operators.v1";
 
-/** sessionStorage: where a page keeps its rooms across a reload. */
+/** sessionStorage: where a page keeps its rooms' snapshots across a reload
+ * (GroupReload `snapshot`), so that `purge()` removes them. The room never
+ * reads or writes it; p2party.com keeps its snapshots here, as 0.24.1 did. */
 export const GROUP_HANDOFF_KEY = "p2party.groupReload.v4";
 
-/** sessionStorage: where earlier releases kept a reload's handoff. */
+/** sessionStorage: where earlier releases kept a reload's handoff, which
+ * `purge()` removes too. */
 export const RETIRED_HANDOFF_KEYS = [
   "p2party.groupReload.v1",
   "p2party.groupReload.v2",

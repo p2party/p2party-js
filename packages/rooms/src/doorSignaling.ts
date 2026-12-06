@@ -24,7 +24,7 @@ import {
   type RelayReply,
 } from "@p2party/net";
 import { DOOR_PROTOCOL_VERSION } from "@p2party/protocol";
-import { roomStepWords } from "./connectionProblems";
+import type { RoomStepCode } from "./connectionProblems";
 export { DOOR_PROTOCOL_VERSION };
 /** Bytes one doorFrame may carry, decoded. */
 export const DOOR_FRAME_BYTES = 16 * 1024;
@@ -184,23 +184,24 @@ export class DoorClosedError extends Error {
 }
 /** The knock ended before its session did. */
 export class DoorKnockEnded extends Error {
+  /** Why, as a page words it: a server that was busy is `busy`, and a knock
+   * that ended without a reason is `interrupted`. */
+  readonly code: Extract<
+    RoomStepCode,
+    "absent" | "refused" | "busy" | "done" | "interrupted"
+  >;
   constructor(
     readonly reason: DoorEndReason | "absent" | "busy-server",
     readonly retryAfterSeconds?: number,
   ) {
-    super(
-      roomStepWords[
-        reason === "busy-server"
-          ? "busy"
-          : reason === "absent" ||
-              reason === "refused" ||
-              reason === "busy" ||
-              reason === "done"
-            ? reason
-            : "interrupted"
-      ],
-    );
+    super(`p2party door knock ended: ${reason}`);
     this.name = "DoorKnockEnded";
+    this.code =
+      reason === "busy-server"
+        ? "busy"
+        : reason === "gone"
+          ? "interrupted"
+          : reason;
   }
 }
 

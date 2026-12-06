@@ -11,14 +11,6 @@ import { activateHosted } from "./hostedBlindChat";
 import { discoveryProblem, IntroductionError } from "./connectionProblems";
 import { roomCryptoEnabled } from "./cryptoPolicy";
 import { DEFAULT_STUN_URLS, iceConfig } from "./defaults";
-const introductionProgress: Record<Exclude<Stage, "authenticated">, string> = {
-  discovery: "Looking for the other browser. Keep both tabs open…",
-  identity: "Found the other browser. Checking the invitation…",
-  exchange: "Invitation verified. Exchanging connection details…",
-  route: "Opening the direct connection between your browsers…",
-  certificate: "Direct connection open. Checking its certificate…",
-  handshake: "Certificate verified. Setting up encryption…",
-};
 type Options = {
   invite: BlindChatInvite;
   /** The introduction module, when its loading began earlier (a room's
@@ -36,7 +28,9 @@ type Options = {
   filterLookup?: (urls: readonly string[]) => string[];
   signal: AbortSignal;
   onAdmission?: (end: number) => void;
-  onProgress?: (message: string) => void;
+  /** The introduction's stage, for the page to word; `authenticated` is
+   * not reported, since the call then returns. */
+  onProgress?: (stage: Exclude<Stage, "authenticated">) => void;
   onIntroductionEnd?: (connected: boolean) => void;
 };
 
@@ -119,7 +113,7 @@ export async function connectBlindPeer(options: Options): Promise<BrowserPeer> {
         if (!signal.aborted && next === "authenticated")
           report.record("session-ready");
         if (!signal.aborted && next !== "authenticated")
-          options.onProgress?.(introductionProgress[next]);
+          options.onProgress?.(next);
       },
     });
     const connected = peer;

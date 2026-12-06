@@ -91,19 +91,19 @@ export function canonicalIp(value: string): string | undefined {
  * Whether a link that may not use a relay runs through one, from its
  * selected pair. Each rule alone makes it relayed:
  * - a relayed candidate at either end;
- * - a remote address among the operators' relay addresses this browser
- *   knows (canonicalIp), whatever type the peer claimed for it;
- * - a peer-reflexive remote the peer never named (`signalled`): that is how
- *   a peer that reaches this browser from a relay without naming it shows.
- * A browser cannot tell a relay's address from any other it does not know:
- * a peer that names its allocation's address as a host or server-reflexive
- * candidate passes unless that address is known. Addresses are compared
- * here and never reported.
+ * - a remote address the browser shows that is among the operators' relay
+ *   addresses this browser knows (canonicalIp), whatever type the peer
+ *   claimed for it.
+ * A peer-reflexive remote passes: Chromium shows no address for one, and a
+ * member on the same network (mDNS names) or behind an endpoint-dependent
+ * NAT reaches this browser just so. A peer this browser links to directly
+ * learns its address anyway, so routing through a relay shows the operator
+ * nothing that peer could not report. Addresses are compared here and never
+ * reported.
  */
 export function throughRelay(
   stats: RTCStatsReport,
   relayAddresses: ReadonlySet<string>,
-  signalled: ReadonlySet<string>,
 ): boolean | undefined {
   try {
     const selected = selectedPairRow(stats);
@@ -114,10 +114,7 @@ export function throughRelay(
       return true;
     const raw: unknown = remote.address ?? remote.ip;
     const address = typeof raw === "string" ? canonicalIp(raw) : undefined;
-    return (
-      (!!address && relayAddresses.has(address)) ||
-      (remote.candidateType === "prflx" && !(address && signalled.has(address)))
-    );
+    return !!address && relayAddresses.has(address);
   } catch {
     return undefined;
   }

@@ -414,6 +414,10 @@ export class DynamicGroupLink {
   get ended() {
     return this.stopped.signal.aborted;
   }
+  /** Why the link was closed (an Error carrying `close`'s reason). */
+  get endReason(): unknown {
+    return this.stopped.signal.reason;
+  }
   /** Whether this link may run through an operator's relay. */
   get relayAllowed() {
     return this.path.allowRelay === true;
@@ -422,17 +426,15 @@ export class DynamicGroupLink {
    * Whether the connection's selected path runs through a relay; undefined
    * while the browser reports none. Without `relayAddresses`, by candidate
    * types only (the link a door's relay is allowed on). With them, the
-   * check for a link that may not use a relay (throughRelay): a peer can
-   * reach this browser from an operator's relay without offering a relay
-   * candidate, and the browser then learns the relay's address as a
-   * peer-reflexive one.
+   * check for a link that may not use a relay (throughRelay): a relayed
+   * candidate, or a remote address the browser shows that is a known
+   * relay's, whatever type the peer claimed for it.
    */
   async relayed(
     relayAddresses?: ReadonlySet<string>,
   ): Promise<boolean | undefined> {
     const stats = await this.link.pc.getStats();
-    if (relayAddresses)
-      return throughRelay(stats, relayAddresses, this.link.signalled);
+    if (relayAddresses) return throughRelay(stats, relayAddresses);
     const pair = selectedIcePair(stats);
     return pair && (pair.localType === "relay" || pair.remoteType === "relay");
   }

@@ -7,18 +7,17 @@
  *     bun --no-env-file tests/browser/roomMdns.browser.mjs
  *
  * The relay check (iceObservation.ts throughRelay) runs on every link that
- * may not use a relay, at once and then after 5, 15 and 35 s. Its
- * peer-reflexive rule calls a link relayed when the other end reaches this
- * browser from an address it never named; Chromium shows no address for a
- * peer-reflexive remote at all. Here the member's checks reach the
- * coordinator before the coordinator has the member's candidates, which
- * the member named by mDNS name: the coordinator's selected remote is
- * peer-reflexive. Measured, where both ends resolve the other's names
- * (`resolved`) and where only the member does (`one-way`): whether the link
- * came up and stayed, and each end's selected pair as it connected.
- * MDNS_RUNS (default 3) repeats each. This is a measurement: it reports and
- * does not assert, while the rule's answer for this case is open.
+ * may not use a relay, at once and then after 5, 15 and 35 s. Here the
+ * member's checks reach the coordinator before the coordinator has the
+ * member's candidates, which the member named by mDNS name: the
+ * coordinator's selected remote is peer-reflexive, and Chromium shows no
+ * address for it. The check accepts it (0.24.0-room.7; before, it closed
+ * every such link). Where both ends resolve the other's names (`resolved`)
+ * and where only the member does (`one-way`), the member is admitted, the
+ * link stays up past every check, and the report gives each end's selected
+ * pair as it connected. MDNS_RUNS (default 3) repeats each.
  */
+import assert from "node:assert/strict";
 import process from "node:process";
 import { invite, openHarness, ready } from "./roomHarness.mjs";
 
@@ -81,6 +80,12 @@ try {
       console.error(JSON.stringify(result));
     }
   console.log(JSON.stringify(report, null, 2));
+  for (const result of report) {
+    const label = `${result.mode} #${String(result.run)}`;
+    assert.equal(result.invited, "admitted", label);
+    assert.ok(result.readyMs !== null, label + ": the link never came up");
+    assert.equal(result.drops, 0, label + ": the link dropped");
+  }
 } finally {
   await harness.close();
 }

@@ -17,6 +17,7 @@ import {
   DoorSquatted,
   IntroductionError,
   LinkTooOld,
+  AdmissionEnded,
   problemOf,
   roomStepWords,
 } from "../../src/room/connectionProblems";
@@ -77,6 +78,9 @@ describe("failures have stable codes and plain wording", () => {
       [new DoorCoordinatorUnproven(), "door-unproven", false],
       [new DoorNotCurrent(), "door-stale", false],
       [new LinkTooOld(), "link-too-old", false],
+      [new AdmissionEnded("link", Error("closed")), "link", true],
+      [new AdmissionEnded("retired"), "retired", false],
+      [new AdmissionEnded("introduction-ended"), "introduction-ended", true],
       [new IntroductionError("direct"), "direct", true],
       [new IntroductionError("slow"), "slow", true],
     ];
@@ -255,6 +259,9 @@ describe("no dead ends at the door", () => {
         new DoorCoordinatorUnproven(),
         new DoorNotCurrent(),
         new LinkTooOld(),
+        new AdmissionEnded("link"),
+        new AdmissionEnded("retired"),
+        new AdmissionEnded("introduction-ended"),
         new DoorSuiteUnknown(),
         Error("door operator coordinator STUN TURN"),
       ].map((error) => describeProblem(error).message),
@@ -273,4 +280,13 @@ describe("no dead ends at the door", () => {
       for (const [call] of source.matchAll(/onStep\?\.\([^;]*?"[A-Z][^"]*"/gu))
         throw new Error(`${file} words a step itself: ${call}`);
   });
+});
+
+test("an admission that ends says so by name, with why", () => {
+  const closed = Error("The link ran through an operator's relay.");
+  const ended = new AdmissionEnded("link", closed);
+  expect(ended.name).toBe("AdmissionEnded");
+  expect(ended.cause).toBe(closed);
+  expect(ended).toBeInstanceOf(IntroductionError);
+  expect(describeProblem(ended).problem).toBe("link");
 });

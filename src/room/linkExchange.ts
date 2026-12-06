@@ -24,7 +24,11 @@
  * newcomer that typed words knows no coordinator: the door's holder names
  * one in its signed hello (doorAdmission.ts).
  */
-import { DoorCoordinatorUnproven, LinkTooOld } from "./connectionProblems";
+import {
+  AdmissionEnded,
+  DoorCoordinatorUnproven,
+  LinkTooOld,
+} from "./connectionProblems";
 import type { DynamicGroup, DynamicGroupInvite } from "./dynamicGroupTransport";
 import {
   verifySuccessorProof,
@@ -455,7 +459,10 @@ async function answer(
           await remote?.(told.ice).catch(() => {});
         else if (told.joined === true) return true;
         else if (typeof told.refused === "string") {
-          refused = Error(told.refused);
+          refused = new AdmissionEnded(
+            "introduction-ended",
+            Error(told.refused),
+          );
           break;
         }
       }

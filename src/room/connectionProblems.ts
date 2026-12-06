@@ -122,6 +122,20 @@ export class DoorNotCurrent extends IntroductionError {
   }
 }
 
+/** The room did not seat this browser: its link to the coordinator ended
+ * first (`link`; the cause is why the link closed), the room removed it
+ * (`retired`), or the coordinator said it did not admit it, or the wait
+ * was for an invitation this room no longer holds (`introduction-ended`). */
+export class AdmissionEnded extends IntroductionError {
+  constructor(
+    problem: "link" | "retired" | "introduction-ended",
+    cause?: unknown,
+  ) {
+    super(problem, cause);
+    this.name = "AdmissionEnded";
+  }
+}
+
 /** Problems another attempt cannot fix: the page shows them and stops. */
 const FINAL: ReadonlySet<ConnectionProblem> = new Set([
   "door-pin",

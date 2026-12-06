@@ -118,6 +118,7 @@ import {
 } from "./linkAdmission";
 import { sameMember as same } from "./rollingGroupRecords";
 import {
+  AdmissionEnded,
   connectionProblemWords,
   problemOf,
   type ConnectionProblem,
@@ -706,6 +707,8 @@ export async function createDynamicGroup(
     leaveToken = "";
   let closed = false,
     joinFailed = false,
+    // Why this browser's own admission ended, for waitForAdmission.
+    joinEnd: AdmissionEnded | undefined,
     firstChat = saved?.firstChatPending ?? (!saved || saved.sequence === "0"),
     sendingFile = false,
     fileWaiting: string[] = [],
@@ -2157,6 +2160,7 @@ export async function createDynamicGroup(
       !localMember()
     ) {
       joinFailed = true;
+      joinEnd = new AdmissionEnded("link", edge.endReason);
       clearTimeout(admissionTimer);
       // This browser's own refusal of the room says why; otherwise the link
       // to the coordinator dropped before the room admitted it.
@@ -3183,6 +3187,10 @@ export async function createDynamicGroup(
       !verified.paused?.some((m) => m.identity === self)
     ) {
       joinFailed = true;
+      joinEnd = new AdmissionEnded(
+        "retired",
+        Error("The certified chain no longer seats this browser."),
+      );
       retireFiles();
       if (leaveToken) leaveConfirmed.resolve();
       else error("retired");
@@ -4983,18 +4991,31 @@ export async function createDynamicGroup(
           invite.groupId !== groupId ||
           (view && view.anchor !== invite.anchor)
         )
-          throw Error("The admission belongs to another group.");
+          throw new AdmissionEnded(
+            "introduction-ended",
+            Error("The admission belongs to another group."),
+          );
         if (admittedInviteId === invite.id && localMember()) return;
         // This browser's own refusal of the room is the reason to report,
         // ahead of whatever ended the wait.
         if (admissionRefusal) throw admissionRefusal;
         active.throwIfAborted();
-        if (joinFailed) throw Error("The room did not admit this browser.");
+        if (joinFailed)
+          throw (
+            joinEnd ??
+            new AdmissionEnded(
+              "link",
+              Error("The room did not admit this browser."),
+            )
+          );
         if (
           guestInvite?.id !== invite.id ||
           guestInvite.anchor !== invite.anchor
         )
-          throw Error("This invitation has no verified membership.");
+          throw new AdmissionEnded(
+            "introduction-ended",
+            Error("This invitation has no verified membership."),
+          );
         await until(connectivity.promise, active);
       }
     },

@@ -3,7 +3,7 @@ import {
   MAX_SESSION_HANDSHAKE_FRAME_BYTES,
   readSigningIdentityId,
 } from "../session";
-import { canonicalIp, type P2PartySession } from "../session";
+import { type P2PartySession } from "../session";
 import { iceConfig } from "./defaults";
 import {
   VOLUNTEER_DEFAULT_BYTES,
@@ -233,21 +233,8 @@ export class VolunteerLink {
   private remoteSet = false;
   private remoteCount = 0;
   private readonly allowRelay: boolean;
-  // The addresses of the candidates the other end named and this end took,
-  // in canonical form (canonicalIp).
-  private readonly remoteAddresses = new Set<string>();
   get disconnectedSince() {
     return this.interruption;
-  }
-  /** The other end's candidate addresses this end was told of. */
-  get signalled(): ReadonlySet<string> {
-    return this.remoteAddresses;
-  }
-  private told(candidate: string) {
-    const address = canonicalIp(
-      candidate.replace(/^a=/u, "").split(" ")[4] ?? "",
-    );
-    if (address) this.remoteAddresses.add(address);
   }
   constructor(options: LinkOptions) {
     this.allowRelay = options.allowRelay === true;
@@ -435,7 +422,6 @@ export class VolunteerLink {
         throw new Error("The peer sent too many connection candidates.");
       // A direct link leaves a relay candidate unused.
       if (!this.allowRelay && hasRelayCandidate(candidate)) return;
-      this.told(candidate);
     }
     if (!this.remoteSet) this.early.push(candidate);
     else await this.apply(candidate);
@@ -457,8 +443,6 @@ export class VolunteerLink {
     if (pinned && actual !== pinned)
       throw new Error("The direct certificate differs from your contact card.");
     await until(this.pc.setRemoteDescription(description), signal);
-    for (const line of description.sdp.split(/\r?\n/u))
-      if (line.startsWith("a=candidate:")) this.told(line);
     this.remoteSet = true;
     for (const candidate of this.early.splice(0)) await this.apply(candidate);
   }

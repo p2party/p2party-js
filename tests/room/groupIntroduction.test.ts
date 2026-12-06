@@ -94,7 +94,7 @@ test("a missed window counts once and the slow-link threshold is strictly over 2
   expect(discoveryProblem(3, 1)).toBe("slow");
 });
 
-test("a failed direct path stops the current introduction after one guest reservation", async () => {
+test("a failed direct path stops the current introduction after one guest reservation; each side scouts its candidates first", async () => {
   const entry = newGroupEntry("a".repeat(32), "b".repeat(64), false);
   entry.authority = { anchor: "", parent: "", verifier: "" };
   const entered: string[] = [];
@@ -102,9 +102,14 @@ test("a failed direct path stops the current introduction after one guest reserv
     activeIntroduction: () => ({ entry }),
     cancelInvite: () => {},
     enteredThrough: (origin: string) => entered.push(origin),
+    scout: () => scouts.push(connections.length),
   } as unknown as DynamicGroup;
   const seats = { host: checkoutKey(), guest: checkoutKey() };
   const paths: string[] = [];
+  // When each side looked at its own candidates: the number of
+  // introductions begun by then.
+  const scouts: number[] = [];
+  const connections: unknown[] = [];
   const gateway = spyOn(globalThis, "fetch").mockImplementation((async (
     url: RequestInfo | URL,
   ) => {
@@ -115,8 +120,11 @@ test("a failed direct path stops the current introduction after one guest reserv
     if (path === "/service/pending") return Response.json(seats);
     throw new Error("Unexpected request");
   }) as unknown as typeof globalThis.fetch);
-  const direct = spyOn(connection, "connectBlindPeer").mockRejectedValue(
-    new IntroductionError("direct"),
+  const direct = spyOn(connection, "connectBlindPeer").mockImplementation(
+    (options) => {
+      connections.push(options);
+      return Promise.reject(new IntroductionError("direct"));
+    },
   );
   try {
     const options = {
@@ -133,6 +141,9 @@ test("a failed direct path stops the current introduction after one guest reserv
     ).rejects.toBeInstanceOf(IntroductionError);
     expect(direct).toHaveBeenCalledTimes(2);
     expect(paths).toEqual(["/service/reserve", "/service/pending"]);
+    // The guest, having claimed, and the member, having found the opening,
+    // each looked at its candidates before the two browsers met.
+    expect(scouts).toEqual([0, 1]);
     // R1 (D26): the guest and the member serving the link each reached the
     // stores of the link's operator, so each counts that operator as
     // contacted. A member carried back by the others reached none.
@@ -155,6 +166,7 @@ test("a guest's introduction module loads while its reservation solves the admis
     activeIntroduction: () => ({ entry }),
     cancelInvite: () => {},
     enteredThrough: () => {},
+    scout: () => {},
   } as unknown as DynamicGroup;
   const seats = { host: checkoutKey(), guest: checkoutKey() };
   const order: string[] = [];

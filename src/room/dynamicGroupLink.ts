@@ -40,6 +40,46 @@ import { selectedIcePair, throughRelay } from "../session";
 const encoder = new TextEncoder();
 /** How long a link that looks at its own candidates first waits for them. */
 const SCOUT_MS = 1500;
+/**
+ * How long what a scout saw of this browser's candidates holds for a link
+ * made after it. An introduction starts one (DynamicGroup `scout`), so that
+ * the invitation link made once the two browsers have met need not wait for
+ * one of its own. 30 s covers a private introduction on a phone (11 to 14 s
+ * on the owner's iPhone on 5G, docs/one-room.md) with room to spare, and
+ * keeps short the time in which the browser may have changed networks
+ * since (a phone leaving Wi-Fi): a link made later looks again.
+ */
+export const SCOUT_FRESH_MS = 30_000;
+/** Whether a link needs an address lookup, from what this browser's own
+ * candidates showed: none, or no public address among them. */
+const needsLookup = (local?: VolunteerDescription) =>
+  !local || needsPublicCandidate(local.sdp);
+/**
+ * Look at this browser's own candidates on a connection made for that alone
+ * and closed after, to which no remote description is ever applied: whether
+ * a link needs an address lookup.
+ */
+export async function scoutCandidates(
+  certificate: RTCCertificate,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const scout = new VolunteerLink({
+    certificate,
+    initiator: true,
+    onRecord: () => {},
+    onFailure: () => {},
+  });
+  try {
+    return needsLookup(
+      await scout.local("offer", signal, SCOUT_MS).catch(() => {
+        signal.throwIfAborted();
+        return undefined;
+      }),
+    );
+  } finally {
+    scout.close();
+  }
+}
 export type { DynamicFrame } from "./dynamicGroupWire";
 
 type Runtime = {
@@ -52,6 +92,9 @@ type Runtime = {
   anchor: string;
   useStun: boolean | "auto";
   lookupUrls: string[];
+  /** With `useStun: "auto"`: what a scout begun earlier saw, while it holds
+   * (SCOUT_FRESH_MS), or undefined. */
+  scouted?: () => boolean | undefined;
 };
 /** How one link may use an operator's relay: only a link between a
  * member that entered through an operator's door and the coordinator that
@@ -77,7 +120,11 @@ export class DynamicGroupLink {
   >();
   private txSequence = 0;
   private rxSequence = 0;
-  private readonly scout?: AbortController;
+  /** With `useStun: "auto"` and no scout's word: this link looks at its
+   * own candidates first. */
+  private readonly auto: boolean;
+  /** An answerer's look at its candidates (scoutCandidates). */
+  private readonly scouting?: Promise<boolean>;
   private readonly stopped = new AbortController();
   private sampleAuthenticatedPair?: () => Promise<void>;
   private session?: P2PartySession;
@@ -116,21 +163,16 @@ export class DynamicGroupLink {
     },
     private readonly path: LinkPath = {},
   ) {
-    // Automatic answering uses a local-only offer to inspect candidates.
-    // No remote description is ever applied to this discovery connection.
-    if (!offerer && runtime.useStun === "auto")
-      this.scout = new AbortController();
-    this.link = this.makeLink(
-      runtime.useStun === true,
-      offerer || runtime.useStun === "auto",
-      this.scout,
-    );
+    const scouted =
+      runtime.useStun === "auto" ? runtime.scouted?.() : undefined;
+    this.auto = runtime.useStun === "auto" && scouted === undefined;
+    if (!offerer && this.auto) {
+      this.scouting = scoutCandidates(runtime.certificate, this.stopped.signal);
+      this.scouting.catch(() => {});
+    }
+    this.link = this.makeLink(runtime.useStun === true || scouted === true);
   }
-  private makeLink(
-    useStun: boolean,
-    initiator = this.offerer,
-    scout?: AbortController,
-  ) {
+  private makeLink(useStun: boolean) {
     const link = new VolunteerLink({
       label: "p2party-incremental-group-v" + ROLLING_VERSION,
       useStun,
@@ -138,7 +180,7 @@ export class DynamicGroupLink {
       certificate: this.runtime.certificate,
       allowRelay: this.path.allowRelay,
       relayServers: this.path.relay,
-      initiator,
+      initiator: this.offerer,
       onRecord: (record) => {
         if (record[0] === GROUP_WIRE_CREDIT) {
           if (!this.ready || record.length !== 5)
@@ -159,9 +201,9 @@ export class DynamicGroupLink {
         this.inbox.push(record);
       },
       disconnectGraceMs: () => this.callbacks.disconnectGraceMs(this),
-      onFailure: (why) => (scout ? scout.abort(Error(why)) : this.close(why)),
+      onFailure: (why) => this.close(why),
     });
-    if (!scout && !this.report.signal.aborted) {
+    if (!this.report.signal.aborted) {
       this.sampleAuthenticatedPair = this.runtime.sdk.observeIceConnection(
         link.pc,
         ({ stage, detail }) => this.report.update(stage, detail),
@@ -179,10 +221,10 @@ export class DynamicGroupLink {
     const signal = this.stopped.signal;
     // Applying a remote offer starts ICE connectivity checks. A nominated
     // path and its DTLS handshake must stay on the PC that generated the answer.
-    if (type === "answer" || this.runtime.useStun !== "auto")
+    if (type === "answer" || !this.auto)
       return this.link.local(type, signal, gatherMs);
     const local = await this.localCandidates();
-    if (local && !needsPublicCandidate(local.sdp)) return local;
+    if (!needsLookup(local)) return local!;
     this.link.close();
     this.link = this.makeLink(true);
     return this.link.local(type, signal, gatherMs);
@@ -200,11 +242,9 @@ export class DynamicGroupLink {
     this.early.push(candidate);
   }
   /** Looking at this browser's own candidates decides whether a link needs
-   * an address lookup: a description made for that waits for them. */
+   * an address lookup: an offer made for that waits for them. */
   private async localCandidates() {
-    const signal = this.scout
-      ? AbortSignal.any([this.stopped.signal, this.scout.signal])
-      : this.stopped.signal;
+    const signal = this.stopped.signal;
     try {
       return await this.link.local("offer", signal, SCOUT_MS);
     } catch (error) {
@@ -219,16 +259,17 @@ export class DynamicGroupLink {
   ) {
     if (this.peer)
       throw new Error("A description was already applied to this link.");
-    if (type === "offer" && !this.offerer && this.runtime.useStun === "auto") {
+    if (type === "offer" && this.scouting) {
       if (fingerprint(description, type) !== contact.fingerprint)
         throw new Error(
           "The direct certificate differs from your contact card.",
         );
-      const local = await this.localCandidates().finally(() =>
-        this.link.close(),
-      );
+      const lookup = await this.scouting;
       this.stopped.signal.throwIfAborted();
-      this.link = this.makeLink(!local || needsPublicCandidate(local.sdp));
+      if (lookup) {
+        this.link.close();
+        this.link = this.makeLink(true);
+      }
     }
     await this.link.remote(
       description,

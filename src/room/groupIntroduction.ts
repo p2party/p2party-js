@@ -676,6 +676,9 @@ export async function meetGroup({
   // reservation may first solve the operator's admission work.
   const loading = roomBlindRendezvous().load();
   loading.catch(() => {});
+  // The member found its opening, the guest claimed it: each looks at its
+  // own candidates while they meet, for the link that follows.
+  group.scout();
   let seat: string | undefined;
   const service = entry.service;
   const pair = service?.kind === "operators" ? service.operators : undefined;

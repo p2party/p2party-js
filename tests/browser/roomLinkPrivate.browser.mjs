@@ -22,6 +22,11 @@
  * limit before it said "joined" or served anyone else, and the guest
  * waited 3 s more for the word and knocked as well).
  *
+ * Every page looks at its candidates only where the site does
+ * (`useStun: "auto"`), and does so while the browsers meet: after its
+ * introduction each side makes one connection, the room's link (before
+ * 0.24.0-room.8, a scout's and then the link's, one after the other).
+ *
  * LINK_RUNS (default 1) repeats the whole case.
  */
 import assert from "node:assert/strict";
@@ -51,11 +56,25 @@ const harness = await openHarness({ stores });
 const wait = (peer, predicate, arg, timeout = 60_000) =>
   peer.p.waitForFunction(predicate, arg, { timeout });
 
+/** The connections a page made since its latest introduction ended. */
+const madeSinceIntroduction = (peer) =>
+  peer.p.evaluate(() => {
+    const ended = window.steps
+      .filter(([, , detail]) =>
+        String(detail).startsWith("Secure connection ready"),
+      )
+      .at(-1)?.[1];
+    return ended === undefined
+      ? undefined
+      : window.made.filter((at) => at >= ended).length;
+  });
+
 /** A guest that opens the link; resolves once it is in, with its timeline. */
 async function guest(id, hash, name) {
   const peer = await harness.newPeer(id, name, false, true, {
     door,
     link: { hash, groupId: id },
+    useStun: "auto",
   });
   await wait(peer, () => window.entry || window.entryError, undefined, 90_000);
   const result = await peer.p.evaluate(() => ({
@@ -70,6 +89,7 @@ async function guest(id, hash, name) {
   const start = result.steps[0]?.[1] ?? 0;
   return {
     peer,
+    made: await madeSinceIntroduction(peer),
     path: result.path,
     admittedMs: result.at - start,
     steps: result.steps.map(
@@ -82,7 +102,10 @@ async function guest(id, hash, name) {
 
 async function run() {
   const id = crypto.randomUUID().replaceAll("-", "");
-  const host = await harness.newPeer(id, "Host", true, true, { door });
+  const host = await harness.newPeer(id, "Host", true, true, {
+    door,
+    useStun: "auto",
+  });
   const link = await host.p.evaluate(() => window.hostLink());
   await wait(host, () => window.current?.linkDoor?.holding === true);
   const hash = new URL(link).hash;
@@ -95,6 +118,9 @@ async function run() {
     "the first guest knocked: " + JSON.stringify(first),
   );
   await ready([host, first.peer]);
+  // Each side looked at its candidates while they met.
+  const made = { guest: first.made, host: await madeSinceIntroduction(host) };
+  assert.deepEqual(made, { guest: 1, host: 1 });
   // A room of two: the coordinator's standby is the guest, and ready.
   const standby = Date.now();
   await wait(
@@ -123,6 +149,7 @@ async function run() {
     [host, first.peer, second.peer].map((peer) => peer.context.close()),
   );
   return {
+    madeAfterIntroduction: made,
     firstAdmittedMs: first.admittedMs,
     standbyAfterReadyMs: standbyMs,
     secondAdmittedMs: second.admittedMs,

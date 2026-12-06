@@ -169,6 +169,7 @@ test("a selected-operator join can lose its carrier after it answered and must v
       answerInvite: async () => reply,
       trickle: () => undefined,
       enteredThrough: () => {},
+      scout: () => {},
       waitForAdmission: async (
         request: DynamicGroupInvite,
         signal: AbortSignal,

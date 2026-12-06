@@ -456,9 +456,11 @@ async function start(a) {
     };
   };
   // Each peer connection's ICE servers, every description and candidate the
-  // page applies, and the descriptions it makes (R1 and R2 checks).
+  // page applies, and the descriptions it makes (R1 and R2 checks); when
+  // each connection was made (`made`).
   const Native = window.RTCPeerConnection;
   window.pcs = [];
+  window.made = [];
   window.iceServers = [];
   window.applied = [];
   window.local = [];
@@ -469,6 +471,7 @@ async function start(a) {
         (config?.iceServers ?? []).flatMap((s) => [s.urls].flat()),
       );
       window.pcs.push(this);
+      window.made.push(Math.round(performance.now()));
       this.addEventListener("connectionstatechange", () => {
         if (this.connectionState === "connected")
           window.steps.push(["link", Math.round(performance.now())]);

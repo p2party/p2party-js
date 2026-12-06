@@ -69,6 +69,8 @@ import {
 } from "./roomFiles";
 import {
   DynamicGroupLink,
+  SCOUT_FRESH_MS,
+  scoutCandidates,
   type DynamicFrame,
   type LinkPath,
 } from "./dynamicGroupLink";
@@ -421,6 +423,10 @@ export type DynamicGroup = {
   /** R1: the lookup servers of a list this room may use. Every ICE
    * configuration the room or its introductions build goes through it. */
   filterLookup(urls: readonly string[]): string[];
+  /** An introduction begins: with `useStun: "auto"`, look at this
+   * browser's own candidates now, while the two browsers meet, so that the
+   * invitation link made after need not (SCOUT_FRESH_MS). */
+  scout(): void;
   groupId: string;
   invitationOrigin(): { anchor: string; head: string } | undefined;
   signInvitationLookup(entry: GroupEntry): Promise<void>;
@@ -857,6 +863,9 @@ export async function createDynamicGroup(
   let tipTimer: ReturnType<typeof setTimeout> | undefined;
   let epoch = new AbortController();
   const lifetime = new AbortController();
+  // What the latest scout saw of this browser's candidates, and since when
+  // (`scout`); `lookup` is unset while it looks.
+  let scouted: { at: number; lookup?: boolean } | undefined;
   let connectivity = deferred<void>();
   // Resolved whenever another member's prekeys arrive.
   let stock = deferred<void>();
@@ -2286,6 +2295,10 @@ export async function createDynamicGroup(
         anchor,
         useStun: ice,
         lookupUrls: iceUrls(),
+        scouted: () =>
+          scouted && performance.now() - scouted.at < SCOUT_FRESH_MS
+            ? scouted.lookup
+            : undefined,
       },
       offerer,
       {
@@ -5496,6 +5509,25 @@ export async function createDynamicGroup(
     },
     enteredThrough(origin) {
       if (contactedOperator(origin)) changed();
+    },
+    scout() {
+      if (
+        options.useStun !== "auto" ||
+        closed ||
+        (scouted && performance.now() - scouted.at < SCOUT_FRESH_MS)
+      )
+        return;
+      const mine: { at: number; lookup?: boolean } = { at: performance.now() };
+      scouted = mine;
+      scoutCandidates(certificate, lifetime.signal).then(
+        (lookup) => {
+          mine.at = performance.now();
+          mine.lookup = lookup;
+        },
+        () => {
+          if (scouted === mine) scouted = undefined;
+        },
+      );
     },
     async acceptAnswer(reply, trusted, returning = false) {
       live();

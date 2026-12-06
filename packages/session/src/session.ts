@@ -1,4 +1,9 @@
-import { messageKemWorkerBytes, bytesEqual, joinBytes } from "@p2party/crypto";
+import {
+  messageKemWorkerBytes,
+  bytesEqual,
+  joinBytes,
+  sha512,
+} from "@p2party/crypto";
 import { libcrypto } from "@p2party/crypto";
 import {
   openConfirmedMessageChannel,
@@ -350,11 +355,6 @@ const requireSafeUint = (value: number, name: string): void => {
   )
     throw new RangeError(`${name} must be a non-negative safe integer`);
 };
-
-const sha512 = async (value: Uint8Array): Promise<Uint8Array> =>
-  new Uint8Array(
-    await globalThis.crypto.subtle.digest("SHA-512", value.slice().buffer),
-  );
 
 /**
  * The session's cryptography module: built from `wasmBinary` when given (and

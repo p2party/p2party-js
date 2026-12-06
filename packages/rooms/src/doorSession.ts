@@ -21,6 +21,7 @@
  *   successor's proof. The server sees the count, sizes and timing of both,
  *   never their content.
  */
+import { joinBytes, sha512 } from "@p2party/crypto";
 import { WIRE_CHUNK_FRAME_LEN } from "@p2party/protocol";
 import { createSession, generateSessionIdentity } from "@p2party/session";
 import type { P2PartySession } from "@p2party/session";
@@ -130,16 +131,6 @@ class DoorPipe {
   }
 }
 
-/** SHA-512 of the parts in order, joined by the platform's Blob. None is
- * backed by shared memory. */
-const sha512 = async (...parts: Uint8Array[]) =>
-  new Uint8Array(
-    await crypto.subtle.digest(
-      "SHA-512",
-      await new Blob(parts as Uint8Array<ArrayBuffer>[]).arrayBuffer(),
-    ),
-  );
-
 /** The `channelId` of a door session. */
 export const doorChannelId = (
   origin: string,
@@ -235,10 +226,12 @@ export async function openDoorSession(
     const arrivalKey = arrival ? identity.ed25519PublicKey : peerIdentity;
     const holderKey = arrival ? peerIdentity : identity.ed25519PublicKey;
     const binding = await sha512(
-      utf8.encode("p2party/door-hello/v1\0"),
-      channelId,
-      arrivalKey,
-      holderKey,
+      joinBytes(
+        utf8.encode("p2party/door-hello/v1\0"),
+        channelId,
+        arrivalKey,
+        holderKey,
+      ),
     );
     const live = session;
     const frameLength = WIRE_CHUNK_FRAME_LEN;

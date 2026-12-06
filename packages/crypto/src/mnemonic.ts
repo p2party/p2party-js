@@ -1,6 +1,7 @@
 import { keyPairFromSeed } from "./ed25519";
 import memory from "./memory";
-import { fillRandomBytesInto, secureRandomUint32 } from "./random";
+import { fillRandomBytesInto, randomBytes, secureRandomUint32 } from "./random";
+import { sha512 } from "./webCryptoSha512";
 import { zeroFree } from "./zeroFree";
 
 import libcrypto from "./libcrypto";
@@ -60,30 +61,8 @@ const normalize = (str: string) => {
 export const normalizeMnemonic = (mnemonic: string): string =>
   normalize(mnemonic).replace(/\s+/g, " ").trim().toLowerCase();
 
-/**
- * SHA-512 over the Web Crypto boundary that browsers, workers, Node 20+ and
- * Bun all share. `globalThis` rather than `window`: this module is imported by
- * the session API, which runs outside a document.
- */
-const sha512 = async (data: Uint8Array): Promise<Uint8Array> => {
-  const subtle = globalThis.crypto?.subtle;
-  if (typeof subtle?.digest !== "function")
-    throw new Error("Web Crypto SHA-512 is unavailable");
-
-  // A copy, so a caller may hand us a view into WebAssembly.Memory: Chromium
-  // rejects BufferSource inputs backed by resizable buffers.
-  return new Uint8Array(await subtle.digest("SHA-512", data.slice()));
-};
-
 const toBits = (bytes: Uint8Array): string =>
   bytes.reduce((str, byte) => str + byte.toString(2).padStart(8, "0"), "");
-
-const randomBytes = (length: number): Uint8Array => {
-  const bytes = new Uint8Array(length);
-  fillRandomBytesInto(bytes);
-
-  return bytes;
-};
 
 /**
  * Derive an argon2id seed from a passphrase.

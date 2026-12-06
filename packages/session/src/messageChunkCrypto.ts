@@ -23,6 +23,7 @@ import {
   crypto_aead_chacha20poly1305_ietf_NPUBBYTES,
   crypto_aead_chacha20poly1305_ietf_ABYTES,
   crypto_hash_sha512_BYTES,
+  sha512,
 } from "@p2party/crypto";
 
 import type { RatchetState, RatchetHeader } from "./ratchet";
@@ -309,7 +310,7 @@ export class TransferCellBindings {
       !root.every((b, i) => b === this.#root[i])
     )
       throw new Error("Invalid outbound message cell binding");
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-512", chunk));
+    const digest = await sha512(chunk);
     const start = index * (1 + digest.length);
     if (!this.#marks.length) throw new Error("Outbound message was closed");
     if (

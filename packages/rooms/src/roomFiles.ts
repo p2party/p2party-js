@@ -18,6 +18,7 @@
  * carries the author's signature: the path a later swarm needs, where a
  * member that holds chunk i re-seals it for another recipient.
  */
+import { sha512 } from "@p2party/crypto";
 import type { FileProgress } from "@p2party/session";
 import type { GroupContentKey } from "./groupEnvelopeApi";
 import {
@@ -420,11 +421,10 @@ export type ChunkStore = {
 /** A file's address in this recipient's stores: one per author and file
  * id, so no member can take another's file over by naming its id. */
 export async function fileStoreId(author: string, file: string) {
-  return new Uint8Array(
-    await crypto.subtle.digest(
-      "SHA-512",
+  return (
+    await sha512(
       utf8.encode(`p2party/one-room/file-store/v1\0${author}\0${file}`),
-    ),
+    )
   )
     .subarray(0, 32)
     .toHex();

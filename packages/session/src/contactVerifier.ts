@@ -1,3 +1,4 @@
+import { sha512 } from "@p2party/crypto";
 import {
   contactSuites,
   requireContactCredential,
@@ -40,7 +41,7 @@ export async function fingerprint(suite: ContactPqSuite, pub: Uint8Array) {
     Uint8Array.of(contactSuites[suite].id),
     pub,
   );
-  return new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)).toHex();
+  return (await sha512(bytes)).toHex();
 }
 
 type NativeVerify = (

@@ -9,6 +9,7 @@ import {
   encodeCanonical,
   enumByte,
   enumOf,
+  fixedBytes,
   optional,
   record,
   recordFieldNames,
@@ -347,5 +348,67 @@ describe("strict decoding proves uniqueness", () => {
     expect(() => recordFieldNames(colourSchema)).toThrow(
       "is not a record descriptor",
     );
+  });
+});
+
+describe("the canonical bytes of every kind", () => {
+  // Recorded before the schema wrote and read through ByteWriter and
+  // ByteReader of @p2party/crypto: the same value, the same bytes, and the
+  // same refusals.
+  const seq = (length: number, start = 0) =>
+    Uint8Array.from({ length }, (_, i) => (start + i * 7) & 0xff);
+  const vector = record("Vector", [
+    { name: "a", type: u8 },
+    { name: "b", type: u16 },
+    { name: "c", type: u32 },
+    { name: "d", type: u64 },
+    { name: "e", type: bool },
+    { name: "f", type: fixedBytes(4) },
+    { name: "g", type: varBytes(64) },
+    { name: "h", type: text() },
+    { name: "i", type: enumOf("E", ["x", "y", "z"]) },
+    { name: "j", type: optional(u16) },
+    { name: "k", type: array(u32, 8, "sorted-unique") },
+    { name: "l", type: array(text(), 8, "sequence") },
+  ]);
+  const value = {
+    a: 0xab,
+    b: 0x1234,
+    c: 0xdeadbeef,
+    d: 0x0102030405060708n,
+    e: true,
+    f: seq(4),
+    g: seq(9, 5),
+    h: "héllo",
+    i: "z",
+    j: null,
+    k: [1, 70000, 0xffffffff],
+    l: ["b", "a"],
+  };
+  const encoded =
+    "ab1234deadbeef01020304050607080100070e1500000009050c131a21282f363d0000000668c3a96c6c6f020000030000000100011170ffffffff000200000001620000000161";
+
+  test("encode and decode", () => {
+    expect(hex(encodeCanonical(vector, value))).toBe(encoded);
+    expect(decodeCanonicalStrict(vector, Uint8Array.fromHex(encoded))).toEqual(
+      value,
+    );
+  });
+
+  test("refuse a truncated encoding where it ends, and trailing bytes", () => {
+    const bytes = Uint8Array.fromHex(encoded);
+    expect(() => decodeCanonical(vector, bytes.subarray(0, 10))).toThrow(
+      "canonicalSchema: Vector.d: canonical encoding is truncated",
+    );
+    expect(() => decodeCanonical(vector, Uint8Array.of(...bytes, 0))).toThrow(
+      "canonicalSchema: Vector: canonical encoding has trailing bytes",
+    );
+  });
+
+  test("a decoded byte string is the reader's copy, not a view of the input", () => {
+    const bytes = Uint8Array.fromHex(encoded);
+    const decoded = decodeCanonical(vector, bytes) as { f: Uint8Array };
+    bytes.fill(0);
+    expect(hex(decoded.f)).toBe("00070e15");
   });
 });

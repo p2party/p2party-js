@@ -1,3 +1,4 @@
+import { sha512 } from "@p2party/crypto";
 import type { DynamicFrame } from "./dynamicGroupWire";
 import {
   generateContactSigningKey,
@@ -103,11 +104,8 @@ export async function memberDigest(
   anchor: string,
   identity: string,
 ): Promise<MemberDigest> {
-  const bytes = new Uint8Array(
-    await crypto.subtle.digest(
-      "SHA-512",
-      rollingBytes("envelope-member", [anchor, identity]),
-    ),
+  const bytes = await sha512(
+    rollingBytes("envelope-member", [anchor, identity]),
   );
   return { hex: bytes.toHex(), bytes };
 }
@@ -194,11 +192,7 @@ export async function envelopeControlBytes(
     c.reset ? "reset" : "",
     c.held ?? "",
     c.envelope ?? "",
-    body
-      ? new Uint8Array(
-          await crypto.subtle.digest("SHA-512", Uint8Array.from(body)),
-        ).toHex()
-      : "",
+    body ? (await sha512(body)).toHex() : "",
   ]);
 }
 const delegatedKey = (value: unknown): value is string =>

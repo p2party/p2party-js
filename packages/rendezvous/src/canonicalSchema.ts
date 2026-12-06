@@ -19,7 +19,12 @@
  * all derived from it, which is what makes the generated projections in
  * `projections.ts` mechanically checkable instead of hand-maintained.
  */
-import { bytesEqual } from "@p2party/crypto";
+import {
+  ByteReader,
+  ByteWriter,
+  bytesEqual,
+  type ByteRefusal,
+} from "@p2party/crypto";
 
 export type Bytes32 = Uint8Array;
 
@@ -278,52 +283,13 @@ const assertPlainDenseArray = (path: string, value: unknown): unknown[] => {
  * Encoder
  * ------------------------------------------------------------------ */
 
-class ByteWriter {
-  private chunks: Uint8Array[] = [];
-  private total = 0;
-
-  push(bytes: Uint8Array): void {
-    this.total += bytes.length;
-    if (this.total > MAX_CANONICAL_ENCODING_BYTES)
-      fail("encode", "canonical encoding exceeds the maximum encoded size");
-    this.chunks.push(bytes);
-  }
-
-  pushByte(value: number): void {
-    this.push(Uint8Array.of(value));
-  }
-
-  finish(): Uint8Array {
-    const output = new Uint8Array(this.total);
-    let offset = 0;
-    for (const chunk of this.chunks) {
-      output.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return output;
-  }
-}
-
-const u16be = (value: number): Uint8Array =>
-  Uint8Array.of((value >>> 8) & 0xff, value & 0xff);
-
-const u32be = (value: number): Uint8Array =>
-  Uint8Array.of(
-    (value >>> 24) & 0xff,
-    (value >>> 16) & 0xff,
-    (value >>> 8) & 0xff,
-    value & 0xff,
-  );
-
-const u64be = (value: bigint): Uint8Array => {
-  const output = new Uint8Array(8);
-  let remaining = value;
-  for (let index = 7; index >= 0; index--) {
-    output[index] = Number(remaining & 0xffn);
-    remaining >>= 8n;
-  }
-  return output;
-};
+/** A refusal of the shared byte codec, as this schema's error. */
+const refuse = (refusal: ByteRefusal): never =>
+  refusal.problem === "truncated"
+    ? fail(refusal.at, "canonical encoding is truncated")
+    : refusal.problem === "too long"
+      ? fail("encode", "canonical encoding exceeds the maximum encoded size")
+      : fail("encode", `${refusal.width} value is out of range`);
 
 const assertUnsignedInteger = (
   path: string,
@@ -365,34 +331,34 @@ const encodeInto = (
 ): void => {
   switch (descriptor.kind) {
     case "u8":
-      writer.pushByte(assertUnsignedInteger(path, value, 0xff));
+      writer.u8(assertUnsignedInteger(path, value, 0xff));
       return;
     case "u16":
-      writer.push(u16be(assertUnsignedInteger(path, value, 0xffff)));
+      writer.u16(assertUnsignedInteger(path, value, 0xffff));
       return;
     case "u32":
-      writer.push(u32be(assertUnsignedInteger(path, value, 0xffffffff)));
+      writer.u32(assertUnsignedInteger(path, value, 0xffffffff));
       return;
     case "u64":
-      writer.push(u64be(assertUnsigned64(path, value)));
+      writer.u64(assertUnsigned64(path, value));
       return;
     case "bool":
       if (typeof value !== "boolean") fail(path, "must be a boolean");
-      writer.pushByte(value ? 1 : 0);
+      writer.u8(value ? 1 : 0);
       return;
     case "fixedBytes": {
       const bytes = assertUint8Array(path, value);
       if (bytes.length !== descriptor.length)
         fail(path, `must be exactly ${String(descriptor.length)} bytes`);
-      writer.push(bytes);
+      writer.bytes(bytes);
       return;
     }
     case "varBytes": {
       const bytes = assertUint8Array(path, value);
       if (bytes.length > descriptor.maxLength)
         fail(path, `exceeds its ${String(descriptor.maxLength)}-byte bound`);
-      writer.push(u32be(bytes.length));
-      writer.push(bytes);
+      writer.u32(bytes.length);
+      writer.bytes(bytes);
       return;
     }
     case "text": {
@@ -407,23 +373,23 @@ const encodeInto = (
       const encoded = textEncoder.encode(value);
       if (encoded.length > descriptor.maxBytes)
         fail(path, `exceeds its ${String(descriptor.maxBytes)}-byte bound`);
-      writer.push(u32be(encoded.length));
-      writer.push(encoded);
+      writer.u32(encoded.length);
+      writer.bytes(encoded);
       return;
     }
     case "enum": {
       if (typeof value !== "string") fail(path, "must be a string");
       const index = descriptor.values.indexOf(value);
       if (index < 0) fail(path, `is not a member of ${descriptor.name}`);
-      writer.pushByte(index);
+      writer.u8(index);
       return;
     }
     case "optional":
       if (value === null) {
-        writer.pushByte(0);
+        writer.u8(0);
         return;
       }
-      writer.pushByte(1);
+      writer.u8(1);
       encodeInto(writer, descriptor.value, value, path);
       return;
     case "array": {
@@ -433,7 +399,7 @@ const encodeInto = (
           path,
           `exceeds its ${String(descriptor.maxEntries)}-entry collection bound`,
         );
-      writer.push(u16be(entries.length));
+      writer.u16(entries.length);
       let previous: Uint8Array | undefined;
       for (const [index, entry] of entries.entries()) {
         const itemPath = `${path}[${String(index)}]`;
@@ -445,7 +411,7 @@ const encodeInto = (
           if (order > 0)
             fail(path, "must be sorted by its complete canonical key");
           if (order === 0) fail(path, "must be duplicate-free");
-          writer.push(encoded);
+          writer.bytes(encoded);
           previous = encoded;
         }
       }
@@ -480,7 +446,7 @@ const encodeInto = (
       );
       if (variantIndex < 0)
         fail(path, `has no ${descriptor.name} variant "${tag}"`);
-      writer.pushByte(variantIndex);
+      writer.u8(variantIndex);
       encodeInto(
         writer,
         descriptor.variants[variantIndex].type,
@@ -498,7 +464,7 @@ export const encodeCanonical = (
   value: unknown,
   path = descriptorName(descriptor),
 ): Uint8Array => {
-  const writer = new ByteWriter();
+  const writer = new ByteWriter(MAX_CANONICAL_ENCODING_BYTES, refuse);
   encodeInto(writer, descriptor, value, path);
   return writer.finish();
 };
@@ -507,49 +473,6 @@ export const encodeCanonical = (
  * Decoder
  * ------------------------------------------------------------------ */
 
-class ByteReader {
-  private offset = 0;
-
-  constructor(private readonly bytes: Uint8Array) {}
-
-  take(count: number, path: string): Uint8Array {
-    if (this.offset + count > this.bytes.length)
-      fail(path, "canonical encoding is truncated");
-    const slice = this.bytes.subarray(this.offset, this.offset + count);
-    this.offset += count;
-    return slice;
-  }
-
-  takeByte(path: string): number {
-    return this.take(1, path)[0];
-  }
-
-  get consumed(): number {
-    return this.offset;
-  }
-
-  get length(): number {
-    return this.bytes.length;
-  }
-}
-
-const readU16 = (reader: ByteReader, path: string): number => {
-  const bytes = reader.take(2, path);
-  return (bytes[0] << 8) | bytes[1];
-};
-
-const readU32 = (reader: ByteReader, path: string): number => {
-  const bytes = reader.take(4, path);
-  return bytes[0] * 0x1000000 + ((bytes[1] << 16) | (bytes[2] << 8) | bytes[3]);
-};
-
-const readU64 = (reader: ByteReader, path: string): bigint => {
-  const bytes = reader.take(8, path);
-  let value = 0n;
-  for (const byte of bytes) value = (value << 8n) | BigInt(byte);
-  return value;
-};
-
 const decodeFrom = (
   reader: ByteReader,
   descriptor: TypeDescriptor,
@@ -557,28 +480,28 @@ const decodeFrom = (
 ): unknown => {
   switch (descriptor.kind) {
     case "u8":
-      return reader.takeByte(path);
+      return reader.u8(path);
     case "u16":
-      return readU16(reader, path);
+      return reader.u16(path);
     case "u32":
-      return readU32(reader, path);
+      return reader.u32(path);
     case "u64":
-      return readU64(reader, path);
+      return reader.u64(path);
     case "bool": {
-      const byte = reader.takeByte(path);
+      const byte = reader.u8(path);
       if (byte > 1) fail(path, "boolean must be exactly 0x00 or 0x01");
       return byte === 1;
     }
     case "fixedBytes":
-      return Uint8Array.from(reader.take(descriptor.length, path));
+      return reader.take(descriptor.length, path);
     case "varBytes": {
-      const length = readU32(reader, path);
+      const length = reader.u32(path);
       if (length > descriptor.maxLength)
         fail(path, `exceeds its ${String(descriptor.maxLength)}-byte bound`);
-      return Uint8Array.from(reader.take(length, path));
+      return reader.take(length, path);
     }
     case "text": {
-      const length = readU32(reader, path);
+      const length = reader.u32(path);
       if (length === 0) fail(path, "must be non-empty");
       if (length > descriptor.maxBytes)
         fail(path, `exceeds its ${String(descriptor.maxBytes)}-byte bound`);
@@ -593,20 +516,20 @@ const decodeFrom = (
       return decoded;
     }
     case "enum": {
-      const index = reader.takeByte(path);
+      const index = reader.u8(path);
       if (index >= descriptor.values.length)
         fail(path, `is not a member of ${descriptor.name}`);
       return descriptor.values[index];
     }
     case "optional": {
-      const present = reader.takeByte(path);
+      const present = reader.u8(path);
       if (present === 0) return null;
       if (present !== 1)
         fail(path, "presence tag must be exactly 0x00 or 0x01");
       return decodeFrom(reader, descriptor.value, path);
     }
     case "array": {
-      const count = readU16(reader, path);
+      const count = reader.u16(path);
       if (count > descriptor.maxEntries)
         fail(
           path,
@@ -616,11 +539,11 @@ const decodeFrom = (
       let previous: Uint8Array | null = null;
       for (let index = 0; index < count; index++) {
         const itemPath = `${path}[${String(index)}]`;
-        const before = reader.consumed;
+        const before = reader.offset;
         const entry = decodeFrom(reader, descriptor.item, itemPath);
         if (descriptor.ordering === "sorted-unique") {
           const encoded = encodeCanonical(descriptor.item, entry, itemPath);
-          if (encoded.length !== reader.consumed - before)
+          if (encoded.length !== reader.offset - before)
             fail(itemPath, "is not the unique canonical encoding of its value");
           if (previous !== null) {
             const order = compareBytes(previous, encoded);
@@ -645,7 +568,7 @@ const decodeFrom = (
       return object;
     }
     case "union": {
-      const tagIndex = reader.takeByte(path);
+      const tagIndex = reader.u8(path);
       if (tagIndex >= descriptor.variants.length)
         fail(path, `is not a registered ${descriptor.name} variant`);
       const variant = descriptor.variants[tagIndex];
@@ -673,9 +596,9 @@ export const decodeCanonical = (
 ): unknown => {
   if (!(bytes instanceof Uint8Array))
     fail(path, "canonical input must be a Uint8Array");
-  const reader = new ByteReader(bytes);
+  const reader = new ByteReader(bytes, refuse);
   const value = decodeFrom(reader, descriptor, path);
-  if (reader.consumed !== reader.length)
+  if (reader.offset !== reader.length)
     fail(path, "canonical encoding has trailing bytes");
   return value;
 };

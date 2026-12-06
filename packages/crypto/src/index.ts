@@ -108,7 +108,13 @@ export {
 // Bytes, randomness and memory.
 export { snapshotByteInput, type ByteInputConstraints } from "./byteInput";
 export { bytesEqual, joinBytes } from "./uint8array";
-export { fillRandomBytesInto, secureRandomUint32 } from "./random";
+export {
+  ByteReader,
+  ByteWriter,
+  type ByteFailure,
+  type ByteRefusal,
+} from "./byteCodec";
+export { fillRandomBytesInto, randomBytes, secureRandomUint32 } from "./random";
 export { randomBytesToString, randomNumberInRange } from "./utils";
 export { zeroFree } from "./zeroFree";
 export { AsyncMutex } from "./mutex";

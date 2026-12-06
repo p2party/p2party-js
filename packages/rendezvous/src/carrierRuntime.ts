@@ -64,6 +64,7 @@
  * Status: PROTOTYPE. Nothing here is a v0.4 release byte.
  */
 
+import { randomBytes } from "@p2party/crypto";
 import { newKeyPair, bytesEqual } from "@p2party/crypto";
 import {
   CARRIER_AEAD_SUITE_1_NONCE_BYTES,
@@ -387,19 +388,6 @@ interface OutboxEntry {
 /* ------------------------------------------------------------------ *
  * Helpers
  * ------------------------------------------------------------------ */
-
-/** `getRandomValues` fills at most 65_536 bytes per call, and the larger size
- * class's body is bigger than that, so a dummy is filled in chunks. */
-const RANDOM_CHUNK_BYTES = 65_536;
-
-const randomBytes = (length: number): Uint8Array => {
-  const bytes = new Uint8Array(length);
-  for (let offset = 0; offset < length; offset += RANDOM_CHUNK_BYTES)
-    globalThis.crypto.getRandomValues(
-      bytes.subarray(offset, Math.min(offset + RANDOM_CHUNK_BYTES, length)),
-    );
-  return bytes;
-};
 
 const detailOf = (error: unknown): string =>
   error instanceof Error ? error.message : "unknown error";

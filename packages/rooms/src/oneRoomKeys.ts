@@ -2,6 +2,8 @@ import {
   ENGLISH_WORDLIST as wordlist,
   argon2,
   argon2Module,
+  joinBytes,
+  sha512,
 } from "@p2party/crypto";
 
 /**
@@ -95,20 +97,16 @@ async function deriveRoomWords(
   );
   let secret: Uint8Array | undefined;
   try {
-    const checkHash = new DataView(
-      await crypto.subtle.digest("SHA-512", checkInput),
-    );
+    const checkHash = new DataView((await sha512(checkInput)).buffer);
     const checkWord = wordlist[checkHash.getUint16(0) & 2047]!;
     if (list.length === 5 && list[4] !== checkWord)
       throw Error(
         "The check word does not match. Check the room name and PIN.",
       );
-    const salt = new Uint8Array(
-      await crypto.subtle.digest(
-        "SHA-512",
-        utf8.encode(keyDomain + "\0" + name),
-      ),
-    ).subarray(0, 16);
+    const salt = (await sha512(utf8.encode(keyDomain + "\0" + name))).subarray(
+      0,
+      16,
+    );
     // All PIN words are ASCII. The existing libsodium/WASM KDF normalizes
     // them identically on every platform (Argon2id v1.3, 64 MiB, two passes).
     const password = four.replaceAll("-", "") + checkWord;
@@ -152,11 +150,8 @@ async function deriveRoomWords(
 export async function oneRoomLocator(capability: Uint8Array): Promise<string> {
   if (!(capability instanceof Uint8Array) || capability.length !== 32)
     throw Error("A room capability is 32 bytes");
-  return new Uint8Array(
-    await crypto.subtle.digest(
-      "SHA-512",
-      utf8.encode(LOCATOR_DOMAIN + capability.toHex()),
-    ),
+  return (
+    await sha512(utf8.encode(LOCATOR_DOMAIN + capability.toHex()))
   ).toHex();
 }
 
@@ -166,11 +161,11 @@ export async function oneRoomLocatorCommitment(
 ): Promise<string> {
   if (!/^[0-9a-f]{128}$/u.test(locator))
     throw Error("A room locator is 128 lowercase hex");
-  const prefix = utf8.encode(COMMITMENT_DOMAIN);
-  const input = new Uint8Array(prefix.length + 64);
-  input.set(prefix);
-  input.set(Uint8Array.fromHex(locator), prefix.length);
-  return new Uint8Array(await crypto.subtle.digest("SHA-512", input)).toHex();
+  return (
+    await sha512(
+      joinBytes(utf8.encode(COMMITMENT_DOMAIN), Uint8Array.fromHex(locator)),
+    )
+  ).toHex();
 }
 
 /** Derive the door's keys from two words and the four (or five) PIN words. */

@@ -1,3 +1,4 @@
+import { sha512 } from "@p2party/crypto";
 import { pickForRoom } from "@p2party/net";
 import { AdmissionLanes } from "./admissionLanes";
 import { DoorRefusals } from "./doorSession";
@@ -620,13 +621,12 @@ export async function createDynamicGroup(
     voter = createRollingVoter(signer);
   // This member's directory of received files in the origin-private file
   // system: one per room and identity, removed when the room retires it.
-  const filesDirectory = new Uint8Array(
-    await crypto.subtle.digest(
-      "SHA-512",
+  const filesDirectory = (
+    await sha512(
       new TextEncoder().encode(
         `p2party/one-room/files/v1\0${groupId}\0${self}`,
       ),
-    ),
+    )
   )
     .subarray(0, 32)
     .toHex();

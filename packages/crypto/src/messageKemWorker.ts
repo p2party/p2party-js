@@ -7,6 +7,7 @@ import {
   makeDecapsulation,
 } from "./mlkem";
 import type { LibCrypto } from "./libcrypto";
+import { sha512 } from "./webCryptoSha512";
 
 type Operation = "generate" | "encapsulate" | "decapsulate";
 type Reply = { id: number; values?: Uint8Array[]; failed?: true };
@@ -37,9 +38,7 @@ const fingerprints = new WeakMap<ArrayBuffer, Promise<string>>();
 function fingerprint(wasm: ArrayBuffer) {
   let known = fingerprints.get(wasm);
   if (!known) {
-    known = crypto.subtle
-      .digest("SHA-512", wasm)
-      .then((bytes) => new Uint8Array(bytes).toHex());
+    known = sha512(new Uint8Array(wasm)).then((bytes) => bytes.toHex());
     fingerprints.set(wasm, known);
   }
   return known;

@@ -54,6 +54,8 @@ interface IdentityEd25519StorageSnapshot {
 const edIdentityCopyBuffer = (value: ArrayBuffer): ArrayBuffer =>
   value.slice(0);
 
+// Constant-time, as bytesEqual of @p2party/crypto: the worker is bundled
+// whole and imports no other package (scripts/rollupPackage.mjs).
 const edIdentityBuffersEqual = (
   left: ArrayBuffer,
   right: ArrayBuffer,
@@ -75,13 +77,7 @@ const edIdentityPublicMatchesSecretSuffix = (
   if (secret.byteLength !== signingSecretBytes(new Uint8Array(pub)))
     return false;
   if (pub.byteLength !== 32) return true; // PQ seeds have no public suffix. The client verifies their fingerprint.
-  const publicBytes = new Uint8Array(pub);
-  const secretBytes = new Uint8Array(secret);
-  let difference = 0;
-  for (let i = 0; i < publicBytes.byteLength; i++) {
-    difference |= publicBytes[i] ^ secretBytes[32 + i];
-  }
-  return difference === 0;
+  return edIdentityBuffersEqual(pub, secret.slice(32, 32 + pub.byteLength));
 };
 
 const requireExactEdIdentityDataRecord = (

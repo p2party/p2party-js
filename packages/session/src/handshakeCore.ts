@@ -23,7 +23,7 @@ import {
 import { pqModeToParameterSet, pqModeToRootSuite } from "./pqMode";
 import { zeroFree } from "@p2party/crypto";
 import { PQ_TAG } from "@p2party/protocol";
-import { bytesEqual, joinBytes } from "@p2party/crypto";
+import { bytesEqual, joinBytes, sha512 } from "@p2party/crypto";
 import {
   HANDSHAKE_STEP,
   handshakePayloadLengthForStep,
@@ -79,17 +79,7 @@ export const buildChannelInput = (p: ChannelInputParams): Uint8Array => {
     pqTag,
   ];
 
-  let len = 0;
-  for (const part of parts) len += part.length;
-
-  const ci = new Uint8Array(len);
-  let offset = 0;
-  for (const part of parts) {
-    ci.set(part, offset);
-    offset += part.length;
-  }
-
-  return ci;
+  return joinBytes(...parts);
 };
 
 // ── protocol-v4 handshake core (spec §5) ─────────────────────────────────────
@@ -682,11 +672,10 @@ export const performHandshakeCore = async (
     );
     try {
       // The fixed-width recovery record reserves 32 bytes for the edge binding.
-      const digest = await crypto.subtle.digest(
-        "SHA-512",
-        Uint8Array.from(pqBindingInput),
+      pqHealingBinding = (await sha512(pqBindingInput)).subarray(
+        0,
+        PQ_HEALING_BINDING_BYTES,
       );
-      pqHealingBinding = new Uint8Array(digest, 0, PQ_HEALING_BINDING_BYTES);
     } finally {
       pqBindingInput.fill(0);
     }

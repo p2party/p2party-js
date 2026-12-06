@@ -1,3 +1,4 @@
+import { sha512 } from "@p2party/crypto";
 import { rollingAncestor } from "./rollingGroupContext";
 import { isRollingDigest } from "./rollingGroupProtocol";
 import { ROLLING_TEXT_BYTES } from "./rollingGroupProtocol";
@@ -54,7 +55,7 @@ const checkedTexts = new WeakMap<RollingText, string>();
 const fileDigests = new WeakMap<RollingText, string>();
 export const verifiedFileDigest = (text: RollingText) => fileDigests.get(text);
 const digestOf = async (bytes?: Uint8Array<ArrayBuffer>) =>
-  bytes && new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)).toHex();
+  bytes && (await sha512(bytes)).toHex();
 
 function sequence(n: unknown): string {
   if (

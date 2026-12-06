@@ -1,3 +1,4 @@
+import { sha512 } from "@p2party/crypto";
 import { GROUP_ENVELOPE_SUITE } from "./groupEnvelopeApi";
 import { rollingBytes } from "./rollingGroupKeys";
 
@@ -45,10 +46,7 @@ export const messagePolicyFields = (p: GroupMessagePolicy) => [
 export async function groupPolicyDigest(
   policy: GroupMessagePolicy = GROUP_MESSAGE_POLICY,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  return new Uint8Array(
-    await crypto.subtle.digest(
-      "SHA-512",
-      rollingBytes("message-policy", messagePolicyFields(policy)),
-    ),
+  return await sha512(
+    rollingBytes("message-policy", messagePolicyFields(policy)),
   );
 }

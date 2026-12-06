@@ -22,6 +22,7 @@
  * `from = SHA-512(knockId)`: the holder relays them but cannot read them
  * (R2).
  */
+import { sha512 } from "@p2party/crypto";
 import { pickForRoom } from "@p2party/net";
 import { admissionCharged, DoorUnanswered } from "./admissionLanes";
 import type { ServerDescriptor } from "@p2party/protocol";
@@ -128,9 +129,6 @@ export function doorRequest(value: unknown): DoorRequest {
   }
   throw Error("Invalid door request.");
 }
-
-const sha512 = async (bytes: Uint8Array) =>
-  new Uint8Array(await crypto.subtle.digest("SHA-512", Uint8Array.from(bytes)));
 
 /** A message short enough for a door session's unpadded lane: a candidate
  * or the outcome. Binary messages (pieces of a proof) go there too. */

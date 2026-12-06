@@ -1,4 +1,4 @@
-import { hashFileStreaming } from "@p2party/crypto";
+import { hashFileStreaming, sha512 as sha512Of } from "@p2party/crypto";
 import { randomBytesToString, randomNumberInRange } from "@p2party/crypto";
 import type { LibCrypto } from "@p2party/crypto";
 import {
@@ -137,11 +137,7 @@ export async function prepareRoomPayload(
       ? signal.reason
       : new Error("Message transfer cancelled");
   if (file instanceof Uint8Array) {
-    const hashArrayBuffer = await globalThis.crypto.subtle.digest(
-      "SHA-512",
-      file.buffer as ArrayBuffer,
-    );
-    sha512 = new Uint8Array(hashArrayBuffer);
+    sha512 = await sha512Of(file);
   } else {
     sha512 = await hashFileStreaming(file, merkleModule, signal);
   }

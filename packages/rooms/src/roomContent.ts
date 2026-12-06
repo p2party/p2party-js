@@ -24,6 +24,7 @@
  * manifest inside, and the recipient checks the chunk against the author's
  * root as it does any other. Stores are addressed by (file id, chunk index).
  */
+import { bytesEqual, joinBytes, sha512 } from "@p2party/crypto";
 import {
   isSignature,
   rollingBytes,
@@ -46,15 +47,6 @@ export const ROOM_FILE_MAX_CHUNKS = Math.ceil(
 const MAX_DEPTH = 40;
 const HASH = 64;
 
-/** SHA-512 of the parts in order, joined by the platform's Blob. None is
- * backed by shared memory. */
-const sha512 = async (...parts: Uint8Array[]) =>
-  new Uint8Array(
-    await crypto.subtle.digest(
-      "SHA-512",
-      await new Blob(parts as Uint8Array<ArrayBuffer>[]).arrayBuffer(),
-    ),
-  );
 const u64 = (n: number) => {
   const out = new Uint8Array(8);
   new DataView(out.buffer).setBigUint64(0, BigInt(n));
@@ -63,9 +55,9 @@ const u64 = (n: number) => {
 
 /** A salted leaf: SHA-512(0x00 ‖ salt ‖ u64(index) ‖ chunk). */
 export const chunkLeaf = (salt: Uint8Array, index: number, chunk: Uint8Array) =>
-  sha512(Uint8Array.of(0), salt, u64(index), chunk);
+  sha512(joinBytes(Uint8Array.of(0), salt, u64(index), chunk));
 const node = (left: Uint8Array, right: Uint8Array) =>
-  sha512(Uint8Array.of(1), left, right);
+  sha512(joinBytes(Uint8Array.of(1), left, right));
 
 /** Every level of the tree, leaves first; an odd last node moves up as is. */
 export async function merkleLevels(leaves: Uint8Array[]) {
@@ -116,11 +108,7 @@ export async function verifyMerkle(
     at >>= 1;
     width = Math.ceil(width / 2);
   }
-  return (
-    used === proof.length &&
-    hash.length === root.length &&
-    hash.every((b, i) => b === root[i])
-  );
+  return used === proof.length && bytesEqual(hash, root);
 }
 
 /** What a chunk's sealed body holds: its Merkle path, then its bytes. */

@@ -20,6 +20,25 @@ export const secureRandomUint32 = (): number => {
   }
 };
 
+/** `getRandomValues` fills at most 65,536 bytes per call. */
+const RANDOM_CHUNK_BYTES = 65_536;
+
+/**
+ * `length` fresh random bytes, of any length: filled 65,536 bytes at a time,
+ * the most `getRandomValues` fills in one call.
+ */
+export const randomBytes = (length: number): Uint8Array<ArrayBuffer> => {
+  const cryptoApi = globalThis.crypto;
+  if (typeof cryptoApi?.getRandomValues !== "function")
+    throw new Error("Web Crypto secure randomness is unavailable");
+  const bytes = new Uint8Array(length);
+  for (let offset = 0; offset < length; offset += RANDOM_CHUNK_BYTES)
+    cryptoApi.getRandomValues(
+      bytes.subarray(offset, Math.min(offset + RANDOM_CHUNK_BYTES, length)),
+    );
+  return bytes;
+};
+
 /**
  * Fill any Uint8Array — including a view into WebAssembly.Memory — without
  * handing its backing buffer to WebCrypto.

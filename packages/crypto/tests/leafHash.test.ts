@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
 
-// hashMerkleLeaf uses window.crypto; under Bun the Web Crypto API is a global
-// but `window` is not, so alias it.
-(globalThis as unknown as { window: typeof globalThis }).window = globalThis;
-
 import { hashMerkleLeaf, hashMerkleLeafWasm } from "../src/leafHash";
 import { loadTestModule } from "../src/testModule";
 

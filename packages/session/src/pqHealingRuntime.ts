@@ -16,8 +16,11 @@ import {
   type PqControlDirection,
 } from "./pqHealingFrame";
 import {
+  ByteReader,
+  ByteWriter,
   createMlKemBackend,
   getMlKemSuite,
+  type ByteRefusal,
   type MlKemParameterSet,
   bytesEqual,
 } from "@p2party/crypto";
@@ -170,50 +173,28 @@ const phaseTag = (phase: PqHealingSnapshotPhase): number => {
   }
 };
 
-class ByteWriter {
-  readonly #parts: Uint8Array[] = [];
-  #length = 0;
+/** A refusal of the shared byte codec, as a checkpoint error. */
+const refuse = (refusal: ByteRefusal): never =>
+  fail(
+    refusal.problem === "too long"
+      ? "checkpoint exceeds the encrypted edge-state budget"
+      : refusal.problem === "truncated"
+        ? "checkpoint is truncated"
+        : `${refusal.width} value is out of range`,
+  );
 
-  bytes(value: Uint8Array): void {
-    const owned = Uint8Array.from(value);
-    this.#parts.push(owned);
-    this.#length += owned.length;
-    if (this.#length > MAX_EDGE_STATE_BYTES)
-      fail("checkpoint exceeds the encrypted edge-state budget");
+/** A checkpoint's writer: the shared big-endian writer, within the
+ * edge-state budget, with u32-length-prefixed byte strings. */
+class CheckpointWriter extends ByteWriter {
+  constructor() {
+    super(MAX_EDGE_STATE_BYTES, refuse);
   }
 
-  u8(value: number): void {
-    if (!Number.isInteger(value) || value < 0 || value > 0xff)
-      fail("u8 value is out of range");
-    this.bytes(Uint8Array.of(value));
+  override u64(value: bigint): void {
+    super.u64(requireU64(value, "checkpoint counter"));
   }
 
-  u16(value: number): void {
-    if (!Number.isInteger(value) || value < 0 || value > 0xffff)
-      fail("u16 value is out of range");
-    const bytes = new Uint8Array(2);
-    new DataView(bytes.buffer).setUint16(0, value, false);
-    this.bytes(bytes);
-    bytes.fill(0);
-  }
-
-  u32(value: number): void {
-    if (!Number.isInteger(value) || value < 0 || value > 0xffff_ffff)
-      fail("u32 value is out of range");
-    const bytes = new Uint8Array(4);
-    new DataView(bytes.buffer).setUint32(0, value, false);
-    this.bytes(bytes);
-    bytes.fill(0);
-  }
-
-  u64(value: bigint): void {
-    requireU64(value, "checkpoint counter");
-    const bytes = new Uint8Array(8);
-    new DataView(bytes.buffer).setBigUint64(0, value, false);
-    this.bytes(bytes);
-    bytes.fill(0);
-  }
-
+  /** A byte string after its u32 length; null is a zero length. */
   sized(value: Uint8Array | null): void {
     if (value === null) {
       this.u32(0);
@@ -224,74 +205,19 @@ class ByteWriter {
     this.u32(value.length);
     this.bytes(value);
   }
-
-  finish(): Uint8Array {
-    const output = new Uint8Array(this.#length);
-    let offset = 0;
-    try {
-      for (const part of this.#parts) {
-        output.set(part, offset);
-        offset += part.length;
-      }
-      return output;
-    } finally {
-      for (const part of this.#parts) part.fill(0);
-      this.#parts.length = 0;
-      this.#length = 0;
-    }
-  }
 }
 
-class ByteReader {
-  readonly #bytes: Uint8Array;
-  #offset = 0;
-
+/** A checkpoint's reader: the shared big-endian reader over a copy of a
+ * checkpoint within the edge-state budget. */
+class CheckpointReader extends ByteReader {
   constructor(value: Uint8Array) {
     if (value.length === 0 || value.length > MAX_EDGE_STATE_BYTES)
       fail("checkpoint length is invalid");
-    this.#bytes = Uint8Array.from(value);
+    super(value, refuse);
   }
 
-  take(length: number): Uint8Array {
-    if (
-      !Number.isSafeInteger(length) ||
-      length < 0 ||
-      this.#offset + length > this.#bytes.length
-    )
-      return fail("checkpoint is truncated");
-    const result = this.#bytes.slice(this.#offset, this.#offset + length);
-    this.#offset += length;
-    return result;
-  }
-
-  u8(): number {
-    const bytes = this.take(1);
-    const value = bytes[0];
-    bytes.fill(0);
-    return value;
-  }
-
-  u16(): number {
-    const bytes = this.take(2);
-    const value = new DataView(bytes.buffer).getUint16(0, false);
-    bytes.fill(0);
-    return value;
-  }
-
-  u32(): number {
-    const bytes = this.take(4);
-    const value = new DataView(bytes.buffer).getUint32(0, false);
-    bytes.fill(0);
-    return value;
-  }
-
-  u64(): bigint {
-    const bytes = this.take(8);
-    const value = new DataView(bytes.buffer).getBigUint64(0, false);
-    bytes.fill(0);
-    return value;
-  }
-
+  /** A byte string after its u32 length, at most `maximum` bytes; a zero
+   * length is null. */
   sized(maximum: number): Uint8Array | null {
     const length = this.u32();
     if (length === 0) return null;
@@ -299,19 +225,14 @@ class ByteReader {
     return this.take(length);
   }
 
+  /** Refuses bytes after the checkpoint. */
   finish(): void {
-    if (this.#offset !== this.#bytes.length)
-      fail("checkpoint contains trailing bytes");
-  }
-
-  destroy(): void {
-    this.#bytes.fill(0);
-    this.#offset = this.#bytes.length;
+    if (this.offset !== this.length) fail("checkpoint contains trailing bytes");
   }
 }
 
 const writePhase = (
-  writer: ByteWriter,
+  writer: CheckpointWriter,
   phase: PqHealingSnapshotPhase,
 ): void => {
   writer.u8(phaseTag(phase));
@@ -343,13 +264,13 @@ const writePhase = (
 };
 
 const requiredSized = (
-  reader: ByteReader,
+  reader: CheckpointReader,
   maximum: number,
   name: string,
 ): Uint8Array => reader.sized(maximum) ?? fail(`${name} is missing`);
 
 const readPhase = (
-  reader: ByteReader,
+  reader: CheckpointReader,
   suite: ReturnType<typeof getMlKemSuite>,
 ): PqHealingSnapshotPhase => {
   const offerMaximum = 64 + suite.publicKeyBytes;
@@ -415,7 +336,7 @@ const readPhase = (
 };
 
 const writeOutbox = (
-  writer: ByteWriter,
+  writer: CheckpointWriter,
   outbox: PqHealingOutbox | null,
 ): void => {
   if (outbox === null) {
@@ -428,7 +349,7 @@ const writeOutbox = (
   writer.sized(outbox.frame);
 };
 
-const readOutbox = (reader: ByteReader): PqHealingOutbox | null => {
+const readOutbox = (reader: CheckpointReader): PqHealingOutbox | null => {
   const tag = reader.u8();
   if (tag === 0) return null;
   if (tag !== 1 && tag !== 2) return fail("checkpoint outbox kind is invalid");
@@ -449,7 +370,7 @@ const readOutbox = (reader: ByteReader): PqHealingOutbox | null => {
 };
 
 const writeActiveKeys = (
-  writer: ByteWriter,
+  writer: CheckpointWriter,
   keys: ReadonlyMap<string, Uint8Array>,
 ): void => {
   if (keys.size > MAX_ACTIVE_RECEIVE_KEYS)
@@ -471,7 +392,7 @@ const writeActiveKeys = (
   }
 };
 
-const readActiveKeys = (reader: ByteReader): Map<string, Uint8Array> => {
+const readActiveKeys = (reader: CheckpointReader): Map<string, Uint8Array> => {
   const count = reader.u16();
   if (count > MAX_ACTIVE_RECEIVE_KEYS)
     fail("checkpoint has too many active receive message keys");
@@ -944,7 +865,7 @@ export class SparsePqHealingState {
   ): Uint8Array {
     this.#assertLive();
     const snapshot = this.#machine.snapshot();
-    const writer = new ByteWriter();
+    const writer = new CheckpointWriter();
     try {
       writer.bytes(EDGE_MAGIC);
       writer.u8(EDGE_FORMAT_VERSION);
@@ -995,7 +916,7 @@ export class SparsePqHealingState {
   ): SparsePqHealingState {
     requireBytes(bytes, "encrypted edge checkpoint plaintext");
     requireBytes(options.binding, "expected edge binding", 32);
-    const reader = new ByteReader(bytes);
+    const reader = new CheckpointReader(bytes);
     let snapshot: PqHealingSnapshot | null = null;
     let machine: PqHealingMachine<MlKemParameterSet> | null = null;
     let restored: SparsePqHealingState | null = null;

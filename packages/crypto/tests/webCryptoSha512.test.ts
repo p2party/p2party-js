@@ -121,3 +121,45 @@ describe("WebCrypto SHA-512 input ownership", () => {
     ).rejects.toThrow(TypeError);
   });
 });
+
+describe("sha512, the one SHA-512 digest of the packages", () => {
+  test("hashes a view's bytes only, not the buffer around it", async () => {
+    const buffer = bytes(0x61, 8);
+    buffer.set(new TextEncoder().encode("abc"), 2);
+    const view = buffer.subarray(2, 5);
+    expect(hex(await sha512(view))).toBe(
+      "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+    );
+    expect(await sha512(view)).toEqual(
+      new Uint8Array(await crypto.subtle.digest("SHA-512", view.slice())),
+    );
+  });
+
+  test("hashes a view into WebAssembly memory", async () => {
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 2 });
+    const view = new Uint8Array(memory.buffer, 16, 3);
+    view.set(new TextEncoder().encode("abc"));
+    expect(hex(await sha512(view))).toBe(
+      "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+    );
+  });
+
+  test("refuses what is not a Uint8Array, and names a missing WebCrypto", async () => {
+    await expect(
+      sha512(new ArrayBuffer(3) as unknown as Uint8Array),
+    ).rejects.toThrow("SHA-512 input must be a Uint8Array");
+    const subtle = Object.getOwnPropertyDescriptor(globalThis.crypto, "subtle");
+    Object.defineProperty(globalThis.crypto, "subtle", {
+      value: undefined,
+      configurable: true,
+    });
+    try {
+      await expect(sha512(Uint8Array.of(1))).rejects.toThrow(
+        "Web Crypto SHA-512 is unavailable",
+      );
+    } finally {
+      if (subtle) Object.defineProperty(globalThis.crypto, "subtle", subtle);
+      else delete (globalThis.crypto as { subtle?: unknown }).subtle;
+    }
+  });
+});

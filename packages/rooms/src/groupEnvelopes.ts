@@ -234,11 +234,7 @@ const contentKey = async (
       if (!sender) throw new Error("A received group content key cannot seal");
       const iv = params(index);
       const body = Uint8Array.from(plaintext);
-      const fingerprint = new Uint8Array(
-        await crypto.subtle.digest("SHA-512", body),
-        0,
-        32,
-      );
+      const fingerprint = (await sha512(body)).subarray(0, 32);
       const previous = sealed.get(index);
       if (previous && !bytesEqual(previous, fingerprint))
         throw new Error("This index already sealed different content");

@@ -40,6 +40,7 @@
  *   good), and while the coordinator cannot admit (it keeps its address from
  *   other members, R2).
  */
+import { sha512 } from "@p2party/crypto";
 import { pickForRoom } from "@p2party/net";
 import type { OneRoomDoorKeys } from "./oneRoomKeys";
 import type { GroupEnvelopeModule } from "./groupEnvelopeApi";
@@ -162,11 +163,8 @@ export async function doorRank(
   epoch: number,
   identity: string,
 ): Promise<string> {
-  return new Uint8Array(
-    await crypto.subtle.digest(
-      "SHA-512",
-      utf8.encode(`${anchor}\0${String(epoch)}\0${identity}`),
-    ),
+  return (
+    await sha512(utf8.encode(`${anchor}\0${String(epoch)}\0${identity}`))
   ).toHex();
 }
 

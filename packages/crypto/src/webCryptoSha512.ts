@@ -30,14 +30,22 @@ const requireHkdfExpandLength = (length: number): void => {
     throw new RangeError("HKDF-Expand output length is out of range");
 };
 
-/** SHA-512 over a synchronous snapshot of `input`. */
-export const sha512 = async (input: Uint8Array): Promise<Uint8Array> => {
+/**
+ * SHA-512 over a synchronous snapshot of `input`: the one SHA-512 digest of
+ * every @p2party package. The snapshot is an ordinary buffer, so `input` may
+ * be a view into WebAssembly.Memory, which Chromium refuses to hash, or a
+ * buffer the caller changes before the promise settles.
+ */
+export const sha512 = async (
+  input: Uint8Array,
+): Promise<Uint8Array<ArrayBuffer>> => {
   requireUint8Array(input, "SHA-512 input");
+  const subtle = globalThis.crypto?.subtle;
+  if (typeof subtle?.digest !== "function")
+    throw new Error("Web Crypto SHA-512 is unavailable");
   const privateInput = snapshot(input);
   try {
-    return new Uint8Array(
-      await globalThis.crypto.subtle.digest("SHA-512", privateInput),
-    );
+    return new Uint8Array(await subtle.digest("SHA-512", privateInput));
   } finally {
     privateInput.fill(0);
   }

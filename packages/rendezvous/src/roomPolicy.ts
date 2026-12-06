@@ -1,3 +1,4 @@
+import { bytesEqual, joinBytes, sha512 } from "@p2party/crypto";
 import { PROTOCOL_VERSION } from "@p2party/protocol";
 import type { PqMode } from "@p2party/session";
 
@@ -304,23 +305,16 @@ export const roomPoliciesEqualV1 = (
   left: RoomPolicyV1,
   right: RoomPolicyV1,
 ): boolean => {
-  const a = encodeRoomPolicyV1(left);
-  const b = encodeRoomPolicyV1(right);
-  let difference = 0;
-  for (let i = 0; i < a.length; i++) difference |= a[i] ^ b[i];
-  return difference === 0;
+  return bytesEqual(encodeRoomPolicyV1(left), encodeRoomPolicyV1(right));
 };
 
 /** SHA-512(domain || canonical fixed-width policy); suitable for transcript CI. */
 export const hashRoomPolicyV2 = async (
   policy: RoomPolicyV1,
 ): Promise<Uint8Array> => {
-  const encoded = encodeRoomPolicyV1(policy);
-  const input = new Uint8Array(POLICY_HASH_DOMAIN.length + encoded.length);
-  input.set(POLICY_HASH_DOMAIN, 0);
-  input.set(encoded, POLICY_HASH_DOMAIN.length);
-  const digest = await globalThis.crypto.subtle.digest("SHA-512", input);
-  return new Uint8Array(digest);
+  return await sha512(
+    joinBytes(POLICY_HASH_DOMAIN, encodeRoomPolicyV1(policy)),
+  );
 };
 
 /**

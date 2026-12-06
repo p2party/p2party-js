@@ -1,3 +1,4 @@
+import { sha512 } from "@p2party/crypto";
 import {
   checkContactProof,
   fingerprint,
@@ -220,7 +221,7 @@ export async function bindContactPolicy(
     encodePin(initiator ? local : peer),
     encodePin(initiator ? peer : local),
   );
-  return new Uint8Array(await crypto.subtle.digest("SHA-512", policy));
+  return await sha512(policy);
 }
 
 export async function signContactDigest(

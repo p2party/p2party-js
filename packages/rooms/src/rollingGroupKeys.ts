@@ -1,3 +1,4 @@
+import { sha512 } from "@p2party/crypto";
 import { isSigningProofHex } from "@p2party/session";
 import {
   readSigningIdentityId,
@@ -28,9 +29,7 @@ export function rollingBytes(purpose: string, fields: unknown[]) {
   return text.encode(JSON.stringify([domain, purpose, ...fields]));
 }
 export async function rollingHash(purpose: string, fields: unknown[]) {
-  return new Uint8Array(
-    await crypto.subtle.digest("SHA-512", rollingBytes(purpose, fields)),
-  ).toHex();
+  return (await sha512(rollingBytes(purpose, fields))).toHex();
 }
 
 export async function verifyRollingSignature(
@@ -47,7 +46,7 @@ export async function verifyRollingSignature(
       "group",
       Uint8Array.fromHex(signature),
       credential.credential,
-      new Uint8Array(await crypto.subtle.digest("SHA-512", bytes)),
+      await sha512(bytes),
       await nativeContactProvider(),
     );
     return;
@@ -94,9 +93,7 @@ export function createRollingSigner(
           await signContactDigest(
             "group",
             key,
-            new Uint8Array(
-              await crypto.subtle.digest("SHA-512", Uint8Array.from(bytes)),
-            ),
+            await sha512(bytes),
             await nativeContactProvider(),
           )
         ).toHex(),

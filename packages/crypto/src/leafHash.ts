@@ -4,6 +4,7 @@ import {
 } from "./interfaces";
 
 import type { LibCrypto } from "./libcrypto";
+import { sha512 } from "./webCryptoSha512";
 
 // Merkle leaf domain byte (0x00). Internal nodes use 0x01 (in merkle.c), so an
 // internal-node hash can never be reinterpreted as a leaf (CVE-2012-2459 class).
@@ -64,10 +65,5 @@ export const hashMerkleLeaf = async (
   const buf = new Uint8Array(1 + chunk.length);
   buf[0] = MERKLE_LEAF_DOMAIN;
   buf.set(chunk, 1);
-  const digest = await window.crypto.subtle.digest(
-    "SHA-512",
-    buf as Uint8Array<ArrayBuffer>,
-  );
-
-  return new Uint8Array(digest);
+  return await sha512(buf);
 };

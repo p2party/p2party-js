@@ -2,6 +2,7 @@ import { messageKemWorkerBytes } from "./messageKemWorkerBytes";
 import { VERSION } from "./version";
 import libcrypto from "./libcrypto";
 import { secureRandomUint32 } from "./random";
+import { sha512 } from "./webCryptoSha512";
 
 if (typeof WebAssembly != "object") {
   throw new Error("no native wasm support detected");
@@ -27,10 +28,14 @@ const cdnRequest = {
 };
 
 /** `sha512-<base64>` of `bytes`, by this runtime's WebCrypto. */
-const sha512Integrity = async (bytes: BufferSource): Promise<string> => {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-512", bytes));
-  return `sha512-${digest.toBase64()}`;
-};
+const sha512Integrity = async (bytes: BufferSource): Promise<string> =>
+  `sha512-${(
+    await sha512(
+      ArrayBuffer.isView(bytes)
+        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        : new Uint8Array(bytes),
+    )
+  ).toBase64()}`;
 
 /** True iff `bytes` are this release's WASM: their SHA-512 is the pinned one. */
 const isPinnedWasm = async (bytes: BufferSource): Promise<boolean> =>

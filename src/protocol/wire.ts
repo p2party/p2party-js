@@ -42,7 +42,7 @@ export const DECRYPTED_LEN = CHUNK_PLAINTEXT_LEN;
 // Clean v4 break: every data-channel frame begins with a 1-byte type tag so
 // the inbound classifier is unambiguous (replaces the old length-only 64B /
 // MESSAGE_LEN test). A mismatch here mis-routes frames silently, so the values
-// are asserted equal to the C #defines by src/utils/constants.test.ts.
+// are asserted equal to the C #defines by tests/protocol/wire.test.ts.
 export const PROTOCOL_VERSION = 4;
 /** The one signaling protocol p2party-server speaks and its descriptor
  * names: the door's (room/doorSignaling.ts). */

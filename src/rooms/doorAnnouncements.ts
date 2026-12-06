@@ -333,6 +333,19 @@ export class DoorOperators {
         if (instance.operator.key === key) this.contacted.add(instance.origin);
     return this.contacted.size !== before;
   }
+  /** The signed directory's entries of the operators this browser
+   * contacted for this room: every entry under the key of an origin it
+   * contacted. Undefined while the directory is needed and not here. */
+  contactedEntries(directory?: readonly DoorInstance[]) {
+    if (!this.contacted.size) return [];
+    if (!directory) return undefined;
+    const keys = new Set(
+      directory
+        .filter((entry) => this.contacted.has(entry.origin))
+        .map((entry) => entry.operator.key),
+    );
+    return directory.filter((entry) => keys.has(entry.operator.key));
+  }
   /** Verified origins whose operator this member must not contact. */
   excluded(): Set<string> {
     return new Set(

@@ -46,7 +46,7 @@ import { member, randomHex } from "./support/rollingGroup";
 
 const instance = (origin: string): DoorInstance => ({
   origin,
-  operator: { key: "ed25519." + origin },
+  operator: { key: "ed25519." + origin, name: origin },
   roles: { signal: { url: "wss://" + new URL(origin).host + "/ws" } },
 });
 const origins = ["https://a.test", "https://b.test", "https://c.test"];
@@ -541,7 +541,7 @@ describe("finding 9: ICE hosts", () => {
     expect(
       operatorHosts({
         origin: "https://door.test",
-        operator: { key: "k" },
+        operator: { key: "k", name: "door" },
         roles: {
           signal: { url: "wss://signal.door.test/ws" },
           lookup: { urls: ["stun:[2001:db8::7]:3478"] },

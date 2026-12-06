@@ -249,8 +249,10 @@ const validateDocumentedVersions = () => {
   released.delete(current);
   if (released.size === 0) return;
 
+  // A pre-release label (0.24.0-room.7) names its own version, not the
+  // release: a number followed by a hyphen is no stale reference.
   const stale = new RegExp(
-    `(?<![\\d.])(${[...released].map((v) => v.replaceAll(".", "\\.")).join("|")})(?![\\d.])`,
+    `(?<![\\d.])(${[...released].map((v) => v.replaceAll(".", "\\.")).join("|")})(?![\\d.-])`,
     "g",
   );
 

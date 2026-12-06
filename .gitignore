@@ -1,6 +1,8 @@
 # Dependencies and build output
 node_modules/
 lib/
+# HQC's own lib/ is vendored source, part of the pinned tree (scripts/cryptoSourcePins.js).
+!src/crypto/vendor/hqc/lib/
 dist/
 build/Release/
 *.tgz

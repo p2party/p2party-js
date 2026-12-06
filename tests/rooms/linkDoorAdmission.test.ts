@@ -69,7 +69,7 @@ const pair: OperatorPair = [
 ];
 const instance = (origin: string, key: string): DoorInstance => ({
   origin,
-  operator: { key },
+  operator: { key, name: key },
   roles: { signal: { url: `wss://${new URL(origin).host}/ws` } },
 });
 /** The link operator's signal instance, and another operator's. */
@@ -686,7 +686,11 @@ describe("join by link: one entry, two ways in", () => {
         knocks,
         instances: [
           foreign,
-          { origin: stores, operator: { key: operator }, roles: {} },
+          {
+            origin: stores,
+            operator: { key: operator, name: "p2party" },
+            roles: {},
+          },
           own,
         ],
       },

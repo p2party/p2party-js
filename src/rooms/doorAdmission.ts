@@ -92,7 +92,7 @@ import {
 /** A signal-role entry of the signed directory, as pickForRoom ranks it. */
 export type DoorInstance = {
   origin: string;
-  operator: Pick<ServerDescriptor["operator"], "key">;
+  operator: Pick<ServerDescriptor["operator"], "key" | "name">;
   roles: Pick<ServerDescriptor["roles"], "signal" | "lookup" | "relay">;
 };
 

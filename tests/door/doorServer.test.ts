@@ -61,7 +61,7 @@ const instance = (
   key = "ed25519.test",
 ): DoorInstance => ({
   origin,
-  operator: { key },
+  operator: { key, name: "door" },
   roles: { signal: { url } },
 });
 /** The in-memory room, with door sockets from distinct source addresses. */

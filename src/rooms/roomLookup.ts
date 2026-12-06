@@ -246,6 +246,18 @@ export async function confirmRoomLookup(
     throw Error("This invitation changed. Ask for a new link.");
 }
 
+/** The operator an introduction lookup names: the same name, and the same
+ * key when it names one. */
+function isIntroductionOperator(
+  operator: IntroductionLookup,
+  candidate: { name: string; key: string },
+) {
+  return (
+    candidate.name === operator.name &&
+    (!operator.key || candidate.key === operator.key)
+  );
+}
+
 function matchesIntroductionEndpoint(
   operator: IntroductionLookup,
   url: string,
@@ -268,8 +280,7 @@ export function previewIntroductionLookup(
   const { hint } = policy;
   if (
     hint.origin === operator.origin &&
-    hint.name === operator.name &&
-    (!operator.key || operator.key === hint.key) &&
+    isIntroductionOperator(operator, hint) &&
     matchesIntroductionEndpoint(operator, hint.url)
   )
     return { ...operator, key: hint.key, url: hint.url };
@@ -284,13 +295,31 @@ export function introducedLookupUrls(
 ) {
   if (
     entry.origin !== preview.origin ||
-    entry.operator.name !== preview.name ||
-    (preview.key && entry.operator.key !== preview.key) ||
     entry.roles.introduce?.url !== preview.store
   )
     return [];
-  return (entry.roles.lookup?.urls ?? [])
-    .filter((url) => matchesIntroductionEndpoint(preview, url))
+  return consentedLookupUrls(preview, [entry]);
+}
+
+/**
+ * The lookup server the person agreed to use after an introduction
+ * (introductionLookupConsent), among signed directory entries: of an entry
+ * whose operator is the one agreed to, the URL agreed to, or without one a
+ * lookup at that operator's own hosts. At most one. A room gives it the
+ * entries of the operators this browser contacted for it
+ * (`confirmContactedLookup`).
+ */
+export function consentedLookupUrls(
+  agreed: IntroductionLookup,
+  entries: readonly {
+    operator: { name: string; key: string };
+    roles: { lookup?: { urls: readonly string[] } };
+  }[],
+): string[] {
+  return entries
+    .filter((entry) => isIntroductionOperator(agreed, entry.operator))
+    .flatMap((entry) => entry.roles.lookup?.urls ?? [])
+    .filter((url) => matchesIntroductionEndpoint(agreed, url))
     .slice(0, 1);
 }
 

@@ -31,6 +31,8 @@ import {
   type SealedPart,
 } from "./roomContent";
 import type { RollingSigner } from "./rollingGroupKeys";
+import { ROOM_FILES_DIRECTORY } from "../browserStorage";
+export { ROOM_FILES_DIRECTORY };
 
 /** Chunks in flight to one recipient before it acknowledges them. */
 export const FILE_WINDOW = 8;
@@ -469,8 +471,6 @@ export function keyedChunks(
   };
 }
 
-/** The origin-private directory where received files are written. */
-export const ROOM_FILES_DIRECTORY = "p2party-room-files";
 async function roomFilesDirectory(room: string, create: boolean) {
   const storage = (globalThis.navigator as Navigator | undefined)?.storage;
   if (!storage?.getDirectory) return undefined;

@@ -7,6 +7,13 @@ import { IDBFactory } from "fake-indexeddb";
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 
 import { fakeOpfs } from "./db/fakeOpfs";
+import {
+  GROUP_HANDOFF_KEY,
+  INTRODUCTION_OPERATORS_KEY,
+  LOOKUP_DIRECTORY_KEY,
+  ROOM_FILES_DIRECTORY,
+  ROOM_RELOAD_DATABASE,
+} from "../src/browserStorage";
 
 import type { DatabaseWorkerPort } from "../src/db/api";
 import type { FakeOpfsHooks } from "./db/fakeOpfs";
@@ -23,7 +30,7 @@ const globals = globalThis as unknown as {
 };
 const indexedDBBefore = globals.indexedDB;
 const descriptors = Object.fromEntries(
-  ["postMessage", "navigator"].map((name) => [
+  ["postMessage", "navigator", "localStorage", "sessionStorage"].map((name) => [
     name,
     Object.getOwnPropertyDescriptor(globalThis, name),
   ]),
@@ -52,16 +59,42 @@ const installOpfs = (
   files: Map<string, Uint8Array>,
   hooks: FakeOpfsHooks = {},
 ) => {
-  const { storage } = fakeOpfs(files, {}, hooks);
+  const { storage, stats } = fakeOpfs(files, {}, hooks);
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
     value: { storage },
   });
+  return stats;
 };
+
+// A page's localStorage or sessionStorage, over a Map.
+const pageStorage = (rows: Map<string, string>): Storage =>
+  ({
+    get length() {
+      return rows.size;
+    },
+    key: (index: number) => [...rows.keys()][index] ?? null,
+    getItem: (key: string) => rows.get(key) ?? null,
+    setItem: (key: string, value: string) => void rows.set(key, value),
+    removeItem: (key: string) => void rows.delete(key),
+    clear: () => rows.clear(),
+  }) as Storage;
+let local = new Map<string, string>();
+let session = new Map<string, string>();
 
 beforeEach(() => {
   globals.indexedDB = new IDBFactory();
   installOpfs(new Map());
+  local = new Map();
+  session = new Map();
+  for (const [name, rows] of [
+    ["localStorage", local],
+    ["sessionStorage", session],
+  ] as const)
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      value: pageStorage(rows),
+    });
 });
 
 afterAll(() => {
@@ -109,6 +142,60 @@ describe("the account identity, kept and purged locally", () => {
     DERIVATION_TIMEOUT_MS,
   );
 
+  test(
+    "purge removes everything the library stores, and nothing of the page's",
+    async () => {
+      await p2party.restoreIdentityFromMnemonic(KAT_MNEMONIC);
+      const files = installOpfs(new Map([["a-room", Uint8Array.of(1, 2, 3)]]));
+      await new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open(ROOM_RELOAD_DATABASE, 1);
+        req.onupgradeneeded = () => {
+          req.result.createObjectStore("vault");
+        };
+        req.onsuccess = () => {
+          req.result.close();
+          resolve();
+        };
+        req.onerror = () => reject(req.error);
+      });
+      const roomHex = "ab".repeat(32);
+      for (const key of [
+        LOOKUP_DIRECTORY_KEY,
+        INTRODUCTION_OPERATORS_KEY,
+        "publicKey",
+        "secretKey",
+        "peerId",
+        "challengeId",
+        "challenge",
+        "signature",
+        `${roomHex}-onlyConnectWithKnownPeers`,
+        "the-page's-own",
+      ])
+        local.set(key, "1");
+      for (const key of [
+        GROUP_HANDOFF_KEY,
+        "p2party.groupReload.v3",
+        "p2party.roomReload.v1",
+        "the-page's-own",
+      ])
+        session.set(key, "1");
+
+      expect(await p2party.purge()).toBeUndefined();
+
+      expect(files.list()).toEqual([]);
+      expect(
+        (await indexedDB.databases()).map((database) => database.name),
+      ).toEqual([]);
+      expect([...local.keys()]).toEqual(["the-page's-own"]);
+      expect([...session.keys()]).toEqual(["the-page's-own"]);
+      expect(await p2party.getIdentityBackupStatus()).toEqual({
+        publicKey: "",
+        derivation: null,
+      });
+    },
+    DERIVATION_TIMEOUT_MS,
+  );
+
   test("a received file the browser will not remove rejects with StorageFailedError", async () => {
     installOpfs(new Map([["leftover", Uint8Array.of(1)]]), {
       onRemove: () => {
@@ -120,5 +207,10 @@ describe("the account identity, kept and purged locally", () => {
       (error: unknown) => error,
     );
     expect(failure).toBeInstanceOf(StorageFailedError);
+    expect(
+      (failure as InstanceType<typeof StorageFailedError>).failures.map(
+        (left) => left.path,
+      ),
+    ).toEqual([`${ROOM_FILES_DIRECTORY}/leftover`]);
   });
 });

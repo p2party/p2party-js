@@ -34,6 +34,7 @@ import {
   StorageFailedError,
 } from "./db/dbErrors";
 import type { IdentityDerivation } from "./db/types";
+import { forgetStoredRows } from "./browserStorage";
 import { CHUNK_LEN } from "./utils/constants";
 import {
   createRecoverableIdentityWith,
@@ -174,11 +175,13 @@ const purgeIdentity = async (): Promise<void> =>
   await runExclusive(deleteIdentity);
 
 /**
- * Delete everything this library stores: the identity and the whole database,
- * with the received files it holds in the origin's private file system. A
- * file the browser refuses to remove makes this reject with one
- * StorageFailedError (`failures`: each file and the browser's error for it)
- * after everything else was done.
+ * Delete everything this library stores on this origin: the identity and
+ * its database, the rooms kept for a reload, the received files in the
+ * origin's private file system, the room preferences in localStorage, and
+ * this tab's reload handoffs in sessionStorage. Close the page's rooms
+ * first: a room still open keeps writing. A file the browser refuses to
+ * remove makes this reject with one StorageFailedError (`failures`: each
+ * file and the browser's error for it) after everything else was done.
  */
 const purge = async (): Promise<void> => {
   try {
@@ -187,6 +190,7 @@ const purge = async (): Promise<void> => {
         await runTerminalSettlement("Full purge did not fully settle", [
           deleteIdentity,
           () => deleteDB(),
+          () => forgetStoredRows(),
         ]),
     );
   } catch (error) {

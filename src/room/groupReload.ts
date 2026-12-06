@@ -9,12 +9,13 @@ import {
 import type { GroupChatMessage } from "./privateGroupChatHistory";
 import type { GroupCheckpoint } from "./dynamicGroupTransport";
 import { hex, unhex } from "./volunteerChannels";
-import {
-  BLIND_GROUP_INVITE_PREFIX,
-  GROUP_HANDOFF_KEY as handoffKey,
-} from "./privateGroupInviteRoute";
+import { BLIND_GROUP_INVITE_PREFIX } from "./privateGroupInviteRoute";
 import { roomPublicOrigin } from "./environment";
 import { ROLLING_VERSION } from "./rollingGroupProtocol";
+import {
+  GROUP_HANDOFF_KEY as handoffKey,
+  ROOM_RELOAD_DATABASE,
+} from "../browserStorage";
 
 const fields = [
   "ed25519PublicKey",
@@ -83,7 +84,7 @@ const request = <T>(r: IDBRequest<T>) =>
   });
 function open() {
   return (database ??= (async () => {
-    const r = indexedDB.open("p2party-private-group-reload", 1);
+    const r = indexedDB.open(ROOM_RELOAD_DATABASE, 1);
     r.onupgradeneeded = () => {
       r.result
         .createObjectStore("vault", { keyPath: "id" })

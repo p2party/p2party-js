@@ -1,7 +1,12 @@
 import { deleteDB } from "idb";
 
 import { signingSecretBytes } from "../contactIdentity";
-import { getDB, dbName } from "./src/getDB";
+import {
+  getDB,
+  dbName,
+  IDENTITY_ED25519_RECORD_VERSION,
+  META_KEYS,
+} from "./src/getDB";
 import {
   DatabaseUpgradeBlockedError,
   StorageFailedError,
@@ -12,6 +17,11 @@ import {
 } from "./dbErrors";
 import type { FileRemovalFailure } from "./dbErrors";
 import { getWrapKey, wrapSecret, unwrapSecret } from "./ratchetWrap";
+import {
+  RETIRED_FILE_DIRECTORIES,
+  ROOM_FILES_DIRECTORY,
+  ROOM_RELOAD_DATABASE,
+} from "../browserStorage";
 
 import type {
   IdentityDerivation,
@@ -28,9 +38,6 @@ import type {
 // AES-GCM key in the `meta` store; the public half remains inspectable. The
 // high-water record is kept separately so deleting the identity cannot make a
 // later key reuse a revision.
-const IDENTITY_ED25519_META_ID = "identityEd25519";
-const IDENTITY_ED25519_REVISION_META_ID = "identityEd25519Revision";
-const IDENTITY_ED25519_RECORD_VERSION = 1;
 const UINT64_MAX = 0xffff_ffff_ffff_ffffn;
 const WRAP_OVERHEAD_BYTES = 12 + 16;
 
@@ -204,8 +211,8 @@ const readIdentityEd25519StorageSnapshot = async (
   const tx = db.transaction("meta", "readonly");
   const store = tx.objectStore("meta");
   const [identityValue, revisionValue] = await Promise.all([
-    store.get(IDENTITY_ED25519_META_ID),
-    store.get(IDENTITY_ED25519_REVISION_META_ID),
+    store.get(META_KEYS.identity),
+    store.get(META_KEYS.identityRevision),
   ]);
   await tx.done;
   const identity = parseStoredIdentityEd25519(identityValue);
@@ -272,8 +279,8 @@ async function fnSetIdentityEd25519(
       const tx = db.transaction("meta", "readwrite");
       const store = tx.objectStore("meta");
       const [identityValue, revisionValue] = await Promise.all([
-        store.get(IDENTITY_ED25519_META_ID),
-        store.get(IDENTITY_ED25519_REVISION_META_ID),
+        store.get(META_KEYS.identity),
+        store.get(META_KEYS.identityRevision),
       ]);
       const currentIdentity = parseStoredIdentityEd25519(identityValue);
       const currentRevision = parseIdentityEd25519Revision(revisionValue);
@@ -292,8 +299,8 @@ async function fnSetIdentityEd25519(
         lastRevision: recordRevision,
       };
       await Promise.all([
-        store.put(stored, IDENTITY_ED25519_META_ID),
-        store.put(revision, IDENTITY_ED25519_REVISION_META_ID),
+        store.put(stored, META_KEYS.identity),
+        store.put(revision, META_KEYS.identityRevision),
       ]);
       await tx.done;
       return recordRevision;
@@ -311,8 +318,8 @@ async function fnDeleteIdentityEd25519(): Promise<void> {
     const tx = db.transaction("meta", "readwrite");
     const meta = tx.objectStore("meta");
     const [identityValue, revisionValue] = await Promise.all([
-      meta.get(IDENTITY_ED25519_META_ID),
-      meta.get(IDENTITY_ED25519_REVISION_META_ID),
+      meta.get(META_KEYS.identity),
+      meta.get(META_KEYS.identityRevision),
     ]);
     const identity = parseStoredIdentityEd25519(identityValue);
     const revision = parseIdentityEd25519Revision(revisionValue);
@@ -326,9 +333,9 @@ async function fnDeleteIdentityEd25519(): Promise<void> {
           version: IDENTITY_ED25519_RECORD_VERSION,
           lastRevision: retiredRevision,
         } satisfies StoredIdentityEd25519Revision,
-        IDENTITY_ED25519_REVISION_META_ID,
+        META_KEYS.identityRevision,
       );
-      await meta.delete(IDENTITY_ED25519_META_ID);
+      await meta.delete(META_KEYS.identity);
     }
     await tx.done;
   } finally {
@@ -340,7 +347,6 @@ async function fnDeleteIdentityEd25519(): Promise<void> {
 // and never a key, but durable: after a reload the app can only tell the user
 // "you can back this identity up" if it remembers how the key was created.
 // It lives in the `meta` store beside the identity.
-const IDENTITY_DERIVATION_META_ID = "identityDerivation";
 const IDENTITY_DERIVATION_RECORD_VERSION = 1;
 
 const isIdentityDerivation = (value: unknown): value is IdentityDerivation =>
@@ -392,8 +398,8 @@ async function fnGetIdentityDerivation(): Promise<IdentityDerivation | null> {
     const tx = db.transaction("meta", "readonly");
     const store = tx.objectStore("meta");
     [derivationValue, identityValue] = await Promise.all([
-      store.get(IDENTITY_DERIVATION_META_ID),
-      store.get(IDENTITY_ED25519_META_ID),
+      store.get(META_KEYS.derivation),
+      store.get(META_KEYS.identity),
     ]);
     await tx.done;
   } finally {
@@ -425,7 +431,7 @@ async function fnSetIdentityDerivation(
     // Bind in the same transaction that writes the flag, so a concurrent
     // identity rotation cannot be recorded as the key this claim describes.
     const boundPub = storedIdentityEd25519Pub(
-      await store.get(IDENTITY_ED25519_META_ID),
+      await store.get(META_KEYS.identity),
     );
     await store.put(
       {
@@ -434,7 +440,7 @@ async function fnSetIdentityDerivation(
         boundPub:
           boundPub === undefined ? null : edIdentityCopyBuffer(boundPub),
       } satisfies StoredIdentityDerivation,
-      IDENTITY_DERIVATION_META_ID,
+      META_KEYS.derivation,
     );
     await tx.done;
   } finally {
@@ -445,7 +451,7 @@ async function fnSetIdentityDerivation(
 async function fnDeleteIdentityDerivation(): Promise<void> {
   const db = await getDB();
   try {
-    await db.delete("meta", IDENTITY_DERIVATION_META_ID);
+    await db.delete("meta", META_KEYS.derivation);
   } finally {
     db.close();
   }
@@ -484,8 +490,9 @@ async function listStoredFiles(
 // Remove the whole directory (a separate storage system that deleteDatabase
 // cannot touch). Chromium 159 was measured to refuse that, and to remove
 // nothing, while a handle on any file inside is open
-// (docs/e2e/opfs-remove/); then every file that can be removed is removed
-// one by one, and the ones that cannot are returned.
+// (docs/e2e/opfs-remove/); then every entry that can be removed (a file, or
+// a room's directory of files) is removed one by one, and the ones that
+// cannot are returned.
 async function removeAllStoredFiles(
   directoryName: string,
 ): Promise<FileRemovalFailure[]> {
@@ -515,7 +522,10 @@ async function removeAllStoredFiles(
       await dir.removeEntry(name, { recursive: true });
     } catch (error) {
       if (!isNotFound(error))
-        failures.push({ merkleRootHex: name, error: thrownError(error) });
+        failures.push({
+          path: `${directoryName}/${name}`,
+          error: thrownError(error),
+        });
     }
   // With every entry gone only the empty directory is left; removing it is
   // tidying, and a refusal of that leaves no file behind.
@@ -523,18 +533,17 @@ async function removeAllStoredFiles(
   return failures;
 }
 
-// What releases before 0.24.0-room.7 wrote to the origin private file system:
-// the files the named rooms received. Nothing writes there now, but a purge
-// still removes them.
+// Every directory of received files: the rooms', and those of earlier
+// releases.
 const RECEIVED_FILE_DIRECTORIES = [
-  "p2party-reassembled-v26",
-  "p2party-reassembled-v25",
-  "p2party-reassembled",
+  ROOM_FILES_DIRECTORY,
+  ...RETIRED_FILE_DIRECTORIES,
 ] as const;
 
 // A full wipe. It does everything it can, and then reports each received file
 // it could not remove: a purge never reports done while plaintext it tried to
-// remove is still on disk. The database is deleted either way.
+// remove is still on disk. Both databases are deleted either way. A room's
+// reload database closes itself when asked to (GroupReload).
 async function fnDeleteDB(): Promise<void> {
   let leftBehind: FileRemovalFailure[] = [];
   try {
@@ -542,14 +551,15 @@ async function fnDeleteDB(): Promise<void> {
       leftBehind.push(...(await removeAllStoredFiles(directory)));
   } catch (error) {
     // The directory could not be reached at all: no file can be named.
-    leftBehind = [{ merkleRootHex: "", error: thrownError(error) }];
+    leftBehind = [{ path: "", error: thrownError(error) }];
   }
 
-  await deleteDB(dbName, {
-    blocked() {
-      console.error("DB deletion BLOCKED");
-    },
-  });
+  for (const name of [dbName, ROOM_RELOAD_DATABASE])
+    await deleteDB(name, {
+      blocked() {
+        console.error(`p2party: deleting the ${name} database is blocked`);
+      },
+    });
   if (leftBehind.length > 0)
     throw filesNotRemoved(leftBehind, "p2party: the purge could not remove");
 }

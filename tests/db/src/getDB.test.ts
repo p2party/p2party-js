@@ -5,7 +5,7 @@ import { IDBFactory } from "fake-indexeddb";
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import { dbName, dbVersion, getDB } from "../../../src/db/src/getDB";
+import { dbName, dbVersion, getDB, META_KEYS } from "../../../src/db/src/getDB";
 import { DatabaseUpgradeBlockedError } from "../../../src/db/dbErrors";
 
 // Every test gets a pristine, empty IndexedDB environment so the fixed
@@ -47,28 +47,117 @@ describe("getDB — schema 27, the identity store only", () => {
     expect(value).toEqual(fakeKey);
   });
 
-  test("an older database is replaced, not migrated: every store and row it had is gone", async () => {
-    const old = await new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open(dbName, 26);
+  // A database as releases before this one left it: stores of the named
+  // rooms beside `meta`, and rows in `meta` the identity does not use.
+  const openOlder = (version: number, meta: Record<string, unknown>) =>
+    new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(dbName, version);
       req.onupgradeneeded = () => {
         const db = req.result;
         db.createObjectStore("messageData", { keyPath: "merkleRoot" }).put({
           merkleRoot: "a".repeat(128),
         });
         db.createObjectStore("chunks", { keyPath: "merkleRoot" });
-        db.createObjectStore("meta").put(
-          { pub: new ArrayBuffer(32) },
-          "identityEd25519",
-        );
+        const rows = db.createObjectStore("meta");
+        for (const [key, value] of Object.entries(meta)) rows.put(value, key);
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
-    old.close();
+
+  test("an older database keeps the identity's rows and nothing else", async () => {
+    const pub = new Uint8Array(32).fill(7).buffer;
+    const wrappedSecret = new Uint8Array(12 + 64 + 16).fill(9).buffer;
+    const kept = {
+      [META_KEYS.wrapKey]: { alg: "AES-GCM" },
+      [META_KEYS.identity]: {
+        version: 1,
+        pub,
+        wrappedSecret,
+        recordRevision: 3n,
+      },
+      [META_KEYS.identityRevision]: { version: 1, lastRevision: 3n },
+      [META_KEYS.derivation]: {
+        version: 1,
+        derivation: "mnemonic",
+        boundPub: pub,
+      },
+    };
+    (
+      await openOlder(26, {
+        ...kept,
+        identityX25519: { pub: new ArrayBuffer(32) },
+        "pinAttempts:v3:room": { failures: 1 },
+      })
+    ).close();
 
     const db = await getDB();
     openDbs.push(db as unknown as IDBDatabase);
     expect(db.version).toBe(27);
+    expect([...db.objectStoreNames]).toEqual(["meta"]);
+    expect((await db.getAllKeys("meta")).sort()).toEqual(
+      Object.keys(kept).sort(),
+    );
+    for (const [key, value] of Object.entries(kept))
+      expect(await db.get("meta", key)).toEqual(value as never);
+  });
+
+  test("an unversioned identity record becomes revision 1", async () => {
+    const pub = new Uint8Array(32).fill(7).buffer;
+    const wrappedSecret = new Uint8Array(12 + 64 + 16).fill(9).buffer;
+    (
+      await openOlder(20, { [META_KEYS.identity]: { pub, wrappedSecret } })
+    ).close();
+
+    const db = await getDB();
+    openDbs.push(db as unknown as IDBDatabase);
+    expect(await db.get("meta", META_KEYS.identity)).toEqual({
+      version: 1,
+      pub,
+      wrappedSecret,
+      recordRevision: 1n,
+    });
+    expect(await db.get("meta", META_KEYS.identityRevision)).toEqual({
+      version: 1,
+      lastRevision: 1n,
+    });
+  });
+
+  test("an unversioned record beside a revision is left for the reader to refuse", async () => {
+    const record = {
+      pub: new ArrayBuffer(32),
+      wrappedSecret: new ArrayBuffer(12 + 64 + 16),
+    };
+    const revision = { version: 1, lastRevision: 4n };
+    (
+      await openOlder(26, {
+        [META_KEYS.identity]: record,
+        [META_KEYS.identityRevision]: revision,
+      })
+    ).close();
+
+    const db = await getDB();
+    openDbs.push(db as unknown as IDBDatabase);
+    expect(await db.get("meta", META_KEYS.identity)).toEqual(record as never);
+    expect(await db.get("meta", META_KEYS.identityRevision)).toEqual(
+      revision as never,
+    );
+  });
+
+  test("a database with no meta store gets an empty one", async () => {
+    (
+      await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open(dbName, 10);
+        req.onupgradeneeded = () => {
+          req.result.createObjectStore("messageData");
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      })
+    ).close();
+
+    const db = await getDB();
+    openDbs.push(db as unknown as IDBDatabase);
     expect([...db.objectStoreNames]).toEqual(["meta"]);
     expect(await db.getAllKeys("meta")).toEqual([]);
   });

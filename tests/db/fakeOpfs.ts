@@ -1,6 +1,9 @@
-// In-memory OPFS for the worker tests: one Uint8Array per file name in one
-// directory, with the directory-handle and sync-access-handle surface the
-// worker uses. Every read is logged.
+import { ROOM_FILES_DIRECTORY } from "../../src/browserStorage";
+
+// In-memory OPFS for the purge tests: one Uint8Array per file name in one
+// directory (`directory`, by default the rooms' received files), with the
+// directory-handle and sync-access-handle surface the worker uses. Every read
+// is logged.
 //
 // Where the worker depends on what a browser does, this does what
 // HeadlessChrome 159 was measured to do by docs/e2e/opfs-remove/probe.mjs
@@ -56,6 +59,7 @@ export const fakeOpfs = (
   files: Map<string, Uint8Array>,
   extra: Record<string, unknown> = {},
   hooks: FakeOpfsHooks = {},
+  directory: string = ROOM_FILES_DIRECTORY,
 ): { storage: Record<string, unknown>; stats: FakeOpfsStats } => {
   interface HandleState {
     closed: boolean;
@@ -165,7 +169,7 @@ export const fakeOpfs = (
     await hooks.onList?.();
     for (const name of [...files.keys()].sort()) yield [name, fileHandle(name)];
   };
-  const directory = {
+  const directoryHandle = {
     entries: () => listing(),
     keys: async function* (): AsyncGenerator<string> {
       for await (const [name] of listing()) yield name;
@@ -204,20 +208,17 @@ export const fakeOpfs = (
             name: string,
             options: { create?: boolean } = {},
           ) => {
-            if (
-              name !== "p2party-reassembled-v26" ||
-              (!present && !options.create)
-            )
+            if (name !== directory || (!present && !options.create))
               throw new DOMException("no such directory", "NotFoundError");
             present = true;
-            return directory;
+            return directoryHandle;
           },
-          // The reassembly directory itself, removed by a purge.
+          // The directory itself, removed by a purge.
           removeEntry: async (
             name: string,
             { recursive = false }: { recursive?: boolean } = {},
           ) => {
-            if (name !== "p2party-reassembled-v26" || !present)
+            if (name !== directory || !present)
               throw new DOMException("no such entry", "NotFoundError");
             if (files.size > 0 && !recursive)
               throw new DOMException(

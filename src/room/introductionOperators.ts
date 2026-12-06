@@ -1,5 +1,6 @@
 import { stunHost } from "./introductionLookup";
 import { operatorOrigin, operatorName } from "./roomOptions";
+import { INTRODUCTION_OPERATORS_KEY } from "../browserStorage";
 /** The two participants can read these public hints before making any request. */
 export type IntroductionOperator = {
   name: string;
@@ -56,10 +57,9 @@ export const operatorConsent = (pair: OperatorPair) =>
   "urn:p2party:introduction-operators:" +
   encodeURIComponent(JSON.stringify(pair.map(operatorFields)));
 
-const storageKey = "p2party.introduction-operators.v1";
 export function savedOperators(): OperatorService | undefined {
   try {
-    const saved = localStorage.getItem(storageKey);
+    const saved = localStorage.getItem(INTRODUCTION_OPERATORS_KEY);
     if (saved)
       return { kind: "operators", operators: readOperators(JSON.parse(saved)) };
   } catch {
@@ -71,10 +71,10 @@ export function saveOperators(service?: OperatorService) {
   try {
     if (service)
       localStorage.setItem(
-        storageKey,
+        INTRODUCTION_OPERATORS_KEY,
         JSON.stringify(service.operators.map(operatorFields)),
       );
-    else localStorage.removeItem(storageKey);
+    else localStorage.removeItem(INTRODUCTION_OPERATORS_KEY);
   } catch {
     /* The active room still has the selected pair. */
   }

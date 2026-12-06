@@ -1,14 +1,12 @@
-import { getDB } from "./src/getDB";
+import { getDB, META_KEYS } from "./src/getDB";
 
-// The legacy key name also protects long-lived account and X25519 identities.
-const WRAP_KEY_META_ID = "ratchetWrapKey";
 const GCM_IV_BYTES = 12;
 const GCM_TAG_BYTES = 16;
 
 export async function getWrapKey(): Promise<CryptoKey> {
   const db = await getDB();
   try {
-    const existing = (await db.get("meta", WRAP_KEY_META_ID)) as
+    const existing = (await db.get("meta", META_KEYS.wrapKey)) as
       CryptoKey | undefined;
     if (existing) return existing;
 
@@ -19,12 +17,12 @@ export async function getWrapKey(): Promise<CryptoKey> {
     );
     const tx = db.transaction("meta", "readwrite");
     const store = tx.objectStore("meta");
-    const check = (await store.get(WRAP_KEY_META_ID)) as CryptoKey | undefined;
+    const check = (await store.get(META_KEYS.wrapKey)) as CryptoKey | undefined;
     if (check) {
       await tx.done;
       return check;
     }
-    await store.put(key, WRAP_KEY_META_ID);
+    await store.put(key, META_KEYS.wrapKey);
     await tx.done;
     return key;
   } finally {

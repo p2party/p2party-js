@@ -10,9 +10,98 @@ import type {
 } from "../types";
 
 export const dbName = "p2party";
-/** 27 holds the account identity and nothing else. An older database is not
- * migrated: its upgrade drops every store it had, identity included. */
+/** 27 holds the account identity and nothing else. Upgrading an older
+ * database keeps its identity rows and deletes everything else it had. */
 export const dbVersion = 27;
+
+/** The rows of `meta`, the only store, by key. */
+export const META_KEYS = {
+  /** The non-extractable AES-GCM key that wraps the identity secret. The
+   * name is older than this use of it. */
+  wrapKey: "ratchetWrapKey",
+  /** The signing identity: StoredIdentityEd25519. */
+  identity: "identityEd25519",
+  /** Its revision high-water mark: StoredIdentityEd25519Revision. */
+  identityRevision: "identityEd25519Revision",
+  /** How it was made: StoredIdentityDerivation. */
+  derivation: "identityDerivation",
+} as const;
+
+/** The version field of the identity and revision records. */
+export const IDENTITY_ED25519_RECORD_VERSION = 1;
+
+const keptMetaKeys: ReadonlySet<IDBValidKey> = new Set(
+  Object.values(META_KEYS),
+);
+
+/** The identity record of releases before 0.14.5: no version, no revision. */
+const isUnversionedIdentity = (
+  value: unknown,
+): value is { pub: ArrayBuffer; wrappedSecret: ArrayBuffer } => {
+  if (typeof value !== "object" || value === null) return false;
+  const keys = Reflect.ownKeys(value);
+  const row = value as Record<string, unknown>;
+  return (
+    keys.length === 2 &&
+    row.pub instanceof ArrayBuffer &&
+    row.wrappedSecret instanceof ArrayBuffer
+  );
+};
+
+/**
+ * Schema 27 from an older database, in its upgrade transaction: every store
+ * but `meta` is deleted, and so is every row of `meta` but the identity's.
+ * An unversioned identity record becomes revision 1, as the reader of
+ * releases 0.14.5 to 0.24.0-room.6 turned it on its first read. The wrap
+ * key stays, so the identity's secret opens as before.
+ */
+function keepIdentityOnly(
+  database: IDBDatabase,
+  transaction: IDBTransaction,
+): void {
+  for (const name of Array.from(database.objectStoreNames))
+    if (name !== "meta") database.deleteObjectStore(name);
+  if (!database.objectStoreNames.contains("meta")) {
+    database.createObjectStore("meta");
+    return;
+  }
+  const meta = transaction.objectStore("meta");
+  const rows = meta.openCursor();
+  rows.onsuccess = () => {
+    const cursor = rows.result;
+    if (!cursor) return;
+    if (!keptMetaKeys.has(cursor.key)) cursor.delete();
+    cursor.continue();
+  };
+  const identity = meta.get(META_KEYS.identity);
+  const revision = meta.get(META_KEYS.identityRevision);
+  revision.onsuccess = () => {
+    // A revision beside an unversioned record was never written by any
+    // release; the reader reports that row as it finds it.
+    if (
+      !isUnversionedIdentity(identity.result) ||
+      revision.result !== undefined
+    )
+      return;
+    const { pub, wrappedSecret } = identity.result;
+    meta.put(
+      {
+        version: IDENTITY_ED25519_RECORD_VERSION,
+        pub,
+        wrappedSecret,
+        recordRevision: 1n,
+      } satisfies StoredIdentityEd25519,
+      META_KEYS.identity,
+    );
+    meta.put(
+      {
+        version: IDENTITY_ED25519_RECORD_VERSION,
+        lastRevision: 1n,
+      } satisfies StoredIdentityEd25519Revision,
+      META_KEYS.identityRevision,
+    );
+  };
+}
 
 export interface RepoSchema extends DBSchema {
   // Out-of-line rows: the non-extractable AES-GCM key that wraps the identity
@@ -69,11 +158,8 @@ export async function getDB(): Promise<IDBPDatabase<RepoSchema>> {
     blocking(_currentVersion, _blockedVersion, event) {
       (event.target as IDBDatabase).close();
     },
-    upgrade(db) {
-      const database = unwrap(db);
-      for (const name of Array.from(database.objectStoreNames))
-        database.deleteObjectStore(name);
-      database.createObjectStore("meta");
+    upgrade(db, _oldVersion, _newVersion, transaction) {
+      keepIdentityOnly(unwrap(db), unwrap(transaction));
     },
   });
   let db: IDBPDatabase<RepoSchema>;

@@ -68,31 +68,28 @@ export class DatabaseUpgradeBlockedError extends DatabaseUnavailableError {
 
 export const STORAGE_FAILED = "storage-failed";
 
-/** One received file a removal left on disk. */
+/** One received file, or a room's directory of them, a purge left on disk. */
 export interface FileRemovalFailure {
   /**
-   * The file: its message's Merkle root in hex, which is also its name in the
-   * SDK's directory of the origin private file system. Empty when the failure
-   * is the directory's (it could not be listed or removed).
+   * Where it is in the origin's private file system, for example
+   * `p2party-room-files/<room>`. Empty when the file system could not be
+   * reached at all.
    */
-  readonly merkleRootHex: string;
+  readonly path: string;
   /** What the browser threw, with its own `name` and `message`. */
   readonly error: Error;
 }
 
 /**
- * A removal left a received file on disk: the browser refused to remove it.
- * - `failures` lists every file that is still there, each with the browser's
- *   error for it (an `Error` with the `name` and `message` the browser
- *   threw).
- * - `cause` is the browser's error itself when the call was for one message
- *   (deleteMessage, cancelMessage). For a call that covers several messages
- *   or steps (disconnectFromRoom, disconnectFromAllRooms, purgeRoom, purge)
- *   it is what those steps threw, usually an AggregateError; each file's own
- *   error is in `failures`.
+ * A purge left a received file on disk: the browser refused to remove it.
+ * - `failures` lists every file or room directory that is still there, each
+ *   with the browser's error for it (an `Error` with the `name` and
+ *   `message` the browser threw).
+ * - `cause` is the browser's error itself when one entry was left, and what
+ *   the purge's steps threw otherwise, usually an AggregateError.
  * Both hold on the page for an error raised in the database worker. An
  * error's class, cause and fields do not survive the worker boundary, so the
- * worker sends each file's root and the name and message of the browser's
+ * worker sends each entry's path and the name and message of the browser's
  * error as data (SerializedStorageFailure) and the client rebuilds them. The
  * rebuilt errors are plain `Error`s carrying that name and message, not the
  * browser's own DOMException objects.
@@ -121,9 +118,7 @@ export interface SerializedError {
 export interface SerializedStorageFailure {
   readonly message: string;
   readonly cause?: SerializedError;
-  readonly failures: ReadonlyArray<
-    { readonly merkleRootHex: string } & SerializedError
-  >;
+  readonly failures: ReadonlyArray<{ readonly path: string } & SerializedError>;
 }
 
 export const serializeError = (error: unknown): SerializedError => {
@@ -147,7 +142,7 @@ export const serializeStorageFailure = (
   message: error.message,
   ...(error.cause === undefined ? {} : { cause: serializeError(error.cause) }),
   failures: error.failures.map((failure) => ({
-    merkleRootHex: failure.merkleRootHex,
+    path: failure.path,
     ...serializeError(failure.error),
   })),
 });
@@ -160,7 +155,7 @@ export const rebuildStorageFailure = (
       ? {}
       : { cause: rebuildError(detail.cause) }),
     failures: detail.failures.map((failure) => ({
-      merkleRootHex: failure.merkleRootHex,
+      path: failure.path,
       error: rebuildError(failure),
     })),
   });
@@ -172,7 +167,7 @@ export const filesNotRemoved = (
 ): StorageFailedError =>
   new StorageFailedError(
     failures.length === 1
-      ? `${what} the received file ${failures[0].merkleRootHex}: ${String(failures[0].error)}`
+      ? `${what} ${failures[0].path}: ${String(failures[0].error)}`
       : `${what} ${String(failures.length)} received files (listed in failures)`,
     {
       cause:

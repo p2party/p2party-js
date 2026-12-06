@@ -31,12 +31,18 @@ generated randomly cannot be exported to a phrase. The full contract is in the
 ## Purge
 
 `purgeIdentity()` deletes the stored identity: its signing key and the record
-of how it was made. `purge()` deletes the identity and the whole database,
-and the files older releases' named rooms received into the origin's private
-file system. Every step runs even when an earlier one fails.
-A file the browser refuses to remove makes `purge()` reject with
-`StorageFailedError` (its `failures` name each file and the browser's error)
-after everything else was done. Neither touches the network.
+of how it was made. `purge()` deletes everything the library stores on the
+origin: the identity and its database, the rooms kept for a reload, the
+received files in the origin's private file system (the rooms' and those of
+older releases), the room rows in localStorage, and this tab's reload
+handoffs in sessionStorage. Close the page's rooms first: a room still open
+keeps writing. Every step runs even when an earlier one fails. A file the
+browser refuses to remove makes `purge()` reject with `StorageFailedError`
+(its `failures` give each entry's `path` and the browser's error) after
+everything else was done. Neither touches the network.
+
+The identity survives an upgrade: a database an earlier release left keeps
+its identity rows, and loses everything else.
 
 ## Package artifacts and WASM
 

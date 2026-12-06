@@ -3,9 +3,8 @@ import { isVolunteerInviteFragment } from "./volunteerLimits";
 import { ROLLING_VERSION } from "./rollingGroupProtocol";
 import { roomPublicOrigin } from "./environment";
 import { VOLUNTEER_MAX_SDP } from "./volunteerLimits";
-export const LOOKUP_DIRECTORY_KEY = "p2party.lookup-directory.v1";
-/** Where a page keeps its rooms across a reload (GroupReload). */
-export const GROUP_HANDOFF_KEY = "p2party.groupReload.v4";
+import { RETIRED_HANDOFF_KEYS } from "../browserStorage";
+export { LOOKUP_DIRECTORY_KEY, GROUP_HANDOFF_KEY } from "../browserStorage";
 
 /** How a room's link begins (groupEntryLink). */
 export const BLIND_GROUP_INVITE_PREFIX = "p2party-group-blind-v5.";
@@ -25,12 +24,7 @@ const RETIRED = {
    * capability, one device's address, their name. */
   fragments: [/^v\d+\./u, /^local\./u, /^name(?:-v\d+)?=/u],
   /** Where a tab kept a reload's handoff. */
-  handoffs: [
-    "p2party.groupReload.v1",
-    "p2party.groupReload.v2",
-    "p2party.groupReload.v3",
-    "p2party.roomReload.v1",
-  ],
+  handoffs: RETIRED_HANDOFF_KEYS,
 } as const;
 
 /**

@@ -630,3 +630,116 @@ describe("db.worker identityDerivation wiring (non-secret provenance flag)", () 
     );
   });
 });
+
+describe("db.worker reads the identity an older release stored", () => {
+  // RFC 8032 test 1: the seed, then the public key, is the secret.
+  const pubHex =
+    "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+  const seedHex =
+    "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+  const pub = () => Uint8Array.from(Buffer.from(pubHex, "hex")).buffer;
+  const secret = () =>
+    Uint8Array.from(Buffer.from(seedHex + pubHex, "hex")).buffer;
+
+  // The database as 0.14.5 to 0.24.0-room.6 leave it (schema 20 to 26): the
+  // wrap key and the identity's rows in `meta`, beside the named rooms'
+  // stores and rows. `record` is the identity row; the unversioned form is
+  // what releases before 0.14.5 wrote.
+  const writeOlderDatabase = async (
+    version: number,
+    record: (wrappedSecret: ArrayBuffer) => Record<string, unknown>,
+    rows: Record<string, unknown>,
+  ) => {
+    const wrapKey = await crypto.subtle.generateKey(
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"],
+    );
+    const wrappedSecret = await wrapSecret(wrapKey, secret());
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open("p2party", version);
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore("outbox", { keyPath: "transferId" });
+        req.result.createObjectStore("messageData", {
+          keyPath: ["timestamp", "roomId", "merkleRoot"],
+        });
+        const meta = req.result.createObjectStore("meta");
+        meta.put(wrapKey, "ratchetWrapKey");
+        meta.put(record(wrappedSecret), "identityEd25519");
+        meta.put({ pub: new ArrayBuffer(32) }, "identityX25519");
+        meta.put({ failures: 2 }, "pinAttempts:v3:room");
+        for (const [key, value] of Object.entries(rows)) meta.put(value, key);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+  };
+
+  test("the versioned record of 0.23.0 and room.6 comes back, with its derivation", async () => {
+    await writeOlderDatabase(
+      26,
+      (wrappedSecret) => ({
+        version: 1,
+        pub: pub(),
+        wrappedSecret,
+        recordRevision: 5n,
+      }),
+      {
+        identityEd25519Revision: { version: 1, lastRevision: 5n },
+        identityDerivation: {
+          version: 1,
+          derivation: "mnemonic",
+          boundPub: pub(),
+        },
+      },
+    );
+
+    const get = await callWorker("getIdentityEd25519", []);
+    expect(get.error).toBeUndefined();
+    const restored = get.result as {
+      pub: ArrayBuffer;
+      secret: ArrayBuffer;
+      recordRevision: bigint;
+    };
+    expect(eq(restored.pub, pub())).toBe(true);
+    expect(eq(restored.secret, secret())).toBe(true);
+    expect(restored.recordRevision).toBe(5n);
+    expect((await callWorker("getIdentityDerivation", [])).result).toBe(
+      "mnemonic",
+    );
+
+    const db = await getDB();
+    expect((await db.getAllKeys("meta")).sort()).toEqual([
+      "identityDerivation",
+      "identityEd25519",
+      "identityEd25519Revision",
+      "ratchetWrapKey",
+    ]);
+    db.close();
+  });
+
+  test("the unversioned record of releases before 0.14.5 comes back as revision 1", async () => {
+    await writeOlderDatabase(
+      20,
+      (wrappedSecret) => ({ pub: pub(), wrappedSecret }),
+      {},
+    );
+
+    const get = await callWorker("getIdentityEd25519", []);
+    expect(get.error).toBeUndefined();
+    const restored = get.result as {
+      pub: ArrayBuffer;
+      secret: ArrayBuffer;
+      recordRevision: bigint;
+    };
+    expect(eq(restored.pub, pub())).toBe(true);
+    expect(eq(restored.secret, secret())).toBe(true);
+    expect(restored.recordRevision).toBe(1n);
+    // The next key is revision 2, as it was after the old reader's migration.
+    const set = await callWorker("setIdentityEd25519", [
+      { pub: pub(), secret: secret() },
+    ]);
+    expect(set.result).toBe(2n);
+  });
+});

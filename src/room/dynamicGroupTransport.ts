@@ -373,6 +373,10 @@ export type GroupCheckpoint = {
   /** R1: operators that served this room's door, with their hosts, and
    * those this member contacted for it. */
   doorOperators?: import("./doorAnnouncements").DoorOperatorsCheckpoint;
+  /** The head at which this coordinator of a room of two handed the other
+   * member its succession, which that member acknowledged: it may have
+   * taken the room over while this page was away. */
+  standby?: string;
 };
 type RecoveryContact = { coordinator: string; anchor: string } & (
   { route: "invitation" } | { route: "members"; key: string; secret: string }
@@ -737,15 +741,18 @@ export async function createDynamicGroup(
   let returningFromCheckpoint = !!saved;
   // A restored member checks with the others that its head is still the
   // room's before it acts on it, unless the others alone are no majority:
-  // then nothing was certified while it was away (a room of two).
+  // then nothing was certified while it was away (a room of two). A
+  // coordinator of two whose standby held its succession checks too: the
+  // standby may have taken the room over.
   let checkingReturnHead =
     !!saved &&
     !!view &&
     view.members.length + (view.paused?.length ?? 0) > 1 &&
-    !(
-      view.members.some((m) => m.identity === self) &&
-      view.members.length - 1 < rollingMajority(view.members.length)
-    );
+    (saved.standby === view.head ||
+      !(
+        view.members.some((m) => m.identity === self) &&
+        view.members.length - 1 < rollingMajority(view.members.length)
+      ));
   let recoveryListener:
     { key: string; controller: AbortController } | undefined;
   const sentRecoveryContact = new WeakMap<DynamicGroupLink, RecoveryContact>();
@@ -5152,6 +5159,9 @@ export async function createDynamicGroup(
         ...(view.invitation && {
           introduction: contacts.get(view.invitation)?.contact,
         }),
+        ...(standbyAcknowledged &&
+          view.host === self &&
+          view.members.length === 2 && { standby: view.head }),
       };
     },
     async resumeFile(signal, confirmed) {

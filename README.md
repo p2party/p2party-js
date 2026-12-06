@@ -25,7 +25,7 @@ the main entry's connection, message and address-book calls, are removed in
 Apache-2.0 · [License](LICENSE.md) · [Getting started](docs/getting-started.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
-Rooms use signaling protocol **8** and peer wire protocol **4**. Signaling server 0.13.0 refuses protocol 7, which the named rooms used.
+Rooms use signaling protocol **8** and peer wire protocol **4**. The signaling server's door release refuses protocol 7, which the named rooms used.
 [Web client](https://p2party.com) · [Web client source](https://github.com/p2party/p2party.com) · [Signaling server source](https://github.com/p2party/p2party-server) · [Signaling health](https://signaling.p2party.com/health) · [Release verification](docs/e2e/README.md)
 
 Independent security review remains open. [Release notes](CHANGELOG.md) · [Roadmap](ROADMAP.md)

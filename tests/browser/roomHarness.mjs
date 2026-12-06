@@ -51,6 +51,52 @@ function lanAddress() {
   throw new Error("The mDNS harness needs a network address.");
 }
 
+/**
+ * Deliver every message `channel` brings `hold` ms late, in the order it
+ * came. Runs in the page: its source is injected (roomHold.browser.mjs
+ * tests it).
+ */
+export function holdMessages(channel, hold) {
+  const late = new WeakSet();
+  // One queue and one timer: a timer per message would round its delay to
+  // whole milliseconds and could swap two messages less than 1 ms apart.
+  const held = [];
+  let timer;
+  const release = () => {
+    timer = undefined;
+    while (held.length && held[0].due <= performance.now()) {
+      const again = new MessageEvent("message", { data: held.shift().data });
+      late.add(again);
+      channel.dispatchEvent(again);
+    }
+    if (held.length)
+      timer = setTimeout(release, Math.ceil(held[0].due - performance.now()));
+  };
+  channel.addEventListener("message", (event) => {
+    if (late.has(event)) return;
+    event.stopImmediatePropagation();
+    held.push({ data: event.data, due: performance.now() + hold });
+    timer ??= setTimeout(release, hold);
+  });
+}
+/** Hold the first room link this page is offered (`holdMessages`). Runs in
+ * the page, as an init script on each load. */
+function holdFirstRoomLink(hold, holdMessages) {
+  let slowed = false;
+  const RTC = window.RTCPeerConnection;
+  window.RTCPeerConnection = class extends RTC {
+    constructor(...config) {
+      super(...config);
+      this.addEventListener("datachannel", ({ channel }) => {
+        if (slowed || !channel.label.startsWith("p2party-incremental-group-v"))
+          return;
+        slowed = true;
+        holdMessages(channel, hold);
+      });
+    }
+  };
+}
+
 export async function openHarness({ stores, mdns = false } = {}) {
   const { chromium } = await import(
     process.env.PLAYWRIGHT_MODULE ?? "playwright"
@@ -136,37 +182,9 @@ export async function openHarness({ stores, mdns = false } = {}) {
     // `hold`: everything this page's first room link brings arrives `hold`
     // ms late, on each load of the page (as in the site's one-room test).
     if (options.hold)
-      await context.addInitScript((hold) => {
-        let slowed = false;
-        const RTC = window.RTCPeerConnection;
-        window.RTCPeerConnection = class extends RTC {
-          constructor(...config) {
-            super(...config);
-            this.addEventListener("datachannel", ({ channel }) => {
-              if (
-                slowed ||
-                !channel.label.startsWith("p2party-incremental-group-v")
-              )
-                return;
-              slowed = true;
-              const late = new WeakSet();
-              let due = 0;
-              channel.addEventListener("message", (event) => {
-                if (late.has(event)) return;
-                event.stopImmediatePropagation();
-                due = Math.max(due, performance.now() + hold);
-                setTimeout(() => {
-                  const again = new MessageEvent("message", {
-                    data: event.data,
-                  });
-                  late.add(again);
-                  channel.dispatchEvent(again);
-                }, due - performance.now());
-              });
-            });
-          }
-        };
-      }, options.hold);
+      await context.addInitScript({
+        content: `(${holdFirstRoomLink})(${Number(options.hold)}, ${holdMessages});`,
+      });
     if (mdns)
       await context.addInitScript(
         ({ address }) => {

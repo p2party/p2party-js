@@ -339,12 +339,13 @@ describe("the npm job", () => {
       step.uses?.startsWith("actions/setup-node"),
     );
     expect(setup?.with?.["registry-url"]).toBe("https://registry.npmjs.org");
+    // Nothing but the pinned npm tarball (see "installing npm").
     for (const step of npm.steps)
       expect(step.run ?? "").not.toMatch(
-        /npm (?:ci|install)(?! --global npm@12\.2\.3\n)/u,
+        /npm (?:ci|install)(?! --global --ignore-scripts --offline "\$tarball"\n)/u,
       );
-    expect(named(npm, "Install pinned npm")).toContain(
-      "npm install --global npm@12.2.3",
+    expect(named(npm, "Install pinned npm")).toBe(
+      named(build, "Install pinned npm"),
     );
     expect(named(npm, "Check the tarball and the tag")).toContain(
       '= "$PACKED_SHA512"',
@@ -519,6 +520,106 @@ describe("the CDN job", () => {
       "AWS_S3_REGION",
       "AWS_S3_SECRET_KEY",
     ]);
+  });
+});
+
+// npm itself comes from the registry's tarball of npm 12.2.3, checked
+// against the SHA-512 the registry gives for it (written into the step)
+// before anything of it runs, and installed offline without its scripts.
+describe("installing npm", () => {
+  const INTEGRITY =
+    "sha512-ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q==";
+  const jobs = [...Object.entries(workflow.jobs), ...Object.entries(ci.jobs)];
+  const installs = jobs.flatMap(([name, job]) =>
+    job.steps
+      .filter((step) =>
+        /\bnpm (?:install|i)\b[^\n]*--global/u.test(step.run ?? ""),
+      )
+      .map((step) => ({ name, step })),
+  );
+
+  test("every job that installs npm installs the pinned tarball, checked first", () => {
+    expect(installs.map(({ name }) => name).sort()).toEqual([
+      "build",
+      "cdn",
+      "npm",
+      "verify",
+    ]);
+    for (const { step } of installs) {
+      expect(step.name).toBe("Install pinned npm");
+      expect(step.env).toEqual({
+        NPM_TARBALL: "https://registry.npmjs.org/npm/-/npm-12.2.3.tgz",
+        NPM_INTEGRITY: INTEGRITY,
+      });
+      expect(step.run).toBe(installs[0]!.step.run);
+      expect(step.run).not.toContain("npm@");
+      const lines = step.run!.trim().split("\n");
+      const check = lines.findIndex((line) =>
+        line.includes('!= "$NPM_INTEGRITY"'),
+      );
+      const install = lines.findIndex((line) => line.includes("npm install"));
+      expect(check).toBeGreaterThan(0);
+      expect(check).toBeLessThan(install);
+      expect(lines[install]!.trim()).toBe(
+        'npm install --global --ignore-scripts --offline "$tarball"',
+      );
+    }
+  });
+
+  /** The step with curl and npm stood in for: curl writes `bytes`. */
+  const runInstall = (bytes: string, integrity = INTEGRITY) => {
+    const dir = mkdtempSync(join(tmpdir(), "p2party-npm-install-"));
+    try {
+      const log = join(dir, "npm.log");
+      const bin = stubs(dir, {
+        curl: `while [ "$#" -gt 0 ]; do
+  if [ "$1" = --output ]; then printf '%s' "$STUB_BYTES" > "$2"; fi
+  shift
+done`,
+        npm: `if [ "$1" = --version ]; then echo 12.2.3; exit 0; fi
+echo "$@" >> "$STUB_LOG"`,
+      });
+      const result = spawnSync("bash", ["-c", installs[0]!.step.run!], {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          RUNNER_TEMP: dir,
+          NPM_TARBALL: installs[0]!.step.env!.NPM_TARBALL!,
+          NPM_INTEGRITY: integrity,
+          STUB_BYTES: bytes,
+          STUB_LOG: log,
+        },
+      });
+      return {
+        status: result.status,
+        output: result.stdout + result.stderr,
+        installed: existsSync(log) ? readFileSync(log, "utf8").trim() : "",
+        dir,
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("refuses a tarball with other bytes, and installs nothing", () => {
+    const { status, output, installed } = runInstall("other bytes");
+    expect(status).not.toBe(0);
+    expect(output).toContain(
+      `not the pinned ${INTEGRITY}; nothing was installed`,
+    );
+    expect(installed).toBe("");
+  });
+
+  test("installs the tarball whose SHA-512 is pinned, without its scripts", () => {
+    const bytes = "the pinned tarball";
+    const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+    const { status, installed, dir } = runInstall(bytes, integrity);
+    expect(status).toBe(0);
+    expect(installed).toBe(
+      `install --global --ignore-scripts --offline ${dir}/npm-12.2.3.tgz`,
+    );
   });
 });
 

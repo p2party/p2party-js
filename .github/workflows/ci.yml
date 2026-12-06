@@ -49,8 +49,24 @@ jobs:
         with:
           bun-version: "1.4.5"
 
+      # npm 12.2.3 as the registry publishes it, checked against the SHA-512
+      # the registry gives for it (dist.integrity of npm@12.2.3) before it is
+      # installed, offline and without running its scripts.
       - name: Install pinned npm
-        run: npm install --global npm@12.2.3
+        env:
+          NPM_TARBALL: https://registry.npmjs.org/npm/-/npm-12.2.3.tgz
+          NPM_INTEGRITY: sha512-ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q==
+        run: |
+          set -euo pipefail
+          tarball="${RUNNER_TEMP}/npm-12.2.3.tgz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 --output "$tarball" "$NPM_TARBALL"
+          actual="$(node -e 'process.stdout.write("sha512-" + require("node:crypto").createHash("sha512").update(require("node:fs").readFileSync(process.argv[1])).digest("base64"))' "$tarball")"
+          if [ "$actual" != "$NPM_INTEGRITY" ]; then
+            echo "::error::${NPM_TARBALL} is ${actual}, not the pinned ${NPM_INTEGRITY}; nothing was installed."
+            exit 1
+          fi
+          npm install --global --ignore-scripts --offline "$tarball"
+          test "$(npm --version)" = "12.2.3"
 
       - name: Verify toolchain
         run: |

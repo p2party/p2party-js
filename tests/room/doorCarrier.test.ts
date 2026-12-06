@@ -8,7 +8,11 @@ import {
   LinkCarrier,
   type DoorRequest,
 } from "../../src/room/doorAdmission";
-import { memoryCarriers } from "../../src/room/linkExchange";
+import {
+  answerLink,
+  memoryCarriers,
+  offerLink,
+} from "../../src/room/linkExchange";
 import {
   admissionCharged,
   DoorUnanswered,
@@ -113,6 +117,39 @@ describe("the door as an introduction carrier", () => {
     ]);
     expect(joined.invite.anchor).toBe(room.view.anchor);
     expect(doorHolders(room.view)).toContain(arrival.guest.card.identity);
+  });
+
+  test("the newcomer is told it joined before the room's own work after admitting it", async () => {
+    const room = await Room.create();
+    const arrival = await room.arrival("Arrival");
+    const [host, guest] = memoryCarriers();
+    // The room's work after the admission (a member link's coordinator
+    // prepares its standby there, up to 15 s) is still running.
+    let finish!: () => void;
+    const working = new Promise<void>((resolve) => (finish = resolve));
+    const offered = offerLink(host, {
+      group: room.group,
+      invite: () => room.group.createInvite(),
+      signal: signal(),
+      afterAccept: () => working,
+    });
+    const answered = answerLink(guest, {
+      group: async () => arrival.group,
+      room: { anchor: room.view.anchor },
+      signal: signal(),
+    });
+    // Admitted, the newcomer waits at most 3 s for "joined"; told at once,
+    // it is done well before.
+    const told = await Promise.race([
+      answered.then(() => true),
+      Bun.sleep(2000).then(() => false),
+    ]);
+    finish();
+    await Promise.all([offered, answered]);
+    expect(told).toBe(true);
+    expect(room.view.members.map((m) => m.identity)).toContain(
+      arrival.guest.card.identity,
+    );
   });
 
   test("R4.5: a holder that is not the coordinator forwards in-band and reads no answer", async () => {

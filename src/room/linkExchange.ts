@@ -249,7 +249,9 @@ export async function offerLink(
     answerMs?: number;
     /** The answer was read and the room starts admitting. */
     onAnswer?(): void;
-    /** After the room admitted, before the newcomer is told. */
+    /** After the room admitted the newcomer and told it so: the room's own
+     * work that follows, which the newcomer does not wait for. A failure
+     * here rejects the offer but does not refuse the newcomer. */
     afterAccept?(returning: boolean): Promise<void>;
   },
 ): Promise<void> {
@@ -258,6 +260,7 @@ export async function offerLink(
   const active = AbortSignal.any([options.signal, stop.signal]);
   const say = inOrder(carrier);
   const next = reader(carrier, active);
+  let back = false;
   try {
     const proof = options.proof && (await options.proof());
     const pieces = proof ? proofPieces(proof) : [];
@@ -287,7 +290,7 @@ export async function offerLink(
     const reply = options.verify
       ? await options.verify(first.answer)
       : first.answer;
-    const back = reply.startsWith(RETURN_PREFIX);
+    back = reply.startsWith(RETURN_PREFIX);
     if (options.returning !== undefined && back !== options.returning)
       throw Error("The answer changed its request.");
     const answer = readRollingReply(
@@ -307,9 +310,9 @@ export async function offerLink(
       }
     })().catch(() => {});
     await options.group.acceptAnswer(answer, answer.member, back);
-    await options.afterAccept?.(back);
     // The room certified the newcomer: a carrier that is already gone
-    // does not undo that.
+    // does not undo that. It is told before the room's own work that
+    // follows, which it does not wait for.
     await carrier.send(exchangeMessage({ joined: true })).catch(() => {});
   } catch (error) {
     try {
@@ -326,6 +329,7 @@ export async function offerLink(
   } finally {
     stop.abort();
   }
+  await options.afterAccept?.(back);
 }
 
 /**

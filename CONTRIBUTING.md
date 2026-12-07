@@ -18,6 +18,18 @@ npm run build:wasm
 npm run check
 ```
 
+### Document a public API
+
+Write the package README for a developer installing it in their own project.
+Show the package's defining operation from setup through a result the reader
+can check. For example, the crypto guide shows both sides of a key exchange
+and when each side can destroy its keys. Explain which inputs the application
+must supply, what can fail, and which state or resources it owns.
+
+When an export or signature changes, run `npm run docs:api` and commit the
+updated package references. `npm run check` checks them against the public
+entry points. Try changed examples against the packed package before release.
+
 ### Check test isolation
 
 The ordinary Bun suite checks each file for timers it leaves running. To run

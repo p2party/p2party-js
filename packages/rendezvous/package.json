@@ -35,8 +35,8 @@
     "./package.json": "./package.json"
   },
   "dependencies": {
-    "@p2party/crypto": "0.1.1",
-    "@p2party/protocol": "0.1.1",
+    "@p2party/crypto": "0.1.2",
+    "@p2party/protocol": "0.1.2",
     "@p2party/session": "0.1.0",
     "@p2party/net": "0.1.0"
   },

@@ -27,7 +27,7 @@ extent of the relationship. The identity recovery phrase
 BIP-39 checksum semantics: it takes 128–512 bits of entropy (12–48 words),
 checksums with the leading bits of SHA-512, and derives its seed with argon2id
 rather than PBKDF2-HMAC-SHA512. This is the phrase
-[identity backup and restore](../README.md#back-up-and-restore-your-identity)
+[identity backup and restore](getting-started.md#back-up-and-restore-your-identity)
 derives an identity from. It rejects the canonical BIP-39 English test vectors,
 and no BIP-39 tool can restore it. Do not describe it as BIP-39. (The 24-word
 room invite that shared the list was removed with the named rooms in

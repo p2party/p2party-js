@@ -6,7 +6,7 @@ Each package of `packages/` is released on its own, with its own version. One re
 | ----------------- | ------------------- | ------------------------------------------------- | --------------------------- | ------------------------------------------- |
 | `@p2party/<name>` | `<name>-v<version>` | `p2party-<name>-<version>.tgz` and `….tgz.sha512` | `@p2party/<name>@<version>` | `https://cdn.p2party.com/<name>@<version>/` |
 
-For example, `@p2party/crypto` 0.1.1 is tagged `crypto-v0.1.1`, and its tarball is `https://github.com/p2party/p2party-js/releases/download/crypto-v0.1.1/p2party-crypto-0.1.1.tgz`. The `.sha512` file holds one line in `sha512sum`'s format: the hex digest, two spaces, the file name. npm's `dist.integrity` of the same version is that digest in base64, after `sha512-`: npm and GitHub hold the same bytes.
+For example, `@p2party/crypto` 0.1.2 is tagged `crypto-v0.1.2`, and its tarball is `https://github.com/p2party/p2party-js/releases/download/crypto-v0.1.2/p2party-crypto-0.1.2.tgz`. The `.sha512` file holds one line in `sha512sum`'s format: the hex digest, two spaces, the file name. npm's `dist.integrity` of the same version is that digest in base64, after `sha512-`: npm and GitHub hold the same bytes.
 
 A version is three numbers, `x.y.z`. The tagged workflow refuses any other (`scripts/verifyReleaseTag.mjs`), so no package has a prerelease, and npm serves each version under `latest`.
 
@@ -14,7 +14,7 @@ The umbrella package `p2party` stops at 0.24.1. Its tags (`v0.14.10` to `v0.24.1
 
 ## Release order
 
-A package names each `@p2party` package it uses by its exact version on npm (`"@p2party/crypto": "0.1.1"`), in the repository and in its tarball alike, so the packages are released from the bottom up, in the order of the root `package.json` workspaces:
+A package names each `@p2party` package it uses by its exact version on npm (`"@p2party/crypto": "0.1.2"`), in the repository and in its tarball alike, so the packages are released from the bottom up, in the order of the root `package.json` workspaces:
 
 1. `@p2party/crypto`
 2. `@p2party/protocol`

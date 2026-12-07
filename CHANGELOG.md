@@ -4,9 +4,9 @@ All notable changes to the **p2party** SDK are documented here. This project
 adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## First scoped package releases · 2026-12-07
 
-**The `p2party` package stops at 0.24.1.** The SDK is now a set of packages under `@p2party/`, each released on its own with its own version, tag (`<package>-v<version>`), CHANGELOG and README: `@p2party/crypto`, `@p2party/protocol`, `@p2party/session`, `@p2party/net`, `@p2party/rendezvous`, `@p2party/rooms` and `@p2party/wallet`. Their first versions are not released yet; what each changes against 0.24.1 is in its CHANGELOG. No wire, storage or invitation change: the identity database and every stored record open as before. [Source layers](docs/layers.md) · [Releasing](docs/releasing.md)
+**The `p2party` package stops at 0.24.1.** The SDK is now a set of packages under `@p2party/`, each released on its own with its own version, tag (`<package>-v<version>`), CHANGELOG and README: `@p2party/crypto`, `@p2party/protocol`, `@p2party/session`, `@p2party/net`, `@p2party/rendezvous`, `@p2party/rooms` and `@p2party/wallet`. Crypto, protocol and wallet started at 0.1.1. Version 0.1.2 adds worked examples to their package guides. Session, net, rendezvous and rooms start at 0.1.0. Each package’s CHANGELOG lists what changed since 0.24.1. No wire, storage or invitation change: the identity database and every stored record open as before. [Source layers](docs/layers.md) · [Releasing](docs/releasing.md)
 
 ### Where the entries went
 

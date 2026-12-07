@@ -89,18 +89,16 @@ sources are now in layers (crypto and protocol, then session, then net and
 rendezvous, then rooms), and the lint refuses an import that points up.
 [Source layers](docs/layers.md)
 
-**Packages per layer.** Next, each layer becomes its own package under
-`@p2party/` with its own version: `crypto`, `protocol`, `session`, `net`,
-`rendezvous` and `rooms`, built from workspaces in this repository. A developer
-who wants only the cryptography, or a session over their own transport, then
-installs only that. p2party-server is to use `@p2party/protocol` for the
-operator descriptor rules it shares with the SDK.
+**Use the shared protocol in the server.** The seven SDK packages now have
+independent npm and GitHub releases. The next consumer is p2party-server.
+Adopting `@p2party/protocol` there would give the server and the SDK one
+implementation of the signed operator descriptor rules.
 
 **Identity backup and restore.** The SDK flow now exists:
 `createRecoverableIdentity()`, `restoreIdentityFromMnemonic()` and
 `getIdentityBackupStatus()` create, adopt and describe an identity derived from
 a recovery phrase, with tests over the ordering the swap depends on. See
-[Back up and restore your identity](README.md#back-up-and-restore-your-identity).
+[Back up and restore your identity](docs/getting-started.md#back-up-and-restore-your-identity).
 The derivation is one way, which is the residue: an identity generated randomly —
 every identity that existed before these calls — cannot be exported, only
 replaced, and replacing it is an identity-key change every contact sees. There

@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/crypto` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.2]
+
+Rewrite the package guide around a working example and its public API.
+
 ## [0.1.1]
 
 First publication. The release tests now run independently of tags on the source repository.

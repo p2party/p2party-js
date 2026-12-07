@@ -112,11 +112,12 @@ Security reports belong at `security@p2party.com`, not in a public issue.
 
 ## Public history
 
-`master` carries the public history. Publish from this repository root with
-`git push`; a separate export checkout is not needed. Each package is released
-on its own, bottom up, with the tag `<package>-v<version>` and a GitHub release
-carrying its tarball and SHA-512; nothing goes to npm. The steps, the release
-order and the CDN are in [Releasing the packages](docs/releasing.md).
+`master` carries the public history. Push from this repository root. Each
+package has its own `<package>-v<version>` tag. The workflow attaches a tarball
+and its SHA-512 checksum to the GitHub release, stages the same tarball on npm
+for owner approval and uploads the browser files to the versioned CDN path.
+The release guide covers package order and the first publication of a new
+package. [Releasing the packages](docs/releasing.md)
 
 Start public changes from `master`. Keep older private research histories on
 their existing branches, and bring reviewed changes across with selected

@@ -2704,7 +2704,10 @@ export async function createDynamicGroup(
       }
       // The peer proved it still holds this pair's session key. Allow time
       // to finish its direct handshake before electing a replacement host.
-      waitUntil.set(id, Date.now() + 12_000);
+      waitUntil.set(
+        id,
+        Math.max(waitUntil.get(id) ?? 0, Date.now() + hostRecoveryGrace),
+      );
       const edge = make(offerer, view.anchor, lookup && !!options.useStun);
       replacing.set(edge, original);
       const timer = setTimeout(() => {
@@ -2884,7 +2887,12 @@ export async function createDynamicGroup(
   }
   function scheduleRoomRecovery(probe: boolean) {
     if (recoveryTimer !== undefined || closed || leaveToken) return;
-    const delay = retryDelay(probe ? 12_000 : 1500, recoveryAttempts);
+    // Let a returning seat finish its authenticated exchange with the current
+    // host before that host looks for a successor at its own invitation.
+    const delay = retryDelay(
+      probe ? hostRecoveryGrace + 5000 : 1500,
+      recoveryAttempts,
+    );
     recoveryTimer = setTimeout(() => {
       recoveryTimer = undefined;
       reconnectRoom(probe);
@@ -2938,6 +2946,10 @@ export async function createDynamicGroup(
       !!view.reusableInvitation &&
       !!opening;
     const probing = findSuccessor && possibleSuccessor && !checkingReturnHead;
+    if (probing && sponsor) {
+      scheduleRoomRecovery(true);
+      return;
+    }
     if (
       view.host === self &&
       !(opening && view.reusableInvitation && (checkingReturnHead || probing))

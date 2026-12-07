@@ -1,0 +1,59 @@
+# Benchmarks
+
+Measurements on an Apple M2 Max, macOS arm64, 7 December 2026. A local cryptographic operation, a loopback WebRTC transfer and a mobile-network room join measure different parts of the stack.
+
+## Peer-to-peer room networking
+
+Two fresh headless Chromium 159.0.8154.6 contexts ran the production room implementation. The harness carried the invitation and reply through Playwright as an existing application would. ICE allowed loopback host candidates. The peers then used real WebRTC data channels. There were no introduction stores, TURN allocations, public signaling servers or WAN round trips in this test.
+
+| Operation                                                   |      p50 |      p95 |          Range |
+| ----------------------------------------------------------- | -------: | -------: | -------------: |
+| Create offer, answer, certify and reach ready on both peers | 170.9 ms | 178.2 ms | 165.7–178.2 ms |
+| First text, from sender call to guest callback              |   192 ms |   196 ms |     188–196 ms |
+| Send 1 MiB and observe SHA-512 verified bytes at the guest  |  92.8 ms |  96.7 ms |   88.2–96.7 ms |
+
+Ten trials follow one discarded warm-up. Each trial admits a pair, sends its first text, then sends the file over the warm connection. Admission excludes browser, WASM and room startup. The file timer includes the sender completing, receiver-side hashing and the harness observing the result. The first-text and subsequent-file figures should be compared with the same workload in another run. Percentiles use nearest rank. With ten trials p95 is the slowest observed run. All ten received files matched the sender's SHA-512. [Raw trials](benchmarks/rooms-2026-12-07.jsonl) · [Browser runner](../tests/browser/roomTimings.browser.mjs)
+
+A separate 6 December production run on the preceding SDK measured three desktop-to-iPhone link joins in 5.4–7.0 s and two phone reloads in 0.8 and 1.3 s. Four words-and-PIN attempts failed before a lookup fix. The phone then joined by words in 2.9 and 3.5 s. These small samples illustrate the extra cost and failure modes of mobile networking. [Production field note](https://p2party.com/blog/what-one-computer-could-not-show-us/)
+
+## Public package operations
+
+Node 26.14.0 on the same machine. Each operation runs five times to warm up, then one request at a time for the indicated number of samples. KEM timings exclude loading WASM and disposing of handles. Session handshake timings include both ends, memory queues and channel setup with existing identities. The session data test includes both encryption and decryption.
+
+| Operation                                            | p50 (ms) | p95 (ms) |  Samples |
+| ---------------------------------------------------- | -------: | -------: | -------: |
+| ML-KEM-768 key generation                            |   0.1497 |   0.2153 |       50 |
+| ML-KEM-768 encapsulation                             |   0.1731 |   0.2056 |       50 |
+| ML-KEM-768 decapsulation                             |   0.2005 |   0.2174 |       50 |
+| ML-KEM-768 + X25519 key generation                   |   0.3217 |   0.3784 |       50 |
+| ML-KEM-768 + X25519 encapsulation                    |   0.5157 |   0.5718 |       50 |
+| ML-KEM-768 + X25519 decapsulation                    |   0.6798 |   0.7121 |       50 |
+| HQC-5 key generation                                 |   2.3042 |   2.4375 |       50 |
+| HQC-5 encapsulation                                  |   4.4033 |   4.5464 |       50 |
+| HQC-5 decapsulation                                  |   9.3134 |   9.5404 |       50 |
+| Two-peer authenticated handshake, memory queues      |   5.4428 |   7.1457 |       50 |
+| Encrypt and decrypt 1 KiB, established session       |   1.8501 |   1.9835 |       50 |
+| Strict base64url decode, 1 KiB                       |   0.0008 |   0.0013 | 50 × 100 |
+| Read bounded 64 KiB response, in memory              |   0.0146 |   0.0534 |       50 |
+| Canonical encode and strict decode, one uint32 field |   0.0013 |   0.0026 | 50 × 100 |
+| Restore an encrypted one-account testnet backup      |   1.6331 |   1.9488 |       20 |
+
+For the two batched rows, each sample is the mean per operation in a batch of 100. The bounded-response row constructs and consumes an in-memory Response. The wallet row restores a generated, encrypted single-account backup with its recovery code. [Raw results and runtime](benchmarks/node-2026-12-07.jsonl) · [Node runner](../examples/package-timings.mjs)
+
+## Reproduce
+
+From the repository with its [build prerequisites](../CONTRIBUTING.md) and the WASM built:
+
+```sh
+npm run build
+node examples/package-timings.mjs
+PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs bun --no-env-file tests/browser/roomTimings.browser.mjs
+```
+
+Install Playwright's matching Chromium before the browser run. The Node runner can also be copied into an empty Node 26 project with these packages installed:
+
+```sh
+npm install --save-exact @p2party/crypto@0.1.3 @p2party/protocol@0.1.3 @p2party/wallet@0.1.3 @p2party/session@0.1.0 @p2party/net@0.1.0 @p2party/rendezvous@0.1.0
+```
+
+For two-store discovery timings, the [rendezvous study](../examples/browser-rendezvous/README.md#what-the-browser-spent-on-discovery) reports time to presence, identity verification and handoff, plus the bytes moved by each delivery profile.

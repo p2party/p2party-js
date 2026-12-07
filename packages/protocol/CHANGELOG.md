@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/protocol` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.3]
+
+Document padded cell sizes, encoding overhead and transport budgets.
+
 ## [0.1.2]
 
 Rewrite the package guide around a working example and its public API.

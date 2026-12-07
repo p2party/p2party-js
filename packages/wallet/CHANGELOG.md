@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/wallet` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.3]
+
+Document measured backup restoration and the signer boundary for room integrations.
+
 ## [0.1.2]
 
 Rewrite the package guide around a working example and its public API.

@@ -49,6 +49,30 @@ export async function receiveText(session, envelope) {
 | `createFileCodec`, `createConfirmedMessageChannel`       | Encode files or run confirmed per-recipient messages over an established link.                                              |
 | `destroy`                                                | Release session secrets when the channel closes.                                                                            |
 
+## See what padding hides
+
+A session fills the unused part of each payload cell with random bytes before encryption. A plugin that already has an authenticated session can inspect exactly what it must deliver. The envelope carries a 64-byte Merkle root separately from its frames.
+
+```js
+import { SESSION_CELL_PLAINTEXT_BYTES } from "@p2party/session";
+
+export async function inspectCells(session) {
+  for (const size of [1, 1024, SESSION_CELL_PLAINTEXT_BYTES + 1]) {
+    const envelope = await session.encrypt(new Uint8Array(size));
+    console.log(
+      size,
+      envelope.root.byteLength,
+      envelope.frames.map((f) => f.byteLength),
+    );
+    // Deliver this entire envelope in order to the peer in a live session.
+  }
+}
+```
+
+The first two payloads each produce one 65,490-byte frame. Crossing the cell boundary produces two. A passive observer can still count frames and measure bursts. The session API fixes the geometry and does not schedule idle cover. A browser room uses a session per hop and adds recipient-specific room envelopes above it. A Matrix extension or radio adapter must still carry the frames reliably and bind the two endpoints to trusted identities. [Matrix and LoRa adapter design](https://github.com/p2party/p2party-js/blob/master/docs/transport-adapters.md)
+
+On an Apple M2 Max, Node 26 took a median **5.44 ms** for the authenticated two-endpoint handshake over memory queues and **1.85 ms** to encrypt and decrypt 1 KiB on an established session. No network round trips were timed. [Timings and reproduction steps](https://github.com/p2party/p2party-js/blob/master/docs/benchmarks.md)
+
 ## Create a local identity
 
 ```js
@@ -80,8 +104,8 @@ A caller must protect serialized session state, and persist the updated state be
       "@p2party/session": "https://cdn.p2party.com/session@0.1.0/session.mjs",
       "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.0/identity.mjs",
       "@p2party/session/contact-verifier": "https://cdn.p2party.com/session@0.1.0/contact-verifier.mjs",
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.2/crypto.mjs",
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.2/protocol.mjs"
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.3/crypto.mjs",
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.3/protocol.mjs"
     }
   }
 </script>

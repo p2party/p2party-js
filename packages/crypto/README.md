@@ -66,6 +66,18 @@ try {
 
 `getMlKemSuite(512 | 768 | 1024)` returns the descriptor accepted by `createMlKemBackend`. Read `kem.suite` for the sizes used by that implementation. The hybrid follows `draft-irtf-cfrg-concrete-hybrid-kems-04`. The HQC backend implements the version in the table. Include the algorithm and version in any persistent format or negotiation. `destroy()` wipes the secret buffers owned by its handle. Copies made by your application have their own lifetime. [ML-KEM standard](https://csrc.nist.gov/pubs/fips/203/final) · [Hybrid suite definition](https://github.com/p2party/p2party-js/blob/master/packages/crypto/src/hybridKemSuite.ts)
 
+### KEM operation timings
+
+| Warm WASM on Node 26 | Generate keys | Encapsulate | Decapsulate |
+| -------------------- | ------------: | ----------: | ----------: |
+| ML-KEM-768           |      0.150 ms |    0.173 ms |    0.201 ms |
+| ML-KEM-768 + X25519  |      0.322 ms |    0.516 ms |    0.680 ms |
+| HQC-5                |      2.304 ms |    4.403 ms |    9.313 ms |
+
+Medians from 50 operations per column on one Apple M2 Max. The runner checks recovered secrets and releases handles outside the timer. These timings exclude the network and WASM startup. [Timings and reproduction steps](https://github.com/p2party/p2party-js/blob/master/docs/benchmarks.md)
+
+In a peer-to-peer room the endpoint uses fresh X25519, ML-KEM-1024 and HQC-5 prekeys for each recipient’s envelope. A coordinator can forward an envelope it cannot open. A standalone KEM call provides key material. The session and room layers add identities, authenticated framing and padding. For a LoRa gateway, the public-key and ciphertext sizes above often matter more than local CPU time. [Peer-to-peer rooms](https://github.com/p2party/p2party-js/blob/master/packages/rooms/README.md#how-peers-connect) · [Matrix and LoRa adapter design](https://github.com/p2party/p2party-js/blob/master/docs/transport-adapters.md)
+
 ## Encrypt a payload for a recipient
 
 For applications using this package's hybrid **HPKE PSK profile**, the sender and recipient already share a 32-byte PSK, its 32-byte identifier, and the same application context. The sender also has an authenticated copy of the recipient’s public key. Send the encapsulated key and the sealed bytes over your transport. Keep the PSK and the recipient's secret key private. This profile fixes the KEM, HKDF-SHA-512 and ChaCha20-Poly1305 suite IDs. Interoperating implementations must agree on those IDs and draft versions.
@@ -149,7 +161,7 @@ In Node and Bun the loader reads the installed file. In a browser it fetches it 
 <details>
 <summary>WASM URL and integrity</summary>
 
-`https://cdn.p2party.com/crypto@0.1.2/libcrypto.wasm`
+`https://cdn.p2party.com/crypto@0.1.3/libcrypto.wasm`
 
 ```text
 sha512-eS7LTwd7DqHT7EKmkHMrMlYw13U2ul8kC+MsMHa71QzRIrspKBvE0XE1PnsMvx0zWMu8ESxT6hZYZv1IOBPSIQ==
@@ -166,8 +178,8 @@ sha512-eS7LTwd7DqHT7EKmkHMrMlYw13U2ul8kC+MsMHa71QzRIrspKBvE0XE1PnsMvx0zWMu8ESxT6
 <script type="importmap">
   {
     "imports": {
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.2/crypto.mjs",
-      "@p2party/crypto/libcrypto.provenance.json": "https://cdn.p2party.com/crypto@0.1.2/libcrypto.provenance.json"
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.3/crypto.mjs",
+      "@p2party/crypto/libcrypto.provenance.json": "https://cdn.p2party.com/crypto@0.1.3/libcrypto.provenance.json"
     }
   }
 </script>

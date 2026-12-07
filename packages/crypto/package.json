@@ -1,6 +1,6 @@
 {
   "name": "@p2party/crypto",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "The cryptography of p2party: ML-KEM, HQC, X25519, Ed25519, CPace, Argon2id and XChaCha20-Poly1305 in a pinned WASM module, with native WebCrypto first",
   "keywords": [
     "cryptography",

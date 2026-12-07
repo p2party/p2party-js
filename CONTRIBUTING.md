@@ -29,6 +29,9 @@ must supply, what can fail, and which state or resources it owns.
 When an export or signature changes, run `npm run docs:api` and commit the
 updated package references. `npm run check` checks them against the public
 entry points. Try changed examples against the packed package before release.
+For changes to framing, describe padding, traffic visible to an observer and
+the cost on another transport. Give timings with the workload, runtime,
+network conditions, sample count and a command that reproduces the run.
 
 ### Check test isolation
 

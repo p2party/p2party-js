@@ -1,0 +1,16 @@
+{"node":"v26.14.0","os":"darwin","arch":"arm64","cpu":"Apple M2 Max"}
+{"name":"ML-KEM-768 key generation","samples":50,"batch":1,"p50ms":0.1497,"p95ms":0.2153}
+{"name":"ML-KEM-768 encapsulation","samples":50,"batch":1,"p50ms":0.1731,"p95ms":0.2056}
+{"name":"ML-KEM-768 decapsulation","samples":50,"batch":1,"p50ms":0.2005,"p95ms":0.2174}
+{"name":"ML-KEM-768 + X25519 key generation","samples":50,"batch":1,"p50ms":0.3217,"p95ms":0.3784}
+{"name":"ML-KEM-768 + X25519 encapsulation","samples":50,"batch":1,"p50ms":0.5157,"p95ms":0.5718}
+{"name":"ML-KEM-768 + X25519 decapsulation","samples":50,"batch":1,"p50ms":0.6798,"p95ms":0.7121}
+{"name":"HQC-5 key generation","samples":50,"batch":1,"p50ms":2.3042,"p95ms":2.4375}
+{"name":"HQC-5 encapsulation","samples":50,"batch":1,"p50ms":4.4033,"p95ms":4.5464}
+{"name":"HQC-5 decapsulation","samples":50,"batch":1,"p50ms":9.3134,"p95ms":9.5404}
+{"name":"Two-peer authenticated handshake, memory queues","samples":50,"batch":1,"p50ms":5.4428,"p95ms":7.1457}
+{"name":"Encrypt and decrypt 1 KiB, established session","samples":50,"batch":1,"p50ms":1.8501,"p95ms":1.9835}
+{"name":"Strict base64url decode, 1 KiB","samples":50,"batch":100,"p50ms":0.0008,"p95ms":0.0013}
+{"name":"Read bounded 64 KiB response, in memory","samples":50,"batch":1,"p50ms":0.0146,"p95ms":0.0534}
+{"name":"Canonical encode and strict decode, one uint32 field","samples":50,"batch":100,"p50ms":0.0013,"p95ms":0.0026}
+{"name":"Restore an encrypted one-account testnet backup","samples":20,"batch":1,"p50ms":1.6331,"p95ms":1.9488}

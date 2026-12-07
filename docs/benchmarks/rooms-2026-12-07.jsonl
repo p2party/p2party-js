@@ -1,0 +1,12 @@
+{"chromium":"159.0.8154.6","fileBytes":1048576}
+{"trial":0,"warmup":true,"joinMs":181.5,"textMs":192,"fileMs":94.4}
+{"trial":1,"warmup":false,"joinMs":174.2,"textMs":195,"fileMs":93.5}
+{"trial":2,"warmup":false,"joinMs":165.7,"textMs":195,"fileMs":95.2}
+{"trial":3,"warmup":false,"joinMs":170.9,"textMs":194,"fileMs":92.8}
+{"trial":4,"warmup":false,"joinMs":178.2,"textMs":193,"fileMs":96.7}
+{"trial":5,"warmup":false,"joinMs":173.4,"textMs":191,"fileMs":91.3}
+{"trial":6,"warmup":false,"joinMs":173.8,"textMs":196,"fileMs":92.2}
+{"trial":7,"warmup":false,"joinMs":171.6,"textMs":192,"fileMs":96.1}
+{"trial":8,"warmup":false,"joinMs":167.3,"textMs":191,"fileMs":92}
+{"trial":9,"warmup":false,"joinMs":166.5,"textMs":191,"fileMs":96.3}
+{"trial":10,"warmup":false,"joinMs":170.4,"textMs":188,"fileMs":88.2}

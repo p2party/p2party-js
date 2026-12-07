@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/crypto` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.3]
+
+Document KEM timings and how room envelopes use the primitives.
+
 ## [0.1.2]
 
 Rewrite the package guide around a working example and its public API.

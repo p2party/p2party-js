@@ -201,7 +201,7 @@ The release tarball of `@p2party/crypto` carries both files, and the package
 exports them, so no network fetch is needed to obtain either:
 
 ```sh
-tar -xzf p2party-crypto-0.1.2.tgz
+tar -xzf p2party-crypto-0.1.3.tgz
 ls package/lib/libcrypto.wasm package/lib/libcrypto.provenance.json
 # already installed? the subpaths resolve straight out of node_modules:
 node -p "require.resolve('@p2party/crypto/libcrypto.wasm')"
@@ -212,7 +212,7 @@ A release also puts its cryptographic module on the CDN under an immutable,
 versioned path, so a URL names exactly one build and is safe to cache forever:
 
 ```sh
-curl --compressed -O "https://cdn.p2party.com/crypto@0.1.2/libcrypto.wasm"
+curl --compressed -O "https://cdn.p2party.com/crypto@0.1.3/libcrypto.wasm"
 ```
 
 Use `lib/libcrypto.provenance.json` from the same release's tarball to check

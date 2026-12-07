@@ -184,6 +184,26 @@ A page never shows an internal error's text. Everything the room tells a person 
 - **Door notices** (`door.onNotice`): `squatted`, `rotated`, `closed`, `absent`, and `link-squatted` for the door of an invitation link. `state.door.stale` is set while a departed member's words admit nobody.
 - **Received files** (`onFile`): copy or store the file before the promise you return settles; the room deletes its stored copy then.
 
+### Keep a received file for later
+
+`onFile` lends the application a `File` until its callback finishes. A download button may be clicked long after that. To keep the bytes for the life of a browser page, stream them into a new `Blob` inside the callback. A `slice()` or `new File([file], name)` alone can still refer to the temporary file. For persistent storage, finish writing the bytes to the application’s store before returning.
+
+```js
+function attachDownloads(groupId, downloads) {
+  return async function onFile(sender, progress, transferId) {
+    if (!progress?.file || !transferId) return;
+    const bytes = await new Response(progress.file.stream()).blob();
+    downloads.set(transferId, {
+      groupId,
+      sender,
+      file: new File([bytes], progress.filename, { type: progress.mimeType }),
+    });
+  };
+}
+```
+
+Give each room handle its own `downloads` map and message callback. This lets two rooms receive a file with the same name while both are open. Bind each room’s transcript and download buttons to that room’s state. The room’s cryptographic scope also binds the group anchor, sender and recipient. [Group envelopes](#end-to-end-group-envelopes)
+
 ## One reader per ciphertext
 
 Every text is sealed for each recipient under that recipient's own content key, from its own envelope capsule, and every file under a per-recipient, per-file key. No byte a sender encrypts can be opened by two recipients, and a member that forwards a record opens none of it.

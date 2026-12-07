@@ -62,6 +62,7 @@ afterEach(() => {
 const member = async (
   name: string,
   options: GroupEnvelopeOptions & {
+    anchor?: Uint8Array;
     policy?: Uint8Array;
     keys?: CryptoKeyPair;
   } = {},
@@ -76,7 +77,7 @@ const member = async (
   const env = await openGroupEnvelopes(
     module,
     {
-      groupAnchor: ANCHOR,
+      groupAnchor: options.anchor ?? ANCHOR,
       policyDigest: options.policy ?? POLICY,
       self,
       sign: async (message) =>
@@ -400,6 +401,49 @@ describe("group envelopes", () => {
     ).rejects.toThrow("size");
     expect(verified).toBe(0);
     expect(b.env.available(a.self)).toBe(7);
+  }, 60_000);
+
+  test("overlapping rooms isolate the same sender, recipient and message ID", async () => {
+    const aliceA = await member("alice");
+    const bobA = await member("bob");
+    const anchorB = filled(0xe4);
+    const aliceB = await member("alice", {
+      keys: aliceA.keys,
+      anchor: anchorB,
+    });
+    const bobB = await member("bob", { keys: bobA.keys, anchor: anchorB });
+    const advert = await stock(bobA, aliceA);
+    await expect(
+      aliceB.env.acceptAdvert(bobB.self, advert!, bobB.verify),
+    ).rejects.toThrow("another scope");
+    await stock(bobB, aliceB);
+    const id = messageId(1);
+    async function send(alice: Member, bob: Member, value: string) {
+      const { key, capsules } = await alice.env.sealKey(id, [bob.self]);
+      try {
+        return {
+          capsule: capsules.get(hex(bob.self))!,
+          body: await key.seal(0, text.encode(value)),
+        };
+      } finally {
+        key.wipe();
+      }
+    }
+    const [a, b] = await Promise.all([
+      send(aliceA, bobA, "room A"),
+      send(aliceB, bobB, "room B"),
+    ]);
+    async function receive(bob: Member, record: typeof a) {
+      const key = await bob.env.openKey(aliceA.self, id, record.capsule);
+      return key.open(0, record.body);
+    }
+    await expect(receive(bobA, b)).rejects.toThrow();
+    await expect(receive(bobB, a)).rejects.toThrow();
+    expect(await receive(bobA, a)).toEqual(text.encode("room A"));
+    expect(await receive(bobB, b)).toEqual(text.encode("room B"));
+    // Both receivers now have their own message in the retransmission cache.
+    await expect(receive(bobA, b)).rejects.toThrow();
+    await expect(receive(bobB, a)).rejects.toThrow();
   }, 60_000);
 
   test("a wrong addressee, sender, scope or signature is refused", async () => {

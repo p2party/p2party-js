@@ -273,11 +273,34 @@ describe("release:pack builds from the commit, not the working tree", () => {
       const result = await releasePack("protocol", ["--dry-run"]);
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain(
-        "packages/protocol/package.json is not the commit's",
+        `git is told not to look at these files of the release tooling, which runs from the checkout, so an edit to one would go unseen: ${file}.`,
       );
-      expect(result.stdout).not.toContain("[3/7]");
+      expect(result.stdout).not.toContain("Building from commit");
     } finally {
       git(clone, "update-index", "--no-skip-worktree", file);
+      clean();
+    }
+  });
+
+  // The tooling runs from the checkout, not from the archive: a mark that
+  // hides an edit to it stops the release before it builds anything.
+  test("a release tooling file marked skip-worktree or assume-unchanged stops it", async () => {
+    const skipped = "scripts/packageStage.mjs";
+    const assumed = "packages/crypto/scripts/cryptoSourcePins.cjs";
+    appendFileSync(join(clone, skipped), "\n// NOT IN THE COMMIT\n");
+    git(clone, "update-index", "--skip-worktree", skipped);
+    git(clone, "update-index", "--assume-unchanged", assumed);
+    try {
+      expect(git(clone, "status", "--porcelain", "--", "scripts")).toBe("");
+      const result = await releasePack("protocol", ["--dry-run"]);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(
+        `so an edit to one would go unseen: ${assumed}, ${skipped}.`,
+      );
+      expect(result.stdout).not.toContain("Building from commit");
+    } finally {
+      git(clone, "update-index", "--no-skip-worktree", skipped);
+      git(clone, "update-index", "--no-assume-unchanged", assumed);
       clean();
     }
   });

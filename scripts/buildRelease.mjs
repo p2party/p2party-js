@@ -12,13 +12,19 @@
 // staged and checked in another:
 // - committed bytes: nothing in the package's folder, scripts/, the root
 //   package.json, lock, tsconfig.json, .npmrc or LICENSE.md differs from the
-//   commit or is untracked when it starts. It then builds from `git archive`
-//   of HEAD's commit, never from the working tree: neither an edit made
-//   while it runs nor a file git is told not to look at (skip-worktree)
-//   reaches the tarball, and the staged files are the ones the commit holds
-//   (packageStage.mjs). A committed file the build rewrites (the crypto
-//   build writes a new WASM's SRI) is copied to the working tree, to commit,
-//   and stops it before packing;
+//   commit or is untracked when it starts. It then builds the packages, and
+//   stages the files, from `git archive` of HEAD's commit, never from the
+//   working tree: neither an edit made while it runs nor a package file git
+//   is told not to look at (skip-worktree) reaches the tarball, and the
+//   staged files are the ones the commit holds (packageStage.mjs). The
+//   tooling itself runs from the checkout: this script and what it imports,
+//   the crypto build's source pins (packages/crypto/scripts/), the
+//   package.json files it reads and node_modules. git reports no edit to a
+//   file marked skip-worktree or assume-unchanged, so such a mark on a file
+//   of scripts/, packages/*/scripts/ or a package.json stops it before it
+//   builds anything. A committed file the build rewrites (the crypto build
+//   writes a new WASM's SRI) is copied to the working tree, to commit, and
+//   stops it before packing;
 // - release order: it names each package it uses by exact version; each
 //   @p2party package of this repository it uses is released at that version
 //   (its tag exists here), and that package's folder has not changed between
@@ -168,9 +174,11 @@ const RELEASE_INPUTS = [
 /**
  * A release ships committed bytes only: nothing modified, staged or
  * untracked in its inputs when it starts, so the tarball is what the
- * checkout shows. It is built from the commit archived (archiveCommit), so
- * nothing changed later, nor a file git does not look at, reaches it. A
- * file .gitignore hides is never staged (packageStage.mjs).
+ * checkout shows. The packages are built and staged from the commit
+ * archived (archiveCommit), so nothing changed later in them, nor a package
+ * file git does not look at, reaches it. A file .gitignore hides is never
+ * staged (packageStage.mjs). The tooling runs from the checkout; see
+ * assertToolingWatched.
  */
 const assertCommitted = (when) => {
   const dirty = git(
@@ -183,6 +191,43 @@ const assertCommitted = (when) => {
   if (dirty)
     fail(
       `${when}, these release inputs differ from the commit; commit them, or remove them, and run release:pack again:\n${dirty}`,
+    );
+};
+
+/**
+ * What the release runs from the checkout, not from the archive: this
+ * script and every module it imports (scripts/), the crypto build's source
+ * pins (cryptoSourcePins.cjs, with the other build scripts of
+ * packages/<name>/scripts/), and the package.json files it reads its
+ * names, versions and workspaces from. (A pathspec's `*` matches `/`
+ * too.)
+ */
+const CHECKOUT_TOOLING = [
+  "scripts",
+  "packages/*/scripts/*",
+  "packages/*/package.json",
+  "package.json",
+];
+
+/**
+ * git reports no change to a tracked file marked skip-worktree (`S` in
+ * `git ls-files -v`) or assume-unchanged (a lowercase letter), so
+ * assertCommitted cannot see an edit to one, and the archive does not hold
+ * the tooling the release runs. A mark on any file of CHECKOUT_TOOLING
+ * stops it before it builds anything.
+ */
+const assertToolingWatched = () => {
+  const marked = execFileSync(
+    "git",
+    ["ls-files", "-v", "-z", "--", ...CHECKOUT_TOOLING],
+    { cwd: projectRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  )
+    .split("\0")
+    .filter((line) => /^(?:S|[a-z]) /u.test(line))
+    .map((line) => line.slice(2));
+  if (marked.length > 0)
+    fail(
+      `git is told not to look at these files of the release tooling, which runs from the checkout, so an edit to one would go unseen: ${marked.join(", ")}. Clear the mark (git update-index --no-skip-worktree --no-assume-unchanged <file>) and run release:pack again`,
     );
 };
 
@@ -979,6 +1024,7 @@ try {
   console.log(
     `[1/7] ${manifest.name} ${version}: committed sources, release order and documentation`,
   );
+  assertToolingWatched();
   assertCommitted("Before the build");
   archiveCommit();
   // The run's names and versions come from the package.json it started

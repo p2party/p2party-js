@@ -6,6 +6,29 @@ Client-side tools for the p2party testnet. Open an encrypted backup, inspect the
 npm install @p2party/wallet
 ```
 
+[Complete API reference](https://github.com/p2party/p2party-js/blob/master/packages/wallet/API.md) · [Source](https://github.com/p2party/p2party-js/tree/master/packages/wallet/src)
+
+## Open a backup in another wallet application
+
+A desktop wallet or offline testnet client can open the same encrypted archive as the web wallet. The caller supplies the archive text, its separately saved recovery code, and its own policy for retired suites. The function below produces a public payment request and closes the wallet before returning.
+
+```js
+import { restoreWallet } from "@p2party/wallet/core";
+
+export async function receiveRequest(archive, recoveryCode, rules) {
+  const wallet = await restoreWallet(archive, recoveryCode, rules);
+  try {
+    return wallet.paymentRequest(wallet.accounts[0].commitment, 2);
+  } finally {
+    wallet.lock();
+  }
+}
+```
+
+Use `prepareNewWallet(suite, rules)` for a fresh wallet. It returns a pending backup with `archive`, `filename` and a one-time `getRecoveryCode()`. Have the user save the archive and code separately. Call `confirm(savedFileText, code)` to verify the saved file and open the wallet, or `cancel()` to abandon it. An opened wallet can prepare another receive request and sign a payment. Submission and network policy belong to the application.
+
+`parsePaymentRequest` reads an incoming request. `composeTransfer` builds a transfer request from an input and destination. `verifyPublicHistory` checks a ledger history, and `reconcileReceives` compares the wallet's receive records with the verified ledger state. These formats and signatures belong to this testnet.
+
 ## Choose a receive suite
 
 A wallet application supplies its policy for new receive requests and signatures. For example, an application that accepts both testnet suites can list them by name.

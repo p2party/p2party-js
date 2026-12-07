@@ -186,7 +186,12 @@ export const stagePackage = ({
     path.join(stageRoot, "package.json"),
     `${JSON.stringify(manifest, null, 2)}\n`,
   );
-  const documents = ["README.md", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md"];
+  const documents = [
+    "README.md",
+    "API.md",
+    "CHANGELOG.md",
+    "THIRD_PARTY_NOTICES.md",
+  ];
   for (const file of documents)
     stageTracked(`${folder}/${file}`, folder, stageRoot, source);
   stageTracked("LICENSE.md", "", stageRoot, source);

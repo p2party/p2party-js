@@ -992,6 +992,7 @@ const validatePackList = (packed, stageRoot, released, declarations) => {
   const required = [
     "package.json",
     "README.md",
+    "API.md",
     "LICENSE.md",
     "CHANGELOG.md",
     ...exportTargets(released.exports).map((target) => target.slice(2)),

@@ -52,6 +52,7 @@
     "lib/**/*.d.mts",
     "lib/libcrypto.wasm",
     "lib/libcrypto.provenance.json",
+    "API.md",
     "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md"
   ],

@@ -45,7 +45,7 @@ These are applied on GitHub and npm, and the workflows are written for them:
 Needs Node 26, npm 12.2.3, Bun 1.4.5 and, for `@p2party/crypto`, Emscripten 7.0.1 with the libsodium submodule checked out.
 
 1. Move the package's version in its `package.json`, and in the `package.json` of every package that uses it. Add a `## [<version>]` section at the top of its `CHANGELOG.md`, in plain language.
-2. Run `npm run check`, and, to see the release's checks pass before tagging, `npm run release:pack -w @p2party/<name>` (below). Commit, and push `master`.
+2. Run `npm run docs:api` to refresh each package’s public reference, then `npm run check`, and, to see the release's checks pass before tagging, `npm run release:pack -w @p2party/<name>` (below). Commit, and push `master`.
 3. The owner tags the commit `<name>-v<version>` and pushes the tag. The commit must be on `master`: the workflow refuses a tag anywhere else before it installs anything.
 4. The tag runs `.github/workflows/release.yml`: it builds and checks the package, creates the GitHub release, stages the tarball on npm, and uploads its files to the CDN.
 5. The owner approves the staged version on npmjs.com, with two-factor authentication. npm then serves it under `latest`.

@@ -1,10 +1,120 @@
 # @p2party/crypto
 
-Cryptographic primitives for p2party. The package builds libsodium, mlkem-native and HQC into one WebAssembly module and uses Web Crypto for SHA-512 and key derivation.
+Post-quantum key encapsulation, signatures and authenticated encryption for JavaScript. Use ML-KEM on its own, combine it with X25519, or evaluate HQC-5 using the same byte-oriented interface. The package runs independently of messaging, networking and browser storage.
 
 ```sh
 npm install @p2party/crypto
 ```
+
+[Complete API reference](https://github.com/p2party/p2party-js/blob/master/packages/crypto/API.md) · [Source](https://github.com/p2party/p2party-js/tree/master/packages/crypto/src)
+
+## Exchange a post-quantum secret
+
+A backup service, device provisioning tool or file-encryption application can use a key encapsulation mechanism (KEM) to establish key material for one recipient. The recipient distributes its **public key**. The sender encapsulates to that key and sends the **ciphertext**. Each side now holds a 32-byte secret. Authenticate the recipient's public key through your application's trust mechanism, then use a protocol-defined KDF and authenticated cipher for application data. A successful decapsulation alone does not establish the sender's identity.
+
+This complete ES module runs locally with Node 26. It performs all three exchanges and prints only whether the two secrets agree. A browser bundler can use the same imports.
+
+```js
+import {
+  acquireMessageHqc,
+  bytesEqual,
+  createMlKemBackend,
+  createMlKem768X25519Backend,
+  getMlKemSuite,
+  wasmLoader,
+} from "@p2party/crypto";
+
+const wasm = await wasmLoader(
+  new WebAssembly.Memory({ initial: 32, maximum: 32 }),
+);
+
+async function exchange(kem) {
+  const recipient = await kem.generateKeyPair();
+  let sent, received;
+  try {
+    sent = await kem.encapsulate(recipient.publicKey);
+    received = await kem.decapsulate(sent.ciphertext, recipient.secretKey);
+    return bytesEqual(sent.sharedSecret, received.sharedSecret);
+  } finally {
+    received?.destroy();
+    sent?.destroy();
+    recipient.destroy();
+  }
+}
+
+const mlkem = createMlKemBackend(wasm, getMlKemSuite(768));
+console.log("ML-KEM-768", await exchange(mlkem)); // true
+
+const hybrid = createMlKem768X25519Backend(wasm);
+console.log("ML-KEM-768 + X25519", await exchange(hybrid)); // true
+
+const hqc = await acquireMessageHqc(wasm);
+try {
+  console.log("HQC-5", await exchange(hqc.backend)); // true
+} finally {
+  hqc.release();
+}
+```
+
+| Backend             | Public key | Secret key representation | Ciphertext |
+| ------------------- | ---------: | ------------------------: | ---------: |
+| ML-KEM-512          |      800 B |                   1,632 B |      768 B |
+| ML-KEM-768          |    1,184 B |                   2,400 B |    1,088 B |
+| ML-KEM-1024         |    1,568 B |                   3,168 B |    1,568 B |
+| ML-KEM-768 + X25519 |    1,216 B |                 32 B seed |    1,120 B |
+| HQC-5 v5.1.0        |    7,237 B |                 32 B seed |   14,421 B |
+
+`getMlKemSuite(512 | 768 | 1024)` returns the descriptor accepted by `createMlKemBackend`. Read `kem.suite` for the sizes used by that implementation. The hybrid follows `draft-irtf-cfrg-concrete-hybrid-kems-04`. The HQC backend implements the version in the table. Include the algorithm and version in any persistent format or negotiation. `destroy()` wipes the secret buffers owned by its handle. Copies made by your application have their own lifetime. [ML-KEM standard](https://csrc.nist.gov/pubs/fips/203/final) · [Hybrid suite definition](https://github.com/p2party/p2party-js/blob/master/packages/crypto/src/hybridKemSuite.ts)
+
+## Encrypt a payload for a recipient
+
+For applications using this package's hybrid **HPKE PSK profile**, the sender and recipient already share a 32-byte PSK, its 32-byte identifier, and the same application context. The sender also has an authenticated copy of the recipient’s public key. Send the encapsulated key and the sealed bytes over your transport. Keep the PSK and the recipient's secret key private. This profile fixes the KEM, HKDF-SHA-512 and ChaCha20-Poly1305 suite IDs. Interoperating implementations must agree on those IDs and draft versions.
+
+```js
+import {
+  createMlKem768X25519Backend,
+  randomBytes,
+  setupHpkePskRecipient,
+  setupHpkePskSender,
+  wasmLoader,
+} from "@p2party/crypto";
+
+const module = await wasmLoader(
+  new WebAssembly.Memory({ initial: 32, maximum: 32 }),
+);
+const recipient = await createMlKem768X25519Backend(module).generateKeyPair();
+const text = new TextEncoder();
+const shared = {
+  module,
+  info: text.encode("backup envelope v1"),
+  psk: randomBytes(32),
+  pskId: randomBytes(32),
+}; // provision both peers in this demo
+const aad = text.encode("manifest 42");
+let sender, receiver;
+try {
+  sender = await setupHpkePskSender({
+    ...shared,
+    recipientPublicKey: recipient.publicKey,
+  });
+  const packet = sender.context.seal(aad, text.encode("archive ready"));
+  receiver = await setupHpkePskRecipient({
+    ...shared,
+    encapsulatedKey: sender.encapsulatedKey,
+    recipientSecretKey: recipient.secretKey,
+  });
+  const opened = receiver.open(aad, packet);
+  if (opened === null) throw new Error("Envelope authentication failed");
+  console.log(new TextDecoder().decode(opened)); // archive ready
+} finally {
+  receiver?.destroy();
+  sender?.context.destroy();
+  recipient.destroy();
+  shared.psk.fill(0);
+}
+```
+
+The contexts maintain sequence numbers. Deliver records in order, and use the same associated data at both ends. `open` returns `null` on authentication failure. [Suite IDs and profile revisions](https://github.com/p2party/p2party-js/blob/master/packages/crypto/src/hpkeSuite.ts)
 
 ## Sign and verify
 
@@ -20,6 +130,17 @@ console.log(await verify(message, signature, publicKey)); // true
 ```
 
 The example uses Ed25519. The module also exposes X25519, ML-KEM, HQC-5, authenticated encryption and the key derivation used for identity recovery.
+
+## Other primitives
+
+| Task                             | Public methods                                                                                                                                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Derive and check signing keys    | `keyPairFromSeed`, `newKeyPair`, `sign`, `verify`                                                                                                                                                 |
+| Use an X25519 key agreement      | `newX25519KeyPair`, `x25519PublicFromSecret`, `x25519Dh`                                                                                                                                          |
+| Authenticate a password exchange | `deriveGenerator`, `cpaceStart`, `cpaceFinish` implement the CPace steps. Both peers must bind the exchange to the intended channel.                                                              |
+| Encrypt with a symmetric key     | `xchacha20Poly1305Seal` and `xchacha20Poly1305Open` use a 32-byte key, a 24-byte nonce and associated data. Use a fresh nonce for every encryption under the same key.                            |
+| Hash or derive keys              | `sha512`, `hmacSha512`, `hkdfSha512Extract` and `hkdfSha512Expand` use Web Crypto. `Sha512Stream` and `hashFileStreaming` support incremental input.                                              |
+| Check chunks or recover keys     | `getMerkleRoot`, `getMerkleProof`, `generateMnemonic`, `validateMnemonicPhrase` and `keyPairFromMnemonic`. The recovery phrase format uses the BIP-39 word list with p2party-specific derivation. |
 
 ## Loading WebAssembly
 

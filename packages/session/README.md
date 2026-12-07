@@ -6,6 +6,49 @@ An authenticated, encrypted channel between two peers. Give it a reliable, order
 npm install @p2party/session
 ```
 
+[Complete API reference](https://github.com/p2party/p2party-js/blob/master/packages/session/API.md) · [Source](https://github.com/p2party/p2party-js/tree/master/packages/session/src)
+
+## Encrypt a message over your own transport
+
+A desk application can run the same session over a socket, a native bridge or an in-process queue. Supply two operations for the handshake: `send(bytes)` sends one complete record and `recv()` resolves with the next. After the handshake you control how to carry the encrypted envelopes. Each contains the authenticated root and an ordered array of frames.
+
+The following adapter runs on one endpoint. Its peer runs the same code with the opposite role and with the local and remote channel fingerprints exchanged. Supply the verified peer identity and genuine transport bindings. The [runnable two-endpoint program](https://github.com/p2party/p2party-js/blob/master/examples/standalone-e2ee.ts) shows both ends and tests recovery.
+
+```js
+import { createSession } from "@p2party/session";
+
+export async function connectPeer(role, identity, peerKey, channel, transport) {
+  return createSession({
+    role,
+    identity,
+    peerIdentityEd25519PublicKey: peerKey,
+    channel,
+    transport,
+    mode: "nopin",
+    pqMode: "hybrid-mlkem768",
+  });
+}
+
+export async function sendText(session, text, deliverEnvelope) {
+  const envelope = await session.encrypt(new TextEncoder().encode(text));
+  await deliverEnvelope(envelope);
+}
+
+export async function receiveText(session, envelope) {
+  return new TextDecoder().decode(await session.decrypt(envelope));
+}
+```
+
+| Operation                                                | Integrator’s contract                                                                                                       |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `generateSessionIdentity`, `generateSessionAgreementKey` | Create local identity or agreement material. The application stores it and decides how to trust a peer.                     |
+| `createSession`                                          | Choose the role, authentication mode, ML-KEM suite and channel binding. Both endpoints must agree.                          |
+| `encrypt`, `decrypt`                                     | Carry a complete envelope. A repeated authenticated delivery can raise `SessionReplayError`.                                |
+| `serialize`, `restoreSession`                            | Protect the plaintext snapshot at rest and against rollback. Restore before resuming the channel.                           |
+| `prepareHealing`, `acceptControlFrame`, `pendingControl` | Persist the updated session before dispatching its next control frame. Retransmit the pending frame after a dropped flight. |
+| `createFileCodec`, `createConfirmedMessageChannel`       | Encode files or run confirmed per-recipient messages over an established link.                                              |
+| `destroy`                                                | Release session secrets when the channel closes.                                                                            |
+
 ## Create a local identity
 
 ```js

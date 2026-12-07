@@ -51,7 +51,8 @@
     "example:standalone": "bun --no-env-file --conditions=p2party-source run examples/standalone-e2ee.ts",
     "store:prototype": "bun --conditions=p2party-source run server/store/storeServer.ts",
     "check:consumer": "node scripts/checkConsumerTypes.mjs",
-    "check": "npm run lint && npm run format:check && npm run typecheck && npm run test && npm run example:standalone && npm run check:consumer"
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm run test && npm run example:standalone && npm run check:consumer && npm run docs:api -- --check",
+    "docs:api": "node scripts/documentApi.mjs"
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "^3.1185.0",

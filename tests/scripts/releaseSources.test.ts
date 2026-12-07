@@ -203,7 +203,9 @@ stagePackage({ name: "@p2party/wallet", stageRoot: ${JSON.stringify(stage)} });`
       const listed = tracked.filter(
         (file) =>
           file.startsWith("src/") ||
-          ["package.json", "README.md", "CHANGELOG.md"].includes(file),
+          ["package.json", "README.md", "API.md", "CHANGELOG.md"].includes(
+            file,
+          ),
       );
       const declarations = listed
         .filter((file) => /^src\/.*\.mjs$/u.test(file))

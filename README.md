@@ -1,9 +1,9 @@
 <p align="center"><img src="docs/assets/p2party-cat.svg" width="88" alt=""></p>
 <h1 align="center">p2party</h1>
-<p align="center">End-to-end encrypted rooms for the browser.</p>
-<p align="center"><a href="https://p2party.com/">Open a room</a> · <a href="https://p2party.com/developers/">Developer guide</a> · <a href="docs/protocol-v4-security.md">Security model</a></p>
+<p align="center">Post-quantum cryptography, encrypted sessions and browser rooms.</p>
+<p align="center"><a href="packages/crypto">Cryptography</a> · <a href="packages/session">Sessions</a> · <a href="packages/rooms">Rooms</a> · <a href="docs/protocol-v4-security.md">Security model</a></p>
 
-Two browsers can meet through an invitation link or a pair of words and a PIN. The members keep the room's roster, send text and files over WebRTC, and encrypt each message separately for each recipient. The same session protocol can run over a transport you supply in Node or Bun.
+A backup tool can use the crypto package to encapsulate a key. An application with its own transport can use the session package to authenticate two endpoints. For a browser app, two peers can meet through an invitation link or a pair of words and a PIN. The members keep the room's roster, send text and files over WebRTC, and encrypt each message separately for each recipient.
 
 ## Install
 
@@ -20,6 +20,41 @@ npm install @p2party/session @p2party/crypto
 curl -fsSLo standalone-e2ee.ts https://raw.githubusercontent.com/p2party/p2party-js/session-v0.1.0/examples/standalone-e2ee.ts
 node standalone-e2ee.ts
 ```
+
+## Use ML-KEM in a standalone application
+
+```sh
+npm install @p2party/crypto
+```
+
+This example runs in a local Node 26 process. The recipient generates a key pair, and a sender uses its public key to establish shared key material. Only the public key and the encapsulation ciphertext would cross the network.
+
+```js
+import {
+  bytesEqual,
+  createMlKemBackend,
+  getMlKemSuite,
+  wasmLoader,
+} from "@p2party/crypto";
+
+const wasm = await wasmLoader(
+  new WebAssembly.Memory({ initial: 32, maximum: 32 }),
+);
+const kem = createMlKemBackend(wasm, getMlKemSuite(768));
+const key = await kem.generateKeyPair();
+let sender, receiver;
+try {
+  sender = await kem.encapsulate(key.publicKey);
+  receiver = await kem.decapsulate(sender.ciphertext, key.secretKey);
+  console.log(bytesEqual(sender.sharedSecret, receiver.sharedSecret)); // true
+} finally {
+  receiver?.destroy();
+  sender?.destroy();
+  key.destroy();
+}
+```
+
+The [crypto guide](packages/crypto) runs the same exchange with HQC-5 and the ML-KEM-768/X25519 hybrid, then seals and opens an HPKE payload. A production integration needs a trusted recipient key and a protocol that specifies how to use the established secret.
 
 ## Packages
 

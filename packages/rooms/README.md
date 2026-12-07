@@ -6,6 +6,8 @@ Member-hosted WebRTC rooms. People join by invitation link or by room words and 
 npm install @p2party/rooms
 ```
 
+[Complete API reference](https://github.com/p2party/p2party-js/blob/master/packages/rooms/API.md) · [Source](https://github.com/p2party/p2party-js/tree/master/packages/rooms/src)
+
 ## Build a room
 
 The [two-browser example](https://p2party.com/developers/#send-a-message-between-two-browsers) contains the entire page, including its signer and operator configuration. The first browser creates a room. The second joins with its words and PIN. Both send a greeting when the second member arrives.
@@ -36,6 +38,21 @@ console.log(suggestRoomWords("aban", 3)); // ["abandon"]
 | Start a room                                     | `createDynamicGroup`               |
 | Join an existing room                            | `joinByLink` or `enterThroughDoor` |
 | Remove the identity and room data on this device | `purge`                            |
+
+## Add text and files to an existing interface
+
+A shared whiteboard or classroom app can supply its own interface and use a room just for delivery and membership. The room needs a browser with WebRTC and a configured signing provider. Applications set up invitations and decide when to contact an operator. Members who connect directly can see their peers’ network addresses.
+
+```js
+export async function sendAttachment(room, file, signal, onConfirmedBytes) {
+  await room.send(file.name);
+  await room.sendFile(file, signal, onConfirmedBytes);
+}
+```
+
+Call these methods once the latest `onState` report says `canSend`. Register `onMessage` and `onFile` when creating the room to update the application as text or file progress arrives. Pass an `AbortSignal` from your upload UI to cancel a transfer. For a deliberate departure, await `room.leave()`. `room.close()` tears down the local instance. `purge()` erases persisted identity and room data on the origin and belongs behind an explicit user action.
+
+The application owns the invitation flow. `joinByLink` handles a private link, `enterThroughDoor` handles typed words and a PIN, and `GroupReload` handles a returning member's seat. Applications that need only a pairwise stream can use the transport-independent session package.
 
 ## Connection status
 

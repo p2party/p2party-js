@@ -41,6 +41,7 @@
   "files": [
     "lib/*.mjs",
     "lib/**/*.d.mts",
+    "API.md",
     "CHANGELOG.md"
   ],
   "publishConfig": {

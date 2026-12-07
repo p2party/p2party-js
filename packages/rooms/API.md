@@ -59,7 +59,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   One source may sample a running phase repeatedly. A second peer connection gets its own rows, even when both connections gather candidates at once.
 - [`consentedLookupUrls(agreed: IntroductionLookup, entries)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/roomLookup.ts#L312) → `string[]`
   The lookup server the person agreed to use after an introduction (introductionLookupConsent), among signed directory entries: of an entry whose operator is the one agreed to, the URL agreed to, or without one a lookup at that operator's own hosts. At most one. A room gives it the entries of the operators this browser contacted for it (`confirmContactedLookup`).
-- [`createDynamicGroup(options: DynamicGroupOptions)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L603) → `Promise<DynamicGroup>`
+- [`createDynamicGroup(options: DynamicGroupOptions)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L604) → `Promise<DynamicGroup>`
 - [`createGroupEnvelopes(scope: GroupEnvelopeScope, options?: SessionCryptoOptions | undefined)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/groupEnvelopes.ts#L1091) → `Promise<GroupEnvelopes>`
   End-to-end envelopes for peer-hosted groups: a fresh X25519 + ML-KEM-1024 + HQC-5 secret per message and recipient, under single-use prekeys each member advertises in batches signed with its certified group identity.
 - [`createOneRoomDoor(options?: { wasmBinary?: ArrayBuffer | Uint8Array; } | undefined)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/oneRoomKeys.ts#L197)
@@ -95,7 +95,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   What `doorOpen.proof` signs (server src/door/protocol.ts doorOpenProof).
 - [`doorQuorum(view)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorFreshness.ts#L75) → `number`
   Signatures an attestation needs at a head: half its members, rounded up.
-- [`doorRank(anchor: string, epoch: number, identity: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorKeeper.ts#L161) → `Promise<string>`
+- [`doorRank(anchor: string, epoch: number, identity: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorKeeper.ts#L163) → `Promise<string>`
   The holder ranking of one member at one door epoch.
 - [`doorRecord(value: unknown)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/rollingGroupRecords.ts#L56)
 - [`doorRequest(value: unknown)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L115) → `DoorRequest`
@@ -109,7 +109,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`encodeGroupFrame(frame: DynamicFrame)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupWire.ts#L32) → `Uint8Array<ArrayBuffer>`
 - [`encodePrivateFields(prefix: string, fields: unknown[])`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/privateInviteFields.ts#L5) → `string`
 - [`enterGroup(options: Meet)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/groupIntroduction.ts#L612) → `Promise<void>`
-- [`enterThroughDoor(options: DoorArrival)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L1193) → `Promise<DoorEntry>`
+- [`enterThroughDoor(options: DoorArrival)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L1194) → `Promise<DoorEntry>`
   Join a room through a door: by its words and PIN, or by the door of an invitation link. Derive the door's keys, rank instances with pickForRoom, knock at the top three, run the PIN session, and let the coordinator admit this browser. Once the certified chain shows the admission through this door, the knock ends and the socket closes.
 - [`envelopeControlBytes(anchor: string, policy: string, c: EnvelopeControl, body?: Uint8Array<ArrayBufferLike> | undefined)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/groupEnvelopeSession.ts#L173) → `Promise<Uint8Array<ArrayBuffer>>`
   Every field that changes pair state is signed, bound to the group and its policy, with the SHA-512 of an advertisement's batch. A relay that rewrites any of them is rejected.
@@ -160,7 +160,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   The hosted introduction service's two stores, from the configured pilot.
 - [`iceConfig(urls: readonly string[])`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/defaults.ts#L18) → `RTCConfiguration`
   The ICE servers of a lookup list, or none.
-- [`iceUrlHost(url: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorKeeper.ts#L172) → `string | undefined`
+- [`iceUrlHost(url: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorKeeper.ts#L174) → `string | undefined`
   The host of a STUN or TURN URL, lowercase, without IPv6 brackets.
 - [`importDoorKey(publicKey: string, seed: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorSignaling.ts#L83) → `Promise<DoorSigningKey>`
 - [`inspectRollingReceipt(view, value: unknown)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/rollingGroupDelivery.ts#L285) → `Promise<RollingReceipt>`
@@ -224,7 +224,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   A local IPv6 candidate cannot reach an IPv4-only guest. When lookup is allowed, skip it only once the description offers a usable IPv4 path.
 - [`newDoorSigningKey()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorSignaling.ts#L64) → `Promise<DoorSigningKey>`
   A fresh Ed25519 key, for a socket's login or for a door.
-- [`newDynamicGroupId()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L564) → `string`
+- [`newDynamicGroupId()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L565) → `string`
 - [`newGroupEntry(groupId: string, coordinator: string, recovery: boolean)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/groupIntroduction.ts#L142) → `GroupEntry`
 - [`newLinkCertificate()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/joinSeat.ts#L31) → `Promise<RTCCertificate>`
   The certificate of a member's links: its pin is part of the member's card, so it lives as long as the identity.
@@ -254,7 +254,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   Only this operator receives the corresponding bearer. The invitation's source secrets never go into a reservation, even when both services keep request logs.
 - [`operatorConsent(pair: OperatorPair)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/introductionOperators.ts#L56) → `string`
 - [`operatorFields({ name, origin, key, store, lookup, }: IntroductionOperator)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/introductionOperators.ts#L15) → `string[]`
-- [`operatorHosts(instance: DoorInstance)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorKeeper.ts#L179) → `string[]`
+- [`operatorHosts(instance: DoorInstance)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorKeeper.ts#L181) → `string[]`
   Hosts an operator's descriptor names: signaling, lookup and relay.
 - [`operatorName(value: unknown)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/roomOptions.ts#L23) → `boolean`
 - [`operatorOrigin(value: unknown)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/roomOptions.ts#L17) → `boolean`
@@ -401,7 +401,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`selectRoomLookup(policy: RoomLookupPolicy, cached: readonly LookupHint[], introductions: readonly LookupIntroducer[] | undefined, known?: readonly KnownOperator[], draw?: (length: number) => number, approved?: (hint: LookupHint) => boolean)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/roomLookup.ts#L391) → `LookupHint | undefined`
   Unknown ownership of a historical custom introduction fails closed. The directory authenticates keys and roles, not administrative independence.
 - [`sendSdkMessage(session: P2PartySession, link: Pick<VolunteerLink, "send">, bytes: Uint8Array<ArrayBufferLike>, check: () => void)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/volunteerChannels.ts#L479) → `Promise<void>`
-- [`serveKnock(knock: DoorKnock, socket: DoorSignaling, holding: DoorHolding)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L1002) → `Promise<void>`
+- [`serveKnock(knock: DoorKnock, socket: DoorSignaling, holding: DoorHolding)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L1003) → `Promise<void>`
   Answer one knock as the door's holder. Never throws.
 - [`shareableLookups(hints: readonly LookupHint[])`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/roomLookup.ts#L355) → `LookupHint[]`
   Leave space in an invitation for the room authority and contact keys.
@@ -517,7 +517,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `ready(view, signal: AbortSignal)` → `Promise<DoorFreshness[]>`
 - [`DoorHandshakeFailed`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorSession.ts#L47)
   The PIN handshake failed on this end: a wrong PIN, or a tampered frame.
-- [`DoorKeeper`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorKeeper.ts#L203)
+- [`DoorKeeper`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorKeeper.ts#L205)
   - `holder()` → `DoorHeld | undefined`
   - `holderOrigins()` → `Set<string>`
   - `prune()` → `void`
@@ -889,9 +889,9 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `drop()` → `Promise<void>`
 - [`ConnectionProblem`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/connectionProblems.ts#L36)
 - [`DirectConsent`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupPaths.ts#L9)
-- [`DoorAddress`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L1074)
+- [`DoorAddress`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L1075)
   Which door an arrival knocks at.
-- [`DoorArrival`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L1084)
+- [`DoorArrival`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L1085)
   - `group(invite: DynamicGroupInvite, origin: string, keys: OneRoomDoorKeys | undefined, restored: { identity: GroupIdentity; certificate: RTCCertificate; })` → `Promise<JoiningGroup>`
 - [`DoorChannel`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorSession.ts#L158)
   An authenticated PIN session over one knock.
@@ -900,7 +900,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `receive()` → `Promise<Record<string, unknown>>`
   - `destroy()` → `Promise<void>`
 - [`DoorEndReason`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorSignaling.ts#L44)
-- [`DoorEntry`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L1143)
+- [`DoorEntry`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L1144)
 - [`DoorFrames`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorSession.ts#L73)
   Records over a knock: a kind byte, a continuation flag, then a piece.
 - [`DoorFreshness`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorFreshness.ts#L46)
@@ -944,7 +944,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`DoorSigningKey`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorSignaling.ts#L58)
   An Ed25519 key pair held as WebCrypto keys, with its raw public key.
 - [`DynamicFrame`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupWire.ts#L8)
-- [`DynamicGroup`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L454)
+- [`DynamicGroup`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L455)
   - `lookupAfterIntroduction(stores: readonly string[], signal: AbortSignal)` → `Promise<string[]>`
   - `filterLookup(urls: readonly string[])` → `string[]`
   - `scout()` → `void`
@@ -974,11 +974,11 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `setDoor(on: boolean)` → `Promise<{ name: string; words: string; } | null>`
 - [`DynamicGroupAnswer`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L234)
 - [`DynamicGroupContact`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L219)
-- [`DynamicGroupDoorOptions`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L307)
+- [`DynamicGroupDoorOptions`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L308)
   The words-and-PIN door of a room (spec sections 2 to 6).
   - `instances()` → `Promise<readonly DoorInstance[]>`
 - [`DynamicGroupInvite`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L220)
-- [`DynamicGroupOptions`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L333)
+- [`DynamicGroupOptions`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L334)
 - [`DynamicGroupState`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L241)
 - [`EnvelopeControl`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/groupEnvelopeSession.ts#L146)
   A control record as its author's delegated key signs it.
@@ -1017,7 +1017,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `list(...path: string[])` → `Promise<T[]>`
   - `drop(...path: (string | number)[])` → `Promise<void>`
 - [`GroupChatMessage`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/privateGroupChatHistory.ts#L1)
-- [`GroupCheckpoint`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L393)
+- [`GroupCheckpoint`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/dynamicGroupTransport.ts#L394)
 - [`GroupContentKey`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/groupEnvelopes.ts#L82)
   - `seal(index: number, plaintext: Uint8Array<ArrayBufferLike>)` → `Promise<Uint8Array<ArrayBufferLike>>`
   - `open(index: number, ciphertext: Uint8Array<ArrayBufferLike>)` → `Promise<Uint8Array<ArrayBufferLike>>`
@@ -1066,7 +1066,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   What an arrival held of the room before the door: a link's anchor, head and coordinator, or, for a returning member, the view it stored.
 - [`KnownRoom`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/linkExchange.ts#L341)
   What a newcomer holds of the room before any link. The anchor: a link with an authority names it, and at the typed door the holder's signed hello does. The room id, the head and the coordinator when a link named them; a returning member's stored view names them too.
-- [`LinkAddress`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L1081)
+- [`LinkAddress`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/doorAdmission.ts#L1082)
   A link that names its room: one with an authority.
 - [`LinkArrival`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.1/packages/rooms/src/roomEntry.ts#L45)
   - `room(restored: { identity: GroupIdentity; certificate: RTCCertificate; })` → `Promise<DynamicGroup>`

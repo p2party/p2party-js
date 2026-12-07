@@ -259,6 +259,7 @@ export type DynamicGroupState = {
     | "peers"
     | "introduction"
     | "door"
+    | "relay-busy"
     | "relay-signaling"
     | "relay-data"
     | "waiting";
@@ -1948,6 +1949,7 @@ export async function createDynamicGroup(
         self,
         module: envelopeModule,
         wasmBinary,
+        lookupUrls: () => (options.useStun ? iceUrls() : []),
         view: () => view,
         door: () =>
           view?.door && {
@@ -2025,6 +2027,7 @@ export async function createDynamicGroup(
           self,
           module: envelopeModule,
           wasmBinary,
+          lookupUrls: () => (options.useStun ? iceUrls() : []),
           view: () => view,
           door: () =>
             view?.invitation === wanted && view.host === self

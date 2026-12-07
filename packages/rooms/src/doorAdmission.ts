@@ -946,6 +946,7 @@ export async function forwardAdmission(
 
 export type DoorHolding = {
   wasmBinary?: ArrayBuffer | Uint8Array;
+  lookupUrls?(): string[];
   origin: string;
   pin: Uint8Array;
   anchor: string;
@@ -1034,7 +1035,7 @@ export async function serveKnock(
     if (record.iceSignal !== undefined) {
       if (!channel.useIceTransport)
         throw Error("The signaling channel is unavailable.");
-      ice = new DoorIceSignal(signal);
+      ice = new DoorIceSignal(signal, undefined, holding.lookupUrls?.());
       await ice.remote(record.iceSignal, "offer");
       await channel.send({
         t: "ice-signal-v1",
@@ -1115,7 +1116,7 @@ export type DoorArrival = DoorAddress & {
    * attempt precedes TURN-assisted ICE, followed by eligible relayed data. */
   relayOnReturn?: { directTried: boolean; signalingTried: boolean };
   /** An accepted knock obtained a grant and is using it for this purpose. */
-  onRoute?(route: "relay-signaling" | "relay-data"): void;
+  onRoute?(route: "relay-signaling" | "relay-data" | "relay-busy"): void;
   /**
    * Where the entry is: `finding` (deriving the keys, reaching the door),
    * `checking` (the PIN session), `confirming` (the room admits this
@@ -1372,11 +1373,12 @@ async function knockOnce(
   // A direct attempt through this door failed before: this one may run
   // over the operator's relay, if it has one for an accepted arrival.
   const relay = door.relay
-    ? await OperatorRelay.request(socket, origin, options.signal, (code) =>
+    ? await OperatorRelay.request(socket, origin, options.signal, (code) => {
         options.onStep?.("direct", {
           code: code === "relay_busy" ? "no-relay-free" : "no-relay",
-        }),
-      )
+        });
+        if (code === "relay_busy") options.onRoute?.("relay-busy");
+      })
     : undefined;
   // The issuer's socket must stay open until the grant return is confirmed.
   if (relay) door.kept = socket;
@@ -1442,7 +1444,7 @@ async function knockOnce(
     // A mobile member has already exhausted its peer routes and private
     // introduction. Give the door's direct attempt a bounded turn. Ending
     // this knock also frees the holder for the next authenticated attempt.
-    if (stored && options.relayOnReturn && !door.relay)
+    if (stored && options.relayOnReturn && !relay)
       directTimer = setTimeout(() => {
         if (knock.isOpen) knock.end("gone");
       }, 6500);

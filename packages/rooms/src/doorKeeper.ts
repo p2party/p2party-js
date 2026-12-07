@@ -110,6 +110,8 @@ export type DoorKeeperHost = {
   self: string;
   module: GroupEnvelopeModule;
   wasmBinary?: ArrayBuffer | Uint8Array;
+  /** Address lookup already authorized for this room and this holder. */
+  lookupUrls?(): string[];
   view(): RollingView | undefined;
   /** The door this keeper is for, if the room has it now. */
   door(): KeptDoor | undefined;
@@ -532,6 +534,7 @@ export class DoorKeeper {
     socket.onKnock((knock: DoorKnock) => {
       void serveKnock(knock, socket, {
         wasmBinary: this.host.wasmBinary,
+        lookupUrls: this.host.lookupUrls,
         origin,
         pin: secrets.keys.pin,
         anchor: view.anchor,

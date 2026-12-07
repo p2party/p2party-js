@@ -64,14 +64,17 @@ EVM execution and mainnet monetary rules remain separate design work. [Testnet g
 
 ### Known open, in priority order
 
-1. **Device and network coverage.** The rooms' browser suites run on one
-   machine, over loopback. Rooms still need runs on physical devices and
-   across independent networks: phones on mobile networks, the Linux network
-   lab's rows, large files and long suspensions.
+1. **Device and network coverage.** A physical iPhone on a separate 5G
+   hotspot recovered one shared room through another and resumed interrupted
+   uploads and downloads. The Linux network lab exercised an IPv6 prefix
+   change. Next, run two handsets on different carriers through repeated
+   handoffs and long suspensions. Record the time to visible feedback and to
+   the first confirmed message, and verify file contents in both directions.
+   [Field results](https://p2party.com/blog/the-packages-are-on-npm/#recovering-a-room-through-another-shared-room)
 
-2. **Existing limits.** ProVerif verification of the handshake has not been
-   run. Recovery latency outside the measured loopback scenarios is not
-   established.
+2. **Handshake verification.** Run the baseline and threat profiles of the
+   no-PIN bootstrap model, check that honest peers can complete the handshake
+   and review the resulting traces. [Model and assumptions](formal/proverif/)
 
 The named-room recovery harness (`docs/e2e/desync/`), its measurements, and
 the named rooms' scheduled cover and durable outbox were removed with the

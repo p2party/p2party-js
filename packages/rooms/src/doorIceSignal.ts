@@ -31,12 +31,15 @@ export class DoorIceSignal implements DoorFrames {
   constructor(
     private readonly signal: AbortSignal,
     servers?: RTCIceServer[],
+    lookupUrls: string[] = [],
   ) {
     this.link = new VolunteerLink({
       initiator: !!servers,
       label: "p2party-room-ice-v1",
       allowRelay: true,
       relayOnly: !!servers,
+      useStun: lookupUrls.length > 0,
+      lookupUrls,
       relayServers: servers,
       onRecord: (frame) => {
         this.receivedBytes += frame.length;
@@ -83,7 +86,11 @@ export class DoorIceSignal implements DoorFrames {
   async connected(checkLocalRelay: boolean) {
     await until(
       this.link.opened.promise,
-      AbortSignal.any([this.stop.signal, this.signal]),
+      AbortSignal.any([
+        this.stop.signal,
+        this.signal,
+        AbortSignal.timeout(6000),
+      ]),
     );
     if (checkLocalRelay) {
       const observed = AbortSignal.any([

@@ -2,6 +2,11 @@
 
 All notable changes to `@p2party/rooms` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.2]
+
+- Check the authenticated connection when a tab wakes or its network comes back online. A missing reply starts recovery while the original connection can still answer.
+- An online coordinator gives a disconnected guest time to return. A returning member gives an accepted relay-assisted connection one bounded opportunity to finish before electing a replacement host.
+
 ## [0.1.1]
 
 - Recover a direct connection through a surviving stream, a third member, or a separately authenticated shared room. The optional protocol capabilities work alongside older clients.

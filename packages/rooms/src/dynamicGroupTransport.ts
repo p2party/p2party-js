@@ -765,6 +765,8 @@ export async function createDynamicGroup(
   >();
   const routeTimers = new Map<string, ReturnType<typeof setTimeout>[]>();
   const interrupted = new Map<string, DynamicGroupLink>();
+  const wakeProbes = new Map<DynamicGroupLink, ReturnType<typeof setTimeout>>();
+  let gaveRelayReturnGrace = false;
   let recoveryStage: DynamicGroupState["recoveryStage"];
   const recoveringWith = (
     stage: NonNullable<DynamicGroupState["recoveryStage"]>,
@@ -778,6 +780,30 @@ export async function createDynamicGroup(
   function clearRouteTimers(id: string) {
     for (const timer of routeTimers.get(id) ?? []) clearTimeout(timer);
     routeTimers.delete(id);
+  }
+  function checkPathAfterWake(id: string, edge: DynamicGroupLink) {
+    if (!edge.ready || !member(id) || wakeProbes.has(edge)) return;
+    // Safari can keep a suspended tab's SCTP channel marked open long after
+    // the other endpoint lost it. Give the existing authenticated link a
+    // round trip before gathering anything or contacting an operator.
+    wakeProbes.set(
+      edge,
+      setTimeout(() => {
+        if (closed || leaveToken || edges.get(id) !== edge || !member(id))
+          return;
+        if (!interrupted.has(id)) {
+          interrupted.set(id, edge);
+          searchPeerRoutes(id);
+          changed();
+        }
+        reconnectRoom();
+      }, 1200),
+    );
+    void edge.send({ kind: "path-probe" }).catch(() => {});
+  }
+  function clearWakeProbe(edge: DynamicGroupLink) {
+    clearTimeout(wakeProbes.get(edge));
+    return wakeProbes.delete(edge);
   }
   function searchPeerRoutes(id: string) {
     const saved = peerRoutes.get(id);
@@ -2270,6 +2296,7 @@ export async function createDynamicGroup(
     changed();
   }
   function prune(edge: DynamicGroupLink) {
+    clearWakeProbe(edge);
     clearTimeout(pendingPeerLinks.get(edge));
     pendingPeerLinks.delete(edge);
     releaseRelay(edge);
@@ -2294,7 +2321,7 @@ export async function createDynamicGroup(
         // Preserve the certified election and removal grace. A surviving edge
         // repairs in-band. On a new network, gather with fresh lookup policy.
         scouted = undefined;
-        searchPeerRoutes(id);
+        if (!routeTimers.has(id)) searchPeerRoutes(id);
         waitUntil.set(
           id,
           id === view?.host
@@ -2513,6 +2540,7 @@ export async function createDynamicGroup(
           if (edge.ended) return;
           verifiedLinks.add(edge);
           interrupted.delete(remote.identity);
+          if (remote.identity === view?.host) gaveRelayReturnGrace = false;
           recoveryStage = undefined;
           clearTimeout(pendingPeerLinks.get(edge));
           pendingPeerLinks.delete(edge);
@@ -2605,6 +2633,18 @@ export async function createDynamicGroup(
           scheduleRemoval();
         },
         frame: (edge, data) => {
+          if (
+            data.kind === "path-probe" &&
+            data.reply === true &&
+            clearWakeProbe(edge) &&
+            edge.peer &&
+            interrupted.get(edge.peer.identity) === edge &&
+            edges.get(edge.peer.identity) === edge
+          ) {
+            interrupted.delete(edge.peer.identity);
+            clearRouteTimers(edge.peer.identity);
+            changed();
+          }
           // Independent links may gather candidates concurrently. Membership
           // changes remain serialized and signal() rechecks the certified head.
           if (data.kind === "signal" || data.kind === "candidate") {
@@ -2774,6 +2814,7 @@ export async function createDynamicGroup(
           interrupted.set(id, original);
           searchPeerRoutes(id);
           changed();
+          reconnectRoom();
         } else if (
           (state === "connected" || state === "completed") &&
           interrupted.get(id) === original
@@ -2896,9 +2937,19 @@ export async function createDynamicGroup(
     if (recoveryTimer !== undefined || closed || leaveToken) return;
     // Let a returning seat finish its authenticated exchange with the current
     // host before that host looks for a successor at its own invitation.
-    const delay = retryDelay(
-      probe ? hostRecoveryGrace + 5000 : 1500,
-      recoveryAttempts,
+    // A coordinator that stayed online can still answer the missing guest's
+    // return. Keep doing so for the guest's recovery grace before giving up
+    // that listener to look for a possible successor. A coordinator restoring
+    // its own checkpoint already checks the certified head immediately.
+    const guest = probe
+      ? view?.members.find((m) => m.identity !== self)
+      : undefined;
+    const guestGraceLeft = guest
+      ? (waitUntil.get(guest.identity) ?? 0) - Date.now()
+      : 0;
+    const delay = Math.max(
+      guestGraceLeft,
+      retryDelay(probe ? hostRecoveryGrace + 5000 : 1500, recoveryAttempts),
     );
     recoveryTimer = setTimeout(() => {
       recoveryTimer = undefined;
@@ -2953,7 +3004,15 @@ export async function createDynamicGroup(
       !!view.reusableInvitation &&
       !!opening;
     const probing = findSuccessor && possibleSuccessor && !checkingReturnHead;
-    if (probing && sponsor) {
+    const returningGuest = probing
+      ? before.members.find((m) => m.identity !== self)
+      : undefined;
+    if (
+      probing &&
+      (sponsor ||
+        (returningGuest &&
+          (waitUntil.get(returningGuest.identity) ?? 0) > Date.now()))
+    ) {
       scheduleRoomRecovery(true);
       return;
     }
@@ -3043,7 +3102,28 @@ export async function createDynamicGroup(
             seatFor: { own: async () => ({ identity, certificate }) },
             keepsRoom: true,
             relayOnReturn: recoveryRelay,
-            onRoute: recoveringWith,
+            onRoute: (stage) => {
+              recoveringWith(stage);
+              // A previously contacted door completed its PIN exchange and
+              // obtained a grant. Give this return one bounded opportunity
+              // to open its direct path before electing a replacement host.
+              if (
+                !gaveRelayReturnGrace &&
+                stage !== "relay-busy" &&
+                view === before &&
+                host !== self &&
+                !online(host)
+              ) {
+                gaveRelayReturnGrace = true;
+                waitUntil.set(
+                  host,
+                  Math.max(
+                    waitUntil.get(host) ?? 0,
+                    Date.now() + hostRecoveryGrace,
+                  ),
+                );
+              }
+            },
             connect: options.door?.connect,
             wasmBinary,
             signal: active,
@@ -5398,6 +5478,7 @@ export async function createDynamicGroup(
       edge.close();
     }
     pendingPeerLinks.clear();
+    for (const edge of wakeProbes.keys()) clearWakeProbe(edge);
     for (const id of routeTimers.keys()) clearRouteTimers(id);
     for (const edge of peerRoutes.values()) edge.retirePeerRoutes();
     peerRoutes.clear();
@@ -6314,8 +6395,13 @@ export async function createDynamicGroup(
     close,
   };
   if (options.recovery && typeof window !== "undefined") {
+    let hiddenAt =
+      typeof document !== "undefined" && document.visibilityState === "hidden"
+        ? Date.now()
+        : undefined;
     const wake = () => {
-      if (closed || leaveToken || !localMember()) return;
+      if (closed || leaveToken || !retainsSeat(self)) return;
+      for (const [id, edge] of edges) checkPathAfterWake(id, edge);
       for (const id of peerRoutes.keys())
         if (!online(id) || interrupted.has(id)) searchPeerRoutes(id);
       reconnectRoom();
@@ -6326,7 +6412,15 @@ export async function createDynamicGroup(
       document.addEventListener(
         "visibilitychange",
         () => {
-          if (document.visibilityState === "visible") wake();
+          if (document.visibilityState === "hidden") {
+            hiddenAt = Date.now();
+          } else if (document.visibilityState === "visible") {
+            const slept =
+              hiddenAt !== undefined && Date.now() - hiddenAt >= 3000;
+            hiddenAt = undefined;
+            if (slept) wake();
+            else reconnectRoom();
+          }
         },
         { signal: lifetime.signal },
       );

@@ -101,6 +101,8 @@ The application owns the invitation flow. `joinByLink` handles a private link, `
 
 ## Connection status
 
+When a tab returns from the background, the room checks the existing peer connection. An unanswered check starts recovery. Members who can still reach one another keep sending. A web app can use the same receipt and queue controls during a phone’s network change.
+
 The SDK reports connection steps and failures as codes. Use `problemOf(error)` to identify a failure and `retryHelps(problem)` to decide whether to offer another attempt. The application supplies the text its users see.
 
 ## Across a reload
@@ -116,8 +118,8 @@ The SDK reports connection steps and failures as codes. Use `problemOf(error)` t
 <script type="importmap">
   {
     "imports": {
-      "@p2party/rooms": "https://cdn.p2party.com/rooms@0.1.1/rooms.mjs",
-      "@p2party/rooms/words": "https://cdn.p2party.com/rooms@0.1.1/words.mjs",
+      "@p2party/rooms": "https://cdn.p2party.com/rooms@0.1.2/rooms.mjs",
+      "@p2party/rooms/words": "https://cdn.p2party.com/rooms@0.1.2/words.mjs",
       "@p2party/net": "https://cdn.p2party.com/net@0.1.0/net.mjs",
       "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
       "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.4/protocol.mjs",

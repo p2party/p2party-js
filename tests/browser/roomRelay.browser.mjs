@@ -228,25 +228,57 @@ async function relayed() {
   await exchange(host, guest, "over the relay, from the coordinator");
   await sendFile(guest, host);
   await sendFile(host, guest);
-  // The link ends: the grant is returned and the socket closed.
-  await host.context.close();
-  await guest.p.waitForFunction(() => !window.current?.operatorRelay);
+  // The guest's network now allows direct candidates. The SDK must exchange
+  // fresh ICE on the open connection and return its grant with both peers live.
+  const directAllowedAt = performance.now();
+  await guest.p.evaluate(() => {
+    const active = window.pcs.filter(
+      ({ pc, turn }) => turn && pc.connectionState === "connected",
+    );
+    if (active.length !== 1) throw Error("Expected one active room relay.");
+    const { pc } = active[0];
+    pc.setConfiguration({
+      ...pc.getConfiguration(),
+      iceTransportPolicy: "all",
+    });
+  });
+  await wait(guest, () => !window.current?.operatorRelay, undefined, 45_000);
+  const upgraded = await guest.p.evaluate(() => window.relayPaths());
+  assert.ok(
+    upgraded.some(
+      (pair) =>
+        pair.length === 2 && pair.every((type) => type && type !== "relay"),
+    ),
+    JSON.stringify(upgraded),
+  );
+  await exchange(guest, host, "direct again, from the guest");
+  await exchange(host, guest, "direct again, from the coordinator");
   for (let i = 0; i < 100; i++) {
     const sockets = doorSockets(guest);
     if (sockets.every((s) => s.closed)) break;
     await guest.p.waitForTimeout(100);
   }
+  const directConfirmedMs = Math.round(performance.now() - directAllowedAt);
   const after = doorSockets(guest);
   assert.ok(
     after.every((s) => s.closed),
     JSON.stringify(after),
   );
   assert.ok(
-    after.some((s) => s.received.includes("relay-return")),
+    after
+      .filter((s) => s.received.includes("relay-grant"))
+      .every((s) => s.received.includes("relay-return")),
     JSON.stringify(after),
   );
-  await guest.context.close();
-  return { retries, certifiedMs, paths, fileBytes: FILE_BYTES };
+  await Promise.all([host.context.close(), guest.context.close()]);
+  return {
+    retries,
+    certifiedMs,
+    paths,
+    upgraded,
+    directConfirmedMs,
+    fileBytes: FILE_BYTES,
+  };
 }
 
 /** Direct works: no grant is asked for, and the socket closes at once. */

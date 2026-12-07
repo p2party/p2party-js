@@ -394,12 +394,19 @@ export class VolunteerLink {
       signal,
     );
     await until(pc.setLocalDescription(description), signal);
-    if (gatherMs !== undefined && pc.iceGatheringState !== "complete") {
+    // At an ICE restart some browsers still report the previous generation
+    // as complete when setLocalDescription resolves. Its candidates do not
+    // belong to the new offer. Wait for this description to gain candidates.
+    const complete = () =>
+      pc.iceGatheringState === "complete" &&
+      /^a=candidate:/m.test(pc.localDescription?.sdp ?? "");
+    if (gatherMs !== undefined && !complete()) {
       const gathered = deferred<void>();
       const done = () => {
-        if (pc.iceGatheringState === "complete") gathered.resolve();
+        if (complete()) gathered.resolve();
       };
       pc.addEventListener("icegatheringstatechange", done);
+      pc.addEventListener("icecandidate", done);
       const timer = setTimeout(() => gathered.resolve(), gatherMs);
       try {
         done();
@@ -407,6 +414,7 @@ export class VolunteerLink {
       } finally {
         clearTimeout(timer);
         pc.removeEventListener("icegatheringstatechange", done);
+        pc.removeEventListener("icecandidate", done);
       }
     }
     const result = { type, sdp: pc.localDescription?.sdp ?? "" };

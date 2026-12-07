@@ -2597,6 +2597,10 @@ export async function createDynamicGroup(
           void prepareStandby();
           changed();
           scheduleDirectory();
+          // A lost pair may have had no authenticated bridge when it broke.
+          // This member can now carry its new offer, including while its
+          // coordinator is the very peer it needs to reach.
+          reconcile();
           scheduleElection();
           scheduleRemoval();
         },

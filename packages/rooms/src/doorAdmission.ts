@@ -1004,7 +1004,14 @@ export async function serveKnock(
   socket: DoorSignaling,
   holding: DoorHolding,
 ): Promise<void> {
-  const signal = AbortSignal.timeout(58_000);
+  const peerGone = new AbortController();
+  void knock.ended.then((end) => {
+    if (end.reason !== "done") peerGone.abort(end);
+  });
+  const signal = AbortSignal.any([
+    peerGone.signal,
+    AbortSignal.timeout(58_000),
+  ]);
   const busy = holding.refusals.busy;
   const channel = await holdDoorSession(knock, {
     wasmBinary: holding.wasmBinary,
@@ -1381,6 +1388,7 @@ async function knockOnce(
   // attempt makes its own. A returning member's room is its own, and stays.
   let made: (JoiningGroup & { close?(): void }) | undefined;
   let admitted = false;
+  let directTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     // Ask at once; the holder's hello comes with the room's answer.
     const stored = options.seat?.view;
@@ -1431,6 +1439,13 @@ async function knockOnce(
       throw new DoorSquatted();
     carrier = channelCarrier(channel, hello.offer);
     options.onStep?.("confirming");
+    // A mobile member has already exhausted its peer routes and private
+    // introduction. Give the door's direct attempt a bounded turn. Ending
+    // this knock also frees the holder for the next authenticated attempt.
+    if (stored && options.relayOnReturn && !door.relay)
+      directTimer = setTimeout(() => {
+        if (knock.isOpen) knock.end("gone");
+      }, 6500);
     // From here on a typed-PIN arrival is a link arrival that knows its
     // anchor: the room's one admission runs over its first link. A
     // returning member also knows its coordinator and head, and so does
@@ -1478,6 +1493,7 @@ async function knockOnce(
     admitted = true;
     return { group, invite, origin, door: hello.door, keys: typed };
   } finally {
+    clearTimeout(directTimer);
     if (!admitted) {
       door.relay = true;
       if (options.seat && options.relayOnReturn)

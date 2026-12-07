@@ -2993,7 +2993,7 @@ export async function createDynamicGroup(
       ]);
       const door = returnDoor(shared);
       active.throwIfAborted();
-      if (returningEntry) {
+      if (returningEntry && (!door || !recoveryRelay.directTried)) {
         attempted = true;
         recoveringWith("introduction");
         try {
@@ -3039,7 +3039,7 @@ export async function createDynamicGroup(
             onRoute: recoveringWith,
             connect: options.door?.connect,
             wasmBinary,
-            signal: AbortSignal.any([active, AbortSignal.timeout(16_000)]),
+            signal: active,
           });
           return;
         } catch {

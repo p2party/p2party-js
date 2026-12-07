@@ -55,6 +55,17 @@ describe("one implementation of each helper", () => {
         /(?:function\s+randomBytes\s*\(|const\s+randomBytes\s*=\s*(?:async\s*)?\()/u,
       ),
     ).toEqual(["packages/crypto/src/random.ts"]);
+    // A fresh array of random bytes is randomBytes of @p2party/crypto,
+    // which fills any length.
+    expect(definedIn(/getRandomValues\(\s*new Uint8Array\b/u)).toEqual([
+      // The identity database's worker is bundled whole and imports no
+      // other package (scripts/rollupPackage.mjs).
+      "packages/session/src/db/ratchetWrap.ts",
+      // The wallet does not depend on @p2party/crypto.
+      "packages/wallet/src/browser/core.mjs",
+      "packages/wallet/src/browser/keys.mjs",
+      "packages/wallet/src/browser/receive-kit.mjs",
+    ]);
   });
 
   test("joining byte arrays", () => {

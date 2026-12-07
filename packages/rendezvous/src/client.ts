@@ -37,7 +37,7 @@
  * earns no privacy label — see the design doc's "What this is not".
  */
 
-import { libcrypto } from "@p2party/crypto";
+import { libcrypto, randomBytes } from "@p2party/crypto";
 import { decodeRoomPolicyV1 } from "./roomPolicy";
 import { createSession, generateSessionIdentity } from "@p2party/session";
 import { crypto_hash_sha512_BYTES } from "@p2party/crypto";
@@ -1583,7 +1583,7 @@ export const assembleRun = async (
     },
     transport: assembly.transport,
     clock: assembly.clock,
-    random: (length) => crypto.getRandomValues(new Uint8Array(length)),
+    random: randomBytes,
     onPhase: (phase, detail) => run?.handlePhase(phase, detail),
   });
 

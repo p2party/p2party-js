@@ -29,6 +29,7 @@ import {
   fromBase64Url,
 } from "@p2party/protocol";
 import type { RoomStepCode } from "./connectionProblems";
+import { randomBytes } from "@p2party/crypto";
 export { DOOR_PROTOCOL_VERSION };
 /** Bytes one doorFrame may carry, decoded. */
 export const DOOR_FRAME_BYTES = 16 * 1024;
@@ -648,9 +649,7 @@ export class DoorSignaling {
   /** Knock at a door. The knock ends at once when nobody holds it. */
   knock(locator: string): DoorKnock {
     if (!isDoorLocator(locator)) throw Error("Invalid door locator.");
-    const knockId = crypto
-      .getRandomValues(new Uint8Array(16))
-      .toBase64(BASE64URL);
+    const knockId = randomBytes(16).toBase64(BASE64URL);
     const knock = new DoorKnock(this, knockId, locator, "arrival");
     this.knocks.set(knockId, knock);
     this.send({

@@ -1,4 +1,4 @@
-import { sha512 } from "@p2party/crypto";
+import { randomBytes, sha512 } from "@p2party/crypto";
 import {
   checkContactProof,
   fingerprint,
@@ -109,11 +109,7 @@ export function generateContactSigningKey(
   if (!isContactPqSuite(suite))
     throw new Error("Unknown contact signing algorithm");
   requireAllowedSigningSuite(suite);
-  return ownContactKey(
-    suite,
-    crypto.getRandomValues(new Uint8Array(contactSuites[suite].seed)),
-    provider,
-  );
+  return ownContactKey(suite, randomBytes(contactSuites[suite].seed), provider);
 }
 
 /** Apply the SDK's checked mnemonic and Argon2id derivation, then derive an

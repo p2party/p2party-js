@@ -91,6 +91,7 @@ import {
   type RollingCertificate,
   type RollingDelegation,
 } from "./rollingGroupRecords";
+import { randomBytes } from "@p2party/crypto";
 export {
   DOOR_RECORD_SUITE,
   DoorSuiteUnknown,
@@ -318,7 +319,7 @@ export async function authorizeRollingJoin(
     ...at,
     host: view.host,
     member,
-    nonce: crypto.getRandomValues(new Uint8Array(16)).toHex(),
+    nonce: randomBytes(16).toHex(),
     issuedAt,
     expiresAt: issuedAt + ROLLING_GRANT_MS,
     ...(door !== undefined && { door }),

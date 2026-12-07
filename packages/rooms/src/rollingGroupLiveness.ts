@@ -20,6 +20,7 @@ import {
   validRollingTime,
   type RollingView,
 } from "./rollingGroupRecords";
+import { randomBytes } from "@p2party/crypto";
 
 export const ROLLING_PROBE_GRACE_MS = 2500;
 export const ROLLING_PROBE_TTL_MS = 15000;
@@ -87,7 +88,7 @@ export async function signRollingProbe(
   view: RollingView,
   signer: RollingSigner,
   target: string,
-  nonce = crypto.getRandomValues(new Uint8Array(16)).toHex(),
+  nonce = randomBytes(16).toHex(),
 ): Promise<RollingProbe> {
   const pair = targetFor(view, signer.identity, target);
   if (!validRollingRoomId(nonce)) throw Error("Invalid liveness nonce.");

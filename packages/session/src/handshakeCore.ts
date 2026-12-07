@@ -6,7 +6,12 @@ import {
   confirmContactAuthentication,
 } from "./contactSignature";
 // Store-free protocol-v4 handshake primitives for standalone and WebRTC callers.
-import { deriveGenerator, cpaceStart, cpaceFinish } from "@p2party/crypto";
+import {
+  cpaceFinish,
+  cpaceStart,
+  deriveGenerator,
+  randomBytes,
+} from "@p2party/crypto";
 import { deriveInteractive3dhSecret } from "./x3dh";
 import { x25519Keypair } from "@p2party/crypto";
 import { initRatchet, primeResponderRatchet, wipeRatchet } from "./ratchet";
@@ -385,7 +390,7 @@ export const performHandshakeCore = async (
   // enters interactive 3DH, including PIN rooms: CPace proves PIN knowledge
   // while 3DH independently proves possession of the presented cross-signed
   // identity.
-  const sidSelf = crypto.getRandomValues(new Uint8Array(SID_LEN));
+  const sidSelf = randomBytes(SID_LEN);
   const ek = x25519Keypair(module);
   let cpaceY: Uint8Array = new Uint8Array(Y_LEN); // zeros in no-PIN
   let cpaceScalar: Uint8Array | null = null; // our secret CPace scalar y

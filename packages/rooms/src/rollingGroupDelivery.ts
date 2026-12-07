@@ -1,4 +1,4 @@
-import { sha512 } from "@p2party/crypto";
+import { randomBytes, sha512 } from "@p2party/crypto";
 import { rollingAncestor } from "./rollingGroupContext";
 import { isRollingDigest } from "./rollingGroupProtocol";
 import { ROLLING_TEXT_BYTES } from "./rollingGroupProtocol";
@@ -157,7 +157,7 @@ export async function signRollingText(
     after = previous(afterText, seq),
     text = messageText(body);
   const digest = await digestOf(bytes);
-  const salt = crypto.getRandomValues(new Uint8Array(16)).toHex();
+  const salt = randomBytes(16).toHex();
   const id = await textId(view, from, seq, salt, after, text, digest);
   observeRollingView(signer, view);
   const signature = await signer.sign(

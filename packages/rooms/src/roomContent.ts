@@ -24,7 +24,7 @@
  * manifest inside, and the recipient checks the chunk against the author's
  * root as it does any other. Stores are addressed by (file id, chunk index).
  */
-import { bytesEqual, joinBytes, sha512 } from "@p2party/crypto";
+import { bytesEqual, joinBytes, randomBytes, sha512 } from "@p2party/crypto";
 import {
   isSignature,
   rollingBytes,
@@ -174,7 +174,7 @@ export async function prepareFile(
 ): Promise<{ manifest: FileManifest; levels: Uint8Array[][] }> {
   if (file.size > ROOM_FILE_MAX_BYTES)
     throw Error("A room carries files of up to 64 GiB.");
-  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const salt = randomBytes(32);
   const chunks = Math.max(1, Math.ceil(file.size / ROOM_CHUNK_BYTES));
   const leaves: Uint8Array[] = [];
   for (let i = 0; i < chunks; i++) {
@@ -189,7 +189,7 @@ export async function prepareFile(
   const levels = await merkleLevels(leaves);
   const fields: Omit<FileManifest, "signature"> = {
     v: 1,
-    file: crypto.getRandomValues(new Uint8Array(32)).toHex(),
+    file: randomBytes(32).toHex(),
     name: (file.name ?? "file").slice(0, 255),
     type: (file.type ?? "").slice(0, 255),
     size: file.size,

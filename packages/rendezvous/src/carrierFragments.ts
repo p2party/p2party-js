@@ -3,6 +3,7 @@ import {
   PROTOTYPE_DELIVERY_PROFILE_V0,
   type DeliverySizeClassV1,
 } from "./profile";
+import { randomBytes } from "@p2party/crypto";
 
 // Canonical V1 operations start with byte 1. This discriminator exists only
 // inside a room-authenticated carrier selected by a signed codec-2 profile.
@@ -29,7 +30,7 @@ export function frameCarrierOperation(
     throw Error("Operation exceeds its delivery class");
   const stride = capacity - headerBytes;
   if (stride <= 0) throw Error("Carrier cannot fit a fragment");
-  const id = crypto.getRandomValues(new Uint8Array(idBytes));
+  const id = randomBytes(idBytes);
   const frames: Uint8Array[] = [];
   for (let offset = 0; offset < operation.length; offset += stride) {
     const body = operation.subarray(offset, offset + stride);

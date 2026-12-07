@@ -10,6 +10,7 @@ import {
 import { hashMerkleLeaf, hashMerkleLeafWasm } from "./leafHash";
 
 import type { LibCrypto } from "./libcrypto";
+import { randomBytes } from "./random";
 
 // Merkle internal-node domain byte: a node is SHA-512(0x01 ‖ left ‖ right),
 // byte-matched with MERKLE_NODE_DOMAIN in src/crypto/merkle.c. Leaves use
@@ -135,9 +136,7 @@ export const getMerkleProof = async (
 
     if (proofFixedLen) {
       const result = crypto_hash_sha512_BYTES + 1;
-      const proofArray = globalThis.crypto.getRandomValues(
-        new Uint8Array(proofFixedLen),
-      );
+      const proofArray = randomBytes(proofFixedLen);
 
       let offset = 0;
       const proofLenBytes = 4;
@@ -223,9 +222,7 @@ export const getMerkleProof = async (
     default: {
       if (result > 0) {
         if (proofFixedLen && proofFixedLen >= result) {
-          const proofArray = globalThis.crypto.getRandomValues(
-            new Uint8Array(proofFixedLen),
-          );
+          const proofArray = randomBytes(proofFixedLen);
 
           let offset = 0;
           const proofLenBytes = 4;
@@ -264,9 +261,7 @@ const frameMerkleProof = (
   proof: Uint8Array,
   proofFixedLen: number,
 ): Uint8Array => {
-  const framed = globalThis.crypto.getRandomValues(
-    new Uint8Array(proofFixedLen),
-  );
+  const framed = randomBytes(proofFixedLen);
   new DataView(framed.buffer, 0, 4).setUint32(0, proof.length, false);
   framed.set(proof, 4);
   return framed;

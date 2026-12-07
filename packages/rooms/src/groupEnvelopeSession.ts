@@ -1,4 +1,4 @@
-import { sha512 } from "@p2party/crypto";
+import { randomBytes, sha512 } from "@p2party/crypto";
 import type { DynamicFrame } from "./dynamicGroupWire";
 import {
   generateContactSigningKey,
@@ -112,10 +112,7 @@ export async function memberDigest(
 /** Sortable per-page instance: milliseconds, then 64 random bits. A reload
  * gets a later instance, and a replayed older one cannot roll a pair back. */
 function newInstance() {
-  return (
-    Date.now().toString(16).padStart(12, "0") +
-    crypto.getRandomValues(new Uint8Array(8)).toHex()
-  );
+  return Date.now().toString(16).padStart(12, "0") + randomBytes(8).toHex();
 }
 export const instanceTime = (instance: string) =>
   parseInt(instance.slice(0, 12), 16);
@@ -877,7 +874,7 @@ export class GroupEnvelopeSession {
       for (const id of starved) void this.request(id, 0).catch(() => {});
       if (!ready.length) return { starved };
       for (const [id] of ready) this.peer(id).starvedSince = undefined;
-      const messageId = crypto.getRandomValues(new Uint8Array(64));
+      const messageId = randomBytes(64);
       const { key, capsules } = await this.envelopes.sealKey(
         messageId,
         ready.map(([, d]) => d.bytes),

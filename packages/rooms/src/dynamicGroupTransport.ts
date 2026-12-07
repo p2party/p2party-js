@@ -1,4 +1,4 @@
-import { sha512 } from "@p2party/crypto";
+import { randomBytes, sha512 } from "@p2party/crypto";
 import { pickForRoom } from "@p2party/net";
 import { AdmissionLanes } from "./admissionLanes";
 import { DoorRefusals } from "./doorSession";
@@ -545,8 +545,7 @@ export type DynamicGroup = {
    */
   setDoor(on: boolean): Promise<{ name: string; words: string } | null>;
 };
-export const newDynamicGroupId = () =>
-  crypto.getRandomValues(new Uint8Array(16)).toHex();
+export const newDynamicGroupId = () => randomBytes(16).toHex();
 const encoder = new TextEncoder();
 const retryDelay = (initial: number, attempts: number) =>
   Math.min(30_000, initial * 2 ** Math.min(attempts, 7));

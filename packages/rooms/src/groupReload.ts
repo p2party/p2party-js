@@ -17,6 +17,7 @@ import type { GroupIdentity } from "./groupSigningIdentity";
 import type { GeneratedSessionIdentity } from "@p2party/session";
 import type { GroupChatMessage } from "./privateGroupChatHistory";
 import { ROOM_RELOAD_DATABASE } from "./browserStorage";
+import { randomBytes } from "@p2party/crypto";
 
 const fields = [
   "ed25519PublicKey",
@@ -167,8 +168,8 @@ export class GroupReload {
   ) {
     const lifetimeMs = lifetimeOf(lifetime);
     const db = await open(),
-      secret = crypto.getRandomValues(new Uint8Array(32)),
-      iv = crypto.getRandomValues(new Uint8Array(12));
+      secret = randomBytes(32),
+      iv = randomBytes(12);
     const key = await crypto.subtle.importKey("raw", secret, "AES-GCM", false, [
       "encrypt",
     ]);

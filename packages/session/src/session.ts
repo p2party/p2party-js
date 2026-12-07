@@ -4,7 +4,7 @@ import {
   joinBytes,
   sha512,
 } from "@p2party/crypto";
-import { libcrypto } from "@p2party/crypto";
+import { libcrypto, randomBytes } from "@p2party/crypto";
 import {
   openConfirmedMessageChannel,
   type ConfirmedMessagePolicy,
@@ -501,9 +501,7 @@ const prepareMessage = async (
     for (let index = 0; index < totalChunks; index++) {
       const start = index * CHUNK_LEN;
       const usefulLength = Math.min(CHUNK_LEN, Math.max(0, totalSize - start));
-      const chunk = globalThis.crypto.getRandomValues(
-        new Uint8Array(CHUNK_LEN),
-      );
+      const chunk = randomBytes(CHUNK_LEN);
       chunk.set(plaintext.subarray(start, start + usefulLength), 0);
       chunks.push(chunk);
     }

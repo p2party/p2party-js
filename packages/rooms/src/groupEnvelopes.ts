@@ -15,6 +15,7 @@ import {
 import { loadSessionCrypto, type SessionCryptoOptions } from "@p2party/session";
 import { GROUP_ENVELOPE_SUITE } from "./groupEnvelopeApi";
 import { prepareWork, type PreparedWork } from "./preparedWork";
+import { randomBytes } from "@p2party/crypto";
 
 /** The narrow KEM surface a prekey uses. Tests may wrap real backends. */
 export interface PrekeyKem {
@@ -641,7 +642,7 @@ export async function openGroupEnvelopes(
         prekey.publicKeys,
         ciphertexts,
       );
-      const nonce = crypto.getRandomValues(new Uint8Array(AES_NONCE_BYTES));
+      const nonce = randomBytes(AES_NONCE_BYTES);
       const wrapped = new Uint8Array(
         await crypto.subtle.encrypt(
           {
@@ -886,7 +887,7 @@ export async function openGroupEnvelopes(
       // concurrent seals never share one.
       const states = names.map((name) => peers.get(name)!);
       const drawn = states.map((state) => state.held.shift()!);
-      const raw = crypto.getRandomValues(new Uint8Array(CONTENT_KEY_BYTES));
+      const raw = randomBytes(CONTENT_KEY_BYTES);
       try {
         const wrapped = await Promise.all(
           states.map((state, i) =>

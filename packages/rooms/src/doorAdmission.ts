@@ -22,7 +22,7 @@
  * `from = SHA-512(knockId)`: the holder relays them but cannot read them
  * (R2).
  */
-import { sha512 } from "@p2party/crypto";
+import { randomBytes, sha512 } from "@p2party/crypto";
 import { pickForRoom } from "@p2party/net";
 import { admissionCharged, DoorUnanswered } from "./admissionLanes";
 import type { ServerDescriptor } from "@p2party/protocol";
@@ -374,7 +374,7 @@ export async function sealAdmission(
         }
       },
     );
-    const id = crypto.getRandomValues(new Uint8Array(64));
+    const id = randomBytes(64);
     const { key, capsules } = await envelopes.sealKey(
       id,
       [coordinator.bytes],

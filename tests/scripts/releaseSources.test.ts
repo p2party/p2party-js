@@ -3,7 +3,14 @@
 // checkout in a scratch clone, as a review did when it found that
 // `release:pack` shipped an uncommitted export and an untracked, ignored
 // `src/.env.local`.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -77,6 +84,10 @@ beforeAll(() => {
 });
 
 afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+// A case that runs a dry run of @p2party/protocol to its end takes about
+// 4 s here, its declarations type-checked under every resolution.
+setDefaultTimeout(30_000);
 
 const releasePack = (
   name: string,

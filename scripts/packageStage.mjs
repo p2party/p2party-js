@@ -215,9 +215,6 @@ export const stagePackage = ({
       return shipped.some((pattern) => path.matchesGlob(file, pattern));
     },
   });
-  const declarations = preparePackageDeclarations({
-    packageRoot: stageRoot,
-    sourceRoot: path.join(root, "src"),
-  });
+  const declarations = preparePackageDeclarations({ packageRoot: stageRoot });
   return { manifest, declarations };
 };

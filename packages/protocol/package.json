@@ -37,8 +37,7 @@
   "sideEffects": false,
   "files": [
     "lib/*.mjs",
-    "lib/**/*.d.ts",
-    "lib/*.d.mts",
+    "lib/**/*.d.mts",
     "CHANGELOG.md"
   ],
   "publishConfig": {

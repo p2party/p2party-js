@@ -7,7 +7,7 @@ All notable changes to `@p2party/rooms` are listed here. Versions follow [Semant
 The first release as a package of its own. Nothing on the wire, in storage or in an invitation changes against `p2party` 0.24.1.
 
 - `VERSION`, exported by the main entry `@p2party/rooms`, is this package's version.
-- ES modules, also to TypeScript: each entry's `types` is an `.d.mts` file, so under NodeNext resolution TypeScript refuses `import rooms from "@p2party/rooms"`, as Node does. No entry has a default export; import its names.
+- ES modules, also to TypeScript: every declaration file is an `.d.mts`, whose relative imports name `.mjs` files, so TypeScript reads each as an ES module. It type-checks the package with `skipLibCheck` off under `bundler`, `preserve`, `node16`, `node18`, `node20` and `nodenext` module settings, and refuses `import rooms from "@p2party/rooms"`, as Node does. No entry has a default export; import its names.
 - The rooms of the `p2party` SDK (`p2party/room` in 0.24.1), released on their own, with the room words list (`p2party/room-words`) as `./words`.
 - `./words` suggests words from `ENGLISH_WORDLIST` of `@p2party/crypto` and carries no list of its own, so a page that loads it from the CDN also maps `@p2party/crypto`.
 - The rooms import the session, the network clients, the wire formats and the cryptography by name. `enterThroughDoor` and `joinByLink` no longer take `sdk` or `module`: remove both from every call. A room loads its group envelopes by itself; `createDynamicGroup({ envelopes })` replaces them, for tests only.

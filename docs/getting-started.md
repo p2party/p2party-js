@@ -70,7 +70,10 @@ again.
 ## Package artifacts and WASM
 
 Each package ships ES modules with declarations, its README, CHANGELOG and
-license. Beyond the entries above:
+license. Every declaration file is an ES module one (`.d.mts`), so TypeScript
+type-checks the packages with `skipLibCheck` off under `bundler`, `preserve`,
+`node16`, `node18`, `node20` and `nodenext` module settings alike, and refuses a
+default import, as Node does. Beyond the entries above:
 
 - `@p2party/crypto/libcrypto.wasm` — the exact compiled cryptographic module;
 - `@p2party/crypto/libcrypto.provenance.json` — source, toolchain and digest

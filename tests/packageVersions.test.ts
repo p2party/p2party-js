@@ -106,13 +106,27 @@ describe("the published manifest", () => {
   );
 });
 
-// Under NodeNext, TypeScript reads a .d.ts of a package without
-// "type": "module" as CommonJS, and accepts a default import that Node then
-// refuses. Each entry's types is an .d.mts, an ES module declaration that the
-// build writes beside the entry's .d.ts (scripts/rollupPackage.mjs). The
-// wallet, which ships its JavaScript as it is, names the declarations
-// emitted from its JSDoc in types/ (scripts/packageStage.mjs).
+// Under Node16 and later resolution, TypeScript reads a .d.ts of a package
+// without "type": "module" as CommonJS: it accepts a default import that
+// Node then refuses, and refuses the .d.ts's imports of the other packages,
+// which are ES modules. Every declaration a package ships is an .d.mts,
+// an ES module declaration, which the build writes in place of each .d.ts
+// (scripts/rollupPackage.mjs); package.json ships no other. The wallet,
+// which ships its JavaScript as it is, names the declarations emitted from
+// its JSDoc in types/ (scripts/packageStage.mjs).
 describe("the declarations an entry names", () => {
+  test.each(PACKAGES)(
+    "@p2party/%s ships ES module declarations only",
+    (name) => {
+      const { files } = JSON.parse(
+        readFileSync(join(ROOT, "packages", name, "package.json"), "utf8"),
+      ) as { files: string[] };
+      expect(files.filter((pattern) => /\.d\.[ct]s$/u.test(pattern))).toEqual(
+        [],
+      );
+    },
+  );
+
   test.each(PACKAGES)("@p2party/%s names ES module declarations", (name) => {
     const { exports } = JSON.parse(
       readFileSync(join(ROOT, "packages", name, "package.json"), "utf8"),

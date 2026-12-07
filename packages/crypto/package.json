@@ -49,8 +49,7 @@
   },
   "files": [
     "lib/*.mjs",
-    "lib/**/*.d.ts",
-    "lib/*.d.mts",
+    "lib/**/*.d.mts",
     "lib/libcrypto.wasm",
     "lib/libcrypto.provenance.json",
     "CHANGELOG.md",

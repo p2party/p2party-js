@@ -7,7 +7,7 @@ All notable changes to `@p2party/crypto` are listed here. Versions follow [Seman
 The first release as a package of its own.
 
 - `VERSION`, exported by the main entry `@p2party/crypto`, is this package's version.
-- ES modules, also to TypeScript: each entry's `types` is an `.d.mts` file, so under NodeNext resolution TypeScript refuses `import crypto from "@p2party/crypto"`, as Node does. No entry has a default export; import its names.
+- ES modules, also to TypeScript: every declaration file is an `.d.mts`, whose relative imports name `.mjs` files, so TypeScript reads each as an ES module. It type-checks the package with `skipLibCheck` off under `bundler`, `preserve`, `node16`, `node18`, `node20` and `nodenext` module settings, and refuses `import crypto from "@p2party/crypto"`, as Node does. No entry has a default export; import its names.
 - The cryptographic module of the `p2party` SDK, released on its own: the WebAssembly build with its loader, its source pins and provenance, and the primitives over it. The WebAssembly is the same file as in `p2party` 0.24.1, byte for byte.
 - `./libcrypto.wasm` and `./libcrypto.provenance.json` were `p2party/libcrypto.wasm` and `p2party/libcrypto.provenance.json`.
 - The BIP-39 English wordlist is `ENGLISH_WORDLIST` of the main entry. No `wordlist.json` ships beside it: the list is in the package once.

@@ -76,8 +76,7 @@
   },
   "files": [
     "lib/*.mjs",
-    "lib/**/*.d.ts",
-    "lib/*.d.mts",
+    "lib/**/*.d.mts",
     "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md"
   ],

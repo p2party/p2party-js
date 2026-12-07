@@ -2,12 +2,15 @@
 // (`npm run dist` in every workspace), stages it as its release tarball lays
 // it out (scripts/packageStage.mjs: the wallet's declarations are emitted
 // from its JSDoc there), packs it, installs every tarball, with the other
-// packages they depend on, into two small consumer projects
-// (moduleResolution "bundler" and "nodenext") and runs tsc on each
-// package's consumer, its deliberate error (scripts/packageConsumers.mjs)
-// and a default import of each entry, which must be refused: no entry has a
-// default export. It also holds the import map each README shows to what
-// the staged builds the CDN serves import (scripts/importMaps.mjs).
+// packages they depend on, into one small consumer project per module
+// setting of RESOLUTIONS (scripts/packageDeclarations.mjs: bundler,
+// preserve, node16, node18 under node16 and nodenext resolution, node20 and
+// nodenext), with skipLibCheck off, and
+// runs tsc on each package's consumer, its deliberate error
+// (scripts/packageConsumers.mjs) and a default import of each entry, which
+// must be refused: no entry has a default export. It also holds the import
+// map each README shows to what the staged builds the CDN serves import
+// (scripts/importMaps.mjs).
 //
 //   node scripts/checkConsumerTypes.mjs [package…]
 import { execFileSync, spawnSync } from "node:child_process";
@@ -18,6 +21,7 @@ import process from "node:process";
 
 import { importMapProblems, projectReadmes } from "./importMaps.mjs";
 import { consumers, wrongs } from "./packageConsumers.mjs";
+import { RESOLUTIONS } from "./packageDeclarations.mjs";
 import {
   PACKAGES,
   isBuilt,
@@ -29,11 +33,6 @@ import {
 
 const tsc = path.join(projectRoot, "node_modules/typescript-native7/bin/tsc");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-
-const projects = {
-  bundler: { module: "esnext", moduleResolution: "bundler" },
-  nodenext: { module: "nodenext", moduleResolution: "nodenext" },
-};
 
 const run = (command, args, options = {}) =>
   execFileSync(command, args, { stdio: "inherit", ...options });
@@ -147,7 +146,7 @@ try {
     failed = true;
     console.error(`The READMEs' import maps are stale:\n${maps.join("\n")}`);
   } else console.log("Every README's import map names what its page reaches");
-  for (const [resolution, options] of Object.entries(projects)) {
+  for (const [resolution, options] of Object.entries(RESOLUTIONS)) {
     const dir = path.join(work, resolution);
     for (const name of TYPED) {
       const installed = path.join(dir, "node_modules", "@p2party", name);
@@ -173,7 +172,9 @@ try {
       target: "es2022",
       strict: true,
       noEmit: true,
-      skipLibCheck: true,
+      // Every declaration a package ships, and those of the packages it
+      // installs, are checked as the application's own.
+      skipLibCheck: false,
       lib: ["esnext", "dom", "dom.iterable"],
       types: [],
     };

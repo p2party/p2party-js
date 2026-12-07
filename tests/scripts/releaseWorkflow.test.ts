@@ -89,27 +89,20 @@ describe("the build job", () => {
     const dir = mkdtempSync(join(tmpdir(), "p2party-tag-on-master-"));
     const git = (...args: string[]) =>
       execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+    // Commits and annotated tags need an author. A CI runner has none
+    // configured, so every write names one.
+    const as = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
     try {
       git("init", "--quiet", "--initial-branch=master");
       const commit = (message: string) =>
-        git(
-          "-c",
-          "user.name=t",
-          "-c",
-          "user.email=t@example.invalid",
-          "commit",
-          "--quiet",
-          "--allow-empty",
-          "-m",
-          message,
-        );
+        git(...as, "commit", "--quiet", "--allow-empty", "-m", message);
       commit("first");
       commit("on master");
       git("update-ref", "refs/remotes/origin/master", "master");
       git("checkout", "--quiet", "-b", "branch", "HEAD~1");
       commit("beside master");
       git("checkout", "--quiet", "--detach", tagged);
-      git("tag", "-a", "-m", "release", "rooms-v0.1.0");
+      git(...as, "tag", "-a", "-m", "release", "rooms-v0.1.0");
       return spawnSync("bash", ["-c", onMaster], {
         cwd: dir,
         encoding: "utf8",

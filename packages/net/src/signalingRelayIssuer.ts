@@ -3,7 +3,8 @@
  * `relay-grant` and `relay-return`, each answered by a frame of the same type
  * that carries the request's id. One implementation for every socket that
  * speaks them: the store's signaling socket and a room's door socket
- * (room/doorSignaling.ts) describe themselves as a {@link RelaySignaling}.
+ * (doorSignaling.ts of @p2party/rooms) describe themselves as a
+ * {@link RelaySignaling}.
  */
 import { readAdmissionChallenge, solveAdmissionWork } from "./admissionWork";
 import {

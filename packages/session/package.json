@@ -70,7 +70,7 @@
     "inlines": {
       "idb": {
         "into": "src/db/db.worker.ts",
-        "reason": "The identity database's worker starts from a blob URL, so it can import nothing: the build inlines idb into lib/db.worker.js, whose text lib/identity.mjs carries. No entry bundles it."
+        "reason": "The identity database's worker starts from a blob URL, so it can import nothing: the build bundles the worker whole, with idb inlined, and the shared purge chunk (lib/purge-<hash>.mjs, which ./identity and ./internal import) carries that bundle's text as a string. The bundle ships as no file of its own, and no entry bundles idb."
       }
     }
   },

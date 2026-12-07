@@ -3,12 +3,12 @@
  *
  * These strings are the one contract the store server and the browser-side
  * client must agree on letter for letter, so they live in a file both can
- * import. They were in `store/storeHttp.ts`, which is where the handler that
- * requires them lives — but that file imports `node:fs` for its body-audit
- * sink, and the client is bundled for the browser, where pulling a Node
- * builtin in is not a size problem but a build failure. Splitting the
- * constants out is what lets the client name the same strings instead of
- * repeating the literals and drifting from them.
+ * import. They were in `server/store/storeHttp.ts`, which is where the
+ * handler that requires them lives — but that file imports `node:fs` for
+ * its body-audit sink, and the client is bundled for the browser, where
+ * pulling a Node builtin in is not a size problem but a build failure.
+ * Splitting the constants out is what lets the client name the same strings
+ * instead of repeating the literals and drifting from them.
  *
  * Status: PROTOTYPE. This is the `prototype-v2` route family, not a frozen
  * registry.

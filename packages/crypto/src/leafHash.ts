@@ -15,7 +15,7 @@ export const MERKLE_LEAF_DOMAIN = 0x00;
 /**
  * Domain-separated Merkle leaf hash computed in **libsodium (C)**:
  * `SHA-512(0x00 ‖ chunk)`, byte-identical to the WebCrypto `hashMerkleLeaf`
- * above and to the C `receive_message_with_key` leaf (pake_ratchet.c:155-164).
+ * above and to the C `receive_message_with_key` leaf (pake_ratchet.c).
  * Synchronous — the WASM SHA-512 runs inline (init → update(0x00 ‖ chunk) →
  * final). Used on the RECEIVE path (Merkle verification + the receipt token) so
  * every leaf hash there is libsodium rather than browser crypto. `module` must

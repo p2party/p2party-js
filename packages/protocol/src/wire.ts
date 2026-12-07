@@ -38,14 +38,14 @@ export const CHUNK_LEN = CHUNK_PLAINTEXT_LEN - CHUNK_START;
 export const CHUNK_SIZE_FLOOR = MESSAGE_LEN - CHUNK_LEN;
 export const DECRYPTED_LEN = CHUNK_PLAINTEXT_LEN;
 
-// ── protocol-v4 wire framing (SSOT; byte-matched in cryptography/utils.h) ─────
+// ── protocol-v4 wire framing (SSOT; byte-matched in crypto's src/utils.h) ──────
 // Clean v4 break: every data-channel frame begins with a 1-byte type tag so
 // the inbound classifier is unambiguous (replaces the old length-only 64B /
 // MESSAGE_LEN test). A mismatch here mis-routes frames silently, so the values
-// are asserted equal to the C #defines by tests/protocol/wire.test.ts.
+// are asserted equal to the C #defines by tests/wire.test.ts.
 export const PROTOCOL_VERSION = 4;
 /** The one signaling protocol p2party-server speaks and its descriptor
- * names: the door's (room/doorSignaling.ts). */
+ * names: the door's (doorSignaling.ts of @p2party/rooms). */
 export const DOOR_PROTOCOL_VERSION = 8;
 export const RELAY_GRANT_PATH = "/service/relay-grant";
 export const FRAME_TYPE_LEN = 1;

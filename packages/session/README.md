@@ -71,7 +71,7 @@ export async function inspectCells(session) {
 
 The first two payloads each produce one 65,490-byte frame. Crossing the cell boundary produces two. A passive observer can still count frames and measure bursts. The session API fixes the geometry and does not schedule idle cover. A browser room uses a session per hop and adds recipient-specific room envelopes above it. A Matrix extension or radio adapter must still carry the frames reliably and bind the two endpoints to trusted identities. [Matrix and LoRa adapter design](https://github.com/p2party/p2party-js/blob/master/docs/transport-adapters.md)
 
-On an Apple M2 Max, Node 26 took a median **5.44 ms** for the authenticated two-endpoint handshake over memory queues and **1.85 ms** to encrypt and decrypt 1 KiB on an established session. No network round trips were timed. [Timings and reproduction steps](https://github.com/p2party/p2party-js/blob/master/docs/benchmarks.md)
+[Handshake and encrypted-message benchmarks](https://github.com/p2party/p2party-js/blob/master/docs/benchmarks.md#public-package-operations)
 
 ## Create a local identity
 
@@ -104,8 +104,8 @@ A caller must protect serialized session state, and persist the updated state be
       "@p2party/session": "https://cdn.p2party.com/session@0.1.0/session.mjs",
       "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.0/identity.mjs",
       "@p2party/session/contact-verifier": "https://cdn.p2party.com/session@0.1.0/contact-verifier.mjs",
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.3/crypto.mjs",
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.3/protocol.mjs"
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.4/protocol.mjs"
     }
   }
 </script>

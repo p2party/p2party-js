@@ -60,7 +60,7 @@ console.log(new TextDecoder().decode(bytes)); // sensor reading
 | Bind a handshake to a certificate | `parseFingerprintFromSdp(sdp)` returns the 32-byte SHA-256 DTLS fingerprint or throws for a missing or malformed value.                              |
 | Use a compatible operator         | `loadDirectory`, `pickForRoom`, `solveAdmissionWork` and the relay issuers implement the operator protocol.                                          |
 
-Reading a bounded **64 KiB** in-memory response took a median **0.015 ms** (p95 **0.053 ms**) on Node 26 and an Apple M2 Max. This measures the client’s stream and limit checks. Network latency is additional. [Timings and reproduction steps](https://github.com/p2party/p2party-js/blob/master/docs/benchmarks.md)
+[Bounded-read benchmark](https://github.com/p2party/p2party-js/blob/master/docs/benchmarks.md#public-package-operations)
 
 ## Without a bundler
 
@@ -72,8 +72,8 @@ Reading a bounded **64 KiB** in-memory response took a median **0.015 ms** (p95 
   {
     "imports": {
       "@p2party/net": "https://cdn.p2party.com/net@0.1.0/net.mjs",
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.3/crypto.mjs",
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.3/protocol.mjs"
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.4/protocol.mjs"
     }
   }
 </script>

@@ -33,9 +33,7 @@ export const admitGuest = (founder, answer, trustedGuestCard) =>
 
 The carrier handles these setup records. After both tabs report the other member and `canSend`, each has its own `room` handle. Register `onMessage` and `onFile` before connecting. A WebRTC-backed whiteboard can use that handle to broadcast its drawing updates and distribute an exported image. [Complete words-and-PIN application](https://p2party.com/developers/#send-a-message-between-two-browsers)
 
-### Room timings
-
-On an Apple M2 Max in Chromium 159, ten fresh pairs of browser contexts took a median **170.9 ms** from the founder starting the offer to both members being ready. The first short text took **192 ms** to reach the guest. The following **1 MiB file took 92.8 ms**, including a SHA-512 comparison at receipt. These timings use loopback and an in-process invitation carrier. Production introductions also pay for discovery, address lookup and network round trips. [Timings and reproduction steps](https://github.com/p2party/p2party-js/blob/master/docs/benchmarks.md)
+[Room benchmarks](https://github.com/p2party/p2party-js/blob/master/docs/benchmarks.md#peer-to-peer-room-networking) include admission, text delivery and a verified file transfer.
 
 ## Build a room
 
@@ -103,8 +101,8 @@ The SDK reports connection steps and failures as codes. Use `problemOf(error)` t
       "@p2party/rooms": "https://cdn.p2party.com/rooms@0.1.0/rooms.mjs",
       "@p2party/rooms/words": "https://cdn.p2party.com/rooms@0.1.0/words.mjs",
       "@p2party/net": "https://cdn.p2party.com/net@0.1.0/net.mjs",
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.3/crypto.mjs",
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.3/protocol.mjs",
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.4/protocol.mjs",
       "@p2party/session": "https://cdn.p2party.com/session@0.1.0/session.mjs",
       "@p2party/session/internal": "https://cdn.p2party.com/session@0.1.0/internal.mjs"
     }

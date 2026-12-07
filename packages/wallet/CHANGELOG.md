@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/wallet` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.4]
+
+Keep benchmark results in the linked measurement report.
+
 ## [0.1.3]
 
 Document measured backup restoration and the signer boundary for room integrations.

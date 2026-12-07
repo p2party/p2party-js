@@ -29,7 +29,7 @@ Use `prepareNewWallet(suite, rules)` for a fresh wallet. It returns a pending ba
 
 `parsePaymentRequest` reads an incoming request. `composeTransfer` builds a transfer request from an input and destination. `verifyPublicHistory` checks a ledger history, and `reconcileReceives` compares the wallet's receive records with the verified ledger state. These formats and signatures belong to this testnet.
 
-Restoring a synthetic encrypted one-account backup took a median **1.63 ms** (p95 **1.95 ms**) on Node 26, Apple M2 Max, across 20 restores. Ledger synchronization and signing were outside the timed operation. [Timings and reproduction steps](https://github.com/p2party/p2party-js/blob/master/docs/benchmarks.md)
+[Encrypted backup restoration benchmark](https://github.com/p2party/p2party-js/blob/master/docs/benchmarks.md#public-package-operations)
 
 A WebRTC room integration can supply a supported contact signer from the ledger client directly. Creating a room requires neither a wallet backup nor testnet funds. [Signer configuration in the two-browser example](https://p2party.com/developers/#send-a-message-between-two-browsers)
 

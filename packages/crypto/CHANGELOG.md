@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/crypto` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.4]
+
+Keep benchmark results in the linked measurement report.
+
 ## [0.1.3]
 
 Document KEM timings and how room envelopes use the primitives.

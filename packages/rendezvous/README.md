@@ -48,7 +48,7 @@ Provide `capability`, `storeOrigins`, `wasmBinary`, `rtcConfig` and an `onEvent`
 
 A discovery profile fixes when each browser reads public store windows and how much it reads. Padded records and scheduled reads make the requested item less obvious to an individual store. They use bandwidth even when a window contains nothing for the caller. A shared administrator can still compare both stores’ observations. After the WebRTC handoff, the peer connection has its own traffic pattern.
 
-In six paired trials in foreground Chromium on an Apple M2 Max, the two-second profile reached mutual handoff in **11.565 s** median, compared with **23.069 s** on the four-second profile. Both profiles received **33.20 MB** of response bodies across the two peers. This was discovery through local store handlers with the WASM preloaded. A constrained radio can place the store client on a gateway and budget the radio link separately. [Profiles, raw observations and replay command](https://github.com/p2party/p2party-js/blob/master/examples/browser-rendezvous/README.md#what-the-browser-spent-on-discovery) · [Matrix and LoRa adapter design](https://github.com/p2party/p2party-js/blob/master/docs/transport-adapters.md)
+Shortening a discovery window can reduce handoff time while raising the bandwidth needed per second. A radio gateway can run the store client on its IP connection and budget the radio link separately. [Discovery benchmarks and traffic measurements](https://github.com/p2party/p2party-js/blob/master/examples/browser-rendezvous/README.md#what-the-browser-spent-on-discovery) · [Matrix and LoRa adapter design](https://github.com/p2party/p2party-js/blob/master/docs/transport-adapters.md)
 
 ## Use the binary codec on its own
 
@@ -78,8 +78,8 @@ The API also exposes `PrototypeStoreClient` for lower-level requests, signed des
   {
     "imports": {
       "@p2party/rendezvous": "https://cdn.p2party.com/rendezvous@0.1.0/rendezvous.mjs",
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.3/crypto.mjs",
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.3/protocol.mjs",
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.4/protocol.mjs",
       "@p2party/session": "https://cdn.p2party.com/session@0.1.0/session.mjs",
       "@p2party/net": "https://cdn.p2party.com/net@0.1.0/net.mjs"
     }

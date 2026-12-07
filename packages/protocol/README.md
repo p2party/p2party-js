@@ -52,7 +52,7 @@ console.log(binary, base64Chars, Math.ceil(binary / radioPayload));
 
 A complete Matrix event has a 65,536-byte limit including its JSON and signatures. One base64-encoded frame exceeds that limit on its own. LoRaWAN payload budgets vary by region and data rate. Fragment headers, acknowledgments, retransmission and the separate Merkle root all add overhead. [Matrix event limits](https://spec.matrix.org/latest/client-server-api/#size-limits) · [LoRaWAN regional parameters](https://resources.lora-alliance.org/technical-specifications/rp002-1-0-5-lorawan-regional-parameters) · [Matrix and LoRa adapter design](https://github.com/p2party/p2party-js/blob/master/docs/transport-adapters.md)
 
-Strictly decoding a 1 KiB base64url field took a median **0.8 µs per operation** in batches of 100 on Node 26, Apple M2 Max. Base64url’s optional `=` suffix and encrypted payload padding are separate mechanisms. [Timings and reproduction steps](https://github.com/p2party/p2party-js/blob/master/docs/benchmarks.md)
+Base64url’s optional `=` suffix and encrypted payload padding are separate mechanisms. [Wire-codec benchmark](https://github.com/p2party/p2party-js/blob/master/docs/benchmarks.md#public-package-operations)
 
 ## Without a bundler
 
@@ -63,7 +63,7 @@ Strictly decoding a 1 KiB base64url field took a median **0.8 µs per operation*
 <script type="importmap">
   {
     "imports": {
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.3/protocol.mjs"
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.4/protocol.mjs"
     }
   }
 </script>

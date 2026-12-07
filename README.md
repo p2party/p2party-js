@@ -38,17 +38,7 @@ What can an observer infer from the shape of an encrypted exchange? A short mess
 
 At introduction time, the rendezvous protocol has a different mechanism: a delivery profile sets the size and schedule of public store reads. A relay or shared store operator can still compare connection times and volumes. The package guides show the cost of each choice. [Inspect padded frames](packages/session#see-what-padding-hides) · [Introduction traffic and bandwidth](packages/rendezvous#scheduled-reads-and-their-cost) · [Security model](docs/protocol-v4-security.md)
 
-## Measured performance
-
-| Task                                                     |      Measurement | Setting                                      |
-| -------------------------------------------------------- | ---------------: | -------------------------------------------- |
-| Admit a second member by exchanging invitation and reply |         170.9 ms | Two fresh Chromium contexts, loopback WebRTC |
-| Deliver the first short text after admission             |           192 ms | Same room, sender call to recipient callback |
-| Send and verify a 1 MiB file after the first text        |          92.8 ms | Same room, receipt checked by SHA-512        |
-| Authenticate two session endpoints                       |          5.44 ms | Node 26, in-memory transport                 |
-| ML-KEM-768 encapsulation / decapsulation                 | 0.173 / 0.201 ms | Node 26, warm WASM                           |
-
-Medians on one Apple M2 Max, 7 December 2026. The room rows cover ten trials and exclude starting the browsers. For comparison, a 6 December production run on the preceding SDK measured link joins at 5.4–7.0 s on an iPhone using mobile data. [Samples, percentiles and commands](docs/benchmarks.md) · [Production phone measurements](https://p2party.com/blog/what-one-computer-could-not-show-us/)
+[Benchmarks and reproduction steps](docs/benchmarks.md) cover peer admission, text and file delivery, cryptographic operations and wallet restoration.
 
 ## Use ML-KEM in a standalone application
 
@@ -113,8 +103,8 @@ Serve this HTML from localhost or HTTPS. It reads the identity status in this br
   {
     "imports": {
       "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.0/identity.mjs",
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.3/crypto.mjs",
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.3/protocol.mjs"
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.4/protocol.mjs"
     }
   }
 </script>

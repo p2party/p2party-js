@@ -64,7 +64,7 @@
         "for": [
           "@p2party/rooms"
         ],
-        "reason": "purgeStorage deletes the identity with exactly the stores its caller names, so purge() of @p2party/rooms can delete everything the rooms keep. An application calls purge() of @p2party/rooms, or purgeIdentity of ./identity."
+        "reason": "purgeStorage deletes the identity with exactly the stores its caller names, so purge() of @p2party/rooms can delete everything the rooms keep. An application calls purge() of @p2party/rooms, or purgeIdentity of ./identity. Not covered by semver; may change in any release, including a patch."
       }
     },
     "inlines": {

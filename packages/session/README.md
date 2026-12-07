@@ -16,6 +16,8 @@ Version 0.1.0. [Changelog](CHANGELOG.md) · [Session API](../../docs/session-api
 
 It imports `@p2party/crypto` and `@p2party/protocol` by name and never bundles them, so an application holds one copy of each and one WebAssembly loader.
 
+`@p2party/session/internal` is the rooms' internal path: `purgeStorage`, which `purge()` of `@p2party/rooms` calls. It is not covered by semver and may change in any release, including a patch. An application does not import it.
+
 ## Install
 
 ```sh

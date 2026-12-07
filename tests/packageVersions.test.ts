@@ -167,3 +167,39 @@ describe("the declarations an entry names", () => {
     },
   );
 });
+
+// An entry a package marks internal ("p2party"."internal") is for the
+// packages it names, and may change in any release: its manifest says so,
+// and so does the comment at the top of its source, which ships in its
+// declarations.
+describe("an internal entry", () => {
+  const NOT_SEMVER = /not covered by semver/iu;
+  test.each(PACKAGES)(
+    "of @p2party/%s says it is not covered by semver",
+    (name) => {
+      const manifest = JSON.parse(
+        readFileSync(join(ROOT, "packages", name, "package.json"), "utf8"),
+      ) as {
+        exports: Record<string, { "p2party-source"?: string }>;
+        p2party?: { internal?: Record<string, { reason?: string }> };
+      };
+      for (const [subpath, { reason }] of Object.entries(
+        manifest.p2party?.internal ?? {},
+      )) {
+        expect([subpath, reason]).toEqual([
+          subpath,
+          expect.stringMatching(NOT_SEMVER),
+        ]);
+        const source = manifest.exports[subpath]?.["p2party-source"];
+        expect([subpath, source]).toEqual([subpath, expect.any(String)]);
+        const comment = /^\/\*\*[\s\S]*?\*\//u.exec(
+          readFileSync(join(ROOT, "packages", name, source!), "utf8"),
+        )?.[0];
+        expect([subpath, comment?.replace(/\s*\n\s*\*\s*/gu, " ")]).toEqual([
+          subpath,
+          expect.stringMatching(NOT_SEMVER),
+        ]);
+      }
+    },
+  );
+});

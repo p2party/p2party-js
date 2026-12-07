@@ -1,6 +1,5 @@
 /**
- * Signaling protocol 8: the words-and-PIN door of a one room
- * (research/plans/2026-12-02/08-one-room-spec.md, section 2.2), as
+ * Signaling protocol 8: the words-and-PIN door of a one room, as
  * p2party-server implements it (src/door/protocol.ts).
  *
  * A door holder logs in on `/ws` with a fresh Ed25519 key and

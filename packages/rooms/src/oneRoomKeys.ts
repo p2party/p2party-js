@@ -7,8 +7,7 @@ import {
 } from "@p2party/crypto";
 
 /**
- * Keys of the one room's words-and-PIN door (research/plans/2026-12-02/
- * 08-one-room-spec.md, section 2.1).
+ * Keys of the one room's words-and-PIN door.
  *
  * - `locator = SHA-512("p2party/one-room/locator/v1\0" ‖ hex(capability))`,
  *   128 lowercase hex: the only room value a signaling operator sees. It

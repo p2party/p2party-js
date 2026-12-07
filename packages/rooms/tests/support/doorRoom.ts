@@ -459,12 +459,27 @@ export class Room {
       };
       return invite;
     },
-    acceptAnswer: async (answer: DynamicGroupAnswer, m: RollingMember) => {
+    acceptAnswer: async (
+      answer: DynamicGroupAnswer,
+      m: RollingMember,
+      returning = false,
+    ) => {
       const sponsor = this.sponsor;
       if (answer.id !== sponsor?.invite.id) throw Error("No invitation.");
       const link = this.links.get(m.identity);
       if (!link) throw Error("The arrival's link never opened.");
       await this.linkOpens?.();
+      // The transport authenticates an existing, connected seat without
+      // issuing another membership change.
+      if (
+        returning &&
+        this.view.members.some(
+          (member) =>
+            member.identity === m.identity &&
+            member.fingerprint === m.fingerprint,
+        )
+      )
+        return;
       // The link opened: welcome, the chain in pages, the arrival's proof.
       const grant = await authorizeRollingJoin(
         this.view,

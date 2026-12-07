@@ -223,11 +223,12 @@ describe("one admission: the door carries a link, the link admits", () => {
     // One control lane, for a hop and for a door session.
     expect(calling("new ControlLane(")).toEqual(["controlLane.ts"]);
     // One lane implementation: a hop's control records, a door session's
-    // short records, and the sealed channel between arrival and coordinator.
+    // short records, the sealed admission and an eligible link's ICE restart.
     expect(calling("ControlLane.create(")).toEqual([
       "doorAdmission.ts",
       "doorSession.ts",
       "dynamicGroupLink.ts",
+      "roomIceRestart.ts",
     ]);
     expect(calling("AES-GCM")).not.toContain("doorAdmission.ts");
   });

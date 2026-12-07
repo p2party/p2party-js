@@ -2,6 +2,12 @@
 
 All notable changes to `@p2party/rooms` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1]
+
+- Recover a direct connection through a surviving stream, a third member, or a separately authenticated shared room. The optional protocol capabilities work alongside older clients.
+- Try a separate TURN signaling channel before using an eligible operator relay for room data. Relayed room links continue trying direct ICE and return their grants when direct connectivity resumes.
+- Report recovery progress and partial reachability. Text can queue for its original recipients while a certified seat reconnects. A recipient leaving before confirmation is recorded in the sender’s delivery state.
+
 ## [0.1.0]
 
 The first release as a package of its own. Nothing on the wire, in storage or in an invitation changes against `p2party` 0.24.1.

@@ -83,6 +83,7 @@ import {
 } from "./connectionProblems";
 import type { AdmissionDoor } from "./linkAdmission";
 import { OperatorRelay } from "./operatorRelay";
+import { DoorIceSignal } from "./doorIceSignal";
 import {
   answerLink,
   exchangeMessage,
@@ -726,7 +727,7 @@ export async function admitThroughCarrier(
 ): Promise<void> {
   const returning = request.kind === "return";
   const { link } = options;
-  if (link ? returning : options.door === undefined)
+  if (link ? returning && !link.reusable : options.door === undefined)
     throw Error("This door does not answer that request.");
   const prekey = await admissionPrekey(options.module, options);
   let sealed: IntroductionCarrier | undefined;
@@ -1018,9 +1019,23 @@ export async function serveKnock(
     return;
   }
   const carrier = helloCarrier(channel, holding);
+  let ice: DoorIceSignal | undefined;
   try {
     // The arrival asks first; the hello comes with the room's answer.
-    const request = doorRequest(await channel.receive());
+    const record = await channel.receive();
+    const request = doorRequest(record);
+    if (record.iceSignal !== undefined) {
+      if (!channel.useIceTransport)
+        throw Error("The signaling channel is unavailable.");
+      ice = new DoorIceSignal(signal);
+      await ice.remote(record.iceSignal, "offer");
+      await channel.send({
+        t: "ice-signal-v1",
+        description: await ice.local("answer"),
+      });
+      await ice.connected(false);
+      channel.useIceTransport(ice);
+    }
     await holding.admit(request, carrier, knock.knockId, signal);
     holding.onStep?.("admitted");
     // The arrival ends the knock once it checked its admission.
@@ -1042,6 +1057,7 @@ export async function serveKnock(
   } finally {
     if (knock.isOpen) knock.end("gone");
     carrier.close();
+    ice?.close();
   }
 }
 
@@ -1088,6 +1104,11 @@ export type DoorArrival = DoorAddress & {
   /** Return to a seat instead of joining: the seat's identity and the
    * view this member stored (`DynamicGroup.view()`). */
   seat?: { identity: string; view: RollingView };
+  /** Progress of a return through a previously contacted door. A direct
+   * attempt precedes TURN-assisted ICE, followed by eligible relayed data. */
+  relayOnReturn?: { directTried: boolean; signalingTried: boolean };
+  /** An accepted knock obtained a grant and is using it for this purpose. */
+  onRoute?(route: "relay-signaling" | "relay-data"): void;
   /**
    * Where the entry is: `finding` (deriving the keys, reaching the door),
    * `checking` (the PIN session), `confirming` (the room admits this
@@ -1136,6 +1157,9 @@ type Knocking = {
   /** An attempt whose door session opened failed: the next one asks the
    * operator for its relay (operatorRelay.ts). */
   relay?: true;
+  /** A direct data connection has already been attempted using the relay
+   * for a separate ICE exchange in this entry or return episode. */
+  signalingTried?: boolean;
   /** The socket the room kept, with the relay grant its link runs over. */
   kept?: DoorSignaling;
 };
@@ -1180,6 +1204,10 @@ export async function enterThroughDoor(
     keys: typed!,
     typed,
     seat: options.seatFor ?? ownSeat!,
+    ...(options.seat && options.relayOnReturn?.directTried && { relay: true }),
+    signalingTried: options.seat
+      ? options.relayOnReturn?.signalingTried
+      : false,
   };
   if (link) {
     const [
@@ -1343,6 +1371,11 @@ async function knockOnce(
         }),
       )
     : undefined;
+  // The issuer's socket must stay open until the grant return is confirmed.
+  if (relay) door.kept = socket;
+  const relayForData = door.signalingTried ? relay : undefined;
+  if (relay) options.onRoute?.(relayForData ? "relay-data" : "relay-signaling");
+  let ice: DoorIceSignal | undefined;
   let carrier: IntroductionCarrier | undefined;
   // The room this attempt made, to close if the attempt fails: the next
   // attempt makes its own. A returning member's room is its own, and stays.
@@ -1369,8 +1402,27 @@ async function knockOnce(
             },
           }),
         };
-    await channel.send(request);
-    const record = await channel.receive();
+    if (relay && !relayForData)
+      ice = new DoorIceSignal(
+        AbortSignal.any([options.signal, AbortSignal.timeout(50_000)]),
+        relay.servers,
+      );
+    await channel.send(
+      ice ? { ...request, iceSignal: await ice.local("offer") } : request,
+    );
+    let record = await channel.receive();
+    if (record.t === "ice-signal-v1") {
+      if (!ice || !channel.useIceTransport)
+        throw Error("Unexpected ICE signaling answer.");
+      await ice.remote(record.description, "answer");
+      await ice.connected(true);
+      channel.useIceTransport(ice);
+      record = await channel.receive();
+    } else if (ice) {
+      // An older holder can still complete the ordinary direct admission.
+      // Neither endpoint supplies TURN credentials to the room data link.
+      ice.close();
+    }
     if (record.t === "short")
       throw Error("The room did not admit this arrival.");
     const hello = await readHello(channel, record, keys.locatorCommitment);
@@ -1418,18 +1470,25 @@ async function knockOnce(
         },
         prove: link.prove,
       }),
-      ...(relay && { relay }),
+      ...(relayForData && { relay: relayForData }),
       wasmBinary: options.wasmBinary,
       signal: options.signal,
     });
     knock.end("done");
     admitted = true;
-    // The room holds the grant while its link runs over the relay, and
-    // closes the socket when it returns it.
-    if (relay?.taken) door.kept = socket;
     return { group, invite, origin, door: hello.door, keys: typed };
   } finally {
-    if (!admitted) door.relay = true;
+    if (!admitted) {
+      door.relay = true;
+      if (options.seat && options.relayOnReturn)
+        options.relayOnReturn.directTried = true;
+    }
+    if (!admitted && ice) {
+      door.signalingTried = true;
+      if (options.seat && options.relayOnReturn)
+        options.relayOnReturn.signalingTried = true;
+    }
+    ice?.close();
     if (relay && !relay.taken) relay.release();
     if (!admitted && !options.seat && !options.keepsRoom) made?.close?.();
     if (knock.isOpen) knock.end("gone");

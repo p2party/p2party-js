@@ -3,7 +3,7 @@
 <p align="center">Peer-to-peer room networking and post-quantum cryptography for JavaScript.</p>
 <p align="center"><a href="packages/crypto">Cryptography</a> · <a href="packages/session">Sessions</a> · <a href="packages/rooms">Rooms</a> · <a href="docs/protocol-v4-security.md">Security model</a></p>
 
-Build a peer-to-peer room in which browsers admit members, send encrypted messages and transfer files over WebRTC. A signaling operator can introduce two browsers. The browsers keep the member list and the keys. A coordinator can forward encrypted traffic when two members have no direct link.
+Build a peer-to-peer room in which browsers admit members, send encrypted messages and transfer files over WebRTC. A signaling operator can introduce two browsers. The browsers keep the member list and the keys. A coordinator can forward encrypted traffic when two members have no direct link. When two people share several rooms, a surviving connection in one can carry authenticated setup for another. Each room keeps its own messages, files and membership. [Mobile recovery and delivery](packages/rooms/README.md#recover-a-room-when-a-phone-changes-networks)
 
 The same libraries work below the room layer. A Matrix client extension can use a separate peer data channel. A radio gateway can use a KEM without adopting a 65 KB WebRTC frame. A backup tool can encrypt an archive without creating a room. [Choose a layer for your transport](docs/transport-adapters.md)
 

@@ -10,9 +10,9 @@
  * name a TURN server on loopback (coturn, with `--lt-cred-mech` and a user
  * database the test fills: P2PARTY_TURN_USERDB, P2PARTY_TURNADMIN). A guest whose network lets
  * nothing through but a relay (`relayOnly`) opens an invitation link: its
- * first, direct attempt through the link's door fails, and the next one asks
- * the operator for a grant over the accepted knock and connects through the
- * relay. The relayed link carries a text and a small file both ways; the
+ * first direct attempt fails. A grant carries the ICE exchange for a new
+ * direct connection. With direct traffic still blocked, the next grant
+ * carries the eligible room link. It delivers a text and a file both ways. The
  * guest keeps its door socket while it depends on the relay, and returns the
  * grant and closes the socket when the link ends. A guest that connects
  * directly asks for nothing and closes its socket at once. A member that
@@ -213,6 +213,14 @@ async function relayed() {
   // The guest keeps the socket it holds the grant over.
   const held = doorSockets(guest);
   assert.ok(
+    held.some(
+      (s) =>
+        s.received.includes("relay-grant") &&
+        s.received.includes("relay-return"),
+    ),
+    "The temporary ICE grant was returned before content delivery.",
+  );
+  assert.ok(
     held.some((s) => !s.closed && s.received.includes("relay-grant")),
     JSON.stringify(held),
   );
@@ -283,11 +291,12 @@ async function privateMember() {
     window.pcs.some((p) => p.turn),
   );
   assert.equal(relayOffered, false);
-  // Only the guest's link to the coordinator had a TURN server.
+  // Only the guest receives TURN credentials, once for its ICE exchange
+  // and once for the eligible fallback to its coordinator.
   const guestTurn = await guest.p.evaluate(
     () => window.pcs.filter((p) => p.turn).length,
   );
-  assert.equal(guestTurn, 1);
+  assert.equal(guestTurn, 2);
   for (const peer of [host, member, guest]) await peer.context.close();
   return { privateRelay: relayOffered, guestTurnConnections: guestTurn };
 }

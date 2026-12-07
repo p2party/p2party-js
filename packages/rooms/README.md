@@ -14,6 +14,24 @@ A room has a coordinator elected from its members. A founder starts the first ro
 
 A member connects to the coordinator and may open direct links to other members. If a pair cannot connect directly, a member can forward their recipient-encrypted envelopes. A TURN server can carry packets for an eligible WebRTC link. TURN sees network addresses, times and traffic volumes. A forwarding member and a TURN server perform different jobs. The app chooses its invitation route, address-lookup consent and recovery policy. [Connection and relay rules](https://github.com/p2party/p2party-js/blob/master/docs/one-room.md#r1-for-every-member-and-every-link)
 
+### Recover a room when a phone changes networks
+
+With `recovery: true`, two members can use their surviving peer connections to negotiate a fresh direct WebRTC connection. If Alice and Bob share two rooms and their connection in A breaks, a live connection in B can carry encrypted setup records for A. Each endpoint must prove it holds the original A session key before it receives a description. Room A authenticates the new connection against its certified members. Text, files and receipts stay in the room that created them.
+
+The SDK first tries surviving direct control channels and other reachable members. It can reuse a previously permitted relayed connection for setup, use a previously contacted introduction or door service, and ask an eligible TURN operator for a short-lived signaling channel. An eligible room link can carry encrypted content through TURN when direct recovery fails. The SDK keeps checking for a direct path and returns the grant when it can switch. Shared-room recovery requires compatible clients, active same-origin browser contexts on each device, and a surviving route. Mobile browsers can suspend a background tab.
+
+```js
+// Keep one handle and one outbox view per room. The callback runs after
+// the SDK has queued the text for this room's original recipients.
+export async function sendRoomText(room, state, text, showQueued) {
+  if (!state.canQueueText) return false;
+  await room.send(text, (id) => showQueued(id));
+  return true;
+}
+```
+
+Use `onState` to render `recoveryStage` while reconnecting and `recovering` for individual members while the rest of the room is reachable. `pendingTexts` identifies recipients still to confirm each text. `unconfirmedTexts` records an original recipient leaving before confirmation. `canSend` means at least one recipient is reachable now. A room with only its founder keeps a draft in the application until someone joins. [Room API and delivery semantics](https://github.com/p2party/p2party-js/blob/master/docs/room-api.md)
+
 ## Connect two browsers with your own invitation carrier
 
 A classroom or Matrix client can hand the invitation and reply across its existing authenticated channel. The three functions below run in the respective browser tabs. Create the founder with `founder: true` and create the guest with the same `groupId`. Each app first configures its signer and WASM loader as in the two-browser example. Bind each contact card to the intended peer before passing it to the SDK.
@@ -98,8 +116,8 @@ The SDK reports connection steps and failures as codes. Use `problemOf(error)` t
 <script type="importmap">
   {
     "imports": {
-      "@p2party/rooms": "https://cdn.p2party.com/rooms@0.1.0/rooms.mjs",
-      "@p2party/rooms/words": "https://cdn.p2party.com/rooms@0.1.0/words.mjs",
+      "@p2party/rooms": "https://cdn.p2party.com/rooms@0.1.1/rooms.mjs",
+      "@p2party/rooms/words": "https://cdn.p2party.com/rooms@0.1.1/words.mjs",
       "@p2party/net": "https://cdn.p2party.com/net@0.1.0/net.mjs",
       "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
       "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.4/protocol.mjs",

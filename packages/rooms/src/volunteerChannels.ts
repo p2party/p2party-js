@@ -218,6 +218,7 @@ export interface LinkOptions {
   /** The TURN server of an operator's relay grant this browser holds: the
    * link also gathers relay candidates from it (see operatorRelay.ts). */
   relayServers?: RTCIceServer[];
+  relayOnly?: boolean;
   initiator: boolean;
   onRecord: (data: Uint8Array<ArrayBuffer>) => void;
   /** The link failed. `problem` is `buffer` when handling a record sent one
@@ -259,6 +260,7 @@ export class VolunteerLink {
         ...(lookup.iceServers ?? []),
         ...(options.relayServers ?? []),
       ],
+      iceTransportPolicy: options.relayOnly ? "relay" : "all",
       certificates: options.certificate ? [options.certificate] : undefined,
     });
     const fail = (message: string, problem?: VolunteerProblem) => {
@@ -381,11 +383,14 @@ export class VolunteerLink {
     type: "offer" | "answer",
     signal: AbortSignal,
     gatherMs?: number,
+    restart = false,
   ): Promise<VolunteerDescription> {
     const pc = this.pc;
     signal.throwIfAborted();
     const description = await until(
-      type === "offer" ? pc.createOffer() : pc.createAnswer(),
+      type === "offer"
+        ? pc.createOffer(restart ? { iceRestart: true } : undefined)
+        : pc.createAnswer(),
       signal,
     );
     await until(pc.setLocalDescription(description), signal);

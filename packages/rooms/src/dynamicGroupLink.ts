@@ -1,3 +1,5 @@
+import { RoomIceRestart } from "./roomIceRestart";
+import { PeerRoomRecovery, type OpenPeerRecovery } from "./peerRoomRecovery";
 import { WIRE_CHUNK_FRAME_LEN } from "@p2party/protocol";
 import { createSession } from "@p2party/session";
 import { observeIceConnection } from "@p2party/net";
@@ -134,6 +136,9 @@ export class DynamicGroupLink {
   private session?: P2PartySession;
   private control?: ControlLane;
   supportsRoomReturn = false;
+  private iceControl?: RoomIceRestart;
+  peerRoutes?: PeerRoomRecovery;
+  private parkTimer?: ReturnType<typeof setTimeout>;
   private acceptsFiles = false;
   private acceptsTransferableInvites = false;
   private authenticating = false;
@@ -161,6 +166,10 @@ export class DynamicGroupLink {
       proven?: (edge: DynamicGroupLink) => void;
       ready: (edge: DynamicGroupLink) => Promise<void>;
       capabilities: (edge: DynamicGroupLink) => void;
+      peerRoutes?: (
+        edge: DynamicGroupLink,
+        open: OpenPeerRecovery,
+      ) => Promise<void>;
       down: (edge: DynamicGroupLink, why: string) => void;
       rosterSize: () => number;
       disconnectGraceMs: (edge: DynamicGroupLink) => number | undefined;
@@ -205,7 +214,13 @@ export class DynamicGroupLink {
         this.inbox.push(record);
       },
       disconnectGraceMs: () => this.callbacks.disconnectGraceMs(this),
-      onFailure: (why) => this.close(why),
+      onFailure: (why) =>
+        this.close(
+          why,
+          undefined,
+          why === "A peer closed the connection." &&
+            !!this.peerRoutes?.available,
+        ),
     });
     if (!this.report.signal.aborted) {
       this.sampleAuthenticatedPair = observeIceConnection(
@@ -356,6 +371,8 @@ export class DynamicGroupLink {
         version: 1,
         transferableInvitations: 1,
         roomReturn: 1,
+        iceControl: 1,
+        ...(this.callbacks.peerRoutes && { peerIce: 1 }),
       });
       await this.callbacks.ready(this);
     } finally {
@@ -396,6 +413,33 @@ export class DynamicGroupLink {
       if (item.kind === "room-file-capability") {
         this.acceptsFiles = item.version === 1;
         this.supportsRoomReturn = item.roomReturn === 1;
+        if (item.peerIce === 1 && this.session && !this.peerRoutes)
+          await this.callbacks
+            .peerRoutes?.(this, (handlers) =>
+              PeerRoomRecovery.create(
+                this.link.pc,
+                this.session!,
+                this.offerer,
+                this.runtime.anchor,
+                handlers,
+              ),
+            )
+            .catch(() => {});
+        if (
+          item.iceControl === 1 &&
+          this.relayAllowed &&
+          !this.iceControl &&
+          this.peer &&
+          this.session
+        ) {
+          this.iceControl = await RoomIceRestart.open(
+            this.link,
+            this.session,
+            this.offerer,
+            this.peer.fingerprint,
+            signal,
+          ).catch(() => undefined);
+        }
         this.acceptsTransferableInvites = item.transferableInvitations === 1;
         this.callbacks.capabilities(this);
         continue;
@@ -449,6 +493,9 @@ export class DynamicGroupLink {
       this.queuedBytes -= bytes.length;
     }
   }
+  retryDirect() {
+    this.iceControl?.retry();
+  }
   /** The link was closed. */
   get ended() {
     return this.stopped.signal.aborted;
@@ -473,16 +520,25 @@ export class DynamicGroupLink {
     relayAddresses?: ReadonlySet<string>,
   ): Promise<boolean | undefined> {
     const stats = await this.link.pc.getStats();
-    if (relayAddresses) return throughRelay(stats, relayAddresses);
     const pair = selectedIcePair(stats);
-    return pair && (pair.localType === "relay" || pair.remoteType === "relay");
+    if (!pair) return;
+    if (relayAddresses) return throughRelay(stats, relayAddresses);
+    return pair.localType === "relay" || pair.remoteType === "relay";
   }
   /** Close the link; `cause`, when given, is what made it close, kept on
    * the reason (endReason). */
-  close(why = "The peer left.", cause?: unknown) {
+  retirePeerRoutes() {
+    clearTimeout(this.parkTimer);
+    this.peerRoutes?.close();
+    this.peerRoutes = undefined;
+    if (this.ended) this.link.close();
+  }
+  close(why = "The peer left.", cause?: unknown, keepSignal = false) {
     if (this.stopped.signal.aborted) return;
     this.stopped.abort(new Error(why, cause === undefined ? {} : { cause }));
-    this.link.close();
+    if (keepSignal)
+      this.parkTimer = setTimeout(() => this.link.close(), 18_000);
+    else this.link.close();
     this.inbox.clear();
     this.credits.clear();
     if (this.session) void this.session.destroy().catch(() => {});

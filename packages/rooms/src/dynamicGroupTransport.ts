@@ -76,12 +76,13 @@ import {
 } from "./roomFiles";
 import {
   DynamicGroupLink,
+  type LinkPath,
   SCOUT_FRESH_MS,
   scoutCandidates,
   type DynamicFrame,
-  type LinkPath,
 } from "./dynamicGroupLink";
 import type { OperatorRelay } from "./operatorRelay";
+import type { OpenPeerRecovery } from "./peerRoomRecovery";
 import { ControlQueue, EarlyRecords } from "./groupControlQueue";
 import {
   DoorKeeper,
@@ -93,6 +94,7 @@ import {
 import {
   admitThroughCarrier,
   doorRequest,
+  enterThroughDoor,
   forwardAdmission,
   LinkCarrier,
   type DoorInstance,
@@ -252,6 +254,16 @@ export type DynamicGroupState = {
    * them yet: after a reload, or while a lost link is retried. Messages
    * queue meanwhile. */
   reconnecting?: true;
+  /** Current work to restore a path when no recipient is reachable. */
+  recoveryStage?:
+    | "peers"
+    | "introduction"
+    | "door"
+    | "relay-signaling"
+    | "relay-data"
+    | "waiting";
+  /** Certified members awaiting a usable route while others may be reachable. */
+  recovering?: string[];
   epoch: number;
   connected: string[];
   reachable: string[];
@@ -261,7 +273,11 @@ export type DynamicGroupState = {
    * through that operator's door and could not connect directly. */
   operatorRelay?: string;
   canSend: boolean;
+  /** A text handed to send(text, queued) can be kept for the current roster. */
+  canQueueText?: true;
   pendingTexts: { id: string; waiting: string[] }[];
+  /** Texts for which an original recipient left before acknowledging. */
+  unconfirmedTexts?: string[];
   fileWaiting: string[];
   canInvite: boolean;
   /** The words-and-PIN door, once the room ever had one. */
@@ -740,6 +756,62 @@ export async function createDynamicGroup(
     attempts = new Map<string, Attempt>(),
     retryCounts = new Map<string, number>();
   const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const peerRoutes = new Map<string, DynamicGroupLink>();
+  const replacing = new WeakMap<DynamicGroupLink, DynamicGroupLink>();
+  const pendingPeerLinks = new Map<
+    DynamicGroupLink,
+    ReturnType<typeof setTimeout>
+  >();
+  const routeTimers = new Map<string, ReturnType<typeof setTimeout>[]>();
+  const interrupted = new Map<string, DynamicGroupLink>();
+  let recoveryStage: DynamicGroupState["recoveryStage"];
+  const recoveringWith = (
+    stage: NonNullable<DynamicGroupState["recoveryStage"]>,
+  ) => {
+    if (recoveryStage !== stage && !closed) {
+      recoveryStage = stage;
+      changed();
+    }
+  };
+  let peerSearchUntil = 0;
+  function clearRouteTimers(id: string) {
+    for (const timer of routeTimers.get(id) ?? []) clearTimeout(timer);
+    routeTimers.delete(id);
+  }
+  function searchPeerRoutes(id: string) {
+    const saved = peerRoutes.get(id);
+    if (!saved?.peerRoutes || closed || leaveToken || !member(id)) return;
+    clearRouteTimers(id);
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    routeTimers.set(id, timers);
+    const attempt = (lookup: boolean, allowRelay = false) => {
+      if (!closed && !leaveToken && (!online(id) || interrupted.has(id)))
+        void saved.peerRoutes?.search(lookup, allowRelay).catch(() => {});
+    };
+    peerSearchUntil = Date.now() + 4500;
+    recoveringWith("peers");
+    // Both endpoints can detect a break. Give the lower identity first turn.
+    timers.push(setTimeout(() => attempt(false), self < id ? 0 : 450));
+    if (options.useStun)
+      timers.push(setTimeout(() => attempt(true), self < id ? 900 : 1600));
+    // An existing, eligible relayed connection can also carry ICE after the
+    // direct carriers had their turn. It needs no new operator grant.
+    timers.push(
+      setTimeout(
+        () => attempt(!!options.useStun, true),
+        self < id ? 2900 : 3600,
+      ),
+    );
+    timers.push(
+      setTimeout(() => {
+        if (peerRoutes.get(id) === saved && !online(id)) {
+          saved.retirePeerRoutes();
+          peerRoutes.delete(id);
+        }
+        clearRouteTimers(id);
+      }, 75_000),
+    );
+  }
   const received = new Map<string, RollingTextWindow>(
       saved?.received.map(([id, n]) => [id, new RollingTextWindow(BigInt(n))]),
     ),
@@ -749,7 +821,6 @@ export async function createDynamicGroup(
   let recoveryContact = view
     ? readRecoveryContact(saved?.roomRecovery, view.host, view.anchor)
     : undefined;
-  let returningFromCheckpoint = !!saved;
   // A restored member checks with the others that its head is still the
   // room's before it acts on it, unless the others alone are no majority:
   // then nothing was certified while it was away (a room of two). A
@@ -829,6 +900,12 @@ export async function createDynamicGroup(
     return n;
   }
   const outbox = new Map<string, QueuedText>();
+  const unconfirmedTexts = new Set<string>();
+  async function markUnconfirmed(id: string) {
+    if (unconfirmedTexts.has(id)) return;
+    await storage?.put(["text-unconfirmed", id], id);
+    unconfirmedTexts.add(id);
+  }
   const senderQueue = new GroupTextQueue();
   const sendingTexts = new Set<string>();
   // A flush skipped a text that was still being sent.
@@ -869,11 +946,14 @@ export async function createDynamicGroup(
   }
   const preparedRecovery = new WeakMap<DynamicGroupLink, GroupEntry | true>();
   let roomRecovery: AbortController | undefined;
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+  let recoveryAttempts = 0;
+  const recoveryRelay = { directTried: false, signalingTried: false };
   const recoveryEdges = new WeakSet<DynamicGroupLink>();
   const returnOffers = new WeakMap<DynamicGroupLink, DynamicGroupInvite>();
   const waitUntil = new Map<string, number>();
   const recoveryGrace = 75_000;
-  const hostRecoveryGrace = 4000;
+  const hostRecoveryGrace = 24_000;
   const filePeers = new Set<string>();
   // Receipts this tab sent, by author and text, for retries of the text.
   const sentReceipts = new Map<string, DynamicFrame>();
@@ -1922,6 +2002,7 @@ export async function createDynamicGroup(
       options.door &&
       !closed &&
       !leaveToken &&
+      !checkingReturnHead &&
       v?.host === self &&
       known?.authority &&
       localMember()
@@ -2036,18 +2117,33 @@ export async function createDynamicGroup(
   }
   function snapshot(): DynamicGroupState {
     const voters = view?.members ?? [];
+    const available = (id: string) => online(id) && !interrupted.has(id);
     const members = [...voters, ...(view?.paused ?? [])],
       connected = voters
         .map((m) => m.identity)
-        .filter((id) => id !== self && online(id));
-    const hubReady = !!view && view.host !== self && online(view.host);
+        .filter((id) => id !== self && available(id));
+    const hubReady = !!view && view.host !== self && available(view.host);
     const reachable = voters
       .map((m) => m.identity)
       .filter(
         (id) =>
-          id !== self && (online(id) || (hubReady && viaCoordinator.has(id))),
+          id !== self &&
+          (available(id) || (hubReady && viaCoordinator.has(id))),
       );
-    const relayed = reachable.filter((id) => !online(id));
+    const relayed = reachable.filter((id) => !available(id));
+    const recovering = voters
+      .map((m) => m.identity)
+      .filter(
+        (id) =>
+          id !== self &&
+          !reachable.includes(id) &&
+          (interrupted.has(id) ||
+            routeTimers.has(id) ||
+            lost.has(id) ||
+            waitUntil.has(id)),
+      );
+    const writable =
+      !checkingReturnHead && !closed && !leaveToken && !!localMember();
     const admissionQuorum =
       !!view &&
       !checkingReturnHead &&
@@ -2070,23 +2166,27 @@ export async function createDynamicGroup(
         !leaveToken &&
         (localMember() || !!view?.paused?.some((m) => same(m, contact))) &&
         members.length > 1 &&
-        !reachable.length && { reconnecting: true as const }),
+        !reachable.length && {
+          reconnecting: true as const,
+          ...(recoveryStage && { recoveryStage }),
+        }),
+      ...(recovering.length && !closed && !leaveToken ? { recovering } : {}),
       members,
       connected,
       reachable,
       relayed,
       ...(heldRelay?.relayed && { operatorRelay: heldRelay.relay.origin }),
-      canSend:
-        !checkingReturnHead &&
-        !closed &&
-        !leaveToken &&
-        localMember() &&
-        reachable.length > 0,
+      canSend: writable && reachable.length > 0,
+      ...(writable &&
+        voters.some((m) => m.identity !== self) && {
+          canQueueText: true as const,
+        }),
       fileWaiting,
       pendingTexts: [...outbox.values()].map(({ signed, waiting }) => ({
         id: signed.id,
         waiting: [...waiting],
       })),
+      ...(unconfirmedTexts.size && { unconfirmedTexts: [...unconfirmedTexts] }),
       coordinator: view?.host ?? null,
       ...(view?.invitation && {
         invitation: view.invitation,
@@ -2167,10 +2267,17 @@ export async function createDynamicGroup(
     changed();
   }
   function prune(edge: DynamicGroupLink) {
+    clearTimeout(pendingPeerLinks.get(edge));
+    pendingPeerLinks.delete(edge);
     releaseRelay(edge);
     const id =
       edge.peer?.identity ??
       [...edges].find(([, existing]) => existing === edge)?.[0];
+    if (id && !member(id) && peerRoutes.get(id) === edge) {
+      edge.retirePeerRoutes();
+      peerRoutes.delete(id);
+      clearRouteTimers(id);
+    }
     if (id && edges.get(id) === edge) {
       if (
         !closed &&
@@ -2182,7 +2289,9 @@ export async function createDynamicGroup(
         !signedLeaves.has(id)
       ) {
         // Preserve the certified election and removal grace. A surviving edge
-        // handles repair in-band; only an isolated non-coordinator can book.
+        // repairs in-band. On a new network, gather with fresh lookup policy.
+        scouted = undefined;
+        searchPeerRoutes(id);
         waitUntil.set(
           id,
           id === view?.host
@@ -2225,14 +2334,7 @@ export async function createDynamicGroup(
     scheduleDirectory();
     scheduleElection();
     scheduleRemoval();
-    if (
-      id &&
-      view &&
-      member(id) &&
-      id !== view.host &&
-      localMember() &&
-      !redundant.has(edge)
-    )
+    if (id && view && member(id) && localMember() && !redundant.has(edge))
       scheduleRepair(id);
   }
   /** The operator's relay grant this browser's link to the coordinator
@@ -2312,13 +2414,16 @@ export async function createDynamicGroup(
   function watchRelay(held: NonNullable<typeof heldRelay>) {
     const check = async () => {
       if (heldRelay !== held) return;
-      const relayed = await held.edge.relayed().catch(() => undefined);
+      const relayed = await held.edge
+        .relayed(relayAddresses())
+        .catch(() => undefined);
       if (heldRelay !== held) return;
       if (relayed === false) return releaseRelay(held.edge);
       if (relayed && !held.relayed) {
         held.relayed = true;
         changed();
       }
+      if (relayed) held.edge.retryDirect();
       held.timer = setTimeout(() => void check(), RELAY_CHECK_MS);
     };
     void check();
@@ -2350,18 +2455,42 @@ export async function createDynamicGroup(
           (view?.members.length ?? 1) +
           (view?.arriving?.length ?? 0) +
           (view?.paused?.length ?? 0),
-        disconnectGraceMs: (edge) =>
-          edge.peer?.identity && edge.peer.identity === view?.host
+        disconnectGraceMs: (edge) => {
+          const peer = edge.peer?.identity;
+          if (peer && view?.members.length === 2 && member(peer)) return 45_000;
+          return peer && peer === view?.host
             ? ROLLING_PROBE_GRACE_MS
-            : undefined,
+            : undefined;
+        },
         capabilities: (edge) => {
           void prepareRecovery(edge);
         },
+        ...(options.recovery && { peerRoutes: attachPeerRoutes }),
         // A reply's link that ran beside one being set up to the same
         // member (acceptAnswer) proved the key: it is that member's link
         // now, and the other attempt ends.
         proven: (edge) => {
           const id = edge.peer?.identity;
+          const previous = replacing.get(edge);
+          if (previous && id) {
+            const current = edges.get(id);
+            if (
+              !localMember() ||
+              !member(id) ||
+              !same(edge.peer!, member(id)!) ||
+              (current?.ready && current !== previous)
+            ) {
+              edge.close("The certified member already has another path.");
+              return;
+            }
+            edges.set(id, edge);
+            if (current && current !== edge) {
+              redundant.add(current);
+              current.close("A new direct room connection was authenticated.");
+            }
+            clearAttempt(id);
+            return;
+          }
           if (!id || !besideLinks.delete(edge)) return;
           const other = edges.get(id);
           if (other?.ready) {
@@ -2380,6 +2509,17 @@ export async function createDynamicGroup(
           const remote = edge.peer!;
           if (edge.ended) return;
           verifiedLinks.add(edge);
+          interrupted.delete(remote.identity);
+          recoveryStage = undefined;
+          clearTimeout(pendingPeerLinks.get(edge));
+          pendingPeerLinks.delete(edge);
+          clearRouteTimers(remote.identity);
+          peerSearchUntil = 0;
+          clearTimeout(recoveryTimer);
+          recoveryTimer = undefined;
+          recoveryAttempts = 0;
+          recoveryRelay.directTried = false;
+          recoveryRelay.signalingTried = false;
           if (heldRelay?.edge === edge) watchRelay(heldRelay);
           if (!edge.relayAllowed) watchPath(edge);
           if (
@@ -2530,6 +2670,112 @@ export async function createDynamicGroup(
     );
   }
   // Control records from one link are read in arrival order.
+  async function attachPeerRoutes(
+    original: DynamicGroupLink,
+    open: OpenPeerRecovery,
+  ) {
+    const peer = original.peer!;
+    const id = peer.identity;
+    const anchor = view?.anchor ?? guestInvite?.anchor;
+    let provisional:
+      | {
+          edge: DynamicGroupLink;
+          token: string;
+          timer: ReturnType<typeof setTimeout>;
+        }
+      | undefined;
+    const eligible = () =>
+      !closed &&
+      !leaveToken &&
+      !!localMember() &&
+      !!member(id) &&
+      (allowDirect || view?.host === id) &&
+      same(member(id)!, peer) &&
+      (peerRoutes.get(id) === original || edges.get(id) === original) &&
+      view?.anchor === anchor;
+    const start = (token: string, offerer: boolean, lookup: boolean) => {
+      if (!eligible() || !view || (online(id) && edges.get(id) !== original))
+        throw Error("The seat changed during direct recovery.");
+      if (provisional) {
+        if (provisional.edge.ready)
+          throw Error("The seat already reconnected.");
+        clearTimeout(provisional.timer);
+        provisional.edge.close("Another peer recovery attempt started.");
+      }
+      // The peer proved it still holds this pair's session key. Allow time
+      // to finish its direct handshake before electing a replacement host.
+      waitUntil.set(id, Date.now() + 12_000);
+      const edge = make(offerer, view.anchor, lookup && !!options.useStun);
+      replacing.set(edge, original);
+      const timer = setTimeout(() => {
+        if (!edge.ready) edge.close("The direct recovery attempt expired.");
+      }, 12_000);
+      pendingPeerLinks.set(edge, timer);
+      provisional = { edge, token, timer };
+      return edge;
+    };
+    const route = await open({
+      eligible,
+      preferOffer: self < id,
+      connecting: () => {
+        const state = provisional?.edge.link.pc.iceConnectionState;
+        return state === "connected" || state === "completed";
+      },
+      carrier: async () => {
+        const state = original.link.pc.iceConnectionState;
+        if (state === "closed" || state === "failed") return;
+        const relayed = await original
+          .relayed(relayAddresses())
+          .catch(() => undefined);
+        if (relayed === false) return "direct";
+        if (relayed && original.relayAllowed) return "relay";
+        return undefined;
+      },
+      offer: (token, lookup) =>
+        start(token, true, lookup).description("offer", 1500),
+      answer: async (token, description, lookup) => {
+        const edge = start(token, false, lookup);
+        await edge.accept(peer, description, "offer");
+        const answer = await edge.description("answer", 1500);
+        edge.start();
+        return answer;
+      },
+      accept: async (token, description) => {
+        if (!provisional || provisional.token !== token || !eligible()) return;
+        const edge = provisional.edge;
+        await edge.accept(peer, description, "answer");
+        edge.start();
+      },
+    });
+    if (closed || original.ended || !anchor) {
+      route.close();
+      return;
+    }
+    const old = peerRoutes.get(id);
+    if (old && old !== original) old.retirePeerRoutes();
+    peerRoutes.set(id, original);
+    original.peerRoutes = route;
+    original.link.pc.addEventListener(
+      "iceconnectionstatechange",
+      () => {
+        if (!eligible() || edges.get(id) !== original) return;
+        const state = original.link.pc.iceConnectionState;
+        if (state === "disconnected" && !interrupted.has(id)) {
+          interrupted.set(id, original);
+          searchPeerRoutes(id);
+          changed();
+        } else if (
+          (state === "connected" || state === "completed") &&
+          interrupted.get(id) === original
+        ) {
+          interrupted.delete(id);
+          clearRouteTimers(id);
+          changed();
+        }
+      },
+      { signal: route.signal },
+    );
+  }
   const controlQueue = new ControlQueue<DynamicGroupLink>();
   async function queueControl(edge: DynamicGroupLink, frame: DynamicFrame) {
     if (!(await controlQueue.push(edge, () => receive(edge, frame))))
@@ -2635,6 +2881,185 @@ export async function createDynamicGroup(
     } catch {
       preparedRecovery.delete(edge);
     }
+  }
+  function scheduleRoomRecovery(probe: boolean) {
+    if (recoveryTimer !== undefined || closed || leaveToken) return;
+    const delay = retryDelay(probe ? 12_000 : 1500, recoveryAttempts);
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = undefined;
+      reconnectRoom(probe);
+    }, delay);
+  }
+  /** After direct recovery times out, only a door operator this browser
+   * already contacted for this room can learn the new network address. */
+  function returnDoor(entry?: GroupEntry) {
+    const contacted = doorOperators.contactedEntries(doorDirectory?.value);
+    if (!contacted) doorDirectory?.ensure();
+    if (!options.door || !contacted?.length) return undefined;
+    if (entry?.authority && linkDoorInstances(entry, contacted).length)
+      return {
+        link: { ...entry, authority: entry.authority },
+        instances: contacted,
+      };
+    if (view?.door?.state === "on" && doorWords)
+      return {
+        name: doorWords.name,
+        pin: doorWords.words,
+        instances: contacted,
+      };
+    return undefined;
+  }
+  function reconnectRoom(findSuccessor = false) {
+    if (Date.now() < peerSearchUntil) {
+      if (!closed && !leaveToken && recoveryTimer === undefined)
+        recoveryTimer = setTimeout(() => {
+          recoveryTimer = undefined;
+          reconnectRoom(findSuccessor);
+        }, peerSearchUntil - Date.now());
+      return;
+    }
+    if (
+      !options.recovery ||
+      !view ||
+      closed ||
+      leaveToken ||
+      roomRecovery ||
+      (!localMember() && !view.paused?.some((m) => same(m, contact))) ||
+      view.members.length + (view.paused?.length ?? 0) < 2 ||
+      snapshot().connected.length
+    )
+      return;
+    const before = view;
+    const opening = view.invitation && contacts.get(view.invitation)?.entry;
+    const possibleSuccessor =
+      view.host === self &&
+      view.members.length === 2 &&
+      standbyAcknowledged &&
+      !!view.reusableInvitation &&
+      !!opening;
+    const probing = findSuccessor && possibleSuccessor && !checkingReturnHead;
+    if (
+      view.host === self &&
+      !(opening && view.reusableInvitation && (checkingReturnHead || probing))
+    ) {
+      // Answer ordinary returns first. Once an acknowledged standby has lost
+      // its link it can become coordinator, even while this tab stays open.
+      syncRecoveryListener();
+      if (possibleSuccessor) scheduleRoomRecovery(true);
+      return;
+    }
+    const controller = new AbortController();
+    roomRecovery = controller;
+    if (probing) {
+      // Pause our own introduction listener while looking for the successor.
+      // Returning uses the same pinned room and certified chain as a reload.
+      checkingReturnHead = true;
+      changed();
+    }
+    const host = view.host;
+    let attempted = false;
+    void (async () => {
+      const { enterGroup, recoveryOpeningAllowed } =
+        await import("./groupIntroduction");
+      if (controller.signal.aborted || snapshot().connected.length) return;
+      // The room invitation follows certified changes of coordinator.
+      const shared =
+        opening && recoveryOpeningAllowed(opening, options.recoveryOperators)
+          ? opening
+          : undefined;
+      const returningEntry =
+        shared ??
+        (recoveryContact?.coordinator === host &&
+        recoveryContact.anchor === view?.anchor &&
+        recoveryContact.route === "members"
+          ? privateRecoveryEntry(recoveryContact)
+          : undefined);
+      const active = AbortSignal.any([
+        lifetime.signal,
+        controller.signal,
+        AbortSignal.timeout(probing ? 25_000 : recoveryGrace),
+      ]);
+      const door = returnDoor(shared);
+      active.throwIfAborted();
+      if (returningEntry) {
+        attempted = true;
+        recoveringWith("introduction");
+        try {
+          await enterGroup({
+            entry: returningEntry,
+            group: api,
+            host: false,
+            lookup: Boolean(options.useStun),
+            lookupUrls: iceUrls(),
+            roomReturn: true,
+            membersOnly: !shared,
+            signal: door
+              ? AbortSignal.any([active, AbortSignal.timeout(7000)])
+              : active,
+          });
+          return;
+        } catch {
+          active.throwIfAborted();
+        }
+      }
+      if (door && view === before && !snapshot().connected.length) {
+        attempted = true;
+        recoveringWith("door");
+        try {
+          await enterThroughDoor({
+            ...door,
+            group: async (invite) => {
+              // The sealed door exchange has just proved the coordinator's
+              // one-use key, issued for this knock, and checked its room.
+              if (
+                view === before &&
+                invite.anchor === before.anchor &&
+                member(host) &&
+                same(invite.coordinator, member(host)!)
+              )
+                waitUntil.set(host, Date.now() + hostRecoveryGrace);
+              return api;
+            },
+            seat: { identity: self, view: before },
+            seatFor: { own: async () => ({ identity, certificate }) },
+            keepsRoom: true,
+            relayOnReturn: recoveryRelay,
+            onRoute: recoveringWith,
+            connect: options.door?.connect,
+            wasmBinary,
+            signal: AbortSignal.any([active, AbortSignal.timeout(16_000)]),
+          });
+          return;
+        } catch {
+          active.throwIfAborted();
+        }
+      }
+      if (!returningEntry && self !== host && recoveryLinks.has(host)) {
+        attempted = true;
+        await recoverCoordinator(host, active);
+      }
+    })()
+      .catch(() => {})
+      .finally(() => {
+        if (roomRecovery === controller) roomRecovery = undefined;
+        // A timeout cannot establish which member holds the current head.
+        // Only a certified change or a matching tip from a member clears
+        // the same fence that protects a coordinator returning from reload.
+        if (
+          !attempted ||
+          closed ||
+          leaveToken ||
+          snapshot().connected.length ||
+          view !== before
+        )
+          return;
+        if (!probing && !recoveryAttempts) {
+          error("seat-lost");
+        }
+        recoveryAttempts++;
+        recoveringWith("waiting");
+        scheduleRoomRecovery(probing);
+      });
   }
   async function recoverCoordinator(id: string, signal: AbortSignal) {
     const seed = recoveryLinks.get(id);
@@ -2861,7 +3286,7 @@ export async function createDynamicGroup(
       edges.has(id) ||
       retryTimers.has(id) ||
       self >= id ||
-      !bridge(id)
+      !bridges(id).length
     )
       return;
     const n = retryCounts.get(id) ?? 0;
@@ -2876,20 +3301,20 @@ export async function createDynamicGroup(
       ),
     );
   }
-  function bridge(id: string) {
-    if (
-      view?.host &&
-      view.host !== self &&
-      view.host !== id &&
-      edges.get(view.host)?.ready
-    )
-      return view.host;
-    return view?.members.find(
-      (m) =>
-        m.identity !== id &&
-        m.identity !== self &&
-        edges.get(m.identity)?.ready,
-    )?.identity;
+  function bridges(id: string) {
+    const peers =
+      view?.members
+        .filter(
+          (m) =>
+            m.identity !== self &&
+            m.identity !== id &&
+            edges.get(m.identity)?.ready,
+        )
+        .map((m) => m.identity) ?? [];
+    const host = view?.host;
+    return host && peers.includes(host)
+      ? [host, ...peers.filter((peer) => peer !== host)]
+      : peers;
   }
   function bindAttempt(
     id: string,
@@ -2924,23 +3349,44 @@ export async function createDynamicGroup(
       edges.has(id)
     )
       return;
-    const via = bridge(id);
-    if (!via) return;
-    retryCounts.set(id, (retryCounts.get(id) ?? 0) + 1);
-    const attempt = retryCounts.get(id)!;
-    const help =
-      options.useStun === true || (options.useStun === "auto" && attempt > 1);
+    const opening = view;
+    const carriers = await Promise.all(
+      bridges(id).map(async (via) => {
+        const edge = edges.get(via);
+        const relay = await edge
+          ?.relayed(relayAddresses())
+          .catch(() => undefined);
+        return { via, edge, relay };
+      }),
+    );
+    if (closed || view !== opening || edges.has(id)) return;
+    const liveCarriers = carriers.filter(
+      ({ via, edge }) => edge?.ready && edges.get(via) === edge,
+    );
+    const available = [
+      ...liveCarriers.filter((c) => c.relay === false),
+      ...liveCarriers.filter((c) => c.relay !== false),
+    ];
+    if (!available.length) return;
+    const attempt = (retryCounts.get(id) ?? 0) + 1;
+    const { via, relay } = available[(attempt - 1) % available.length];
+    if (relay !== false && Date.now() < peerSearchUntil) {
+      scheduleRepair(id);
+      return;
+    }
+    retryCounts.set(id, attempt);
+    const help = !!options.useStun && attempt > available.length;
     const edge = make(true, view.anchor, help),
       token = newDynamicGroupId(),
       head = view.head;
-    bindAttempt(id, via, token, edge, attempt === 1);
+    bindAttempt(id, via, token, edge, !help);
     try {
       const description = await edge.description("offer");
       live();
       if (view.head !== head || !member(id)) throw new Error("Changed roster");
       await route(via, {
         kind: "signal",
-        retry: attempt > 1,
+        retry: help,
         from: self,
         to: id,
         via,
@@ -3065,8 +3511,7 @@ export async function createDynamicGroup(
       const edge = make(
         false,
         view.anchor,
-        options.useStun === true ||
-          (options.useStun === "auto" && f.retry === true),
+        !!options.useStun && f.retry === true,
       );
       bindAttempt(id, source, f.token, edge, f.retry !== true);
       try {
@@ -3111,6 +3556,18 @@ export async function createDynamicGroup(
     // once instead of copying every old certificate on each new admission.
     for (const certificate of appended) chain!.certificates.push(certificate);
     view = verified;
+    for (const [id, edge] of peerRoutes) {
+      // Initial capabilities can arrive while a guest still awaits its seat.
+      // Retire only a pair whose previously certified seat was removed.
+      const departed = previous.members.some(
+        (m) =>
+          (m.identity === self || m.identity === id) && !member(m.identity),
+      );
+      if (!departed) continue;
+      edge.retirePeerRoutes();
+      peerRoutes.delete(id);
+      clearRouteTimers(id);
+    }
     if (localMember()) checkingReturnHead = false;
     if (
       !retainsSeat(self) ||
@@ -4708,6 +5165,7 @@ export async function createDynamicGroup(
       for (const id of job.waiting) {
         if (!member(id)) {
           if (current.paused?.some((m) => m.identity === id)) continue;
+          await markUnconfirmed(job.signed.id);
           job.waiting.delete(id);
           job.confirmations?.get(id)?.resolve(false);
           removed = true;
@@ -4752,10 +5210,10 @@ export async function createDynamicGroup(
     if (slots.size && [...slots.keys()].some((id) => pathTo(id)))
       scheduleTexts(RESEND_MS);
   }
-  function recipients() {
+  function recipients(queue = false) {
     live();
     const state = snapshot();
-    if (!view || !state.canSend)
+    if (!view || !(queue ? state.canQueueText : state.canSend))
       throw Error("Wait for the other group members to become reachable.");
     return { view, targets: state.reachable };
   }
@@ -4915,8 +5373,16 @@ export async function createDynamicGroup(
   function close() {
     if (closed) return;
     closed = true;
-    releaseRelay();
     lifetime.abort(Error("The group closed."));
+    for (const [edge, timer] of pendingPeerLinks) {
+      clearTimeout(timer);
+      edge.close();
+    }
+    pendingPeerLinks.clear();
+    for (const id of routeTimers.keys()) clearRouteTimers(id);
+    for (const edge of peerRoutes.values()) edge.retirePeerRoutes();
+    peerRoutes.clear();
+    clearTimeout(recoveryTimer);
     roomRecovery?.abort();
     lossChecks.reset();
     election.reset();
@@ -4943,6 +5409,7 @@ export async function createDynamicGroup(
     clearTimeout(rotationTimer);
     clearTimeout(freshTimer);
     doorDirectory?.close();
+    releaseRelay();
     for (const link of doorLinks.values()) link.cancel();
     doorLinks.clear();
     void envelopeSession?.then((session) => session.destroy()).catch(() => {});
@@ -4953,6 +5420,8 @@ export async function createDynamicGroup(
     changed();
   }
   if (saved && storage && view) {
+    for (const id of await storage.list<string>("text-unconfirmed"))
+      if (isRollingDigest(id)) unconfirmedTexts.add(id);
     const last = BigInt(
       (await storage.get<string>(["sender-sequence"])) ?? "0",
     );
@@ -5003,6 +5472,8 @@ export async function createDynamicGroup(
             (member(id) || view?.paused?.some((m) => m.identity === id)),
         ),
       );
+      if (record.waiting.some((id) => audience.has(id) && !waiting.has(id)))
+        await markUnconfirmed(signed.id);
       if (waiting.size) {
         const job = { signed, audience, waiting };
         outbox.set(signed.id, job);
@@ -5212,79 +5683,7 @@ export async function createDynamicGroup(
       await deliverFile(job, file, undefined, signal, confirmed);
       return file;
     },
-    reconnect() {
-      if (
-        !options.recovery ||
-        !view ||
-        closed ||
-        leaveToken ||
-        (!localMember() && !view.paused?.some((m) => same(m, contact))) ||
-        view.members.length + (view.paused?.length ?? 0) < 2 ||
-        roomRecovery ||
-        snapshot().connected.length
-      )
-        return;
-      const restored = returningFromCheckpoint;
-      returningFromCheckpoint = false;
-      const opening = view.invitation && contacts.get(view.invitation)?.entry;
-      // A former coordinator returns through the room's link once, as any
-      // isolated member does: the others may have chosen its successor
-      // meanwhile. When they could not have (its head is still the room's),
-      // it is the coordinator still, and answers their returns instead.
-      if (
-        view.host === self &&
-        !(restored && view.reusableInvitation && opening && checkingReturnHead)
-      ) {
-        syncRecoveryListener();
-        return;
-      }
-      const controller = new AbortController();
-      roomRecovery = controller;
-      const host = view.host;
-      void (async () => {
-        const { enterGroup, recoveryOpeningAllowed } =
-          await import("./groupIntroduction");
-        if (controller.signal.aborted || snapshot().connected.length) return;
-        // A verified, reusable invitation follows certified coordinator changes.
-        // A former coordinator can use it once on restore, just like another
-        // isolated member. A running coordinator still listens for guest claims.
-        const shared =
-          opening && recoveryOpeningAllowed(opening, options.recoveryOperators)
-            ? opening
-            : undefined;
-        const returningEntry =
-          shared ??
-          (recoveryContact?.coordinator === host &&
-          recoveryContact.anchor === view?.anchor &&
-          recoveryContact.route === "members"
-            ? privateRecoveryEntry(recoveryContact)
-            : undefined);
-        if (returningEntry) {
-          await enterGroup({
-            entry: returningEntry,
-            group: api,
-            host: false,
-            lookup: Boolean(options.useStun),
-            lookupUrls: iceUrls(),
-            roomReturn: true,
-            membersOnly: !shared,
-            signal: AbortSignal.any([
-              lifetime.signal,
-              controller.signal,
-              AbortSignal.timeout(recoveryGrace),
-            ]),
-          });
-        } else if (self !== host && recoveryLinks.has(host)) {
-          await recoverCoordinator(host, controller.signal);
-        }
-      })()
-        .catch(() => {})
-        .finally(() => {
-          if (roomRecovery === controller) roomRecovery = undefined;
-          if (!closed && !leaveToken && !snapshot().connected.length)
-            error("seat-lost");
-        });
-    },
+    reconnect: () => reconnectRoom(),
     async createInvite(target, ticket, handCarried = true, roomReturn, via) {
       live();
       const door =
@@ -5690,7 +6089,7 @@ export async function createDynamicGroup(
       changed();
     },
     async send(text, queued) {
-      const room = recipients();
+      const room = recipients(!!queued);
       if (
         !text ||
         text.length > ROLLING_TEXT_BYTES ||
@@ -5895,5 +6294,23 @@ export async function createDynamicGroup(
     },
     close,
   };
+  if (options.recovery && typeof window !== "undefined") {
+    const wake = () => {
+      if (closed || leaveToken || !localMember()) return;
+      for (const id of peerRoutes.keys())
+        if (!online(id) || interrupted.has(id)) searchPeerRoutes(id);
+      reconnectRoom();
+      if (outbox.size) scheduleTexts();
+    };
+    window.addEventListener("online", wake, { signal: lifetime.signal });
+    if (typeof document !== "undefined")
+      document.addEventListener(
+        "visibilitychange",
+        () => {
+          if (document.visibilityState === "visible") wake();
+        },
+        { signal: lifetime.signal },
+      );
+  }
   return api;
 }

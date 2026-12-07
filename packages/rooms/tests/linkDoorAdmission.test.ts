@@ -186,6 +186,7 @@ const enter = (
   options: Parameters<typeof sockets>[1] & {
     entry?: LinkAddress;
     steps?: string[];
+    seat?: Parameters<typeof enterThroughDoor>[0]["seat"];
   } = {},
 ) =>
   enterThroughDoor({
@@ -198,6 +199,7 @@ const enter = (
       return arrival.group;
     },
     seatFor: noSeat,
+    seat: options.seat,
     connect: sockets(link, options),
     signal: AbortSignal.timeout(30_000),
     patienceMs: 0,
@@ -207,6 +209,22 @@ const enter = (
   });
 
 describe("a guest joins through its link's door", () => {
+  test("a member returns through a reusable link to the seat it already held", async () => {
+    const link = await linked(1, true);
+    const guest = await link.room.join("Returning");
+    const stored = link.room.view;
+    const arrival = await link.room.arrival("Returning", { guest, stored });
+    const knocks: string[] = [];
+    const result = await enter(link, arrival, {
+      seat: { identity: guest.card.identity, view: stored },
+      knocks,
+    });
+    expect(result.origin).toBe(own.origin);
+    expect(knocks).toEqual([own.origin]);
+    expect(link.room.view.head).toBe(stored.head);
+    expect(link.room.view.members).toHaveLength(2);
+  });
+
   test("with nothing typed: the link is the address, the secret and the proof", async () => {
     const link = await linked();
     const { room, door, entry, ticket } = link;

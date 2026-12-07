@@ -70,11 +70,16 @@ const utf8 = new TextEncoder();
 const text = new TextDecoder("utf-8", { fatal: true });
 
 /** Records over a knock: a kind byte, a continuation flag, then a piece. */
+export type DoorFrames = Pick<DoorKnock, "send" | "recv" | "budget">;
+
 class DoorPipe {
   constructor(
-    private readonly knock: DoorKnock,
+    private knock: DoorFrames,
     private readonly signal: AbortSignal,
   ) {}
+  use(frames: DoorFrames) {
+    this.knock = frames;
+  }
   /** Frames and bytes a record of `length` takes on the knock. */
   static cost(length: number) {
     const frames = Math.ceil(length / PIECE);
@@ -153,6 +158,8 @@ export type DoorSessionOptions = {
 export type DoorChannel = {
   /** SHA-512 binding of this session that a holder's `hello` signs. */
   readonly binding: Uint8Array<ArrayBuffer>;
+  /** Move this authenticated introduction to its temporary ICE signaling channel. */
+  useIceTransport?(frames: DoorFrames): void;
   /** Send one message in uniform cells. Rejects with DoorBudgetExceeded,
    * before anything is sent, when it does not fit beside what the knock
    * keeps free for short records. */
@@ -258,6 +265,7 @@ export async function openDoorSession(
     };
     return {
       binding,
+      useIceTransport: (frames) => pipe.use(frames),
       send: (message) =>
         inOrder(async () => {
           const sealed = await live.encrypt(

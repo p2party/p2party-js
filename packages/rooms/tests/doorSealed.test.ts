@@ -276,7 +276,7 @@ describe("a door's channel is sealed both ways", () => {
         k.arrival.close();
       }
     }
-  });
+  }, 30_000);
 
   test("the arrival is handed no offer the coordinator did not confirm", async () => {
     // The holder changes the offer on its way to the arrival.

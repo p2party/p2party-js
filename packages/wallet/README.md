@@ -2,7 +2,7 @@
 
 The wallet for the testnet, without its pages: the encrypted backup, the spending and receiving keys, the reader that checks the public ledger, payment requests and their QR codes. It runs in a browser and in Node 26. The pages that show a wallet, at [p2party.com/wallet/](https://p2party.com/wallet/), stay with the website and use this package.
 
-Version 0.1.0. The testnet is a test network: its units have no value.
+Version 0.1.1. The testnet is a test network: its units have no value.
 
 ## What is in it
 

@@ -1,6 +1,6 @@
 {
   "name": "@p2party/wallet",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The p2party testnet wallet without its page: encrypted backups, keys, receive requests, public ledger replay and balance catch-up",
   "keywords": [
     "wallet",

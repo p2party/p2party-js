@@ -4,7 +4,7 @@ The cryptographic module of p2party: libsodium, mlkem-native and HQC compiled to
 
 The C sources, the libsodium submodule, the build, its source pins and its provenance live here, so one package attests the WebAssembly every other package runs.
 
-Version 0.1.0. [Changelog](CHANGELOG.md) · [References](../../docs/references.md) · [Building from source](../../CONTRIBUTING.md#building-from-source)
+Version 0.1.1. [Changelog](CHANGELOG.md) · [References](../../docs/references.md) · [Building from source](../../CONTRIBUTING.md#building-from-source)
 
 ## Entries
 
@@ -22,18 +22,18 @@ It uses no other `@p2party` package. Hex and base64 are the platform's own (`toH
 npm install @p2party/crypto
 ```
 
-npm installs the `@p2party` packages it uses at the exact versions it names, one copy of each, and records each one's SHA-512 in the lock file. Every version on npm is the tarball of its GitHub release (tag `crypto-v<version>`), byte for byte: npm's `dist.integrity` is the SHA-512 in the release's `.sha512` file, in base64 rather than hex. To install the release's file itself, check it first: `shasum -a 512 -c p2party-crypto-0.1.0.tgz.sha512`, then `npm install ./p2party-crypto-0.1.0.tgz`.
+npm installs the `@p2party` packages it uses at the exact versions it names, one copy of each, and records each one's SHA-512 in the lock file. Every version on npm is the tarball of its GitHub release (tag `crypto-v<version>`), byte for byte: npm's `dist.integrity` is the SHA-512 in the release's `.sha512` file, in base64 rather than hex. To install the release's file itself, check it first: `shasum -a 512 -c p2party-crypto-0.1.1.tgz.sha512`, then `npm install ./p2party-crypto-0.1.1.tgz`.
 
 ## Without a bundler
 
-Each release is also on the CDN under `https://cdn.p2party.com/crypto@0.1.0/`, byte for byte the files of `lib/` in the tarball. A page that loads the ES modules from there maps every `@p2party` name it reaches:
+Each release is also on the CDN under `https://cdn.p2party.com/crypto@0.1.1/`, byte for byte the files of `lib/` in the tarball. A page that loads the ES modules from there maps every `@p2party` name it reaches:
 
 ```html
 <script type="importmap">
   {
     "imports": {
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.0/crypto.mjs",
-      "@p2party/crypto/libcrypto.provenance.json": "https://cdn.p2party.com/crypto@0.1.0/libcrypto.provenance.json"
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.1/crypto.mjs",
+      "@p2party/crypto/libcrypto.provenance.json": "https://cdn.p2party.com/crypto@0.1.1/libcrypto.provenance.json"
     }
   }
 </script>
@@ -45,7 +45,7 @@ Each release is also on the CDN under `https://cdn.p2party.com/crypto@0.1.0/`, b
 
 ### The WebAssembly
 
-The loader fetches `https://cdn.p2party.com/crypto@0.1.0/libcrypto.wasm` and refuses any bytes whose SHA-512 is not the one it pins:
+The loader fetches `https://cdn.p2party.com/crypto@0.1.1/libcrypto.wasm` and refuses any bytes whose SHA-512 is not the one it pins:
 
 ```text
 sha512-eS7LTwd7DqHT7EKmkHMrMlYw13U2ul8kC+MsMHa71QzRIrspKBvE0XE1PnsMvx0zWMu8ESxT6hZYZv1IOBPSIQ==

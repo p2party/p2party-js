@@ -32,13 +32,20 @@ const ROOT = join(import.meta.dir, "../..");
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" });
 
+const workspaceVersion = (name: string): string =>
+  JSON.parse(readFileSync(join(ROOT, "packages", name, "package.json"), "utf8"))
+    .version;
+const cryptoVersion = workspaceVersion("crypto");
+const protocolVersion = workspaceVersion("protocol");
+const protocolTarball = `p2party-protocol-${protocolVersion}.dry-run.tgz`;
+
 let work: string;
 let clone: string;
 
 beforeAll(() => {
   work = mkdtempSync(join(tmpdir(), "p2party-release-sources-"));
   clone = join(work, "clone");
-  git(ROOT, "clone", "--quiet", "--shared", ROOT, clone);
+  git(ROOT, "clone", "--quiet", "--shared", "--no-tags", ROOT, clone);
   // The clone holds this checkout as it is: its uncommitted changes and new
   // files under packages/ and scripts/, committed there.
   const diff = execFileSync("git", ["diff", "HEAD", "--binary"], {
@@ -220,11 +227,7 @@ describe("release:pack builds from the commit, not the working tree", () => {
   const packed = (file: string) =>
     execFileSync(
       "tar",
-      [
-        "-xzOf",
-        join(clone, "p2party-protocol-0.1.0.dry-run.tgz"),
-        `package/${file}`,
-      ],
+      ["-xzOf", join(clone, protocolTarball), `package/${file}`],
       { encoding: "utf8" },
     );
   const committed = (file: string) =>
@@ -264,8 +267,8 @@ describe("release:pack builds from the commit, not the working tree", () => {
     writeFileSync(
       join(clone, file),
       readFileSync(join(clone, file), "utf8").replace(
-        '"version": "0.1.0"',
-        '"version": "0.1.1"',
+        `"version": "${protocolVersion}"`,
+        '"version": "999.0.0"',
       ),
     );
     git(clone, "update-index", "--skip-worktree", file);
@@ -395,10 +398,7 @@ describe("a dry run cannot pass for a release", () => {
         readdirSync(clone)
           .filter((file) => file.includes(".tgz"))
           .sort(),
-      ).toEqual([
-        "p2party-protocol-0.1.0.dry-run.tgz",
-        "p2party-protocol-0.1.0.dry-run.tgz.sha512",
-      ]);
+      ).toEqual([protocolTarball, `${protocolTarball}.sha512`]);
       const read = (args: string[]) =>
         spawnSync(
           "node",
@@ -415,10 +415,7 @@ readReleaseTarball();`,
             encoding: "utf8",
             env: {
               ...process.env,
-              P2PARTY_RELEASE_TARBALL: join(
-                clone,
-                "p2party-protocol-0.1.0.dry-run.tgz",
-              ),
+              P2PARTY_RELEASE_TARBALL: join(clone, protocolTarball),
             },
           },
         );
@@ -443,7 +440,11 @@ describe("release:pack reads the packages it uses from npm", () => {
 
   /** A tarball of `name` at `version` under its release name, with a
    * .sha512 of `claimed` bytes (its own by default). */
-  const release = (name: string, claimed?: string, version = "0.1.0") => {
+  const release = (
+    name: string,
+    claimed?: string,
+    version = workspaceVersion(name),
+  ) => {
     const tag = join(folder, `${name}-v${version}`);
     const tree = join(work, `tree-${name}`);
     mkdirSync(join(tree, "package"), { recursive: true });
@@ -477,14 +478,20 @@ describe("release:pack reads the packages it uses from npm", () => {
     };
     server = await serveMirror(folder, port);
     // net uses crypto and protocol: release:pack wants both tagged here.
-    for (const tag of ["crypto-v0.1.0", "protocol-v0.1.0"])
-      git(clone, "tag", "--force", tag);
+    for (const tag of [
+      `crypto-v${cryptoVersion}`,
+      `protocol-v${protocolVersion}`,
+    ])
+      git(clone, "tag", tag);
   });
   afterAll(() => {
     // Its kept-alive connections would hold a timer past the file.
     server?.closeAllConnections();
     server?.close();
-    for (const tag of ["crypto-v0.1.0", "protocol-v0.1.0"])
+    for (const tag of [
+      `crypto-v${cryptoVersion}`,
+      `protocol-v${protocolVersion}`,
+    ])
       git(clone, "tag", "--delete", tag);
   });
 
@@ -493,10 +500,10 @@ describe("release:pack reads the packages it uses from npm", () => {
     const result = await releasePack("net", ["--dry-run"], registry);
     expect(result.status).not.toBe(0);
     expect(result.stdout).toContain(
-      `@p2party/crypto 0.1.0: ${registry} and its GitHub release hold the same tarball`,
+      `@p2party/crypto ${cryptoVersion}: ${registry} and its GitHub release hold the same tarball`,
     );
     expect(result.stderr).toContain(
-      `@p2party/protocol 0.1.0 is not on ${registry}: publish it first`,
+      `@p2party/protocol ${protocolVersion} is not on ${registry}: publish it first`,
     );
     expect(result.stdout).not.toContain("[3/7]");
   });
@@ -506,7 +513,7 @@ describe("release:pack reads the packages it uses from npm", () => {
     const result = await releasePack("net", ["--dry-run"], registry);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toMatch(
-      /holds @p2party\/protocol 0\.1\.0 as sha512-\S+, but its GitHub release's \.sha512 is sha512-/u,
+      /holds @p2party\/protocol \d+\.\d+\.\d+ as sha512-\S+, but its GitHub release's \.sha512 is sha512-/u,
     );
     expect(result.stdout).not.toContain("[3/7]");
   });
@@ -547,11 +554,11 @@ describe("release:pack reads the packages it uses from npm", () => {
     const hex = createHash("sha512").update(named).digest("hex");
     const record = (short: string, origin: string) => ({
       name: `@p2party/${short}`,
-      "dist-tags": { latest: "0.1.0" },
+      "dist-tags": { latest: workspaceVersion(short) },
       versions: {
-        "0.1.0": {
+        [workspaceVersion(short)]: {
           name: `@p2party/${short}`,
-          version: "0.1.0",
+          version: workspaceVersion(short),
           dist: {
             tarball: `${origin}/${short}.tgz`,
             integrity: `sha512-${Uint8Array.fromHex(hex).toBase64()}`,
@@ -584,7 +591,7 @@ describe("release:pack reads the packages it uses from npm", () => {
       expect(result.status).not.toBe(0);
       expect(result.stdout).toContain("[3/7]");
       expect(result.stderr).toContain(
-        "crypto.tgz is not the tarball of @p2party/crypto 0.1.0 that npm and its GitHub release name",
+        `crypto.tgz is not the tarball of @p2party/crypto ${cryptoVersion} that npm and its GitHub release name`,
       );
     } finally {
       await registry.stop(true);
@@ -605,11 +612,11 @@ describe("release:pack reads the packages it uses from npm", () => {
         if (decodeURIComponent(pathname) === "/@p2party/crypto")
           return Response.json({
             name: "@p2party/crypto",
-            "dist-tags": { latest: "0.1.0" },
+            "dist-tags": { latest: cryptoVersion },
             versions: {
-              "0.1.0": {
+              [cryptoVersion]: {
                 name: "@p2party/crypto",
-                version: "0.1.0",
+                version: cryptoVersion,
                 dist: {
                   tarball: `${origin}/not-served-yet.tgz`,
                   integrity: `sha512-${Uint8Array.fromHex(hex).toBase64()}`,
@@ -619,9 +626,9 @@ describe("release:pack reads the packages it uses from npm", () => {
           });
         if (
           pathname ===
-          "/p2party/p2party-js/releases/download/crypto-v0.1.0/p2party-crypto-0.1.0.tgz.sha512"
+          `/p2party/p2party-js/releases/download/crypto-v${cryptoVersion}/p2party-crypto-${cryptoVersion}.tgz.sha512`
         )
-          return new Response(`${hex}  p2party-crypto-0.1.0.tgz\n`);
+          return new Response(`${hex}  p2party-crypto-${cryptoVersion}.tgz\n`);
         return new Response("not yet", { status: 404 });
       },
     });
@@ -633,7 +640,7 @@ describe("release:pack reads the packages it uses from npm", () => {
       );
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain(
-        "lists @p2party/crypto 0.1.0 but does not serve its tarball yet (HTTP 404)",
+        `lists @p2party/crypto ${cryptoVersion} but does not serve its tarball yet (HTTP 404)`,
       );
       expect(result.stdout).not.toContain("[3/7]");
     } finally {

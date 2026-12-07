@@ -29,7 +29,7 @@ copy of each and one WebAssembly loader. [Source layers](docs/layers.md) ·
 `@p2party/rooms`; `p2party/room-words` is `@p2party/rooms/words`;
 `p2party/contact-verifier` is `@p2party/session/contact-verifier`; and
 `p2party/libcrypto.wasm` is `@p2party/crypto/libcrypto.wasm`. The packages'
-first versions, 0.1.0, are not released yet. Until they are,
+first versions are not released yet. Until they are,
 [p2party 0.24.1](https://github.com/p2party/p2party-js/tree/v0.24.1) is the
 release to install.
 
@@ -104,7 +104,7 @@ shasum -a 512 -c p2party-rooms-0.1.0.tgz.sha512
 npm install ./p2party-rooms-0.1.0.tgz
 ```
 
-The packages are on npm from their first versions, 0.1.0.
+The packages are on npm from their first releases.
 [Releasing](docs/releasing.md)
 
 To build a package yourself instead, see
@@ -515,8 +515,8 @@ needs no npm, bundler or build.
   {
     "imports": {
       "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.0/identity.mjs",
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.0/crypto.mjs",
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.0/protocol.mjs"
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.1/crypto.mjs",
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.1/protocol.mjs"
     }
   }
 </script>
@@ -533,7 +533,7 @@ needs no npm, bundler or build.
 
 Open that file and it says which identity this browser keeps. Its database
 worker comes with `identity.mjs`, and the cryptography fetches its WASM from
-`crypto@0.1.0/` under the SHA-512 compiled into `crypto.mjs`: that check
+`crypto@0.1.1/` under the SHA-512 compiled into `crypto.mjs`: that check
 cannot be turned off. These files are on the CDN once the packages' first
 versions are released.
 
@@ -583,7 +583,7 @@ The release tarball of `@p2party/crypto` carries both files, and the package
 exports them, so no network fetch is needed to obtain either:
 
 ```sh
-tar -xzf p2party-crypto-0.1.0.tgz
+tar -xzf p2party-crypto-0.1.1.tgz
 ls package/lib/libcrypto.wasm package/lib/libcrypto.provenance.json
 # already installed? the subpaths resolve straight out of node_modules:
 node -p "require.resolve('@p2party/crypto/libcrypto.wasm')"
@@ -594,7 +594,7 @@ A release also puts its cryptographic module on the CDN under an immutable,
 versioned path, so a URL names exactly one build and is safe to cache forever:
 
 ```sh
-curl --compressed -O "https://cdn.p2party.com/crypto@0.1.0/libcrypto.wasm"
+curl --compressed -O "https://cdn.p2party.com/crypto@0.1.1/libcrypto.wasm"
 ```
 
 Use `lib/libcrypto.provenance.json` from the same release's tarball to check

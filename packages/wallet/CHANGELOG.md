@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/wallet` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1]
+
+First publication. The release tests now run independently of tags on the source repository.
+
 ## [0.1.0]
 
 The first release of the wallet as a package of its own, for the testnet.

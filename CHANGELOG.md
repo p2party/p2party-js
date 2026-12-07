@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/) and the spirit of
 
 ## [Unreleased]
 
-**The `p2party` package stops at 0.24.1.** The SDK is now a set of packages under `@p2party/`, each released on its own with its own version, tag (`<package>-v<version>`), CHANGELOG and README: `@p2party/crypto`, `@p2party/protocol`, `@p2party/session`, `@p2party/net`, `@p2party/rendezvous`, `@p2party/rooms` and `@p2party/wallet`. Their first versions, 0.1.0, are not released yet; what each changes against 0.24.1 is in its CHANGELOG. No wire, storage or invitation change: the identity database and every stored record open as before. [Source layers](docs/layers.md) · [Releasing](docs/releasing.md)
+**The `p2party` package stops at 0.24.1.** The SDK is now a set of packages under `@p2party/`, each released on its own with its own version, tag (`<package>-v<version>`), CHANGELOG and README: `@p2party/crypto`, `@p2party/protocol`, `@p2party/session`, `@p2party/net`, `@p2party/rendezvous`, `@p2party/rooms` and `@p2party/wallet`. Their first versions are not released yet; what each changes against 0.24.1 is in its CHANGELOG. No wire, storage or invitation change: the identity database and every stored record open as before. [Source layers](docs/layers.md) · [Releasing](docs/releasing.md)
 
 ### Where the entries went
 

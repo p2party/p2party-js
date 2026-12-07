@@ -37,8 +37,8 @@ Each release is also on the CDN under `https://cdn.p2party.com/session@0.1.0/`, 
       "@p2party/session": "https://cdn.p2party.com/session@0.1.0/session.mjs",
       "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.0/identity.mjs",
       "@p2party/session/contact-verifier": "https://cdn.p2party.com/session@0.1.0/contact-verifier.mjs",
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.0/crypto.mjs",
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.0/protocol.mjs"
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.1/crypto.mjs",
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.1/protocol.mjs"
     }
   }
 </script>

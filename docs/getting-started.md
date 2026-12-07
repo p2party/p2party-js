@@ -81,7 +81,9 @@ default import, as Node does. Beyond the entries above:
 - the identity database's worker is no file of its own:
   `@p2party/session/identity` carries its source and starts it from a `blob:`
   URL on the first database call, so the page's CSP must allow
-  `worker-src blob:`.
+  `worker-src blob:`. Where it does not, each identity call rejects with
+  `DatabaseWorkerError`, which says so and carries the browser's error as its
+  `cause`.
 
 In a browser, `@p2party/crypto` fetches the WASM of its own version from the
 CDN under a build-pinned SHA-512 Subresource Integrity value. Its JavaScript

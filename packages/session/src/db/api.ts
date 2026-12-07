@@ -46,6 +46,16 @@ const typedWorkerError = (
       : error;
 
 /**
+ * What DatabaseWorkerError says when the worker cannot start: a page whose
+ * Content-Security-Policy lacks `worker-src blob:` refuses the worker's
+ * blob: URL (docs/getting-started.md), and nothing else a page commonly does
+ * stops it.
+ */
+export const WORKER_START_FAILED =
+  "p2party: the database worker could not start. Most likely the page's " +
+  "Content-Security-Policy lacks worker-src blob:, which it must allow.";
+
+/**
  * The request/reply client over the database worker. A pending call is only
  * drained by a reply carrying its id, so anything that kills the worker (a
  * module-load failure, a structured-clone failure posting a large chunk, an
@@ -59,6 +69,8 @@ export const createDatabaseClient = (
 ) => {
   let msgId = 0;
   let failed: DatabaseWorkerError | undefined;
+  // Whether the worker has replied to anything: once it has, it started.
+  let started = false;
   const pending = new Map<
     number,
     { resolve: (value: unknown) => void; reject: (reason?: unknown) => void }
@@ -70,6 +82,7 @@ export const createDatabaseClient = (
   };
 
   worker.onmessage = (e: MessageEvent) => {
+    started = true;
     const { id, result, error, errorCode, errorDetail } = e.data as {
       id: number;
       result: unknown;
@@ -91,9 +104,17 @@ export const createDatabaseClient = (
   };
 
   worker.onerror = (event: ErrorEvent) => {
-    failed = new DatabaseWorkerError(
-      `p2party: the database worker failed: ${event.message || "unknown error"}`,
-    );
+    // A worker whose script could not be fetched or loaded (a
+    // Content-Security-Policy that refuses its blob: URL) gets a plain error
+    // event, with no message; an error the running worker throws carries
+    // one.
+    failed =
+      !started && !event.message
+        ? new DatabaseWorkerError(WORKER_START_FAILED, { cause: event })
+        : new DatabaseWorkerError(
+            `p2party: the database worker failed: ${event.message || "unknown error"}`,
+            { cause: event.error ?? event },
+          );
     rejectAllPending(failed);
   };
 
@@ -166,10 +187,7 @@ const databaseClient = (): DatabaseClient => {
   } catch (error) {
     // Each later call tries again with a new URL, so this one is let go.
     URL.revokeObjectURL(workerUrl);
-    throw new DatabaseWorkerError(
-      "The identity database's worker could not start.",
-      { cause: error },
-    );
+    throw new DatabaseWorkerError(WORKER_START_FAILED, { cause: error });
   }
   client = createDatabaseClient(
     worker as unknown as DatabaseWorkerPort,

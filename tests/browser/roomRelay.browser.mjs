@@ -18,6 +18,10 @@
  * directly asks for nothing and closes its socket at once. A member that
  * joined privately is never given a relay, and reaches the relayed member
  * through the coordinator.
+ *
+ * Run this file with --full-loss against a fresh operator to test a complete
+ * disconnection. That scenario consumes a grant. The regular suite exercises
+ * all four grants a single source can receive in a rolling hour.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -97,11 +101,13 @@ const wait = (peer, predicate, arg, timeout = 60_000) =>
 
 /** A room whose coordinator made a reusable link and holds its door, with
  * `others` members invited privately first. */
-async function linkedRoom(others = 0) {
+async function linkedRoom({ others = 0, recovery = false } = {}) {
   const id = crypto.randomUUID().replaceAll("-", "");
   const host = await harness.newPeer(id, "Host", true, true, {
     door,
     turn: hostTurn,
+    recovery,
+    recoveryOperators: recovery ? operators : undefined,
   });
   const members = [host];
   // A private member's invitation carries no relay candidate: it would
@@ -114,34 +120,39 @@ async function linkedRoom(others = 0) {
     await ready(members);
   }
   await host.p.evaluate((turn) => (window.testTurn = turn), hostTurn);
-  const link = await host.p.evaluate(async (operators) => {
-    const api = await import("/room.js");
-    const room = window.room;
-    const { anchor, head } = room.invitationOrigin();
-    const entry = await api.protectGroupEntry(
-      {
-        ...api.newGroupEntry(room.groupId, room.view().host, false),
-        service: { kind: "operators", operators },
-      },
-      anchor,
-      head,
-      undefined,
-      true,
-    );
-    await room.setIntroduction(api.introductionContact(entry));
-    return api.groupEntryLink(entry);
-  }, operators);
+  const link = await host.p.evaluate(
+    async ({ operators, recovery }) => {
+      const api = await import("/room.js");
+      const room = window.room;
+      const { anchor, head } = room.invitationOrigin();
+      const entry = await api.protectGroupEntry(
+        {
+          ...api.newGroupEntry(room.groupId, room.view().host, recovery),
+          service: { kind: "operators", operators },
+        },
+        anchor,
+        head,
+        undefined,
+        true,
+      );
+      await room.setIntroduction(api.introductionContact(entry));
+      return api.groupEntryLink(entry);
+    },
+    { operators, recovery },
+  );
   await wait(host, () => window.current?.linkDoor?.holding === true);
   return { id, host, members, hash: new URL(link).hash };
 }
 
 /** A guest that opens the link and is admitted through its door. */
-async function arrive(id, hash, relayOnly) {
+async function arrive(id, hash, { relayOnly = false, recovery = false } = {}) {
   const started = performance.now();
   const guest = await harness.newPeer(id, "Guest", false, true, {
     door,
     link: { hash, groupId: id },
     relayOnly,
+    recovery,
+    recoveryOperators: recovery ? operators : undefined,
     onRelayGrant: learnGrant,
   });
   await wait(guest, () => window.entry || window.entryError, undefined, 90_000);
@@ -201,11 +212,15 @@ async function sendFile(from, to) {
 /** Direct is blocked: the guest enters over the operator's relay. */
 async function relayed() {
   const { id, host, hash } = await linkedRoom();
-  const { guest, retries, started } = await arrive(id, hash, true);
+  const { guest, retries, started } = await arrive(id, hash, {
+    relayOnly: true,
+  });
   await ready([host, guest], { timeout: 60_000 });
   const certifiedMs = Math.round(performance.now() - started);
   await wait(guest, (o) => window.current?.operatorRelay === o, origin);
-  const paths = await guest.p.evaluate(() => window.relayPaths());
+  const paths = await guest.p.evaluate(() =>
+    window.selectedPaths({ turnOnly: true }),
+  );
   assert.ok(
     paths.some((path) => path.includes("relay")),
     JSON.stringify(paths),
@@ -243,7 +258,9 @@ async function relayed() {
     });
   });
   await wait(guest, () => !window.current?.operatorRelay, undefined, 45_000);
-  const upgraded = await guest.p.evaluate(() => window.relayPaths());
+  const upgraded = await guest.p.evaluate(() =>
+    window.selectedPaths({ turnOnly: true }),
+  );
   assert.ok(
     upgraded.some(
       (pair) =>
@@ -284,7 +301,7 @@ async function relayed() {
 /** Direct works: no grant is asked for, and the socket closes at once. */
 async function direct() {
   const { id, host, hash } = await linkedRoom();
-  const { guest, retries } = await arrive(id, hash, false);
+  const { guest, retries } = await arrive(id, hash);
   await ready([host, guest], { timeout: 60_000 });
   await guest.p.waitForTimeout(1000);
   const sockets = doorSockets(guest);
@@ -308,9 +325,9 @@ async function direct() {
 /** A member that joined privately is never given a relay: it reaches the
  * relayed member through the coordinator. */
 async function privateMember() {
-  const { id, host, members, hash } = await linkedRoom(1);
+  const { id, host, members, hash } = await linkedRoom({ others: 1 });
   const [, member] = members;
-  const { guest } = await arrive(id, hash, true);
+  const { guest } = await arrive(id, hash, { relayOnly: true });
   await ready([host, member, guest], { timeout: 60_000 });
   await wait(guest, (o) => window.current?.operatorRelay === o, origin);
   await exchange(member, guest, "privately, to the relayed guest");
@@ -333,10 +350,91 @@ async function privateMember() {
   return { privateRelay: relayOffered, guestTurnConnections: guestTurn };
 }
 
+/** All old channels are gone. Only a frame received over the separate ICE
+ * channel allows new direct candidates through the guest's simulated network. */
+async function fullLoss() {
+  const { id, host, hash } = await linkedRoom({ recovery: true });
+  const { guest } = await arrive(id, hash, { recovery: true });
+  await ready([host, guest], { timeout: 60_000 });
+  await exchange(host, guest, "original room connection");
+
+  await guest.p.evaluate(() => {
+    window.blockLinks = true;
+    const make = RTCPeerConnection.prototype.createDataChannel;
+    RTCPeerConnection.prototype.createDataChannel = function (label, ...args) {
+      const channel = make.call(this, label, ...args);
+      if (label === "p2party-room-ice-v1") {
+        channel.addEventListener(
+          "message",
+          () => {
+            window.signalingPaths = window.selectedPaths({ turnOnly: true });
+            window.blockLinks = false;
+          },
+          { once: true },
+        );
+      }
+      return channel;
+    };
+  });
+  const started = performance.now();
+  await Promise.all(
+    [guest, host].map(({ p }) =>
+      p.evaluate(() => {
+        const active = window.pcs.filter(
+          ({ pc }) => pc?.connectionState === "connected",
+        );
+        if (active.length !== 1)
+          throw Error("Expected one original peer connection.");
+        active[0].pc.close();
+        active[0].pc.dispatchEvent(new Event("connectionstatechange"));
+      }),
+    ),
+  );
+  await wait(
+    guest,
+    () => window.current.canQueueText && !window.current.canSend,
+  );
+  const queued = "queued after complete connection loss";
+  await guest.p.evaluate((text) => window.room.send(text, () => {}), queued);
+  await wait(host, (text) => window.chat.some((m) => m.text === text), queued);
+  const firstReceiptMs = Math.round(performance.now() - started);
+  await exchange(host, guest, "reply on the restored direct connection");
+
+  const signaling = await guest.p.evaluate(() => window.signalingPaths);
+  assert.ok(
+    signaling?.some((pair) => pair.includes("relay")),
+    JSON.stringify(signaling),
+  );
+  const restored = await guest.p.evaluate(() => window.selectedPaths());
+  assert.equal(restored.length, 1, JSON.stringify(restored));
+  assert.ok(
+    restored[0].every((type) => type && type !== "relay"),
+    JSON.stringify(restored),
+  );
+  const grants = doorSockets(guest).filter((s) =>
+    s.received.includes("relay-grant"),
+  );
+  assert.equal(grants.length, 1, JSON.stringify(grants));
+  assert.ok(grants[0].received.includes("relay-return"));
+  assert.equal(
+    await host.p.evaluate(
+      (text) => window.chat.filter((m) => m.text === text).length,
+      queued,
+    ),
+    1,
+  );
+  await Promise.all([host.context.close(), guest.context.close()]);
+  return { firstReceiptMs, signaling, restored, returnedGrants: grants.length };
+}
+
 try {
-  report.relayed = await relayed();
-  report.direct = await direct();
-  report.privateMember = await privateMember();
+  if (process.argv.includes("--full-loss")) {
+    report.fullLoss = await fullLoss();
+  } else {
+    report.relayed = await relayed();
+    report.direct = await direct();
+    report.privateMember = await privateMember();
+  }
   console.log(JSON.stringify(report, null, 2));
 } catch (error) {
   console.log(JSON.stringify(report, null, 2));

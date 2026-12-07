@@ -338,6 +338,7 @@ export async function openHarness({ stores, mdns = false } = {}) {
       allowDirect,
       discovery: !!stores,
       recovery: options.recovery,
+      recoveryOperators: options.recoveryOperators,
       reload: options.reload,
       fakeEnvelopes: !!options.fakeEnvelopes,
       door: options.door,
@@ -407,11 +408,11 @@ async function start(a) {
       window.pcs.push({ pc: this, turn });
     }
   };
-  /** The candidate types of each connected TURN connection's selected path. */
-  window.relayPaths = async () => {
+  /** Selected candidate types for connected peer connections. */
+  window.selectedPaths = async ({ turnOnly = false } = {}) => {
     const paths = [];
     for (const { pc, turn } of window.pcs) {
-      if (!turn || pc.connectionState !== "connected") continue;
+      if ((turnOnly && !turn) || pc?.connectionState !== "connected") continue;
       const stats = await pc.getStats();
       let selected;
       stats.forEach((row) => {
@@ -802,6 +803,7 @@ async function start(a) {
       groupId,
       ...(restored && { restored }),
       ...(a.recovery && { recovery: true }),
+      ...(a.recoveryOperators && { recoveryOperators: a.recoveryOperators }),
       ...(a.reload && {
         storage: async (identity, certificate) =>
           (window.vault ??= await api.GroupReload.create(

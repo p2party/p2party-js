@@ -19,7 +19,7 @@ for (const { origin, roles } of operators) {
 
 This contacts the listed origin. Only descriptors that pass verification are returned. An unreachable origin can yield an empty result. The client leaves it to the application to decide whether to contact another operator named in a descriptor.
 
-Use `pickForRoom` to choose among entries, `readRelayGrant` to interpret a relay grant and `observeIceConnection` to inspect an established link.
+Use `pickForRoom` to choose among entries, `createSeatRelayIssuer` to obtain and return a grant through an introduction store and `observeIceConnection` to inspect an established link.
 
 ## Without a bundler
 

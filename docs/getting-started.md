@@ -164,10 +164,6 @@ default import, as Node does. Beyond the entries above:
   `DatabaseWorkerError`, which says so and carries the browser's error as its
   `cause`.
 
-In a browser, `@p2party/crypto` fetches the WASM of its own version from the
-CDN under a build-pinned SHA-512 Subresource Integrity value. Its JavaScript
-and WASM are one release unit: never pair them across versions.
-
 ## Local, self-hosted, or release-pinned WASM
 
 In a browser, `@p2party/crypto` fetches the WASM of its own version from the
@@ -243,7 +239,6 @@ objects from the checked tarball and runs `npm run verify:cdn -w
 
 Serve the file yourself and point the browser root at it with
 `setWasmSourceUrl()` above, or hand the bytes straight to `@p2party/session`.
-Self-hosting is the path that works today for every version, published or not.
 
 On Node and Bun, `@p2party/session` needs none of this: it reads the WASM from
 the installed package and checks it against the same pinned SHA-512, so an

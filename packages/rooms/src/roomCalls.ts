@@ -24,6 +24,8 @@ export interface RoomCallState {
   audio: boolean;
   video: boolean;
   pending: readonly RoomCallKind[];
+  /** Members currently sharing, including invitations awaiting local playback consent. */
+  offers: readonly { peer: string; kind: RoomCallKind }[];
   /** Other members whose players recently confirmed this device's stream is playing. */
   playingFor: Readonly<Record<RoomCallKind, number>>;
   /** Members with a current stream who still subscribe to this kind of media. */
@@ -40,6 +42,7 @@ export const NO_ROOM_CALL: RoomCallState = {
   audio: false,
   video: false,
   pending: [],
+  offers: [],
   playingFor: { audio: 0, video: 0 },
   sendingTo: { audio: 0, video: 0 },
   streams: [],
@@ -59,6 +62,7 @@ type CallEncoder = {
   playingUntil?: number;
 };
 type Incoming = {
+  sharing: boolean;
   envelope: string;
   key: GroupContentKey;
   mime: string;
@@ -109,6 +113,7 @@ const ACK = 0,
   VOICE_START = 8,
   VOICE_FRAGMENT = 9;
 const VOICE_LEVEL_FORMAT = "p2party/voice-level-v1";
+const LISTEN_ONLY = "p2party/receive-only-v1";
 const CALL_DOMAIN = "one-room/live-call/v1";
 const RETRY_MS = 4000;
 const EMPTY = new Uint8Array();
@@ -131,6 +136,10 @@ export class RoomCalls {
   private readonly tracks = new Map<RoomCallKind, MediaStreamTrack>();
   private readonly pending = new Map<RoomCallKind, symbol>();
   private readonly pairs = new Map<string, Pair>();
+  private readonly listenersByKind = {
+    audio: new Set<string>(),
+    video: new Set<string>(),
+  };
   // An absent peer means the whole room. These choices survive a changed transport.
   private readonly muted = {
     audio: new Set<string | undefined>(),
@@ -181,6 +190,33 @@ export class RoomCalls {
     const muted = this.muted[kind];
     return !muted.has(undefined) && !muted.has(peer);
   }
+  /** Whether this peer's offered medium has local consent to play. */
+  listening(kind: RoomCallKind, peer: string) {
+    return (
+      this.receiving(kind, peer) &&
+      (this.tracks.has(kind) || this.listenersByKind[kind].has(peer))
+    );
+  }
+  /** Accept or stop one member's incoming call without opening a capture device. */
+  setListening(kind: RoomCallKind, peer: string, on: boolean) {
+    if (this.closed || !callKinds.includes(kind)) return;
+    const listeners = this.listenersByKind[kind];
+    if (on) {
+      if (
+        !this.receiving(kind, peer) ||
+        !this.state.offers.some((o) => o.peer === peer && o.kind === kind)
+      )
+        return;
+      listeners.add(peer);
+    } else listeners.delete(peer);
+    this.sync();
+    const pair = this.pairs.get(peer + "/" + kind);
+    if (pair) {
+      if (!this.listening(kind, peer)) this.stopPlayback(pair);
+      if (pair.outgoing) void this.ack(pair, true).catch(() => {});
+    }
+    this.changed();
+  }
   /** Change local playback. A matching active call updates its sealed subscription. */
   setReceiving(kind: RoomCallKind, on: boolean, peer?: string) {
     if (this.closed || !callKinds.includes(kind)) return;
@@ -195,7 +231,7 @@ export class RoomCalls {
     if (on) muted.delete(peer);
     else muted.add(peer);
     for (const [id, pair] of this.native)
-      pair[kind].update(this.tracks.get(kind), this.receiving(kind, id));
+      pair[kind].update(this.tracks.get(kind), this.listening(kind, id));
     for (const p of affected) {
       if (this.receiving(kind, p.peer) !== on) continue;
       if (!on) this.stopPlayback(p);
@@ -264,10 +300,14 @@ export class RoomCalls {
         playingFor[pair.kind]++;
     }
     const streams: Array<RoomCallState["streams"][number]> = [];
+    const offers: Array<RoomCallState["offers"][number]> = [];
+    for (const p of this.pairs.values())
+      if (p.incoming?.sharing) offers.push({ peer: p.peer, kind: p.kind });
     for (const pair of this.native.values())
       for (const kind of callKinds) {
         const call = pair[kind],
           stream = call.stream;
+        if (call.offered) offers.push({ peer: pair.edge.peer!.identity, kind });
         if (call.playing) playingFor[kind]++;
         if (call.sending) sendingTo[kind]++;
         if (stream) streams.push(stream);
@@ -276,6 +316,7 @@ export class RoomCalls {
       audio: this.tracks.has("audio"),
       video: this.tracks.has("video"),
       pending: [...this.pending.keys()],
+      offers,
       playingFor,
       sendingTo,
       streams: streams.concat(
@@ -347,6 +388,9 @@ export class RoomCalls {
         return;
       }
       this.tracks.set(kind, track);
+      // A sealed receive-only hello describes the old capture state.
+      for (const p of this.pairs.values())
+        if (p.kind === kind && p.outgoing) this.drop(p, true);
       meter?.attach(track);
       track.addEventListener(
         "ended",
@@ -397,8 +441,36 @@ export class RoomCalls {
     if (
       pair?.edge === edge &&
       (frame.medium === "audio" || frame.medium === "video")
-    )
-      pair[frame.medium].accept(frame);
+    ) {
+      const medium = frame.medium,
+        call = pair[medium],
+        sharing = call.offered;
+      call.accept(frame);
+      if (
+        sharing &&
+        !call.offered &&
+        this.listenersByKind[medium].delete(edge.peer.identity)
+      )
+        this.sync();
+    }
+  }
+  private pair(peer: string, kind: RoomCallKind) {
+    const id = peer + "/" + kind;
+    let p = this.pairs.get(id);
+    if (!p) {
+      p = {
+        peer,
+        kind,
+        signal: new AbortController(),
+        creating: false,
+        lastHello: 0,
+        newestOffer: 0,
+        lastAck: 0,
+        lastRestart: 0,
+      };
+      this.pairs.set(id, p);
+    }
+    return p;
   }
   private sync() {
     for (const [peer, pair] of this.native) {
@@ -436,29 +508,20 @@ export class RoomCalls {
       };
       this.native.set(peer, pair);
       for (const kind of callKinds)
-        pair[kind].update(this.tracks.get(kind), this.receiving(kind, peer));
+        pair[kind].update(this.tracks.get(kind), this.listening(kind, peer));
     }
     for (const p of this.pairs.values())
       if (!this.reachable.includes(p.peer) || this.native.has(p.peer))
         this.drop(p);
     for (const peer of this.reachable)
-      for (const kind of this.tracks.keys()) {
-        if (this.native.has(peer)) continue;
-        const id = peer + "/" + kind;
-        if (!this.pairs.has(id)) {
-          const p: Pair = {
-            peer,
-            kind,
-            signal: new AbortController(),
-            creating: false,
-            lastHello: 0,
-            newestOffer: 0,
-            lastAck: 0,
-            lastRestart: 0,
-          };
-          this.pairs.set(id, p);
-          void this.offer(p);
-        }
+      for (const kind of callKinds) {
+        if (
+          this.native.has(peer) ||
+          (!this.tracks.has(kind) && !this.listening(kind, peer))
+        )
+          continue;
+        const p = this.pair(peer, kind);
+        if (!p.outgoing) void this.offer(p);
       }
     if (this.pairs.size && !this.timer)
       this.timer = setInterval(() => {
@@ -473,7 +536,7 @@ export class RoomCalls {
           if (
             p.incoming &&
             out &&
-            p.lastSubscription !== this.receiving(p.kind, p.peer)
+            p.lastSubscription !== this.listening(p.kind, p.peer)
           )
             void this.ack(p).catch(() => {});
           if (
@@ -484,7 +547,11 @@ export class RoomCalls {
             this.drop(p, true);
             this.sync();
             break;
-          } else if (!out?.confirmed) void this.offer(p);
+          } else if (
+            !out?.confirmed &&
+            (this.tracks.has(p.kind) || this.listening(p.kind, p.peer))
+          )
+            void this.offer(p);
           else this.encode(p);
         }
       }, RETRY_MS);
@@ -510,7 +577,8 @@ export class RoomCalls {
         if (!candidate || p.signal.signal.aborted) return;
         const mimes: string[] = callFormats(p.kind);
         // Earlier peers select the first shared MIME and ignore this signed optional capability.
-        if (p.kind === "audio") mimes.push(VOICE_LEVEL_FORMAT);
+        if (!this.tracks.has(p.kind)) mimes.push(LISTEN_ONLY);
+        else if (p.kind === "audio") mimes.push(VOICE_LEVEL_FORMAT);
         const time = Math.max(Date.now(), this.lastOfferTime + 1);
         this.lastOfferTime = time;
         const sig = await this.host.signer.sign(
@@ -607,7 +675,7 @@ export class RoomCalls {
     )
       return;
     p.lastAck = Date.now();
-    const on = this.receiving(p.kind, p.peer);
+    const on = this.listening(p.kind, p.peer);
     await this.send(
       p,
       on ? ACK : ACK_PAUSED,
@@ -635,7 +703,8 @@ export class RoomCalls {
   /** Called after the room's existing membership, author, forwarding and recipient checks. */
   async receive(author: string, index: number, part: SealedPart) {
     if (
-      !this.tracks.size ||
+      this.closed ||
+      this.native.has(author) ||
       !this.reachable.includes(author) ||
       part.body.length > MAX_LIVE_CHUNK + 32
     )
@@ -693,6 +762,10 @@ export class RoomCalls {
       p.incoming = undefined;
       p.outgoing?.key.wipe();
       p.outgoing = undefined;
+      this.listenersByKind[p.kind].delete(author);
+      if (!this.tracks.has(p.kind)) this.drop(p);
+      this.sync();
+      this.changed();
     } else if (
       tag === RESTART &&
       !data.length &&
@@ -706,7 +779,7 @@ export class RoomCalls {
       (tag === START || tag === FRAGMENT) &&
       data.length &&
       p.outgoing?.confirmed &&
-      this.receiving(p.kind, p.peer)
+      this.listening(p.kind, p.peer)
     ) {
       if (tag === FRAGMENT && !p.playback) {
         this.requestRestart(p);
@@ -761,9 +834,9 @@ export class RoomCalls {
       typeof sig !== "string"
     )
       return;
-    const p = this.pairs.get(author + "/" + kind),
+    const existing = this.pairs.get(author + "/" + kind),
       mime = callFormats(kind).find((m) => mimes.includes(m));
-    if (!p || !mime || p.newestOffer >= time) return;
+    if (!mime || (existing && existing.newestOffer >= time)) return;
     await verifyRollingSignature(
       author,
       helloBytes(
@@ -777,10 +850,19 @@ export class RoomCalls {
       ),
       sig,
     );
-    if (p.signal.signal.aborted || p.newestOffer >= time) return;
+    if (
+      this.closed ||
+      !this.reachable.includes(author) ||
+      this.native.has(author) ||
+      existing?.signal.signal.aborted
+    )
+      return;
+    const p = this.pair(author, kind);
+    if (p.newestOffer >= time) return;
     this.stopMedia(p);
     p.newestOffer = time;
     p.incoming = {
+      sharing: !mimes.includes(LISTEN_ONLY),
       envelope: part.envelope,
       key,
       mime,
@@ -790,7 +872,9 @@ export class RoomCalls {
     p.lastAck = 0;
     p.lastSubscription = undefined;
     if (p.outgoing) p.outgoing.confirmed = false;
-    void this.offer(p, true);
+    this.changed();
+    if (this.tracks.has(kind) || this.listening(kind, author))
+      void this.offer(p, true);
     void this.ack(p).catch(() => {});
   }
   private encode(p: Pair) {

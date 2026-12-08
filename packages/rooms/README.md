@@ -103,7 +103,7 @@ The application owns the invitation flow. `joinByLink` handles a private link, `
 
 ## Adaptive encrypted calls
 
-Set `adaptiveMedia: true` in `createDynamicGroup` to enable encrypted RTP between direct room members who both support it. Each person activates voice and camera separately. A microphone-only call negotiates audio. Video negotiation begins when both people enable their cameras.
+Set `adaptiveMedia: true` in `createDynamicGroup` to enable encrypted RTP between direct room members who both support it. Each person activates voice and camera separately. A microphone-only call negotiates audio. A peer can also accept one incoming share without opening a capture device. Show the authenticated offers from `calls.snapshot().offers` and call `calls.setListening(kind, peer, true)` from the Watch or Listen action. Pass `false` to stop. A media connection starts once one side is sharing and the other has opted in for that medium.
 
 The SDK uses each recipient’s existing room envelope to deliver a separate media key for each direction and capture. The key authenticates the negotiated description and capture generations. A worker encrypts each encoded frame with AES-256-GCM before WebRTC transports it. Opus carries voice and VP8 carries video. Show an incoming stream by assigning `stream.mediaStream` to the player’s `srcObject` when present. The padded call path supplies `stream.url`. Pass the current `stream.url` back to `setPlaying` for either path.
 

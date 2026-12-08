@@ -116,6 +116,7 @@ test("personal playback settings survive room overrides, late joins and reconnec
       audio: false,
       video: false,
       pending: [],
+      offers: [],
       playingFor: { audio: 0, video: 0 },
       sendingTo: { audio: 0, video: 0 },
       streams: [],
@@ -149,6 +150,7 @@ test("joining and returning never acquire capture devices, and a late permission
     audio: false,
     video: false,
     pending: [],
+    offers: [],
     playingFor: { audio: 0, video: 0 },
     sendingTo: { audio: 0, video: 0 },
     streams: [],
@@ -169,6 +171,7 @@ test("a rejected camera leaves voice on, and an ended microphone stops the voice
       audio: true,
       video: false,
       pending: [],
+      offers: [],
       playingFor: { audio: 0, video: 0 },
       sendingTo: { audio: 0, video: 0 },
       streams: [],
@@ -215,7 +218,7 @@ test("an inactive member stays silent on incoming calls, membership changes and 
     }
     expect({ captures, opened, sent }).toEqual({
       captures: 0,
-      opened: 0,
+      opened: 2,
       sent: 0,
     });
     expect(calls.snapshot().streams).toEqual([]);

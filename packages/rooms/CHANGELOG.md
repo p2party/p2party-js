@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/rooms` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.7]
+
+- A member can accept a specific peer’s voice or video share while keeping their own microphone and camera off. Incoming invitations use the established room connection.
+
 ## [0.1.6]
 
 - Add opt-in Opus and VP8 calls with per-recipient encrypted frames and authenticated room signaling. Lower video quality under congestion, pause video to protect voice, and restore it automatically as the link recovers.

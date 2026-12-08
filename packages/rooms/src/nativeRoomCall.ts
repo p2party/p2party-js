@@ -55,7 +55,7 @@ export class NativeRoomCall {
   private local = 0;
   private remote = 0;
   private track?: MediaStreamTrack;
-  private receive = true;
+  private receive = false;
   private remoteReceive = false;
   private remoteOn = false;
   private cipher?: RoomFrameCrypto;
@@ -92,8 +92,16 @@ export class NativeRoomCall {
   get impaired() {
     return this.impairedUntil > Date.now();
   }
+  get offered() {
+    return this.remoteOn;
+  }
+  private get canConnect() {
+    return (
+      (!!this.track && this.remoteReceive) || (this.receive && this.remoteOn)
+    );
+  }
   get stream() {
-    if (!this.inbound || !this.receive || !this.track || !this.remoteOn) return;
+    if (!this.inbound || !this.receive || !this.remoteOn) return;
     return {
       peer: this.host.edge.peer!.identity,
       kind: this.host.kind,
@@ -120,15 +128,19 @@ export class NativeRoomCall {
   private announcedAt = 0;
   private announce() {
     this.announcedAt = Date.now();
-    void this.send("state", { on: !!this.track, receive: this.receive }).catch(
-      () => {},
-    );
+    void this.send("state", {
+      on: !!this.track,
+      receive: this.receive,
+      listenOnly: !this.track && this.receive,
+    }).catch(() => {});
   }
   update(track: MediaStreamTrack | undefined, receive: boolean) {
     if (this.ended || (track === this.track && receive === this.receive))
       return;
     const changedCapture = this.track !== track;
-    if (changedCapture) {
+    const changedParticipation =
+      (!!this.track || this.receive) !== (!!track || receive);
+    if (changedCapture || changedParticipation) {
       this.reset();
       this.local++;
     }
@@ -136,8 +148,9 @@ export class NativeRoomCall {
     this.receive = receive;
     if (this.inbound)
       for (const t of this.inbound.getTracks()) t.enabled = receive;
-    if (track || changedCapture) this.announce();
-    if (track) {
+    if (this.local > 0) this.announce();
+    if (!this.canConnect && this.pc) this.reset();
+    if (track || receive) {
       this.timer ??= setInterval(() => {
         if (!this.pc && Date.now() - this.announcedAt >= 4000) this.announce();
         else void this.sample().catch(() => {});
@@ -171,13 +184,14 @@ export class NativeRoomCall {
       )
         return;
       const fresh = this.remote !== f.epoch;
-      if (fresh || !f.on) this.reset();
+      if (fresh) this.reset();
       this.remote = f.epoch as number;
       this.remoteOn = f.on;
-      this.remoteReceive = f.receive;
+      this.remoteReceive = f.receive && (f.on || f.listenOnly === true);
       if (!this.remoteReceive) this.playingUntil = 0;
-      if (fresh && this.track) this.announce();
-      if (this.track && this.remoteOn) this.start();
+      if (fresh && (this.track || this.receive)) this.announce();
+      if (!this.canConnect && this.pc) this.reset();
+      this.start();
       if (this.pc)
         this.queue(async (pc) => {
           await this.attach(pc);
@@ -247,7 +261,7 @@ export class NativeRoomCall {
       });
   }
   private start() {
-    if (this.pc || !this.track || !this.remoteOn) return;
+    if (this.pc || !this.canConnect || !this.remote || !this.local) return;
     try {
       const pc = (this.pc = this.host.edge.link.companion());
       this.life = new AbortController();
@@ -291,7 +305,7 @@ export class NativeRoomCall {
   private async attach(pc: RTCPeerConnection) {
     if (pc !== this.pc || !this.sender) return;
     const track =
-      this.remoteOn && this.remoteReceive && this.quality.encoding.active
+      this.remoteReceive && this.quality.encoding.active
         ? this.track
         : undefined;
     if (this.sender.track !== (track ?? null))

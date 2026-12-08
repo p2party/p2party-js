@@ -2,6 +2,11 @@
 
 All notable changes to `@p2party/rooms` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.5]
+
+- A certified standby in a two-person room can take over promptly when the host closes its peer transport. A temporary network interruption keeps the longer recovery window.
+- A reloading host can use the configured fast return through a previously contacted signaling server. The returning member checks the ticket for that particular connection when it verifies the successor’s invitation.
+
 ## [0.1.4]
 
 - Start authorized operator recovery sooner after a confirmed peer connection loss, while giving a responding peer time to finish its handshake.

@@ -240,6 +240,11 @@ export class VolunteerLink {
   private closed = false;
   private disconnected?: ReturnType<typeof setTimeout>;
   private interruption?: number;
+  private peerClosed = false;
+  /** The remote endpoint closed this channel while its transport was connected. */
+  get closedByPeer() {
+    return this.peerClosed;
+  }
   // This end's candidates, kept until someone listens; null ends them.
   private found: (string | null)[] = [];
   private gathered = false;
@@ -281,8 +286,19 @@ export class VolunteerLink {
       this.channel = channel;
       channel.binaryType = "arraybuffer";
       channel.onopen = () => this.opened.resolve();
-      channel.onclose = () => fail("A peer closed the connection.");
-      channel.onerror = () => fail("The data channel was interrupted.");
+      channel.onclose = () => {
+        this.peerClosed = this.pc.connectionState === "connected";
+        fail("A peer closed the connection.");
+      };
+      channel.onerror = (event) => {
+        // Chromium reports a tab closing as SCTP User-Initiated Abort.
+        const error = event.error;
+        this.peerClosed =
+          this.pc.connectionState === "connected" &&
+          error?.errorDetail === "sctp-failure" &&
+          error.sctpCauseCode === 12;
+        fail("The data channel was interrupted.");
+      };
       channel.onmessage = ({ data }) => {
         if (this.closed) return;
         if (

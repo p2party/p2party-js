@@ -360,8 +360,8 @@ export type DynamicGroupOptions = {
   name?: string;
   useStun?: boolean | "auto";
   recovery?: boolean;
-  /** On guest reload, try a previously contacted operator’s signaling door first.
-   * Its operator can associate the guest’s current IP with the room. */
+  /** On reload, try a previously contacted operator’s signaling door first.
+   * Its operator can associate the returning member’s current IP with the room. */
   fastGuestReload?: boolean;
   /** How long this browser, as coordinator, keeps a seat nobody took
    * (15 minutes). A page that lets a reload take longer passes its own. */
@@ -724,8 +724,7 @@ export async function createDynamicGroup(
   // those this browser contacted for it; kept for the life of the room.
   const doorOperators = new DoorOperators(saved?.doorOperators);
   if (entered) doorOperators.contactedAt(entered.origin);
-  let fastGuestReload =
-    !!options.fastGuestReload && !!saved && !!view && view.host !== self;
+  let fastReload = !!options.fastGuestReload && !!saved;
   // A restored identity and room chain have been verified locally. Confirm
   // the named lookup origin before any edge or recovery listener can start.
   const lookupUrls = (await options.confirmLookup?.()) ?? [];
@@ -733,7 +732,6 @@ export async function createDynamicGroup(
   let sponsor: Sponsor | undefined,
     guestInvite: DynamicGroupInvite | undefined,
     admittedInviteId: string | undefined,
-    guestTicket: { ticket: string; parent: string } | undefined,
     poll: Poll | undefined;
   let admissionTimer: ReturnType<typeof setTimeout> | undefined,
     electionTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2366,16 +2364,24 @@ export async function createDynamicGroup(
         member(id) &&
         !signedLeaves.has(id)
       ) {
-        // Preserve the certified election and removal grace. A surviving edge
-        // repairs in-band. On a new network, gather with fresh lookup policy.
+        // A two-person host has already signed the current standby's authority.
+        // On an explicit channel close it can take over at the next election
+        // tick. An interrupted network still gets the full recovery interval.
         scouted = undefined;
         if (!routeTimers.has(id)) searchPeerRoutes(id);
-        waitUntil.set(
-          id,
-          id === view?.host
-            ? (edge.link.disconnectedSince ?? Date.now()) + hostRecoveryGrace
-            : Date.now() + recoveryGrace,
-        );
+        const disconnectedAt = edge.link.disconnectedSince ?? Date.now();
+        const delegatedClose =
+          id === view?.host &&
+          view.members.length === 2 &&
+          delegation?.head === view.head &&
+          !edge.peerRoutes?.available &&
+          edge.link.closedByPeer &&
+          edge.link.disconnectedSince === undefined;
+        const deadline =
+          id !== view?.host
+            ? Date.now() + recoveryGrace
+            : disconnectedAt + (delegatedClose ? 0 : hostRecoveryGrace);
+        waitUntil.set(id, Math.max(waitUntil.get(id) ?? 0, deadline));
         queueMicrotask(() => api.reconnect());
       }
       if (
@@ -3109,9 +3115,9 @@ export async function createDynamicGroup(
         controller.signal,
         AbortSignal.timeout(probing ? 25_000 : recoveryGrace),
       ]);
-      const fastReturn = fastGuestReload;
-      fastGuestReload = false;
-      // The signed directory determines which operators this guest may use.
+      const fastReturn = fastReload;
+      fastReload = false;
+      // The signed directory determines which operators this member may use.
       // Let a local directory load finish without holding up a blind return.
       if (
         fastReturn &&
@@ -4042,6 +4048,10 @@ export async function createDynamicGroup(
   const inviteEdges = new Map<string, DynamicGroupLink>();
   // The door each arriving link came through, for the check at its head.
   const arrivalDoors = new WeakMap<DynamicGroupLink, AdmissionDoor>();
+  const admissionTickets = new WeakMap<
+    DynamicGroupLink,
+    { ticket: string; parent: string }
+  >();
   /** Why this browser's own admission was refused, for waitForAdmission. */
   let admissionRefusal: unknown;
   /** A step of this browser's own admission over `edge`: a refusal is kept
@@ -4099,7 +4109,7 @@ export async function createDynamicGroup(
         roomId: groupId,
         head: invite.head,
         peer: edge.peer,
-        ticket: guestTicket,
+        ticket: admissionTickets.get(edge),
         grant: s.grant,
         door: arrivalDoors.get(edge),
         returning: !!s.base,
@@ -6164,15 +6174,13 @@ export async function createDynamicGroup(
         );
       if (relay) holdRelay(edge, relay);
       if (via?.door) arrivalDoors.set(edge, via.door);
+      if (ticket) admissionTickets.set(edge, ticket);
       admissionRefusal = undefined;
       if (returning) {
         recoveryEdges.add(edge);
         returnOffers.set(edge, invite);
       }
-      if (!view) {
-        guestInvite = { ...invite };
-        guestTicket = ticket;
-      }
+      if (!view) guestInvite = { ...invite };
       edges.set(issuer.identity, edge);
       changed();
       if (!view)
@@ -6218,7 +6226,6 @@ export async function createDynamicGroup(
         const id = pending.coordinator.identity,
           edge = edges.get(id);
         guestInvite = undefined;
-        guestTicket = undefined;
         admissionRefusal = undefined;
         clearTimeout(admissionTimer);
         inviteEdges.delete(pending.id);

@@ -18,6 +18,12 @@ A separate 6 December production run on the preceding SDK measured three desktop
 
 On 8 December a production iPhone 15 Pro guest received the first chat message 3.086 s after reload and exchanged messages in both directions by 3.200 s. Returning from the background took 0.316 s to first delivery. During a separate call the participant switched from cellular to Wi-Fi and confirmed that incoming sound and video resumed automatically. The switch itself was untimed. [Field note](https://p2party.com/blog/a-room-call-from-cellular-to-wifi/)
 
+### Two-member host reload on 8 December
+
+An earlier local run took 27.5 s to deliver the first chat message after the original host reloaded. With rooms 0.1.5, three local Chromium runs took 1.16, 1.22 and 1.71 s. In a separate case we closed the host’s tab and a third browser used the original invitation and exchanged messages with its successor.
+
+With the candidate website and public signaling operators, two Chromium host reloads took 2.24 s each to first delivery. With a Chromium guest, a desktop WebKit host took 2.48 s and a Firefox host took 3.43 s. Each host replied and each used one signaling knock and zero blind reservations. These are individual browser runs on one computer. The physical iPhone guest results above measure a different path.
+
 ## Public package operations
 
 Node 26.14.0 on the same machine. Each operation runs five times to warm up, then one request at a time for the indicated number of samples. KEM timings exclude loading WASM and disposing of handles. Session handshake timings include both ends, memory queues and channel setup with existing identities. The session data test includes both encryption and decryption.

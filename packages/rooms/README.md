@@ -20,7 +20,7 @@ With `recovery: true`, two members can use their surviving peer connections to n
 
 The SDK first tries surviving direct control channels and other reachable members. It can reuse a previously permitted relayed connection for setup, use a previously contacted introduction or door service, and ask an eligible TURN operator for a short-lived signaling channel. An eligible room link can carry encrypted content through TURN when direct recovery fails. The SDK keeps checking for a direct path and returns the grant when it can switch. Shared-room recovery requires compatible clients, active same-origin browser contexts on each device, and a surviving route. Mobile browsers can suspend a background tab.
 
-For a restored guest, applications can enable `fastGuestReload` after explaining that the signaling operator can associate the guest’s current IP with the room. The SDK tries an eligible signaling door first, with a bounded wait before the blind introduction. With the option off, an ordinary guest reload starts with the blind introduction. A member can only use signaling operators it previously contacted for this room.
+For a returning guest or host, applications can enable `fastGuestReload` after explaining that the signaling operator can associate the returning member’s current IP with the room. The SDK tries an eligible signaling door first, with a bounded wait before the blind introduction. With the option off, an ordinary guest reload starts with the blind introduction. A member can only use signaling operators it previously contacted for this room.
 
 ```js
 // Keep one handle and one outbox view per room. The callback runs after
@@ -120,8 +120,8 @@ The SDK reports connection steps and failures as codes. Use `problemOf(error)` t
 <script type="importmap">
   {
     "imports": {
-      "@p2party/rooms": "https://cdn.p2party.com/rooms@0.1.4/rooms.mjs",
-      "@p2party/rooms/words": "https://cdn.p2party.com/rooms@0.1.4/words.mjs",
+      "@p2party/rooms": "https://cdn.p2party.com/rooms@0.1.5/rooms.mjs",
+      "@p2party/rooms/words": "https://cdn.p2party.com/rooms@0.1.5/words.mjs",
       "@p2party/net": "https://cdn.p2party.com/net@0.1.1/net.mjs",
       "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
       "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.5/protocol.mjs",

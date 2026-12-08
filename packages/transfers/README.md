@@ -4,7 +4,7 @@ This research package lets a sender close their browser after two partial storag
 
 ## Try the transfer
 
-From the sibling `p2party.com` checkout, run `npm run demo:transfer` with its dependencies and those of `p2party-server` installed. Open the printed local URL. The launcher writes the two upload capabilities to a private temporary file and prints its path. Select a file, enter the expected audience and the two capabilities, then create the transfer. Give the helper link to a second browser and the pickup link to a third. The sender can go offline as soon as both signed receipts verify. Ctrl-C stops the local services and clears their test directories.
+Check out the `research/partial-storage-demo` branch in both the [website](https://github.com/p2party/p2party.com/tree/research/partial-storage-demo) and the [operator](https://github.com/p2party/p2party-server/tree/research/partial-storage-demo) repositories, in sibling directories named `p2party.com` and `p2party-server`. Run `bun install --frozen-lockfile` and `bun run db:generate` in the operator checkout. In the website checkout, run `npm ci` and `npm run demo:transfer`. Open the printed local URL. The launcher writes the two upload capabilities to a private temporary file and prints its path. Select a file, enter the expected audience and the two capabilities, then create the transfer. Give the helper link to a second browser and the pickup link to a third. The sender can go offline as soon as both signed receipts verify. Ctrl-C stops the local services and clears their test directories.
 
 For an automated interruption and independent SHA-512 comparison of the exported file, run `bun --no-env-file e2e/transfer-swarm.mjs 10000000000 /tmp/transfer-result.json` in the same site checkout. This exercise needs enough disk space for the input, two operator databases, the recipient's resumable copy and export, plus temporary browser files.
 
@@ -17,11 +17,11 @@ For an automated interruption and independent SHA-512 comparison of the exported
 - `@p2party/transfers/routing` provides blind introduction tickets, pinned Oblivious HTTP routes and opt-in idle cover. Supply private transport to upload and pickup when the source address must be separated from the storage request. Direct WebRTC reveals the connecting peers' addresses. A TURN-only route reveals the connection endpoints to its relay.
 - `@p2party/transfers/wire` defines the operator policy, canonical encodings, placement and receipt fields shared by the website, storage role and validators of a receipt. The SDK calls the existing crypto, protocol and network packages for encryption, signatures, hashes, Merkle verification, encoding and bounded I/O.
 
-The demonstration uses private npm archives built from the owning workspaces. Rebuild them with `node scripts/packSwarmPilot.mjs /tmp/p2party-swarm-pack` from the SDK checkout. Their names include a SHA-512 prefix and their manifests mark them private. The public release verifier continues to require published, signed-off package versions.
+The demo uses the published SDK packages. To verify the website lockfile against the release checksums, run `npm run provenance:check` in the website checkout.
 
 ## Browser import map
 
-The pilot uses local packages. A static mirror of the release layout can use the following import map. The transfer URLs below describe the layout for publication. The downloadable pilot runs from the local launcher above.
+A browser page can load the released modules with this import map.
 
 ```html
 <script type="importmap">

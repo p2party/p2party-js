@@ -413,6 +413,9 @@ export class RoomCalls {
     }
   }
   peers(identities: readonly string[]) {
+    for (const kind of callKinds)
+      for (const peer of this.listenersByKind[kind])
+        if (!identities.includes(peer)) this.listenersByKind[kind].delete(peer);
     this.reachable = identities;
     this.sync();
   }
@@ -763,7 +766,8 @@ export class RoomCalls {
       p.outgoing?.key.wipe();
       p.outgoing = undefined;
       this.listenersByKind[p.kind].delete(author);
-      if (!this.tracks.has(p.kind)) this.drop(p);
+      // Retain the last signed offer time until departure so a delayed hello
+      // cannot redisplay an invitation the sharer already ended.
       this.sync();
       this.changed();
     } else if (
@@ -948,6 +952,7 @@ export class RoomCalls {
         .catch(() => {})
         .finally(() => out.key.wipe());
     } else out?.key.wipe();
+    if (p.incoming?.sharing) this.changed();
   }
   close() {
     if (this.closed) return;

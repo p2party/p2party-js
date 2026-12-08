@@ -91,6 +91,7 @@ import {
   isBuilt,
   packageRoot,
   projectRoot,
+  releaseManifest,
   releaseTag,
   releaseUrl,
   shortName,
@@ -354,7 +355,7 @@ const describeDependencies = (pkg) =>
       release: releaseUrl(dependency, wanted),
     };
   });
-const dependencies = describeDependencies(manifest);
+const dependencies = describeDependencies(releaseManifest(manifest));
 
 // A dependency's declarations may import a workspace the package itself
 // does not use (for example transfers -> rooms -> session).

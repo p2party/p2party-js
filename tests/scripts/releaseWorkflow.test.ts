@@ -287,6 +287,32 @@ describe("the publish job", () => {
     ).toEqual(["b ^1.0.0", "d latest"]);
   });
 
+  test("transfer consumers install the shared SDK without a second copy of the bundled libraries", async () => {
+    const { releaseManifest } = await import(
+      // @ts-expect-error: repository build script
+      "../../scripts/packageStage.mjs"
+    );
+    const manifest = JSON.parse(
+      readFileSync(
+        join(import.meta.dir, "../../packages/transfers/package.json"),
+        "utf8",
+      ),
+    );
+    const released = releaseManifest(manifest);
+    expect(Object.keys(released.dependencies).sort()).toEqual([
+      "@p2party/crypto",
+      "@p2party/net",
+      "@p2party/protocol",
+      "@p2party/rooms",
+    ]);
+    expect(manifest.dependencies["@cloudflare/privacypass-ts"]).toBeDefined();
+    for (const name of ["@p2party/rooms", "missing-dependency"]) {
+      expect(() =>
+        releaseManifest({ ...manifest, p2party: { bundledLibraries: [name] } }),
+      ).toThrow();
+    }
+  });
+
   test("holds peer and optional dependencies to exact versions too", () => {
     for (const field of ["peerDependencies", "optionalDependencies"]) {
       expect(runCheck((dir) => tarball(dir, RELEASED, field))).toBe(0);

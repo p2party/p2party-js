@@ -2,9 +2,9 @@
 
 The browser routing entry includes code from the following npm packages and their dependencies. The source archives and license notices correspond to the lockfile.
 
-## @cloudflare/blindrsa-ts 0.4.5
+## @cloudflare/blindrsa-ts 0.4.6
 
-[Source archive](https://registry.npmjs.org/@cloudflare/blindrsa-ts/-/blindrsa-ts-0.4.5.tgz)
+[Source archive](https://registry.npmjs.org/@cloudflare/blindrsa-ts/-/blindrsa-ts-0.4.6.tgz)
 
 ```text
 Copyright (c) 2023 Cloudflare, Inc.
@@ -336,9 +336,9 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## sjcl 1.0.8
+## sjcl 1.0.9
 
-[Source archive](https://registry.npmjs.org/sjcl/-/sjcl-1.0.8.tgz)
+[Source archive](https://registry.npmjs.org/sjcl/-/sjcl-1.0.9.tgz)
 
 ```text
 SJCL is open. You can use, modify and redistribute it under a BSD

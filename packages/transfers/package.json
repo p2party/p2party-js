@@ -66,5 +66,12 @@
     "name": "p2party contributors",
     "email": "security@p2party.com",
     "url": "https://p2party.com"
+  },
+  "p2party": {
+    "bundledLibraries": [
+      "@cloudflare/privacypass-ts",
+      "ohttp-ts",
+      "hpke"
+    ]
   }
 }

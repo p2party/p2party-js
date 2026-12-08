@@ -152,6 +152,20 @@ export const releaseManifest = (manifest) => {
   const released = { ...manifest };
   delete released.scripts;
   delete released.devDependencies;
+  // The ESM bundle already contains these libraries. The clean consumer check
+  // verifies that its public modules and declarations work without installing them.
+  if (manifest.p2party?.bundledLibraries) {
+    released.dependencies = { ...manifest.dependencies };
+    for (const name of manifest.p2party.bundledLibraries) {
+      if (
+        !isBuilt(manifest) ||
+        name.startsWith("@p2party/") ||
+        !Object.hasOwn(released.dependencies, name)
+      )
+        throw new Error(`${manifest.name} cannot bundle ${name}`);
+      delete released.dependencies[name];
+    }
+  }
   released.exports = withoutSourceCondition(manifest.exports);
   const inexact = inexactDependencies(manifest);
   if (inexact.length > 0)

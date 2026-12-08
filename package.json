@@ -79,6 +79,7 @@
   },
   "overrides": {
     "flatted": "^3.4.4",
-    "picomatch": "^4.0.7"
+    "picomatch": "^4.0.7",
+    "@cloudflare/blindrsa-ts": "0.4.6"
   }
 }

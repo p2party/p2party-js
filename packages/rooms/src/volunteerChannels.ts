@@ -123,6 +123,10 @@ export function fingerprint(
     )
   )
     throw new Error("Expected one WebRTC data channel description.");
+  return certificateFingerprint(sdp);
+}
+
+export function certificateFingerprint(sdp: string) {
   const pins = [
     ...sdp.matchAll(
       /^a=fingerprint:sha-256 ((?:[0-9a-f]{2}:){31}[0-9a-f]{2})\r?$/gim,

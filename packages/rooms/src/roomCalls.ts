@@ -1,3 +1,6 @@
+import { NativeRoomCall } from "./nativeRoomCall";
+import type { DynamicGroupLink } from "./dynamicGroupLink";
+import type { DynamicFrame } from "./dynamicGroupWire";
 import {
   rollingBytes,
   verifyRollingSignature,
@@ -25,7 +28,13 @@ export interface RoomCallState {
   playingFor: Readonly<Record<RoomCallKind, number>>;
   /** Members with a current stream who still subscribe to this kind of media. */
   sendingTo: Readonly<Record<RoomCallKind, number>>;
-  streams: readonly { peer: string; kind: RoomCallKind; url: string }[];
+  streams: readonly {
+    peer: string;
+    kind: RoomCallKind;
+    url: string;
+    mediaStream?: MediaStream;
+    paused?: boolean;
+  }[];
 }
 export const NO_ROOM_CALL: RoomCallState = {
   audio: false,
@@ -75,6 +84,9 @@ type Pair = {
   lastPlayingReport?: number;
 };
 interface Host {
+  adaptiveMedia?: boolean;
+  mediaEdge?: (id: string) => DynamicGroupLink | undefined;
+  relayAddresses?: () => ReadonlySet<string>;
   signer: RollingSigner;
   groupId: string;
   envelopes: () =>
@@ -111,6 +123,11 @@ const helloBytes = (
 ) => rollingBytes(CALL_DOMAIN, [group, from, to, envelope, kind, time, mimes]);
 
 export class RoomCalls {
+  private readonly native = new Map<
+    string,
+    { edge: DynamicGroupLink; audio: NativeRoomCall; video: NativeRoomCall }
+  >();
+  private readonly fallbackEdges = new WeakSet<DynamicGroupLink>();
   private readonly tracks = new Map<RoomCallKind, MediaStreamTrack>();
   private readonly pending = new Map<RoomCallKind, symbol>();
   private readonly pairs = new Map<string, Pair>();
@@ -145,6 +162,8 @@ export class RoomCalls {
   /** Local microphone level, or a playing peer's level at its audio element's currentTime (0–1). */
   voiceLevel(peer?: string, currentTime?: number): number | undefined {
     if (peer === undefined) return this.voiceMeter?.level();
+    const direct = this.native.get(peer);
+    if (direct) return direct.audio.level();
     const p = this.pairs.get(peer + "/audio");
     if (p?.lastPlayingReport === undefined || currentTime === undefined)
       return undefined;
@@ -175,6 +194,8 @@ export class RoomCalls {
     );
     if (on) muted.delete(peer);
     else muted.add(peer);
+    for (const [id, pair] of this.native)
+      pair[kind].update(this.tracks.get(kind), this.receiving(kind, id));
     for (const p of affected) {
       if (this.receiving(kind, p.peer) !== on) continue;
       if (!on) this.stopPlayback(p);
@@ -184,6 +205,8 @@ export class RoomCalls {
   }
   /** Report playback of this particular player to its sender through the existing sealed call. */
   setPlaying(peer: string, kind: RoomCallKind, playing: boolean, url: string) {
+    const direct = this.native.get(peer);
+    if (direct) return direct[kind].report(playing, url);
     const p = this.pairs.get(peer + "/" + kind);
     if (
       !p?.incoming ||
@@ -240,14 +263,27 @@ export class RoomCalls {
       )
         playingFor[pair.kind]++;
     }
+    const streams: Array<RoomCallState["streams"][number]> = [];
+    for (const pair of this.native.values())
+      for (const kind of callKinds) {
+        const call = pair[kind],
+          stream = call.stream;
+        if (call.playing) playingFor[kind]++;
+        if (call.sending) sendingTo[kind]++;
+        if (stream) streams.push(stream);
+      }
     this.state = {
       audio: this.tracks.has("audio"),
       video: this.tracks.has("video"),
       pending: [...this.pending.keys()],
       playingFor,
       sendingTo,
-      streams: [...this.pairs.values()].flatMap((p) =>
-        p.playback ? [{ peer: p.peer, kind: p.kind, url: p.playback.url }] : [],
+      streams: streams.concat(
+        [...this.pairs.values()].flatMap((p) =>
+          p.playback
+            ? [{ peer: p.peer, kind: p.kind, url: p.playback.url }]
+            : [],
+        ),
       ),
     };
     for (const cb of this.listeners) cb();
@@ -271,7 +307,7 @@ export class RoomCalls {
     }
     if (this.tracks.has(kind) || this.pending.has(kind)) return;
     if (
-      !callFormats(kind).length ||
+      (!this.host.adaptiveMedia && !callFormats(kind).length) ||
       !globalThis.navigator?.mediaDevices?.getUserMedia
     )
       throw Error("This browser cannot make this call.");
@@ -283,7 +319,16 @@ export class RoomCalls {
     try {
       const capture = await navigator.mediaDevices.getUserMedia(
         kind === "audio"
-          ? { audio: true }
+          ? {
+              audio: this.host.adaptiveMedia
+                ? {
+                    channelCount: { ideal: 1 },
+                    echoCancellation: { ideal: true },
+                    noiseSuppression: { ideal: true },
+                    autoGainControl: { ideal: true },
+                  }
+                : true,
+            }
           : {
               video: {
                 width: { ideal: 480 },
@@ -327,11 +372,78 @@ export class RoomCalls {
     this.reachable = identities;
     this.sync();
   }
+  private fallback(edge: DynamicGroupLink, announce: boolean) {
+    if (this.closed || this.fallbackEdges.has(edge)) return;
+    this.fallbackEdges.add(edge);
+    if (announce)
+      void edge
+        .send({ kind: "room-media", action: "fallback" })
+        .catch(() => {});
+    this.sync();
+    this.changed();
+  }
+  receiveNative(edge: DynamicGroupLink, frame: DynamicFrame) {
+    if (
+      this.closed ||
+      !edge.peer ||
+      this.host.mediaEdge?.(edge.peer.identity) !== edge
+    )
+      return;
+    if (frame.action === "fallback") {
+      this.fallback(edge, false);
+      return;
+    }
+    const pair = this.native.get(edge.peer.identity);
+    if (
+      pair?.edge === edge &&
+      (frame.medium === "audio" || frame.medium === "video")
+    )
+      pair[frame.medium].accept(frame);
+  }
   private sync() {
+    for (const [peer, pair] of this.native) {
+      if (
+        this.reachable.includes(peer) &&
+        this.host.mediaEdge?.(peer) === pair.edge &&
+        !this.fallbackEdges.has(pair.edge)
+      )
+        continue;
+      pair.audio.close();
+      pair.video.close();
+      this.native.delete(peer);
+      this.changed();
+    }
+    for (const peer of this.reachable) {
+      const edge = this.host.mediaEdge?.(peer);
+      if (!edge?.supportsAdaptiveMedia || this.fallbackEdges.has(edge))
+        continue;
+      const make = (kind: RoomCallKind) =>
+        new NativeRoomCall({
+          edge,
+          kind,
+          offerer: this.host.signer.identity < peer,
+          envelopes: this.host.envelopes,
+          relayAddresses: this.host.relayAddresses!,
+          speech: () => this.native.get(peer)?.audio.sending ?? false,
+          speechImpaired: () => this.native.get(peer)?.audio.impaired ?? false,
+          changed: () => this.changed(),
+          fallback: () => this.fallback(edge, true),
+        });
+      const pair = this.native.get(peer) ?? {
+        edge,
+        audio: make("audio"),
+        video: make("video"),
+      };
+      this.native.set(peer, pair);
+      for (const kind of callKinds)
+        pair[kind].update(this.tracks.get(kind), this.receiving(kind, peer));
+    }
     for (const p of this.pairs.values())
-      if (!this.reachable.includes(p.peer)) this.drop(p);
+      if (!this.reachable.includes(p.peer) || this.native.has(p.peer))
+        this.drop(p);
     for (const peer of this.reachable)
       for (const kind of this.tracks.keys()) {
+        if (this.native.has(peer)) continue;
         const id = peer + "/" + kind;
         if (!this.pairs.has(id)) {
           const p: Pair = {
@@ -757,6 +869,11 @@ export class RoomCalls {
     if (this.closed) return;
     this.closed = true;
     this.pending.clear();
+    for (const pair of this.native.values()) {
+      pair.audio.close();
+      pair.video.close();
+    }
+    this.native.clear();
     this.voiceMeter?.close();
     this.voiceMeter = undefined;
     for (const t of this.tracks.values()) t.stop();

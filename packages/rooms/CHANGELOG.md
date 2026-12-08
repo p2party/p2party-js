@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/rooms` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.6]
+
+- Add opt-in Opus and VP8 calls with per-recipient encrypted frames and authenticated room signaling. Lower video quality under congestion, pause video to protect voice, and restore it automatically as the link recovers.
+
 ## [0.1.5]
 
 - A certified standby in a two-person room can take over promptly when the host closes its peer transport. A temporary network interruption keeps the longer recovery window.

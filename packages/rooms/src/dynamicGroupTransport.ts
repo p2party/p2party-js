@@ -1,3 +1,4 @@
+import { supportsNativeRoomMedia } from "./nativeRoomCall";
 import { randomBytes, sha512 } from "@p2party/crypto";
 import { pickForRoom } from "@p2party/net";
 import { AdmissionLanes } from "./admissionLanes";
@@ -334,6 +335,8 @@ type VerifyIntroducers = (
   signal: AbortSignal,
 ) => Promise<void>;
 export type DynamicGroupOptions = {
+  /** Opt into adaptive encrypted RTP with participating direct peers. Packet sizes and timing become visible. */
+  adaptiveMedia?: boolean;
   /** Volunteer to re-seal verified room attachment chunks to other original recipients. */
   fileSwarming?: boolean | (() => boolean);
   verifyIntroducers?: VerifyIntroducers;
@@ -1010,7 +1013,12 @@ export async function createDynamicGroup(
   let tipTimer: ReturnType<typeof setTimeout> | undefined;
   let epoch = new AbortController();
   const lifetime = new AbortController();
+  const adaptiveMedia =
+    options.adaptiveMedia === true && supportsNativeRoomMedia();
   const calls = new RoomCalls({
+    adaptiveMedia,
+    relayAddresses,
+    mediaEdge: (id) => (sendPath(id) === id ? edges.get(id) : undefined),
     signer,
     groupId,
     envelopes,
@@ -2527,6 +2535,7 @@ export async function createDynamicGroup(
         groupId,
         anchor,
         useStun: ice,
+        adaptiveMedia,
         lookupUrls: () => iceUrls(),
         scouted: () =>
           scouted && performance.now() - scouted.at < SCOUT_FRESH_MS
@@ -4549,6 +4558,18 @@ export async function createDynamicGroup(
   async function receive(edge: DynamicGroupLink, f: DynamicFrame) {
     if (closed || !edge.peer || edges.get(edge.peer.identity) !== edge) return;
     const from = edge.peer.identity;
+    if (f.kind === "room-media") {
+      if (
+        !leaveToken &&
+        localMember() &&
+        member(from) &&
+        sendPath(from) === from &&
+        edge.supportsAdaptiveMedia
+      )
+        calls.receiveNative(edge, f);
+      return;
+    }
+
     if (
       f.kind === "history-request" &&
       chain &&

@@ -93,6 +93,7 @@ type Runtime = {
   wasmBinary: ArrayBuffer;
   groupId: string;
   anchor: string;
+  adaptiveMedia?: boolean;
   useStun: boolean | "auto";
   /** The room's lookup servers, read each time this link builds a
    * connection: one that turns to a lookup after looking at its own
@@ -140,6 +141,14 @@ export class DynamicGroupLink {
   peerRoutes?: PeerRoomRecovery;
   private parkTimer?: ReturnType<typeof setTimeout>;
   supportsCalls = false;
+  supportsAdaptiveMedia = false;
+  mediaConfiguration(): RTCConfiguration {
+    return {
+      ...this.link.pc.getConfiguration(),
+      certificates: [this.runtime.certificate],
+      iceCandidatePoolSize: 0,
+    };
+  }
   private acceptsFiles = false;
   private acceptsTransferableInvites = false;
   private authenticating = false;
@@ -373,6 +382,7 @@ export class DynamicGroupLink {
         transferableInvitations: 1,
         roomReturn: 1,
         liveCalls: 1,
+        ...(this.runtime.adaptiveMedia && { encryptedRtp: 1 }),
         iceControl: 1,
         ...(this.callbacks.peerRoutes && { peerIce: 1 }),
       });
@@ -415,6 +425,8 @@ export class DynamicGroupLink {
       if (item.kind === "room-file-capability") {
         this.acceptsFiles = item.version === 1;
         this.supportsCalls = item.liveCalls === 1;
+        this.supportsAdaptiveMedia =
+          !!this.runtime.adaptiveMedia && item.encryptedRtp === 1;
         this.supportsRoomReturn = item.roomReturn === 1;
         if (item.peerIce === 1 && this.session && !this.peerRoutes)
           await this.callbacks

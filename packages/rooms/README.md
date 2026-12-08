@@ -101,6 +101,14 @@ Call these methods once the latest `onState` report says `canSend`. Register `on
 
 The application owns the invitation flow. `joinByLink` handles a private link, `enterThroughDoor` handles typed words and a PIN, and `GroupReload` handles a returning member's seat. Applications that need only a pairwise stream can use the transport-independent session package.
 
+## Adaptive encrypted calls
+
+Set `adaptiveMedia: true` in `createDynamicGroup` to enable encrypted RTP between direct room members who both support it. Each person activates voice and camera separately. A microphone-only call negotiates audio. Video negotiation begins when both people enable their cameras.
+
+The SDK uses each recipient’s existing room envelope to deliver a separate media key for each direction and capture. The key authenticates the negotiated description and capture generations. A worker encrypts each encoded frame with AES-256-GCM before WebRTC transports it. Opus carries voice and VP8 carries video. Show an incoming stream by assigning `stream.mediaStream` to the player’s `srcObject` when present. The padded call path supplies `stream.url`. Pass the current `stream.url` back to `setPlaying` for either path.
+
+Adaptive calls expose packet timing and sizes. The SDK keeps padded calls as its default and uses them with older peers, across member-forwarded routes, or when the adaptive path fails. Each recipient has independent video limits. Persistent congestion reduces resolution and frame rate. With speech active, it can also pause the camera, then probe for recovery. A receiving UI can show `stream.paused` during that interval.
+
 ## Connection status
 
 When a tab returns from the background, the room checks the existing peer connection. An unanswered check starts recovery. Members who can still reach one another keep sending. A web app can use the same receipt and queue controls during a phone’s network change.
@@ -120,8 +128,8 @@ The SDK reports connection steps and failures as codes. Use `problemOf(error)` t
 <script type="importmap">
   {
     "imports": {
-      "@p2party/rooms": "https://cdn.p2party.com/rooms@0.1.5/rooms.mjs",
-      "@p2party/rooms/words": "https://cdn.p2party.com/rooms@0.1.5/words.mjs",
+      "@p2party/rooms": "https://cdn.p2party.com/rooms@0.1.6/rooms.mjs",
+      "@p2party/rooms/words": "https://cdn.p2party.com/rooms@0.1.6/words.mjs",
       "@p2party/net": "https://cdn.p2party.com/net@0.1.1/net.mjs",
       "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
       "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.5/protocol.mjs",

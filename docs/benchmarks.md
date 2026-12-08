@@ -24,6 +24,14 @@ An earlier local run took 27.5 s to deliver the first chat message after the ori
 
 With the candidate website and public signaling operators, two Chromium host reloads took 2.24 s each to first delivery. With a Chromium guest, a desktop WebKit host took 2.48 s and a Firefox host took 3.43 s. Each host replied and each used one signaling knock and zero blind reservations. These are individual browser runs on one computer. The physical iPhone guest results above measure a different path.
 
+### Adaptive encrypted room calls
+
+Two Chromium profiles ran an authenticated room with real per-recipient envelopes and generated camera and microphone input. Encoded-frame worker timing paired the sender’s encryption and the recipient’s authenticated decryption by frame counter. Across 3,794 audio frames and 900 video frames, both media kinds took 0.3 ms at p95 and 0.4 ms at p99 combined. The measurement excludes key setup, worker dispatch, encoding, transport, playout and device latency. The application adds a 4-byte sequence and a 16-byte authentication tag per frame.
+
+Linux applied loss and rate limits to a shared virtual network. At 512 kbit/s with 2% random loss and 30 ± 8 ms delay per transit, camera-to-render age was 141 ms at p50 and 147 ms at p95. The receiver concealed 1.7% of audio samples. At 115 kbit/s with 5% loss and 45 ± 10 ms transit delay, video age reached 669 ms at p95 and the receiver concealed 12.0% of audio samples. After capacity returned, the final eight seconds contained 115 distinct camera timestamps and zero concealed samples. These are one-way synthetic media measurements. An actual camera or several simultaneous speakers can produce different results.
+
+The sender rendered a timestamp and a separate check value into the camera image. The receiver sampled the rendered video and accepted timestamps whose check value matched. In a separate device-local trial, a physical iPhone 15 Pro decoded 104 encrypted VP8 frames. Its paired sender and receiver transforms took 1 ms at p95 on Safari’s timer. That trial measured both worker directions on the same handset.
+
 ## Public package operations
 
 Node 26.14.0 on the same machine. Each operation runs five times to warm up, then one request at a time for the indicated number of samples. KEM timings exclude loading WASM and disposing of handles. Session handshake timings include both ends, memory queues and channel setup with existing identities. The session data test includes both encryption and decryption.

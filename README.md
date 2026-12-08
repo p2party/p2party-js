@@ -79,7 +79,8 @@ The [crypto guide](packages/crypto) runs the same exchange with HQC-5 and the ML
 
 | Package                           | Use it to                                                                 |
 | --------------------------------- | ------------------------------------------------------------------------- |
-| [rooms](packages/rooms)           | Create a room, admit members, send messages and transfer files.           |
+| [rooms](packages/rooms)           | Create a room, admit members, chat, call and transfer files.              |
+| [transfers](packages/transfers)   | Experiment with sender-offline pickup and partial storage by volunteers.  |
 | [session](packages/session)       | Authenticate two peers and encrypt messages over your own transport.      |
 | [crypto](packages/crypto)         | Sign, verify and use the SDK’s classical and post-quantum primitives.     |
 | [protocol](packages/protocol)     | Read the wire format and validate signed operator descriptors.            |
@@ -87,7 +88,7 @@ The [crypto guide](packages/crypto) runs the same exchange with HQC-5 and the ML
 | [rendezvous](packages/rendezvous) | Experiment with introductions through a pair of stores.                   |
 | [wallet](packages/wallet)         | Restore a testnet wallet, check its balance and prepare payment requests. |
 
-The browser packages ship ES modules and TypeScript declarations. The six communication packages also publish versioned modules on the CDN. The wallet ships JavaScript source and declarations through npm.
+The browser packages ship ES modules and TypeScript declarations. The seven communication packages also publish versioned modules on the CDN. The wallet ships JavaScript source and declarations through npm.
 
 <details>
 <summary>Browser example without a bundler</summary>

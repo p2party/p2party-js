@@ -16,6 +16,8 @@ Ten trials follow one discarded warm-up. Each trial admits a pair, sends its fir
 
 A separate 6 December production run on the preceding SDK measured three desktop-to-iPhone link joins in 5.4–7.0 s and two phone reloads in 0.8 and 1.3 s. Four words-and-PIN attempts failed before a lookup fix. The phone then joined by words in 2.9 and 3.5 s. These small samples illustrate the extra cost and failure modes of mobile networking. [Production field note](https://p2party.com/blog/what-one-computer-could-not-show-us/)
 
+On 8 December a production iPhone 15 Pro guest received the first chat message 3.086 s after reload and exchanged messages in both directions by 3.200 s. Returning from the background took 0.316 s to first delivery. During a separate call the participant switched from cellular to Wi-Fi and confirmed that incoming sound and video resumed automatically. The switch itself was untimed. [Field note](https://p2party.com/blog/a-room-call-from-cellular-to-wifi/)
+
 ## Public package operations
 
 Node 26.14.0 on the same machine. Each operation runs five times to warm up, then one request at a time for the indicated number of samples. KEM timings exclude loading WASM and disposing of handles. Session handshake timings include both ends, memory queues and channel setup with existing identities. The session data test includes both encryption and decryption.

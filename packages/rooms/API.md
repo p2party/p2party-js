@@ -136,6 +136,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`foundingDoor(founder: string, locatorCommitment: string, doorKey: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/rollingGroupMembership.ts#L158)
   The door a founder turns on at Create: epoch 1, by the founder.
 - [`freshGroupIdentity(wasmBinary: ArrayBuffer | Uint8Array<ArrayBufferLike>, selected?: IdentitySigningSuite | undefined)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/groupSigningIdentity.ts#L38) → `Promise<GroupIdentity>`
+- [`gatherLinkCandidates(pc: RTCPeerConnection, signal: AbortSignal, gatherMs?: number | undefined)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/volunteerChannels.ts#L240) → `Promise<void>`
 - [`genesisRecord(value: unknown)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/rollingGroupRecords.ts#L267) → `RollingGenesis`
 - [`grantFields(g: Omit<RollingGrant, "signature">)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/rollingGroupRecords.ts#L358) → `(string | number | string[])[]`
 - [`grantRecord(value: unknown)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/rollingGroupRecords.ts#L323) → `RollingGrant`
@@ -320,7 +321,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`readParts(f: DynamicFrame, limit: number)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/roomContent.ts#L351) → `SealedPart[]`
 - [`readRollingInvite(input: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/rollingGroupInvite.ts#L120) → `DynamicGroupInvite`
 - [`readRollingReply(input: string, invite: DynamicGroupInvite, now?: number)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/rollingGroupInvite.ts#L186) → `DynamicGroupAnswer`
-- [`readSdkMessage(session: P2PartySession, inbox: Inbox, signal: AbortSignal, frameLength: number)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/volunteerChannels.ts#L521) → `Promise<Uint8Array<ArrayBufferLike>>`
+- [`readSdkMessage(session: P2PartySession, inbox: Inbox, signal: AbortSignal, frameLength: number)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/volunteerChannels.ts#L533) → `Promise<Uint8Array<ArrayBufferLike>>`
 - [`readSignedLookup(value: unknown)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/roomLookupAuthority.ts#L22) → `SignedRoomLookup`
 - [`readSignedText(plain: Uint8Array<ArrayBufferLike>)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/groupEnvelopeSession.ts#L1043) → `unknown`
 - [`readVaultClaim(value: unknown, lifetime: VaultLifetime)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/groupReload.ts#L86) → `VaultClaim | undefined`
@@ -403,7 +404,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   What an added member signs to take its seat: the head that names it.
 - [`selectRoomLookup(policy: RoomLookupPolicy, cached: readonly LookupHint[], introductions: readonly LookupIntroducer[] | undefined, known?: readonly KnownOperator[], draw?: (length: number) => number, approved?: (hint: LookupHint) => boolean)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/roomLookup.ts#L404) → `LookupHint | undefined`
   Unknown ownership of a historical custom introduction fails closed. The directory authenticates keys and roles, not administrative independence.
-- [`sendSdkMessage(session: P2PartySession, link: Pick<VolunteerLink, "send">, bytes: Uint8Array<ArrayBufferLike>, check: () => void)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/volunteerChannels.ts#L507) → `Promise<void>`
+- [`sendSdkMessage(session: P2PartySession, link: Pick<VolunteerLink, "send">, bytes: Uint8Array<ArrayBufferLike>, check: () => void)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/volunteerChannels.ts#L519) → `Promise<void>`
 - [`serveKnock(knock: DoorKnock, socket: DoorSignaling, holding: DoorHolding)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/doorAdmission.ts#L1003) → `Promise<void>`
   Answer one knock as the door's holder. Never throws.
 - [`shareableLookups(hints: readonly LookupHint[])`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/roomLookup.ts#L368) → `LookupHint[]`
@@ -577,7 +578,6 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`DoorUnanswered`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/admissionLanes.ts#L14)
   The arrival was offered a link and gave no valid answer.
 - [`DynamicGroupLink`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/dynamicGroupLink.ts#L115)
-  - `mediaConfiguration()` → `RTCConfiguration`
   - `description(type: "answer" | "offer", gatherMs?: number | undefined)` → `Promise<VolunteerDescription>`
   - `onCandidate(listener: (candidate: string | null) => void)` → `void`
   - `addCandidate(candidate: string | null)` → `Promise<void>`
@@ -718,7 +718,8 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `arrived(from: string, n: string)` → `void`
   - `abandoned(from: string, n: string)` → `void`
   - `shown(from: string, n: string)` → `void`
-- [`VolunteerLink`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/volunteerChannels.ts#L240)
+- [`VolunteerLink`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.6/packages/rooms/src/volunteerChannels.ts#L270)
+  - `companion()` → `RTCPeerConnection`
   - `send(bytes: Uint8Array<ArrayBuffer>)` → `void`
   - `writable(bytes: number, signal: AbortSignal)` → `Promise<void>`
   - `local(type: "answer" | "offer", signal: AbortSignal, gatherMs?: number | undefined, restart?: boolean)` → `Promise<VolunteerDescription>`

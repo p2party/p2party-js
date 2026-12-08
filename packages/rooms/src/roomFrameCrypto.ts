@@ -1,4 +1,4 @@
-import { bytesEqual, joinBytes, sha512 } from "@p2party/crypto";
+import { bytesEqual, joinBytes, randomBytes, sha512 } from "@p2party/crypto";
 import { GROUP_ENVELOPE_CAPSULE_BYTES } from "./groupEnvelopeApi";
 import type { GroupEnvelopeSession } from "./groupEnvelopeSession";
 export type CallEnvelopes = () =>
@@ -14,7 +14,7 @@ export async function makeFrameKey(
 ) {
   const box = await (await session())?.sealFor(peer, signal);
   if (!box) throw Error("No room media prekey available.");
-  const raw = crypto.getRandomValues(new Uint8Array(32));
+  const raw = randomBytes(32);
   try {
     signal.throwIfAborted();
     const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, [

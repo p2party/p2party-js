@@ -9,7 +9,10 @@ import type { DynamicFrame } from "./dynamicGroupWire";
 import type { DynamicGroupLink } from "./dynamicGroupLink";
 import type { RoomCallKind } from "./roomCallMedia";
 import { RoomVideoQuality } from "./roomVideoQuality";
-import { certificateFingerprint } from "./volunteerChannels";
+import {
+  certificateFingerprint,
+  gatherLinkCandidates,
+} from "./volunteerChannels";
 import { VOLUNTEER_MAX_SDP } from "./volunteerLimits";
 
 export function supportsNativeRoomMedia() {
@@ -246,9 +249,7 @@ export class NativeRoomCall {
   private start() {
     if (this.pc || !this.track || !this.remoteOn) return;
     try {
-      const pc = (this.pc = new RTCPeerConnection(
-        this.host.edge.mediaConfiguration(),
-      ));
+      const pc = (this.pc = this.host.edge.link.companion());
       this.life = new AbortController();
       this.disconnectedSince = Date.now();
       pc.onconnectionstatechange = () => {
@@ -311,24 +312,11 @@ export class NativeRoomCall {
     );
     // Send the useful candidates already gathered in one record. A failed native path
     // returns both ends to the room transport, including its assisted routes.
-    if (!signal.aborted && pc.iceGatheringState !== "complete")
-      await new Promise<void>((done) => {
-        const finish = () => {
-          clearTimeout(timer);
-          pc.removeEventListener("icegatheringstatechange", check);
-          signal.removeEventListener("abort", finish);
-          done();
-        };
-        const check = () => {
-          if (pc.iceGatheringState === "complete") finish();
-        };
-        const timer = setTimeout(
-          finish,
-          this.host.edge.relayAllowed ? 2000 : 1000,
-        );
-        pc.addEventListener("icegatheringstatechange", check);
-        signal.addEventListener("abort", finish, { once: true });
-      });
+    await gatherLinkCandidates(
+      pc,
+      signal,
+      this.host.edge.relayAllowed ? 2000 : 1000,
+    );
     signal.throwIfAborted();
     const sdp = pc.localDescription!.sdp;
     const { key, wrapped } = await makeFrameKey(

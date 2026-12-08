@@ -142,13 +142,6 @@ export class DynamicGroupLink {
   private parkTimer?: ReturnType<typeof setTimeout>;
   supportsCalls = false;
   supportsAdaptiveMedia = false;
-  mediaConfiguration(): RTCConfiguration {
-    return {
-      ...this.link.pc.getConfiguration(),
-      certificates: [this.runtime.certificate],
-      iceCandidatePoolSize: 0,
-    };
-  }
   private acceptsFiles = false;
   private acceptsTransferableInvites = false;
   private authenticating = false;

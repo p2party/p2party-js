@@ -237,8 +237,40 @@ class BufferFull extends Error {
   }
 }
 
+export async function gatherLinkCandidates(
+  pc: RTCPeerConnection,
+  signal: AbortSignal,
+  gatherMs?: number,
+) {
+  // At an ICE restart some browsers still report the previous generation
+  // as complete when setLocalDescription resolves. Its candidates do not
+  // belong to the new offer. Wait for this description to gain candidates.
+  const complete = () =>
+    pc.iceGatheringState === "complete" &&
+    /^a=candidate:/m.test(pc.localDescription?.sdp ?? "");
+  if (gatherMs !== undefined && !complete()) {
+    const gathered = deferred<void>();
+    const done = () => {
+      if (complete()) gathered.resolve();
+    };
+    pc.addEventListener("icegatheringstatechange", done);
+    pc.addEventListener("icecandidate", done);
+    const timer = setTimeout(() => gathered.resolve(), gatherMs);
+    try {
+      done();
+      await until(gathered.promise, signal);
+    } finally {
+      clearTimeout(timer);
+      pc.removeEventListener("icegatheringstatechange", done);
+      pc.removeEventListener("icecandidate", done);
+    }
+  }
+}
+
 export class VolunteerLink {
   readonly pc: RTCPeerConnection;
+  /** Open a companion transport with this authenticated link’s exact ICE grant and certificate. */
+  readonly companion: () => RTCPeerConnection;
   readonly opened = deferred<void>();
   private channel?: RTCDataChannel;
   private closed = false;
@@ -264,14 +296,16 @@ export class VolunteerLink {
   constructor(options: LinkOptions) {
     this.allowRelay = options.allowRelay === true;
     const lookup = iceConfig(options.useStun ? (options.lookupUrls ?? []) : []);
-    this.pc = new RTCPeerConnection({
-      iceServers: [
-        ...(lookup.iceServers ?? []),
-        ...(options.relayServers ?? []),
-      ],
-      iceTransportPolicy: options.relayOnly ? "relay" : "all",
-      certificates: options.certificate ? [options.certificate] : undefined,
-    });
+    this.companion = () =>
+      new RTCPeerConnection({
+        iceServers: [
+          ...(lookup.iceServers ?? []),
+          ...(options.relayServers ?? []),
+        ],
+        iceTransportPolicy: options.relayOnly ? "relay" : "all",
+        certificates: options.certificate ? [options.certificate] : undefined,
+      });
+    this.pc = this.companion();
     const fail = (message: string, problem?: VolunteerProblem) => {
       if (!this.closed) options.onFailure(message, problem);
     };
@@ -414,29 +448,7 @@ export class VolunteerLink {
       signal,
     );
     await until(pc.setLocalDescription(description), signal);
-    // At an ICE restart some browsers still report the previous generation
-    // as complete when setLocalDescription resolves. Its candidates do not
-    // belong to the new offer. Wait for this description to gain candidates.
-    const complete = () =>
-      pc.iceGatheringState === "complete" &&
-      /^a=candidate:/m.test(pc.localDescription?.sdp ?? "");
-    if (gatherMs !== undefined && !complete()) {
-      const gathered = deferred<void>();
-      const done = () => {
-        if (complete()) gathered.resolve();
-      };
-      pc.addEventListener("icegatheringstatechange", done);
-      pc.addEventListener("icecandidate", done);
-      const timer = setTimeout(() => gathered.resolve(), gatherMs);
-      try {
-        done();
-        await until(gathered.promise, signal);
-      } finally {
-        clearTimeout(timer);
-        pc.removeEventListener("icegatheringstatechange", done);
-        pc.removeEventListener("icecandidate", done);
-      }
-    }
+    await gatherLinkCandidates(pc, signal, gatherMs);
     const result = { type, sdp: pc.localDescription?.sdp ?? "" };
     fingerprint(result, type);
     if (gatherMs !== undefined) {

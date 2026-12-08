@@ -1,6 +1,6 @@
 {
   "name": "@p2party/net",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Browser-to-browser connections for p2party: the signed operator directory, relay grants, admission work and the ICE policy",
   "keywords": [
     "webrtc",
@@ -36,7 +36,7 @@
   },
   "dependencies": {
     "@p2party/crypto": "0.1.4",
-    "@p2party/protocol": "0.1.4"
+    "@p2party/protocol": "0.1.5"
   },
   "files": [
     "lib/*.mjs",

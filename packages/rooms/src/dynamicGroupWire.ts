@@ -16,6 +16,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
  * bodies. Every other record is JSON. */
 export const BINARY_GROUP_KINDS: ReadonlySet<string> = new Set([
   "group-text",
+  "group-call",
   "group-file",
   "group-chunk",
   "group-advert",
@@ -87,6 +88,7 @@ export const GROUP_WINDOW = 8;
 /** Sealed content: each record fills whole cells, so its size is hidden. */
 export const CELL_GROUP_KINDS: ReadonlySet<string> = new Set([
   "group-text",
+  "group-call",
   "group-file",
   "group-chunk",
   "group-door",

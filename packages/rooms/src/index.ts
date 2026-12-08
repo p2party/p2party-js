@@ -74,6 +74,7 @@ export * from "./rollingGroupMembership";
 export * from "./rollingGroupProtocol";
 export * from "./rollingGroupRecords";
 export * from "./roomContent";
+export * from "./roomCalls";
 export * from "./roomEntry";
 export * from "./roomFiles";
 export * from "./roomLookup";

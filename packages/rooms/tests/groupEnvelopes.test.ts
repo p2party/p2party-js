@@ -170,6 +170,53 @@ const rejection = async (promise: Promise<unknown>): Promise<unknown> =>
   );
 
 describe("group envelopes", () => {
+  test("native and SDK X25519 peers can both send and open an encrypted message", async () => {
+    const native = await member("native", { precompute: false });
+    const legacy = await member("legacy", { precompute: false });
+    // Stock the modern peer's keys before making native X25519 unavailable.
+    await stock(native, legacy);
+    const generate = crypto.subtle.generateKey.bind(crypto.subtle);
+    const missing = spyOn(crypto.subtle, "generateKey").mockImplementation(((
+      algorithm: AlgorithmIdentifier,
+      extractable: boolean,
+      usages: KeyUsage[],
+    ) =>
+      (typeof algorithm === "string" ? algorithm : algorithm.name) === "X25519"
+        ? Promise.reject(new DOMException("Unavailable", "NotSupportedError"))
+        : generate(
+            algorithm,
+            extractable,
+            usages,
+          )) as typeof crypto.subtle.generateKey);
+    const id = messageId(1);
+    const payload = text.encode("hello from either implementation");
+    try {
+      await stock(legacy, native);
+      const sealed = await legacy.env.sealKey(id, [native.self]);
+      expect(missing).toHaveBeenCalled();
+      missing.mockRestore();
+      const opened = await native.env.openKey(
+        legacy.self,
+        id,
+        sealed.capsules.get(hex(native.self))!,
+      );
+      expect(await opened.open(0, await sealed.key.seal(0, payload))).toEqual(
+        payload,
+      );
+    } finally {
+      missing.mockRestore();
+    }
+    const sealed = await native.env.sealKey(id, [legacy.self]);
+    const opened = await legacy.env.openKey(
+      native.self,
+      id,
+      sealed.capsules.get(hex(legacy.self))!,
+    );
+    expect(await opened.open(0, await sealed.key.seal(0, payload))).toEqual(
+      payload,
+    );
+  }, 60_000);
+
   test("the session entry exports the specified surface", async () => {
     expect(envelopes.GROUP_ENVELOPE_SUITE).toBe(
       "x25519-mlkem1024-hqc5-v510-envelope-v1",

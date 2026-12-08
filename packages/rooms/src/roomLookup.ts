@@ -3,6 +3,7 @@ import { loadDirectory } from "@p2party/net";
 import { LOOKUP_DIRECTORY_KEY } from "./browserStorage";
 import type { ServerDescriptor } from "@p2party/protocol";
 import { operatorName, operatorOrigin } from "./roomOptions";
+import { verifyRoomSignatureInWasm } from "./ed25519Seed";
 import { roomPilot } from "./environment";
 import {
   introductionLookup,
@@ -166,6 +167,13 @@ export function readLookupHint(fields: unknown): LookupHint {
     throw Error("Invalid lookup origin, key or STUN address.");
   return { origin, name, key, url };
 }
+/** Fetch signed directory entries with the same Ed25519 support as room admission. */
+export function loadRoomDirectory(
+  origins: readonly string[],
+  signal: AbortSignal,
+) {
+  return loadDirectory(origins, signal, verifyRoomSignatureInWasm);
+}
 export async function verifyLookupDirectory(
   documents: readonly DirectoryDocument[],
   now = Date.now(),
@@ -175,7 +183,12 @@ export async function verifyLookupDirectory(
     documents
       .slice(0, 32)
       .map(({ origin, descriptor }) =>
-        readServerDescriptor(descriptor, origin, now),
+        readServerDescriptor(
+          descriptor,
+          origin,
+          now,
+          verifyRoomSignatureInWasm,
+        ),
       ),
   );
   return entries.filter(
@@ -224,7 +237,7 @@ export function cacheCheckedOperators(entries: readonly ServerDescriptor[]) {
 export async function checkLookupOrigin(origin: string, signal: AbortSignal) {
   if (!operatorOrigin(origin))
     throw Error("Enter an HTTPS origin for the lookup operator.");
-  const [descriptor] = await loadDirectory([origin], signal);
+  const [descriptor] = await loadRoomDirectory([origin], signal);
   if (!descriptor?.roles.lookup)
     throw Error("The signed directory entry has no current lookup role.");
   cacheCheckedOperators([descriptor]);
@@ -344,7 +357,7 @@ export async function confirmedIntroductionUrls(
   );
   const known = cached && introducedLookupUrls(preview, cached);
   if (known?.length) return known;
-  const [entry] = await loadDirectory([preview.origin], signal);
+  const [entry] = await loadRoomDirectory([preview.origin], signal);
   if (!entry) return [];
   const urls = introducedLookupUrls(preview, entry);
   if (urls.length) cacheCheckedOperators([entry]);

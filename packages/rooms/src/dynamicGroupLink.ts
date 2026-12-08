@@ -139,6 +139,7 @@ export class DynamicGroupLink {
   private iceControl?: RoomIceRestart;
   peerRoutes?: PeerRoomRecovery;
   private parkTimer?: ReturnType<typeof setTimeout>;
+  supportsCalls = false;
   private acceptsFiles = false;
   private acceptsTransferableInvites = false;
   private authenticating = false;
@@ -371,6 +372,7 @@ export class DynamicGroupLink {
         version: 1,
         transferableInvitations: 1,
         roomReturn: 1,
+        liveCalls: 1,
         iceControl: 1,
         ...(this.callbacks.peerRoutes && { peerIce: 1 }),
       });
@@ -412,6 +414,7 @@ export class DynamicGroupLink {
       const item = decodeGroupFrame(assembled);
       if (item.kind === "room-file-capability") {
         this.acceptsFiles = item.version === 1;
+        this.supportsCalls = item.liveCalls === 1;
         this.supportsRoomReturn = item.roomReturn === 1;
         if (item.peerIce === 1 && this.session && !this.peerRoutes)
           await this.callbacks
@@ -450,6 +453,8 @@ export class DynamicGroupLink {
   async send(frame: DynamicFrame) {
     if (!this.ready || this.pending >= 64)
       throw new Error("This peer is unavailable or busy.");
+    if (frame.kind === "group-call" && !this.supportsCalls)
+      throw Error("This member has no live call support.");
     if (frame.kind === "group-file" && !this.acceptsFiles)
       throw Error("A member must update their room before receiving files.");
     const bytes = encodeGroupFrame(frame);

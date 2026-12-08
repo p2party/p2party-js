@@ -183,7 +183,8 @@ async function readProof(
       )
         throw Error("Not the next piece of the proof.");
       parts.push(Uint8Array.from(message.subarray(2)));
-      if (parts.length === pieces) return await new Blob(parts).bytes();
+      if (parts.length === pieces)
+        return new Uint8Array(await new Blob(parts).arrayBuffer());
     }
   } catch (cause) {
     signal.throwIfAborted();

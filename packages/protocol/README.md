@@ -63,7 +63,7 @@ Base64url’s optional `=` suffix and encrypted payload padding are separate mec
 <script type="importmap">
   {
     "imports": {
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.4/protocol.mjs"
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.5/protocol.mjs"
     }
   }
 </script>

@@ -74,6 +74,7 @@ export const LAYERS = {
   net: ["crypto", "protocol", "session"],
   rendezvous: ["crypto", "protocol", "session", "net"],
   rooms: ["crypto", "protocol", "session", "net"],
+  transfers: ["crypto", "protocol", "net", "rooms"],
   wallet: [],
 };
 

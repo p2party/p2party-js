@@ -1,3 +1,11 @@
+import {
+  ed25519PrivateKey,
+  publicSigningBytes,
+  roomSign,
+  roomVerify,
+  signingSeed,
+  type RoomPrivateSigningKey,
+} from "./ed25519Seed";
 /**
  * Signaling protocol 8: the words-and-PIN door of a one room, as
  * p2party-server implements it (src/door/protocol.ts).
@@ -57,56 +65,53 @@ const isKnockId = (value: unknown): value is string =>
 /** An Ed25519 key pair held as WebCrypto keys, with its raw public key. */
 export type DoorSigningKey = {
   publicKey: Uint8Array<ArrayBuffer>;
-  privateKey: CryptoKey;
+  privateKey: RoomPrivateSigningKey;
 };
 
 /** A fresh Ed25519 key, for a socket's login or for a door. */
 export async function newDoorSigningKey(): Promise<DoorSigningKey> {
-  const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
-    "sign",
-    "verify",
-  ])) as CryptoKeyPair;
-  return {
-    publicKey: new Uint8Array(
-      await crypto.subtle.exportKey("raw", pair.publicKey),
-    ),
-    privateKey: pair.privateKey,
-  };
+  const seed = randomBytes(32);
+  try {
+    const privateKey = await ed25519PrivateKey(seed, true);
+    return {
+      privateKey,
+      publicKey: Uint8Array.from(await publicSigningBytes(privateKey)),
+    };
+  } finally {
+    seed.fill(0);
+  }
 }
 
 /** The door key's secret as it travels to an eligible holder: its JWK seed. */
 export async function exportDoorKey(key: DoorSigningKey): Promise<string> {
-  const jwk = await crypto.subtle.exportKey("jwk", key.privateKey);
-  if (typeof jwk.d !== "string") throw Error("The door key is not exportable.");
-  return jwk.d;
+  return signingSeed(key.privateKey);
 }
 export async function importDoorKey(
   publicKey: string,
   seed: string,
 ): Promise<DoorSigningKey> {
   const raw = fromBase64Url(publicKey);
-  if (raw.length !== 32 || fromBase64Url(seed).length !== 32)
-    throw Error("Invalid door key.");
-  const privateKey = await crypto.subtle.importKey(
-    "jwk",
-    { kty: "OKP", crv: "Ed25519", x: publicKey, d: seed, ext: true },
-    { name: "Ed25519" },
-    true,
-    ["sign"],
-  );
-  return { publicKey: raw, privateKey };
+  const secret = fromBase64Url(seed);
+  try {
+    if (raw.length !== 32 || secret.length !== 32)
+      throw Error("Invalid door key.");
+    const privateKey = await ed25519PrivateKey(secret, true);
+    if (
+      !(await publicSigningBytes(privateKey)).every(
+        (byte, i) => byte === raw[i],
+      )
+    )
+      throw Error("Invalid door key.");
+    return { publicKey: raw, privateKey };
+  } finally {
+    secret.fill(0);
+  }
 }
 export async function signDoor(
   key: DoorSigningKey,
   message: Uint8Array,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  return new Uint8Array(
-    await crypto.subtle.sign(
-      { name: "Ed25519" },
-      key.privateKey,
-      Uint8Array.from(message),
-    ),
-  );
+  return roomSign(key.privateKey, message);
 }
 export async function verifyDoor(
   publicKey: string,
@@ -114,19 +119,7 @@ export async function verifyDoor(
   signature: Uint8Array,
 ): Promise<boolean> {
   try {
-    const key = await crypto.subtle.importKey(
-      "raw",
-      fromBase64Url(publicKey),
-      { name: "Ed25519" },
-      false,
-      ["verify"],
-    );
-    return await crypto.subtle.verify(
-      { name: "Ed25519" },
-      key,
-      Uint8Array.from(signature),
-      Uint8Array.from(message),
-    );
+    return await roomVerify(fromBase64Url(publicKey), signature, message);
   } catch {
     return false;
   }
@@ -436,12 +429,7 @@ export class DoorSignaling {
             );
             return;
           }
-          void crypto.subtle
-            .sign(
-              { name: "Ed25519" },
-              this.login.privateKey,
-              loginProofBytes(this.host, frame.challenge),
-            )
+          void signDoor(this.login, loginProofBytes(this.host, frame.challenge))
             .then((signature) =>
               this.send({
                 type: "challenge",
@@ -685,14 +673,7 @@ export class DoorSignaling {
         };
       },
       current: () => this.isOpen,
-      sign: async (message) =>
-        new Uint8Array(
-          await crypto.subtle.sign(
-            { name: "Ed25519" },
-            this.login.privateKey,
-            message,
-          ),
-        ).toHex(),
+      sign: async (message) => (await signDoor(this.login, message)).toHex(),
     });
   }
   onKnock(handler: (knock: DoorKnock) => void) {

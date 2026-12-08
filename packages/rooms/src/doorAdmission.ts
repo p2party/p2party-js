@@ -22,7 +22,7 @@
  * `from = SHA-512(knockId)`: the holder relays them but cannot read them
  * (R2).
  */
-import { randomBytes, sha512 } from "@p2party/crypto";
+import { joinBytes, randomBytes, sha512 } from "@p2party/crypto";
 import { pickForRoom } from "@p2party/net";
 import { admissionCharged, DoorUnanswered } from "./admissionLanes";
 import type { ServerDescriptor } from "@p2party/protocol";
@@ -202,7 +202,7 @@ const helloBytes = (
   door: DoorRecord,
   invite: Pick<DynamicGroupInvite, "anchor" | "head" | "coordinator">,
 ) =>
-  new Blob([
+  joinBytes(
     binding,
     exchangeMessage([
       "p2party/door-hello/v4",
@@ -215,7 +215,7 @@ const helloBytes = (
       door.doorKey,
       door.by,
     ]),
-  ]).bytes();
+  );
 export async function signHello(
   channel: DoorChannel,
   door: DoorRecord,
@@ -226,7 +226,7 @@ export async function signHello(
     t: "hello",
     door,
     sig: (
-      await signDoor(doorKey, await helloBytes(channel.binding, door, invite))
+      await signDoor(doorKey, helloBytes(channel.binding, door, invite))
     ).toBase64(BASE64URL),
   };
 }
@@ -264,7 +264,7 @@ export async function readHello(
     door.locatorCommitment !== locatorCommitment ||
     !(await verifyDoor(
       door.doorKey!,
-      await helloBytes(channel.binding, door, invite),
+      helloBytes(channel.binding, door, invite),
       fromBase64Url(record.sig),
     ))
   )

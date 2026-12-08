@@ -200,6 +200,17 @@ type LaneSession = Parameters<typeof ControlLane.create>[0];
 // @ts-expect-error exportSecret is a method of the session
 export const notALaneSession: LaneSession = { exportSecret: 42 };
 `,
+  transfers: `import { VERSION, upload, pickup, type Transport } from "@p2party/transfers";
+import { readFragment, PIECE_BYTES, type Invitation } from "@p2party/transfers/wire";
+import { privateTransport, type Route } from "@p2party/transfers/routing";
+export const version: string = VERSION;
+export const pieceBytes: number = PIECE_BYTES;
+export const read: (fragment: string) => Invitation = readFragment;
+export const connect: (routes: Route[]) => Transport = privateTransport;
+export const actions = [upload, pickup] as const;
+// @ts-expect-error a transport takes a Request
+export const invalidTransport: Transport = (value: string) => Promise.resolve(new Response(value));
+`,
   wallet: `import { VERSION } from "@p2party/wallet";
 import {
   WalletError,
@@ -306,6 +317,7 @@ export const wrongs = {
   net: `import type { IceObservation } from "@p2party/net";\nexport const notAnObservation: IceObservation = 42;\n`,
   rendezvous: `import type { StoreDescriptorV1 } from "@p2party/rendezvous";\nexport const notADescriptor: StoreDescriptorV1 = 42;\n`,
   rooms: `import type { DynamicGroupState } from "@p2party/rooms";\nexport const notAState: DynamicGroupState = 42;\n`,
+  transfers: `import type { Invitation } from "@p2party/transfers/wire";\nexport const notAnInvite: Invitation = 42;\n`,
   wallet: `import type { Snapshot } from "@p2party/wallet/snapshot";\nexport const notASnapshot: Snapshot = 42;\n`,
 };
 
@@ -370,6 +382,11 @@ export const publicNames = {
       "purge",
     ],
     "./words": ["suggestRoomWords"],
+  },
+  transfers: {
+    ".": ["VERSION", "upload", "pickup", "cachePieces", "swarmIntroductions"],
+    "./wire": ["readFragment", "fragment", "PIECE_BYTES"],
+    "./routing": ["privateTransport", "idleCover", "mintTicket"],
   },
   wallet: {
     ".": ["VERSION"],

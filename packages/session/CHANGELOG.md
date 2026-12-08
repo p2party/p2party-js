@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/session` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1]
+
+- Update the exact protocol dependency to 0.1.5.
+
 ## [0.1.0]
 
 The first release as a package of its own. Nothing on the wire or in storage changes against `p2party` 0.24.1: an identity stored by 0.24.1 opens as it was.

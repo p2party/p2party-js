@@ -131,7 +131,9 @@ class DoorPipe {
     }
     return {
       kind,
-      bytes: await new Blob(parts as Uint8Array<ArrayBuffer>[]).bytes(),
+      bytes: new Uint8Array(
+        await new Blob(parts as Uint8Array<ArrayBuffer>[]).arrayBuffer(),
+      ),
     };
   }
 }

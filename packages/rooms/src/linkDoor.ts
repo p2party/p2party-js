@@ -23,7 +23,7 @@ import {
   type OneRoomDoorKeys,
 } from "./oneRoomKeys";
 import { blindSecretBytes } from "./blindChatInvite";
-import { ed25519PrivateKey } from "./ed25519Seed";
+import { ed25519PrivateKey, publicSigningBytes } from "./ed25519Seed";
 import { type DoorSigningKey } from "./doorSignaling";
 import { hostedStores } from "./hostedBlindChat";
 import {
@@ -31,7 +31,6 @@ import {
   doorRecord,
   type DoorRecord,
 } from "./rollingGroupRecords";
-import { fromBase64Url } from "@p2party/protocol";
 
 /** What a door session needs of a door, wherever it comes from: typed
  * words (Argon2id, then HKDF) or a link's secret (HKDF alone). */
@@ -91,13 +90,13 @@ export async function deriveLinkDoor(
       derive("door-key"),
     ]);
     const privateKey = await ed25519PrivateKey(seed, true);
-    const { x } = await crypto.subtle.exportKey("jwk", privateKey);
-    if (typeof x !== "string") throw Error("The door key has no public key.");
+    const publicKey = Uint8Array.from(await publicSigningBytes(privateKey));
+    const x = publicKey.toBase64({ alphabet: "base64url", omitPadding: true });
     const locator = await oneRoomLocator(capability);
     const locatorCommitment = await oneRoomLocatorCommitment(locator);
     return {
       keys: { pin: Uint8Array.from(pin), locator, locatorCommitment },
-      doorKey: { publicKey: fromBase64Url(x), privateKey },
+      doorKey: { publicKey, privateKey },
       record: linkDoorRecord(locatorCommitment, x, issuer),
     };
   } finally {

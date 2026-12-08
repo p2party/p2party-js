@@ -18,6 +18,7 @@
  * carries the author's signature: the path a later swarm needs, where a
  * member that holds chunk i re-seals it for another recipient.
  */
+import { memberDigest } from "./groupEnvelopeSession";
 import { sha512 } from "@p2party/crypto";
 import type { FileProgress } from "@p2party/session";
 import type { GroupContentKey } from "./groupEnvelopeApi";
@@ -104,6 +105,8 @@ const tokenData = (kind: string, envelope: string, value: unknown) =>
 // ---------------------------------------------------------------- sender
 
 export type FileSenderHost = {
+  /** Enable cooperation among the original recipients of this send. */
+  swarm?: boolean;
   self: string;
   /** Seal a fresh content key for one recipient alone. */
   sealFor(
@@ -159,6 +162,8 @@ export class FileSender {
   private readonly peers = new Map<string, Outgoing>();
   private readonly done: Set<string>;
   private kick?: () => void;
+  private swarmDigests?: Promise<string[]>;
+  private readonly deferredSince = new Map<number, number>();
   constructor(
     private readonly host: FileSenderHost,
     readonly manifest: FileManifest,
@@ -251,6 +256,14 @@ export class FileSender {
   private async step(id: string, signal: AbortSignal) {
     const p = this.peer(id);
     const now = Date.now();
+    const cohort =
+      this.host.swarm && this.audience.length >= 2 && this.audience.length <= 8;
+    if (cohort)
+      this.swarmDigests ??= Promise.all(
+        this.audience.map(
+          async (peer) => (await memberDigest(this.manifest.anchor, peer)).hex,
+        ),
+      );
     if (!p.key) {
       const sealed = await this.host.sealFor(id, signal);
       if (!sealed) return false;
@@ -266,7 +279,13 @@ export class FileSender {
         capsule: sealed.capsule,
         body: await sealed.key.seal(
           0,
-          utf8.encode(JSON.stringify(this.manifest)),
+          utf8.encode(
+            JSON.stringify(
+              this.swarmDigests
+                ? { ...this.manifest, swarm: await this.swarmDigests }
+                : this.manifest,
+            ),
+          ),
         ),
       };
       p.manifestAt = 0;
@@ -298,6 +317,23 @@ export class FileSender {
     ) {
       const index = p.again.length ? p.again.pop()! : p.missing[p.next++];
       if (p.acked.has(index) || p.inflight.has(index)) continue;
+      // Each stripe initially goes to one audience member. A missing helper costs
+      // at most one retry interval before the author sends this reader its own copy.
+      const owner = this.audience[index % this.audience.length];
+      if (
+        cohort &&
+        owner !== id &&
+        this.host.member(owner) &&
+        this.host.reachable(owner)
+      ) {
+        const first = this.deferredSince.get(index) ?? now;
+        if (!this.deferredSince.has(index))
+          this.deferredSince.set(index, first);
+        if (now - first < CHUNK_RETRY_MS) {
+          p.inflight.set(index, first);
+          continue;
+        }
+      }
       const start = index * this.manifest.chunk;
       const chunk = new Uint8Array(
         await this.source
@@ -401,6 +437,96 @@ export class FileSender {
     for (const p of this.peers.values()) p.key?.wipe();
     this.peers.clear();
     this.wakeUp();
+  }
+}
+
+/** Verified room pieces are re-sealed under a dedicated key for each authorized reader. */
+export class RoomFileSeeds {
+  private readonly keys = new Map<
+    string,
+    {
+      to: string;
+      used: number;
+      sealed: NonNullable<Awaited<ReturnType<FileSenderHost["sealFor"]>>>;
+    }
+  >();
+  async send(
+    manifest: FileManifest,
+    to: string,
+    index: number,
+    packed: Uint8Array,
+    signal: AbortSignal,
+    host: Pick<FileSenderHost, "sealFor" | "sendSealed">,
+    authorized: () => boolean,
+  ) {
+    if (!authorized()) return;
+    const id = JSON.stringify([
+      manifest.author,
+      manifest.file,
+      manifest.root,
+      to,
+    ]);
+    let state = this.keys.get(id);
+    if (!state) {
+      if (this.keys.size >= 32) {
+        const [name, old] = [...this.keys].reduce((a, b) =>
+          a[1].used < b[1].used ? a : b,
+        );
+        old.sealed.key.wipe();
+        this.keys.delete(name);
+      }
+      const sealed = await host.sealFor(to, signal);
+      if (!sealed) return;
+      if (signal.aborted || !authorized()) {
+        sealed.key.wipe();
+        return;
+      }
+      state = { to, used: Date.now(), sealed };
+      this.keys.set(id, state);
+      try {
+        await host.sendSealed(
+          to,
+          { kind: "group-file", index: 0 },
+          {
+            to: sealed.digest,
+            envelope: sealed.envelope,
+            capsule: sealed.capsule,
+            body: await sealed.key.seal(
+              0,
+              utf8.encode(JSON.stringify(manifest)),
+            ),
+          },
+        );
+      } catch (e) {
+        this.forget(to, sealed.envelope);
+        throw e;
+      }
+    }
+    const { sealed } = state;
+    state.used = Date.now();
+    const body = await sealed.key.seal(index + 1, packed);
+    if (!signal.aborted && authorized())
+      await host.sendSealed(
+        to,
+        { kind: "group-chunk", index: index + 1 },
+        {
+          to: sealed.digest,
+          envelope: sealed.envelope,
+          capsule: new Uint8Array(0),
+          body,
+        },
+      );
+  }
+  forget(to: string, envelope?: string) {
+    for (const [id, s] of this.keys)
+      if (s.to === to && (!envelope || s.sealed.envelope === envelope)) {
+        s.sealed.key.wipe();
+        this.keys.delete(id);
+      }
+  }
+  close() {
+    for (const s of this.keys.values()) s.sealed.key.wipe();
+    this.keys.clear();
   }
 }
 
@@ -620,6 +746,13 @@ export type FileReceiverHost = {
     to: string,
     frame: Record<string, unknown> & { kind: string },
   ): Promise<void>;
+  /** Re-seal an author-verified piece for the other originally addressed members. */
+  forward?(
+    manifest: FileManifest,
+    targets: readonly string[],
+    index: number,
+    packed: Uint8Array,
+  ): Promise<void>;
   /** The author is a member of the roster the manifest names. */
   authorOf(manifest: FileManifest): Promise<boolean>;
   /**
@@ -676,6 +809,7 @@ export class FileReceiver {
       sealer: string;
       envelope: string;
       pending: number[];
+      cohort?: string[];
     }
   >();
   private readonly writing = new Map<string, Promise<unknown>>();
@@ -765,10 +899,13 @@ export class FileReceiver {
     key: GroupContentKey,
     plain: Uint8Array,
   ) {
-    const manifest = await verifyFileManifest(
-      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain)),
-      this.host.anchor(),
+    const decoded = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(plain),
     );
+    // The hint belongs only to the envelope delivered by the authenticated author.
+    // Forwarded manifests carry only the signed fields.
+    const { swarm, ...signed } = decoded;
+    const manifest = await verifyFileManifest(signed, this.host.anchor());
     if (!(await this.host.authorOf(manifest)))
       throw Error("The file's author is not in its room.");
     const storeId = await fileStoreId(manifest.author, manifest.file);
@@ -784,6 +921,15 @@ export class FileReceiver {
       sealer,
       envelope,
       pending: [],
+      ...(this.host.forward &&
+        sealer === manifest.author &&
+        Array.isArray(swarm) &&
+        swarm.length >= 2 &&
+        swarm.length <= 8 &&
+        new Set(swarm).size === swarm.length &&
+        swarm.every(
+          (x) => typeof x === "string" && /^[0-9a-f]{128}$/.test(x),
+        ) && { cohort: swarm }),
     });
     if (entry.complete && entry.receipt) {
       this.files.delete(storeId);
@@ -833,6 +979,39 @@ export class FileReceiver {
       let filled = false;
       if (!held(entry.have, index)) {
         await entry.store.put(index, chunk);
+        if (
+          slot.cohort &&
+          this.host.forward &&
+          slot.cohort[index % slot.cohort.length] ===
+            (await memberDigest(entry.manifest.anchor, this.host.self)).hex
+        ) {
+          await this.host
+            .forward(entry.manifest, slot.cohort, index, plain)
+            .catch(() => {});
+        }
+        // Tell the author's independent per-recipient window about a verified
+        // seed delivery; otherwise it would resend the same chunk on timeout.
+        if (sealer !== entry.manifest.author) {
+          const authorKey = [...this.keys.values()].find(
+            (k) => k.file === slot.file && k.sealer === entry.manifest.author,
+          );
+          if (authorKey) {
+            const got = [[index, index + 1]],
+              envelope = authorKey.envelope;
+            await this.host
+              .send(entry.manifest.author, {
+                kind: "group-file-ack",
+                from: this.host.self,
+                to: entry.manifest.author,
+                envelope,
+                got,
+                token: (
+                  await authorKey.key.receipt(tokenData("ack", envelope, got))
+                ).toHex(),
+              })
+              .catch(() => {});
+          }
+        }
         entry.have[index >> 3] |= 1 << (index & 7);
         entry.count++;
         const from = entry.prefix;

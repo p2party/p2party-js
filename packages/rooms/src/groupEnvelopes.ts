@@ -1,5 +1,7 @@
 import {
   AsyncMutex,
+  x25519Dh,
+  x25519Keypair,
   acquireMessageHqc,
   hkdfSha512Expand,
   hkdfSha512Extract,
@@ -270,9 +272,11 @@ const contentKey = async (
 
 const x25519 = { name: "X25519" } as const;
 const x25519Agree = async (
-  secret: CryptoKey,
+  secret: CryptoKey | Uint8Array,
   publicKey: Uint8Array,
+  module: LibCrypto,
 ): Promise<Uint8Array> => {
+  if (secret instanceof Uint8Array) return x25519Dh(secret, publicKey, module);
   const peer = await crypto.subtle.importKey(
     "raw",
     Uint8Array.from(publicKey),
@@ -291,26 +295,35 @@ const x25519Agree = async (
   if (!shared.some(Boolean)) throw new Error("Invalid X25519 public key");
   return shared;
 };
-const x25519Pair = async (): Promise<{
-  secret: CryptoKey;
+const x25519Pair = async (
+  module: LibCrypto,
+): Promise<{
+  secret: CryptoKey | Uint8Array;
   publicKey: Uint8Array;
 }> => {
-  const pair = (await crypto.subtle.generateKey(x25519, false, [
-    "deriveBits",
-  ])) as CryptoKeyPair;
-  return {
-    secret: pair.privateKey,
-    publicKey: new Uint8Array(
-      await crypto.subtle.exportKey("raw", pair.publicKey),
-    ),
-  };
+  try {
+    const pair = (await crypto.subtle.generateKey(x25519, false, [
+      "deriveBits",
+    ])) as CryptoKeyPair;
+    return {
+      secret: pair.privateKey,
+      publicKey: new Uint8Array(
+        await crypto.subtle.exportKey("raw", pair.publicKey),
+      ),
+    };
+  } catch (cause) {
+    if (!(cause instanceof DOMException) || cause.name !== "NotSupportedError")
+      throw cause;
+    const { publicKey, secretKey } = x25519Keypair(module);
+    return { publicKey, secret: secretKey };
+  }
 };
 
 interface OwnPrekey {
   readonly id: bigint;
   /** The generation this prekey was advertised under. */
   readonly generation: Uint8Array;
-  x25519: CryptoKey | null;
+  x25519: CryptoKey | Uint8Array | null;
   readonly pairs: MlKemKeyPair[];
   /** x25519 ‖ ML-KEM-1024 ‖ HQC-5 public keys, as advertised. */
   publicKeys: Uint8Array;
@@ -481,6 +494,7 @@ export async function openGroupEnvelopes(
   };
   const wipeOwn = (prekey: OwnPrekey): void => {
     for (const pair of prekey.pairs) pair.destroy();
+    if (prekey.x25519 instanceof Uint8Array) prekey.x25519.fill(0);
     prekey.x25519 = null;
   };
   const wakeAll = (): void => {
@@ -565,13 +579,14 @@ export async function openGroupEnvelopes(
 
   /** The message-independent half of a capsule: every shared secret. */
   const encapsulate = async (publicKeys: Uint8Array): Promise<Encapsulated> => {
-    const ephemeral = await x25519Pair();
+    const ephemeral = await x25519Pair(module);
     let x25519Secret: Uint8Array | undefined;
     const encapsulations: MlKemEncapsulation[] = [];
     try {
       x25519Secret = await x25519Agree(
         ephemeral.secret,
         publicKeys.subarray(0, X25519_BYTES),
+        module,
       );
       let offset = X25519_BYTES;
       for (const [index, kem] of kems.entries()) {
@@ -593,6 +608,8 @@ export async function openGroupEnvelopes(
       x25519Secret?.fill(0);
       for (const encapsulation of encapsulations) encapsulation.destroy();
       throw error;
+    } finally {
+      if (ephemeral.secret instanceof Uint8Array) ephemeral.secret.fill(0);
     }
   };
 
@@ -710,7 +727,7 @@ export async function openGroupEnvelopes(
         const fresh: OwnPrekey[] = [];
         try {
           for (let i = 0; i < count; i++) {
-            const x = await x25519Pair();
+            const x = await x25519Pair(module);
             const prekey: OwnPrekey = {
               id: ++nextId,
               generation: batch,
@@ -966,6 +983,7 @@ export async function openGroupEnvelopes(
               await x25519Agree(
                 prekey.x25519,
                 ciphertexts.subarray(0, X25519_BYTES),
+                module,
               ),
             );
             let offset = X25519_BYTES;

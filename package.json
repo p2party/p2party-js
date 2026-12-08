@@ -34,6 +34,7 @@
     "packages/net",
     "packages/rendezvous",
     "packages/rooms",
+    "packages/transfers",
     "packages/wallet"
   ],
   "scripts": {

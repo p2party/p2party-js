@@ -1,6 +1,6 @@
 {
   "name": "@p2party/rendezvous",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Blind rendezvous for p2party: two browsers meet through stores that do not learn who meets whom",
   "keywords": [
     "rendezvous",
@@ -36,9 +36,9 @@
   },
   "dependencies": {
     "@p2party/crypto": "0.1.4",
-    "@p2party/protocol": "0.1.4",
-    "@p2party/session": "0.1.0",
-    "@p2party/net": "0.1.0"
+    "@p2party/protocol": "0.1.5",
+    "@p2party/session": "0.1.1",
+    "@p2party/net": "0.1.1"
   },
   "files": [
     "lib/*.mjs",

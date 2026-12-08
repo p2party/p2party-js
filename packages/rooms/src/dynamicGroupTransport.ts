@@ -68,10 +68,12 @@ import {
   type FileManifest,
   type SealedPart,
 } from "./roomContent";
+import { RoomCalls } from "./roomCalls";
 import {
   cleanRoomFiles,
   dropRoomFiles,
   FileReceiver,
+  RoomFileSeeds,
   FileSender,
 } from "./roomFiles";
 import {
@@ -332,6 +334,8 @@ type VerifyIntroducers = (
   signal: AbortSignal,
 ) => Promise<void>;
 export type DynamicGroupOptions = {
+  /** Volunteer to re-seal verified room attachment chunks to other original recipients. */
+  fileSwarming?: boolean | (() => boolean);
   verifyIntroducers?: VerifyIntroducers;
   lookupPolicy?: RoomLookupPolicy;
   carriedLookupPolicy?: RoomLookupPolicy;
@@ -453,6 +457,7 @@ function readRecoveryContact(
   };
 }
 export type DynamicGroup = {
+  readonly calls: RoomCalls;
   verifyIntroducers?: VerifyIntroducers;
   contact: RollingMember;
   lookupAfterIntroduction(
@@ -815,20 +820,34 @@ export async function createDynamicGroup(
       if (!closed && !leaveToken && (!online(id) || interrupted.has(id)))
         void saved.peerRoutes?.search(lookup, allowRelay).catch(() => {});
     };
-    peerSearchUntil = Date.now() + 4500;
+    // A closed transport can only be rescued by another room or tab.
+    // Give those local carriers first turn, then let the existing consented
+    // operator return proceed while the peer search remains available.
+    const pc = saved.link.pc;
+    const transportLost =
+      pc.connectionState === "closed" ||
+      pc.connectionState === "failed" ||
+      pc.iceConnectionState === "failed" ||
+      pc.iceConnectionState === "closed";
+    // The lower identity offers first. Offsets are measured from the break.
+    const [first, lookup, relay] = transportLost
+      ? self < id
+        ? [0, 300, 650]
+        : [160, 500, 850]
+      : self < id
+        ? [0, 900, 2900]
+        : [450, 1600, 3600];
+    peerSearchUntil = Math.max(
+      peerSearchUntil,
+      Date.now() + (transportLost ? 1100 : 4500),
+    );
     recoveringWith("peers");
     // Both endpoints can detect a break. Give the lower identity first turn.
-    timers.push(setTimeout(() => attempt(false), self < id ? 0 : 450));
-    if (options.useStun)
-      timers.push(setTimeout(() => attempt(true), self < id ? 900 : 1600));
+    timers.push(setTimeout(() => attempt(false), first));
+    if (options.useStun) timers.push(setTimeout(() => attempt(true), lookup));
     // An existing, eligible relayed connection can also carry ICE after the
     // direct carriers had their turn. It needs no new operator grant.
-    timers.push(
-      setTimeout(
-        () => attempt(!!options.useStun, true),
-        self < id ? 2900 : 3600,
-      ),
-    );
+    timers.push(setTimeout(() => attempt(!!options.useStun, true), relay));
     timers.push(
       setTimeout(() => {
         if (peerRoutes.get(id) === saved && !online(id)) {
@@ -988,6 +1007,16 @@ export async function createDynamicGroup(
   let tipTimer: ReturnType<typeof setTimeout> | undefined;
   let epoch = new AbortController();
   const lifetime = new AbortController();
+  const calls = new RoomCalls({
+    signer,
+    groupId,
+    envelopes,
+    send: (peer, index, part) =>
+      sendContentPart(peer, { kind: "group-call", index }, part),
+  });
+  lifetime.signal.addEventListener("abort", () => calls.close(), {
+    once: true,
+  });
   // What the latest scout saw of this browser's candidates, and since when
   // (`scout`); `lookup` is unset while it looks.
   let scouted: { at: number; lookup?: boolean } | undefined;
@@ -1117,6 +1146,7 @@ export async function createDynamicGroup(
       job.sealed?.delete(peer);
       job.sentAt?.delete(peer);
     }
+    roomSeeds.forget(peer);
     fileSender?.forget(peer);
     fileReceiver.forget(peer);
   }
@@ -1129,6 +1159,7 @@ export async function createDynamicGroup(
         scheduleTexts();
         return;
       }
+    roomSeeds.forget(from, envelope);
     fileSender?.forget(from, envelope);
   }
   function stopDeliveries() {
@@ -2263,6 +2294,16 @@ export async function createDynamicGroup(
         !poll,
     };
   }
+  function syncCallPeers(state: DynamicGroupState) {
+    calls.peers(
+      !closed && !leaveToken && localMember()
+        ? state.reachable.filter((id) => {
+            const path = sendPath(id);
+            return path && edges.get(path)?.supportsCalls;
+          })
+        : [],
+    );
+  }
   function changed() {
     const state = snapshot(),
       encoded = JSON.stringify(state);
@@ -2270,6 +2311,7 @@ export async function createDynamicGroup(
       previousStatus = encoded;
       connectivity.resolve();
       connectivity = deferred<void>();
+      syncCallPeers(state);
       options.onState?.(state);
       if (outbox.size) scheduleTexts();
       scheduleAdverts();
@@ -2493,6 +2535,7 @@ export async function createDynamicGroup(
             : undefined;
         },
         capabilities: (edge) => {
+          syncCallPeers(snapshot());
           void prepareRecovery(edge);
         },
         ...(options.recovery && { peerRoutes: attachPeerRoutes }),
@@ -2692,6 +2735,7 @@ export async function createDynamicGroup(
           }
           if (
             data.kind === "group-text" ||
+            data.kind === "group-call" ||
             data.kind === "group-file" ||
             data.kind === "group-chunk" ||
             data.kind === "group-file-have" ||
@@ -2751,6 +2795,8 @@ export async function createDynamicGroup(
       }
       // The peer proved it still holds this pair's session key. Allow time
       // to finish its direct handshake before electing a replacement host.
+      if (routeTimers.has(id) && !provisional && peerSearchUntil > Date.now())
+        peerSearchUntil = Math.max(peerSearchUntil, Date.now() + 3400);
       waitUntil.set(
         id,
         Math.max(waitUntil.get(id) ?? 0, Date.now() + hostRecoveryGrace),
@@ -4802,6 +4848,7 @@ export async function createDynamicGroup(
     }
     if (
       f.kind === "group-text" ||
+      f.kind === "group-call" ||
       f.kind === "group-file" ||
       f.kind === "group-chunk" ||
       f.kind === "group-door"
@@ -4931,7 +4978,11 @@ export async function createDynamicGroup(
       typeof index !== "number" ||
       !Number.isSafeInteger(index) ||
       index < 0 ||
-      (f.kind === "group-chunk" ? index < 1 : index !== 0)
+      (f.kind === "group-call"
+        ? index > 4096
+        : f.kind === "group-chunk"
+          ? index < 1
+          : index !== 0)
     )
       return;
     heard(source, author);
@@ -4966,6 +5017,10 @@ export async function createDynamicGroup(
     }
     const own = parts.find((p) => p.to === session.self.hex);
     if (!own) return;
+    if (f.kind === "group-call") {
+      await calls.receive(author, index, own).catch(() => {});
+      return;
+    }
     if (f.kind === "group-chunk") {
       if (!fileReceiver.knows(author, own.envelope)) {
         // This tab reloaded since the envelope was sealed: ask again.
@@ -5317,8 +5372,86 @@ export async function createDynamicGroup(
     return { view, targets: state.reachable };
   }
   class UnconfirmedDelivery extends Error {}
+  const sharesRoomFiles = () =>
+    typeof options.fileSwarming === "function"
+      ? options.fileSwarming()
+      : options.fileSwarming === true;
+  async function sendContentPart(
+    to: string,
+    header: { kind: string; index: number },
+    part: SealedPart,
+  ) {
+    const v = view,
+      path = sendPath(to);
+    if (!v || !path) throw Error("The member is unreachable.");
+    await route(
+      path,
+      packParts(
+        {
+          kind: header.kind,
+          author: self,
+          head: v.head,
+          epoch: v.epoch,
+          index: header.index,
+          ...(path !== to && { targets: [to] }),
+        },
+        [part],
+      ),
+    );
+  }
+  const roomSeeds = new RoomFileSeeds();
+  lifetime.signal.addEventListener("abort", () => roomSeeds.close(), {
+    once: true,
+  });
+  async function forwardRoomChunk(
+    manifest: FileManifest,
+    targets: readonly string[],
+    index: number,
+    packed: Uint8Array,
+  ) {
+    const current = view,
+      session = await envelopes();
+    if (
+      !sharesRoomFiles() ||
+      !current ||
+      !session ||
+      closed ||
+      !member(manifest.author)
+    )
+      return;
+    for (const m of current.members) {
+      const to = m.identity;
+      if (
+        to === self ||
+        to === manifest.author ||
+        !sendPath(to) ||
+        !targets.includes((await session.digest(to)).hex)
+      )
+        continue;
+      if (!sharesRoomFiles() || closed || view !== current || !member(to))
+        return;
+      await roomSeeds.send(
+        manifest,
+        to,
+        index,
+        packed,
+        AbortSignal.any([lifetime.signal, AbortSignal.timeout(2500)]),
+        {
+          sealFor: (recipient, active) => session.sealFor(recipient, active),
+          sendSealed: sendContentPart,
+        },
+        () =>
+          sharesRoomFiles() &&
+          !closed &&
+          view === current &&
+          !!member(to) &&
+          !!member(manifest.author),
+      );
+    }
+  }
   /** Receives files, from their author or any member that re-seals them. */
   const fileReceiver = new FileReceiver({
+    forward: options.fileSwarming ? forwardRoomChunk : undefined,
     self,
     anchor: () => view!.anchor,
     signer,
@@ -5355,6 +5488,7 @@ export async function createDynamicGroup(
   });
   /** The room retired this browser's membership: its received files go. */
   function retireFiles() {
+    roomSeeds.close();
     void dropRoomFiles(filesDirectory);
   }
   /** have, ack and receipt records of a file this tab sends; the
@@ -5406,25 +5540,8 @@ export async function createDynamicGroup(
       {
         self,
         sealFor: async (to, active) => (await envelopes())?.sealFor(to, active),
-        sendSealed: async (to, header, part) => {
-          const v = view,
-            path = sendPath(to);
-          if (!v || !path) throw Error("The member is unreachable.");
-          await route(
-            path,
-            packParts(
-              {
-                kind: header.kind,
-                author: self,
-                head: v.head,
-                epoch: v.epoch,
-                index: header.index,
-                ...(path !== to && { targets: [to] }),
-              },
-              [part],
-            ),
-          );
-        },
+        swarm: sharesRoomFiles(),
+        sendSealed: sendContentPart,
         reachable: (to) => !!pathTo(to),
         seated: retainsSeat,
         member: (id) => !!member(id),
@@ -5602,6 +5719,7 @@ export async function createDynamicGroup(
       });
   }
   const api: DynamicGroup = {
+    calls,
     verifyIntroducers: options.verifyIntroducers,
     async lookupAfterIntroduction(stores, signal) {
       if (options.confirmIntroducedLookup) {
@@ -6343,6 +6461,7 @@ export async function createDynamicGroup(
     leave() {
       if (closed) return Promise.resolve();
       if (leaving) return leaving;
+      calls.close();
       leaveToken = newDynamicGroupId();
       roomRecovery?.abort();
       recoveryListener?.controller.abort();

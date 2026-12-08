@@ -2,6 +2,12 @@
 
 All notable changes to `@p2party/rooms` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.4]
+
+- Start authorized operator recovery sooner after a confirmed peer connection loss, while giving a responding peer time to finish its handshake.
+- Add opt-in voice and video over existing room connections, per-peer playback preferences, playback reports and microphone levels.
+- Use the existing SDK cryptography when native Ed25519 or X25519 is unavailable.
+
 ## [0.1.3]
 
 - Check the authenticated connection when a tab wakes or its network comes back online. A missing reply starts recovery while the original connection can still answer.

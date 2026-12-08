@@ -1,6 +1,6 @@
 {
   "name": "@p2party/rooms",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Group rooms kept by their members, as on p2party.com: coordinator election, doors, seats, admission, rolling group keys, per-recipient envelopes and room files",
   "keywords": [
     "rooms",
@@ -43,9 +43,9 @@
   "sideEffects": false,
   "dependencies": {
     "@p2party/crypto": "0.1.4",
-    "@p2party/protocol": "0.1.4",
-    "@p2party/session": "0.1.0",
-    "@p2party/net": "0.1.0"
+    "@p2party/protocol": "0.1.5",
+    "@p2party/session": "0.1.1",
+    "@p2party/net": "0.1.1"
   },
   "files": [
     "lib/**/*.mjs",

@@ -1,3 +1,4 @@
+import { newDoorSigningKey, exportDoorKey } from "./doorSignaling";
 import { isRollingDigest } from "./rollingGroupProtocol";
 import {
   contactSuites,
@@ -349,17 +350,9 @@ export async function protectGroupEntry(
       key.seed.fill(0);
     }
   } else {
-    const keys = (await crypto.subtle.generateKey("Ed25519", true, [
-      "sign",
-      "verify",
-    ])) as CryptoKeyPair;
-    const [jwk, raw] = await Promise.all([
-      crypto.subtle.exportKey("jwk", keys.privateKey),
-      crypto.subtle.exportKey("raw", keys.publicKey),
-    ]);
-    if (!jwk.d) throw Error("Could not create an invitation credential.");
-    verifier = new Uint8Array(raw).toHex();
-    seed = jwk.d;
+    const key = await newDoorSigningKey();
+    verifier = key.publicKey.toHex();
+    seed = await exportDoorKey(key);
   }
   return {
     ...entry,

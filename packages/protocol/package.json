@@ -1,6 +1,6 @@
 {
   "name": "@p2party/protocol",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "The p2party wire: frame and chunk constants, metadata, message types, operator descriptors and IP canonicalization. Pure, no I/O",
   "keywords": [
     "protocol",

@@ -77,11 +77,11 @@ The API also exposes `PrototypeStoreClient` for lower-level requests, signed des
 <script type="importmap">
   {
     "imports": {
-      "@p2party/rendezvous": "https://cdn.p2party.com/rendezvous@0.1.0/rendezvous.mjs",
+      "@p2party/rendezvous": "https://cdn.p2party.com/rendezvous@0.1.1/rendezvous.mjs",
       "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.4/protocol.mjs",
-      "@p2party/session": "https://cdn.p2party.com/session@0.1.0/session.mjs",
-      "@p2party/net": "https://cdn.p2party.com/net@0.1.0/net.mjs"
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.5/protocol.mjs",
+      "@p2party/session": "https://cdn.p2party.com/session@0.1.1/session.mjs",
+      "@p2party/net": "https://cdn.p2party.com/net@0.1.1/net.mjs"
     }
   }
 </script>

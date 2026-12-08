@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/rendezvous` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1]
+
+- Update the exact protocol, session and net dependencies used for introductions.
+
 ## [0.1.0]
 
 The first release as a package of its own.

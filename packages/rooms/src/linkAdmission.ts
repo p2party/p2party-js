@@ -171,7 +171,7 @@ async function drain(stream: ReadableStream<Uint8Array>, limit: number) {
     if (total > limit) throw Error("The proof is larger than a door carries.");
     parts.push(Uint8Array.from(part));
   }
-  return new Blob(parts).bytes();
+  return new Uint8Array(await new Blob(parts).arrayBuffer());
 }
 
 /**

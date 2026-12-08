@@ -16,7 +16,7 @@ import {
   type FileManifest,
   type SealedPart,
 } from "../src/roomContent";
-import { FileReceiver, FileSender } from "../src/roomFiles";
+import { FileReceiver, FileSender, RoomFileSeeds } from "../src/roomFiles";
 import { verifyRollingSignature } from "../src/rollingGroupKeys";
 import { fileReceiptBytes } from "../src/roomContent";
 
@@ -165,8 +165,8 @@ describe("one reader per ciphertext", () => {
 
 describe("files between a sender and its recipients", () => {
   /** A sender and two recipients joined in memory. */
-  async function transfer(size: number, haveAlready = 0) {
-    const { by } = await members(["A", "B", "C"]);
+  async function transfer(size: number, haveAlready = 0, swarm = false) {
+    const { by, seal, open } = await members(["A", "B", "C"]);
     const author = await member("Author");
     const recipients = [await member("B"), await member("C")];
     const ids = {
@@ -186,16 +186,67 @@ describe("files between a sender and its recipients", () => {
     const delivered: Record<string, File> = {};
     const holder: { sender?: FileSender } = {};
     const keys = new Map<string, GroupContentKey>();
+    const seeds = { B: new RoomFileSeeds(), C: new RoomFileSeeds() };
+    const queues = { B: Promise.resolve(), C: Promise.resolve() };
     const receivers = Object.fromEntries(
       recipients.map((r) => [
         name(r.card.identity),
         new FileReceiver({
           self: r.card.identity,
+          forward: swarm
+            ? async (m, _targets, index, packed) => {
+                const from = name(r.card.identity),
+                  to = from === "B" ? "C" : "B";
+                await seeds[from].send(
+                  m,
+                  ids[to],
+                  index,
+                  packed,
+                  new AbortController().signal,
+                  {
+                    sealFor: async () => {
+                      const material = await seal(from, to);
+                      return {
+                        key: material.key,
+                        envelope: hex(material.id),
+                        capsule: material.capsule,
+                        digest: hex(by[to].self),
+                      };
+                    },
+                    sendSealed: async (_id, header, part) => {
+                      queues[to] = queues[to].then(async () => {
+                        if (header.kind === "group-file") {
+                          const k = await open(
+                            to,
+                            from,
+                            Uint8Array.fromHex(part.envelope),
+                            part.capsule,
+                          );
+                          await receivers[to].manifest(
+                            ids[from],
+                            part.envelope,
+                            k,
+                            await k.open(0, part.body),
+                          );
+                        } else
+                          await receivers[to].chunk(
+                            ids[from],
+                            part.envelope,
+                            header.index - 1,
+                            part.body,
+                          );
+                      });
+                    },
+                  },
+                  () => true,
+                );
+              }
+            : undefined,
           anchor: () => anchor,
           signer: r.signer,
           send: async (to, frame) => {
             // The seeding member is gone; only the sender listens.
-            if (to === "seed") return;
+            if (to !== ids.A) return;
             queueMicrotask(() => {
               const from = r.card.identity;
               if (frame.kind === "group-file-have")
@@ -258,6 +309,7 @@ describe("files between a sender and its recipients", () => {
     const sender = (holder.sender = new FileSender(
       {
         self: ids.A,
+        swarm,
         sealFor: async (to) => {
           const id = random(64);
           const { key, capsules } = await by.A.envelopes.sealKey(id, [
@@ -331,6 +383,9 @@ describe("files between a sender and its recipients", () => {
     await sender.run(AbortSignal.timeout(30_000), (bytes) => {
       confirmed = bytes;
     });
+    await Promise.all(Object.values(queues));
+    seeds.B.close();
+    seeds.C.close();
     return { manifest, file, delivered, chunksSent, confirmed, sender, ids };
   }
 
@@ -347,6 +402,16 @@ describe("files between a sender and its recipients", () => {
     expect([...sender.confirmed].sort()).toEqual([ids.B, ids.C].sort());
   });
 
+  test("two willing recipients re-seal for each other and the author sends each chunk once", async () => {
+    const { file, delivered, chunksSent, manifest, sender, ids } =
+      await transfer(1024 * 1024, 0, true);
+    expect(chunksSent.B + chunksSent.C).toBe(manifest.chunks);
+    for (const to of ["B", "C"])
+      expect(await delivered[to].arrayBuffer()).toEqual(
+        await file.arrayBuffer(),
+      );
+    expect([...sender.confirmed].sort()).toEqual([ids.B, ids.C].sort());
+  });
   test("a recipient that already holds part of a file is sent only the rest", async () => {
     const { delivered, chunksSent, file } = await transfer(1024 * 1024, 9);
     expect(chunksSent).toEqual({ B: 18, C: 9 });

@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/protocol` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.5]
+
+- Server descriptor verification accepts a caller-supplied Ed25519 verifier when the browser lacks native support. Invalid signatures still fail verification.
+
 ## [0.1.4]
 
 Keep benchmark results in the linked measurement report.

@@ -199,11 +199,17 @@ function decode(
   }
 }
 
+export type DescriptorVerifier = (
+  publicKey: Uint8Array,
+  proof: Uint8Array,
+  bytes: Uint8Array,
+) => Promise<boolean>;
 /** The HTTPS origin requested by the caller is part of the signed body. */
 export async function readServerDescriptor(
   value: unknown,
   origin: string,
   now = Date.now(),
+  fallbackVerifier?: DescriptorVerifier,
 ): Promise<ServerDescriptor | undefined> {
   if (
     !exact(value, "issuedAt,operator,origin,peers,roles,signature,software,v")
@@ -241,15 +247,26 @@ export async function readServerDescriptor(
   try {
     const canonical = canonicalDirectoryJSON(body);
     const bytes = new TextEncoder().encode(canonical);
-    const publicKey = await crypto.subtle.importKey(
-      "raw",
-      key,
-      "Ed25519",
-      false,
-      ["verify"],
-    );
-    if (await crypto.subtle.verify("Ed25519", publicKey, proof, bytes))
-      return { ...JSON.parse(canonical), signature };
+    let verified: boolean;
+    try {
+      const publicKey = await crypto.subtle.importKey(
+        "raw",
+        key,
+        "Ed25519",
+        false,
+        ["verify"],
+      );
+      verified = await crypto.subtle.verify("Ed25519", publicKey, proof, bytes);
+    } catch (cause) {
+      if (
+        !(cause instanceof DOMException) ||
+        cause.name !== "NotSupportedError" ||
+        !fallbackVerifier
+      )
+        return;
+      verified = await fallbackVerifier(key, proof, bytes);
+    }
+    if (verified) return { ...JSON.parse(canonical), signature };
   } catch {
     // An unsupported provider or invalid signature makes this entry unusable.
   }

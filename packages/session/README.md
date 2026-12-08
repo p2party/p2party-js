@@ -101,11 +101,11 @@ A caller must protect serialized session state, and persist the updated state be
 <script type="importmap">
   {
     "imports": {
-      "@p2party/session": "https://cdn.p2party.com/session@0.1.0/session.mjs",
-      "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.0/identity.mjs",
-      "@p2party/session/contact-verifier": "https://cdn.p2party.com/session@0.1.0/contact-verifier.mjs",
+      "@p2party/session": "https://cdn.p2party.com/session@0.1.1/session.mjs",
+      "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.1/identity.mjs",
+      "@p2party/session/contact-verifier": "https://cdn.p2party.com/session@0.1.1/contact-verifier.mjs",
       "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.4/protocol.mjs"
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.5/protocol.mjs"
     }
   }
 </script>

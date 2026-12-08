@@ -70,7 +70,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import ts from "typescript";
@@ -337,8 +337,8 @@ const tagExists = (candidate) => {
 };
 
 /** Each runtime dependency; for an @p2party one, its GitHub release asset. */
-const dependencies = Object.entries(manifest.dependencies ?? {}).map(
-  ([dependency, wanted]) => {
+const describeDependencies = (pkg) =>
+  Object.entries(pkg.dependencies ?? {}).map(([dependency, wanted]) => {
     if (!dependency.startsWith("@p2party/"))
       return { name: dependency, version: wanted };
     const short = shortName(dependency);
@@ -353,11 +353,37 @@ const dependencies = Object.entries(manifest.dependencies ?? {}).map(
       workspace,
       release: releaseUrl(dependency, wanted),
     };
-  },
-);
+  });
+const dependencies = describeDependencies(manifest);
 
-const assertReleaseOrder = () => {
-  for (const dependency of dependencies) {
+// A dependency's declarations may import a workspace the package itself
+// does not use (for example transfers -> rooms -> session).
+const dependenciesForBuild = () => {
+  const needed = new Map(dependencies.map((dep) => [dep.name, dep]));
+  for (const dep of needed.values()) {
+    if (!dep.workspace) continue;
+    const pkg = JSON.parse(
+      readFileSync(
+        path.join(sourceRoot, "packages", dep.workspace, "package.json"),
+        "utf8",
+      ),
+    );
+    for (const child of describeDependencies(pkg).filter((d) => d.workspace)) {
+      const known = needed.get(child.name);
+      if (known && known.version !== child.version)
+        fail(
+          `${pkg.name} requires ${child.name} ${child.version}, but the build uses ${known.version}`,
+        );
+      if (!known) needed.set(child.name, child);
+    }
+  }
+  return [...needed.values()].sort(
+    (a, b) => PACKAGES.indexOf(a.workspace) - PACKAGES.indexOf(b.workspace),
+  );
+};
+
+const assertReleaseOrder = (required) => {
+  for (const dependency of required) {
     if (!EXACT_VERSION.test(dependency.version))
       fail(
         `${manifest.name} names ${dependency.name} ${dependency.version}; a release names each dependency by its exact version`,
@@ -463,8 +489,8 @@ const npmDist = (name, version) => {
  * npm holds the bytes of its GitHub release: dist.integrity is the SHA-512 of
  * the release's .sha512. Recorded for the install check.
  */
-const assertPublished = async () => {
-  const used = dependencies.filter(({ release }) => release);
+const assertPublished = async (required) => {
+  const used = required.filter(({ release }) => release);
   if (used.length > 0 && DRY_RUN && registry === NPM_REGISTRY)
     fail(
       "a dry run of a package that uses other @p2party packages reads them from a registry on this machine: set P2PARTY_DRY_RUN_REGISTRY (scripts/releaseMirror.mjs)",
@@ -781,7 +807,7 @@ const validateModules = (stageRoot, released, integrity) => {
     const { importedFiles } = ts.preProcessFile(source, true, true);
     for (const { fileName: specifier } of importedFiles) {
       if (specifier.startsWith("./") || specifier.startsWith("../")) continue;
-      if (specifier.startsWith("node:") || specifier === "module") continue;
+      if (isBuiltin(specifier)) continue;
       const dependency = specifier
         .split("/")
         .slice(0, specifier.startsWith("@") ? 2 : 1)
@@ -1039,8 +1065,9 @@ try {
       `packages/${name}/package.json is not the commit's, though git reports no change to it (is it marked skip-worktree or assume-unchanged?)`,
     );
   console.log(`Building from commit ${commit}, archived`);
-  assertReleaseOrder();
-  await assertPublished();
+  const buildDependencies = dependenciesForBuild();
+  assertReleaseOrder(buildDependencies);
+  await assertPublished(buildDependencies);
   validateDocumentedVersions();
 
   const loaderPath = path.join(
@@ -1097,7 +1124,7 @@ try {
   if (built) {
     // The declarations are emitted against the built lib/ of the packages
     // this one uses, the released sources (release order, above).
-    for (const dependency of dependencies.filter(
+    for (const dependency of buildDependencies.filter(
       ({ workspace }) => workspace,
     )) {
       const folder = path.join(sourceRoot, "packages", dependency.workspace);

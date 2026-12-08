@@ -1,0 +1,70 @@
+{
+  "name": "@p2party/transfers",
+  "version": "0.1.0",
+  "description": "Browser and operator file swarms with blind piece custody",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "p2party-source": "./src/index.ts",
+      "types": "./lib/index.d.mts",
+      "default": "./lib/transfers.mjs"
+    },
+    "./wire": {
+      "p2party-source": "./src/wire.ts",
+      "types": "./lib/wire.d.mts",
+      "default": "./lib/wire.mjs"
+    },
+    "./routing": {
+      "p2party-source": "./src/routing.ts",
+      "types": "./lib/routing.d.mts",
+      "default": "./lib/routing.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/**/*.mjs",
+    "lib/**/*.d.mts",
+    "API.md",
+    "CHANGELOG.md",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "dependencies": {
+    "@p2party/crypto": "0.1.4",
+    "@cloudflare/privacypass-ts": "0.9.0",
+    "ohttp-ts": "0.7.3",
+    "hpke": "1.1.10",
+    "@p2party/protocol": "0.1.5",
+    "@p2party/net": "0.1.1",
+    "@p2party/rooms": "0.1.4"
+  },
+  "scripts": {
+    "build": "rollup --config rollup.config.mjs",
+    "dist": "cross-env NODE_ENV=production rollup --config rollup.config.mjs",
+    "test": "bun --no-env-file test --conditions=p2party-source ./tests",
+    "release:pack": "node ../../scripts/buildRelease.mjs",
+    "prepublishOnly": "node ../../scripts/refuseDirectPublish.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/p2party/p2party-js.git",
+    "directory": "packages/transfers"
+  },
+  "engines": {
+    "node": ">=26.13.1"
+  },
+  "homepage": "https://github.com/p2party/p2party-js/tree/master/packages/transfers#readme",
+  "publishConfig": {
+    "access": "public"
+  },
+  "bugs": {
+    "url": "https://github.com/p2party/p2party-js/issues"
+  },
+  "author": {
+    "name": "p2party contributors",
+    "email": "security@p2party.com",
+    "url": "https://p2party.com"
+  }
+}

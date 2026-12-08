@@ -5,13 +5,18 @@ import {
   httpsOrigin,
   readServerDescriptor,
   type DirectoryRoles,
+  type DescriptorVerifier,
   type ServerDescriptor,
 } from "@p2party/protocol";
 
 const maxDescriptorBytes = 16_384;
 const descriptorPath = "/.well-known/p2party-server.json";
 
-async function fetchEntry(origin: string, signal: AbortSignal) {
+async function fetchEntry(
+  origin: string,
+  signal: AbortSignal,
+  fallbackVerifier?: DescriptorVerifier,
+) {
   const response = await fetch(origin + descriptorPath, {
     signal,
     credentials: "omit",
@@ -31,7 +36,7 @@ async function fetchEntry(origin: string, signal: AbortSignal) {
   const data: unknown = JSON.parse(
     new TextDecoder("utf-8", { fatal: true }).decode(bytes),
   );
-  return readServerDescriptor(data, origin);
+  return readServerDescriptor(data, origin, undefined, fallbackVerifier);
 }
 
 /** Resolve precisely the supplied origins. Signed peer suggestions are returned as
@@ -39,6 +44,7 @@ async function fetchEntry(origin: string, signal: AbortSignal) {
 export async function loadDirectory(
   origins: readonly string[],
   signal?: AbortSignal,
+  fallbackVerifier?: DescriptorVerifier,
 ): Promise<ServerDescriptor[]> {
   if (origins.length > MAX_DIRECTORY_PEERS || !origins.every(httpsOrigin))
     throw Error("Invalid directory origins");
@@ -53,6 +59,7 @@ export async function loadDirectory(
           return await fetchEntry(
             origin,
             signal ? AbortSignal.any([signal, timeout]) : timeout,
+            fallbackVerifier,
           );
         } catch {
           signal?.throwIfAborted();

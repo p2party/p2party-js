@@ -65,7 +65,7 @@ function digest(value: Uint8Array, name: string) {
   return Uint8Array.from(value);
 }
 
-function contentKey(key: CryptoKey, id: Uint8Array): GroupContentKey {
+export function contentKey(key: CryptoKey, id: Uint8Array): GroupContentKey {
   let wiped = false;
   const params = (index: number) => {
     if (wiped) throw new Error("This content key was wiped.");

@@ -19,7 +19,7 @@ To try the encryption protocol on one machine, run the [standalone example](exam
 
 ```sh
 npm install @p2party/session @p2party/crypto
-curl -fsSLo standalone-e2ee.ts https://raw.githubusercontent.com/p2party/p2party-js/session-v0.1.0/examples/standalone-e2ee.ts
+curl -fsSLo standalone-e2ee.ts https://raw.githubusercontent.com/p2party/p2party-js/session-v0.1.1/examples/standalone-e2ee.ts
 node standalone-e2ee.ts
 ```
 
@@ -102,9 +102,9 @@ Serve this HTML from localhost or HTTPS. It reads the identity status in this br
 <script type="importmap">
   {
     "imports": {
-      "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.0/identity.mjs",
+      "@p2party/session/identity": "https://cdn.p2party.com/session@0.1.1/identity.mjs",
       "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
-      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.4/protocol.mjs"
+      "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.5/protocol.mjs"
     }
   }
 </script>

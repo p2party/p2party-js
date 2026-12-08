@@ -34,3 +34,8 @@ export { reportIceStats } from "./iceObservation";
 export { parseFingerprintFromSdp } from "./sdpFingerprint";
 export { readBoundedBody } from "./boundedBody";
 export { VERSION } from "./version";
+export {
+  relayLeasePool,
+  type EligibleRelay,
+  type RelayLease,
+} from "./relayLease";

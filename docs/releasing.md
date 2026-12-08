@@ -22,7 +22,8 @@ A package names each `@p2party` package it uses by its exact version on npm (`"@
 4. `@p2party/net` (uses crypto and protocol)
 5. `@p2party/rendezvous` (uses crypto, protocol, session and net)
 6. `@p2party/rooms` (uses crypto, protocol, session and net)
-7. `@p2party/wallet` (uses `@p2party/ledger-client`, released from p2party-server)
+7. `@p2party/transfers` (research candidate using crypto, protocol, net and rooms)
+8. `@p2party/wallet` (uses `@p2party/ledger-client`, released from p2party-server)
 
 Only the packages that changed get a new version. When a package changes, every package that uses it moves to the new version and is released after it. In the repository npm links the workspaces.
 

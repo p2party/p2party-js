@@ -10,7 +10,7 @@ import {
 import { nativeContactProvider, requireSigningAlgorithm } from "./signing";
 import type { GeneratedSessionIdentity } from "@p2party/session";
 import { ROLLING_VERSION } from "./rollingGroupProtocol";
-import { ed25519PrivateKey } from "./ed25519Seed";
+import { ed25519PrivateKey, roomSign, roomVerify } from "./ed25519Seed";
 
 export type RollingSigner = {
   readonly identity: string;
@@ -53,17 +53,9 @@ export async function verifyRollingSignature(
   }
   if (signature.length !== 128)
     throw new Error("Invalid Ed25519 membership signature length.");
-  const key = await crypto.subtle.importKey(
-    "raw",
-    Uint8Array.fromHex(identity),
-    "Ed25519",
-    false,
-    ["verify"],
-  );
   if (
-    !(await crypto.subtle.verify(
-      "Ed25519",
-      key,
+    !(await roomVerify(
+      Uint8Array.fromHex(identity),
       Uint8Array.fromHex(signature),
       bytes,
     ))
@@ -113,10 +105,7 @@ export function createRollingSigner(
     const key = await ed25519PrivateKey(secret.subarray(0, 32));
     const signer: RollingSigner = Object.freeze({
       identity: id,
-      sign: async (bytes: Uint8Array) =>
-        new Uint8Array(
-          await crypto.subtle.sign("Ed25519", key, Uint8Array.from(bytes)),
-        ).toHex(),
+      sign: async (bytes: Uint8Array) => (await roomSign(key, bytes)).toHex(),
     });
     const check = rollingBytes("sdk-key-binding", [id]);
     await verifyRollingSignature(id, check, await signer.sign(check));

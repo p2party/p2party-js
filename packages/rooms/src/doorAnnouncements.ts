@@ -407,7 +407,7 @@ export class DoorDirectory {
   }
   /** Load now unless loaded, loading or backing off. */
   ensure() {
-    if (this.closed || this.entries || this.loading) return;
+    if (this.closed || this.entries || this.loading) return this.loading;
     const wait = this.nextAt - this.now();
     if (wait > 0) {
       this.timer ??= setTimeout(() => {
@@ -432,6 +432,7 @@ export class DoorDirectory {
         this.loading = undefined;
         if (!this.entries) this.ensure();
       });
+    return this.loading;
   }
   close() {
     this.closed = true;

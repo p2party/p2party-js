@@ -360,6 +360,9 @@ export type DynamicGroupOptions = {
   name?: string;
   useStun?: boolean | "auto";
   recovery?: boolean;
+  /** On guest reload, try a previously contacted operator’s signaling door first.
+   * Its operator can associate the guest’s current IP with the room. */
+  fastGuestReload?: boolean;
   /** How long this browser, as coordinator, keeps a seat nobody took
    * (15 minutes). A page that lets a reload take longer passes its own. */
   seatWaitMs?: number;
@@ -721,6 +724,8 @@ export async function createDynamicGroup(
   // those this browser contacted for it; kept for the life of the room.
   const doorOperators = new DoorOperators(saved?.doorOperators);
   if (entered) doorOperators.contactedAt(entered.origin);
+  let fastGuestReload =
+    !!options.fastGuestReload && !!saved && !!view && view.host !== self;
   // A restored identity and room chain have been verified locally. Confirm
   // the named lookup origin before any edge or recovery listener can start.
   const lookupUrls = (await options.confirmLookup?.()) ?? [];
@@ -1845,9 +1850,10 @@ export async function createDynamicGroup(
       ]),
       secret.signature,
     );
-    const keys = await deriveOneRoomDoor(secret.name, secret.words, {
-      wasmBinary,
-    });
+    const keys =
+      doorWords?.name === secret.name && doorWords.words === secret.words
+        ? doorWords.keys
+        : await deriveOneRoomDoor(secret.name, secret.words, { wasmBinary });
     if (keys.locatorCommitment !== door.locatorCommitment || view !== current)
       return;
     doorWords = { name: keys.name, words: secret.words, keys };
@@ -3103,9 +3109,28 @@ export async function createDynamicGroup(
         controller.signal,
         AbortSignal.timeout(probing ? 25_000 : recoveryGrace),
       ]);
+      const fastReturn = fastGuestReload;
+      fastGuestReload = false;
+      // The signed directory determines which operators this guest may use.
+      // Let a local directory load finish without holding up a blind return.
+      if (
+        fastReturn &&
+        doorDirectory &&
+        doorOperators.contactedEntries(doorDirectory.value) === undefined
+      ) {
+        const loading = doorDirectory.ensure();
+        if (loading)
+          await until(
+            loading,
+            AbortSignal.any([active, AbortSignal.timeout(250)]),
+          ).catch(() => {});
+      }
+      if (view !== before || snapshot().connected.length) return;
       const door = returnDoor(shared);
+      const fastDoor = fastReturn && !!door;
       active.throwIfAborted();
-      if (returningEntry && (!door || !recoveryRelay.directTried)) {
+      const introduce = async () => {
+        if (!returningEntry) return false;
         attempted = true;
         recoveringWith("introduction");
         try {
@@ -3121,18 +3146,38 @@ export async function createDynamicGroup(
               ? AbortSignal.any([active, AbortSignal.timeout(7000)])
               : active,
           });
-          return;
+          return true;
         } catch {
           active.throwIfAborted();
+          return false;
         }
-      }
+      };
+      if (
+        !fastDoor &&
+        (!door || !recoveryRelay.directTried) &&
+        (await introduce())
+      )
+        return;
       if (door && view === before && !snapshot().connected.length) {
         attempted = true;
         recoveringWith("door");
+        // A missing door can immediately yield to the blind introduction.
+        // Once the door presents a verified room, leave time for cellular ICE.
+        const firstKnock =
+          fastDoor && returningEntry ? new AbortController() : undefined;
+        const knockTimer =
+          firstKnock && setTimeout(() => firstKnock.abort(), 2200);
         try {
           await enterThroughDoor({
             ...door,
+            ...(firstKnock && {
+              onStep: (step) => {
+                if (step === "waiting" || step === "retrying")
+                  firstKnock.abort();
+              },
+            }),
             group: async (invite) => {
+              clearTimeout(knockTimer);
               // The sealed door exchange has just proved the coordinator's
               // one-use key, issued for this knock, and checked its room.
               if (
@@ -3147,7 +3192,7 @@ export async function createDynamicGroup(
             seat: { identity: self, view: before },
             seatFor: { own: async () => ({ identity, certificate }) },
             keepsRoom: true,
-            relayOnReturn: recoveryRelay,
+            relayOnReturn: firstKnock ? undefined : recoveryRelay,
             onRoute: (stage) => {
               recoveringWith(stage);
               // A previously contacted door completed its PIN exchange and
@@ -3172,13 +3217,28 @@ export async function createDynamicGroup(
             },
             connect: options.door?.connect,
             wasmBinary,
-            signal: active,
+            signal: firstKnock
+              ? AbortSignal.any([
+                  active,
+                  firstKnock.signal,
+                  AbortSignal.timeout(7000),
+                ])
+              : active,
           });
           return;
         } catch {
           active.throwIfAborted();
+        } finally {
+          clearTimeout(knockTimer);
         }
       }
+      if (
+        fastDoor &&
+        view === before &&
+        !snapshot().connected.length &&
+        (await introduce())
+      )
+        return;
       if (!returningEntry && self !== host && recoveryLinks.has(host)) {
         attempted = true;
         await recoverCoordinator(host, active);

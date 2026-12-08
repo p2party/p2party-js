@@ -5,6 +5,7 @@ All notable changes to `@p2party/rooms` are listed here. Versions follow [Semant
 ## [0.1.4]
 
 - Start authorized operator recovery sooner after a confirmed peer connection loss, while giving a responding peer time to finish its handshake.
+- Applications can select fast guest reloads. A returning member tries a previously contacted operator’s signaling door, then uses its blind introduction if the door cannot reconnect it.
 - Add opt-in voice and video over existing room connections, per-peer playback preferences, playback reports and microphone levels.
 - Use the existing SDK cryptography when native Ed25519 or X25519 is unavailable.
 

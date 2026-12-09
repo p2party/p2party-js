@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.1]
+
+- Use Rooms 0.1.8 for host-reload recovery. The transfer protocol is unchanged.
+
 ## [0.1.0]
 
 - Research candidate for encrypted partial-file storage with two signed storage receipts and browser helpers.

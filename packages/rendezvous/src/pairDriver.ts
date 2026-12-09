@@ -151,7 +151,7 @@ const fail = (message: string): never => {
 const ZERO32 = new Uint8Array(32);
 
 /**
- * The endpoint side of a complete-ICE WebRTC negotiation.
+ * The endpoint side of a bounded-gathering WebRTC negotiation.
  *
  * Every method returns or consumes the exact UTF-8 SDP bytes the engine
  * produced; Section 4.12 forbids any parse-and-reserialize between them.
@@ -159,7 +159,7 @@ const ZERO32 = new Uint8Array(32);
 export interface TransportCandidateProvider {
   /** Complete-ICE offer, bootstrap data channel already created. */
   createOffer(): Promise<Uint8Array>;
-  /** Set the remote offer and return the complete-ICE answer. */
+  /** Set the remote offer and return an answer with gathered candidates. */
   acceptOffer(remoteSdp: Uint8Array): Promise<Uint8Array>;
   acceptAnswer(remoteSdp: Uint8Array): Promise<void>;
 }

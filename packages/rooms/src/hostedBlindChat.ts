@@ -245,6 +245,7 @@ export async function reserveHosted(
   };
   let work: { challenge: string; nonce: string; retry?: string } | undefined;
   let challenges = 0;
+  const report = connectionAttempt();
   let result;
   for (;;) {
     try {
@@ -257,7 +258,11 @@ export async function reserveHosted(
     } catch (error) {
       if (price !== 0 || !(error instanceof HostedServiceError)) throw error;
       if (error.status === 428 && error.challenge && ++challenges <= 3) {
+        const started = performance.now();
         work = await solveAdmissionWork(error.challenge, { signal });
+        report.record("admission-work", {
+          durationMs: Math.max(0, Math.round(performance.now() - started)),
+        });
         continue;
       }
       if (
@@ -348,6 +353,7 @@ async function activate(
   ticketCount: 1 | 2,
 ) {
   let result = await call("meet", key, signal, {
+    waitSeconds: 6,
     retryUnavailable: true,
     origin,
   });

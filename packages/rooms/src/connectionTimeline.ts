@@ -1,8 +1,10 @@
 const stages = [
   "invitation-opened",
   "reservation",
+  "admission-work",
   "store-clock",
   "store-checkin",
+  "first-store-read",
   "peer-found",
   "ice-gathering",
   "ice-connected",
@@ -26,6 +28,7 @@ type Details = NonNullable<StageEvent["detail"]>;
 
 const counts = new Set([
   "rttMs",
+  "durationMs",
   "scannedWindows",
   "missedWindows",
   "bytesDownloaded",

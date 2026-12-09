@@ -24,11 +24,11 @@ import { hasRelayCandidate } from "@p2party/net";
  *      connect at ICE/DTLS level and then sit there forever. The channel is
  *      therefore created in the constructor, before `createOffer()` can be
  *      called (see `docs/e2e/README.md`).
- *   2. COMPLETE GATHERING, NEVER TRICKLE. The blind profile carries one SDP
+ *   2. BOUNDED GATHERING, NEVER TRICKLE. The blind profile carries one SDP
  *      blob inside a pair-encrypted, class-padded operation; there is no
  *      channel to trickle candidates over afterwards. Both `createOffer` and
- *      `acceptOffer` therefore wait for `iceGatheringState === "complete"`
- *      before reading the local description.
+ *      `acceptOffer` wait for gathering to complete, or for 1.5 s after the
+ *      first candidate, before reading the local description.
  *   3. EXACT BYTES. The SDP bytes returned here are what the peer signs over
  *      inside the pair transcript, and the DTLS fingerprint parsed out of them
  *      is bound into the protocol-v4 channel input. They are the UTF-8 encoding
@@ -61,6 +61,7 @@ const BOOTSTRAP_CHANNEL_LABEL = "p2party-blind";
  * misconfigured `rtcConfig` fails visibly instead of hanging the rendezvous.
  */
 const DEFAULT_GATHERING_TIMEOUT_MS = 15_000;
+const CANDIDATE_GATHERING_GRACE_MS = 1500;
 
 /** Lane tags of the one-byte framing on the single bootstrap channel. */
 const TAG_CONTROL = 0;
@@ -302,7 +303,7 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
     });
   }
 
-  /** Complete-ICE offer, bootstrap data channel already created. */
+  /** Offer with a bounded set of gathered ICE candidates. */
   async createOffer(): Promise<Uint8Array> {
     this.#assertOpen();
     if (this.role !== "initiator")
@@ -324,7 +325,7 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
 
     const offer = await this.peerConnection.createOffer();
     await this.peerConnection.setLocalDescription(offer);
-    await this.#awaitCompleteGathering();
+    await this.#awaitUsefulGathering();
     return this.#localSdpBytes("offer");
   }
 
@@ -338,7 +339,7 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
     return sdp;
   }
 
-  /** Set the remote offer and return the complete-ICE answer. */
+  /** Set the remote offer and return an answer with bounded ICE gathering. */
   async acceptOffer(remoteSdp: Uint8Array): Promise<Uint8Array> {
     this.#assertOpen();
     if (this.role !== "responder")
@@ -357,7 +358,7 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
     await this.peerConnection.setRemoteDescription({ type: "offer", sdp });
     const answer = await this.peerConnection.createAnswer();
     await this.peerConnection.setLocalDescription(answer);
-    await this.#awaitCompleteGathering();
+    await this.#awaitUsefulGathering();
     return this.#localSdpBytes("answer");
   }
 
@@ -494,39 +495,56 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
     if (!sdp)
       throw new WebRtcProviderError(
         "negotiation",
-        `no local ${label} SDP after ICE gathering completed`,
+        `no local ${label} SDP after ICE gathering`,
       );
     // Exactly what the peer signs over: the description's own UTF-8 bytes.
     return utf8Encoder.encode(sdp);
   }
 
   /**
-   * Resolve once this connection has gathered every candidate it will gather.
+   * Resolve when gathering completes or shortly after its first candidate.
    * `icegatheringstatechange` can fire between the synchronous state read and
-   * the listener registration, so the state is re-checked once immediately
-   * after subscribing rather than only on the next event.
+   * listener registration, so the state is re-checked after subscribing.
    */
-  #awaitCompleteGathering(): Promise<void> {
+  #awaitUsefulGathering(): Promise<void> {
     const pc = this.peerConnection;
     if (pc.iceGatheringState === "complete") return Promise.resolve();
 
     return new Promise<void>((resolve, reject) => {
       let settled = false;
+      let candidateTimer: ReturnType<typeof setTimeout> | undefined;
 
-      // `settle` closes over `timer`, `onStateChange` and `abort`, all declared
+      // `settle` closes over `timer`, listeners and `abort`, all declared
       // below: nothing can call it before the executor finishes initializing
       // them (the listener, the timer and `close()` all run later).
       const settle = (error?: WebRtcProviderError): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        clearTimeout(candidateTimer);
         pc.removeEventListener("icegatheringstatechange", onStateChange);
+        pc.removeEventListener("icecandidate", onCandidate);
         this.#gatheringAborts.delete(abort);
         if (error) reject(error);
         else resolve();
       };
       const onStateChange = (): void => {
         if (pc.iceGatheringState === "complete") settle();
+      };
+      const startCandidateGrace = (): void => {
+        if (
+          !settled &&
+          !candidateTimer &&
+          /^a=candidate:/m.test(pc.localDescription?.sdp ?? "")
+        )
+          candidateTimer = setTimeout(
+            () => settle(),
+            CANDIDATE_GATHERING_GRACE_MS,
+          );
+      };
+      const onCandidate = (event: Event): void => {
+        const candidate = (event as RTCPeerConnectionIceEvent).candidate;
+        if (candidate?.candidate) startCandidateGrace();
       };
       const abort = (): void =>
         settle(
@@ -548,7 +566,9 @@ export class WebRtcCandidateProvider implements TransportCandidateProvider {
       );
       this.#gatheringAborts.add(abort);
       pc.addEventListener("icegatheringstatechange", onStateChange);
+      pc.addEventListener("icecandidate", onCandidate);
       onStateChange();
+      startCandidateGrace();
     });
   }
 }

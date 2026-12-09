@@ -28,6 +28,11 @@ export function callFormats(kind: RoomCallKind) {
   );
 }
 export const MAX_LIVE_CHUNK = 256 * 1024;
+/** Recorder intervals: voice in short chunks, for latency. */
+const AUDIO_SLICE_MS = 20,
+  VIDEO_SLICE_MS = 160;
+/** A sender whose chunks wait this long for the link starts afresh. */
+const SEND_LAG_MS = 480;
 /** A decoder for one live stream. The caller attaches its URL to a media element. */
 export class CallPlayback {
   private readonly source: MediaSource;
@@ -225,13 +230,15 @@ export function encodeCall(
     mimeType,
     ...options,
   });
+  const slice = track.kind === "audio" ? AUDIO_SLICE_MS : VIDEO_SLICE_MS;
+  const lag = Math.ceil(SEND_LAG_MS / slice);
   let first = true,
     closed = false,
     queued = 0,
     writes = Promise.resolve();
   rec.ondataavailable = ({ data }) => {
     if (closed || !data.size) return;
-    if (data.size > MAX_LIVE_CHUNK || queued >= 3) {
+    if (data.size > MAX_LIVE_CHUNK || queued >= lag) {
       interrupted();
       return;
     }
@@ -254,7 +261,7 @@ export function encodeCall(
   rec.onerror = () => {
     if (!closed) interrupted();
   };
-  rec.start(160);
+  rec.start(slice);
   return () => {
     closed = true;
     rec.ondataavailable = null;

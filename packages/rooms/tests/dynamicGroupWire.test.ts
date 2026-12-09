@@ -5,10 +5,19 @@ import {
   GroupAssembler,
   encodeGroupFrame,
   decodeGroupFrame,
+  CELL_GROUP_KINDS,
   GROUP_PIECE_BYTES,
   needsPublicCandidate,
 } from "../src/dynamicGroupWire";
 describe("incremental room transport framing", () => {
+  it("pads stored content into cells and leaves live calls unpadded", () => {
+    expect([...CELL_GROUP_KINDS].sort()).toEqual([
+      "group-chunk",
+      "group-door",
+      "group-file",
+      "group-text",
+    ]);
+  });
   it("keeps ordinary JSON controls and binary envelope bodies distinct", () => {
     const json = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
     const receipt = { kind: "group-receipt", head: "h" };

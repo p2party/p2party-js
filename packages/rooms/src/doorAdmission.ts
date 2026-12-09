@@ -1137,7 +1137,10 @@ export type DoorArrival = DoorAddress & {
   connect?(url: string, origin: string): Promise<DoorSignaling>;
   /** How long to keep trying when nobody holds the door (10 minutes). */
   patienceMs?: number;
-  retryMs?: number;
+  /** The wait before knocking again when nobody holds the door (30 s). A
+   * returning member passes a function: a new host may open the door at
+   * any moment. */
+  retryMs?: number | (() => number);
   /** The first wait before knocking again at a busy rank (1 s, doubling). */
   busyMs?: number;
 };
@@ -1329,10 +1332,13 @@ export async function enterThroughDoor(
           await waitForService(wait, signal);
         }
       }
-      if (Date.now() + (options.retryMs ?? 30_000) > until)
-        throw new DoorAbsent();
+      const retryMs =
+        typeof options.retryMs === "function"
+          ? options.retryMs()
+          : (options.retryMs ?? 30_000);
+      if (Date.now() + retryMs > until) throw new DoorAbsent();
       options.onStep?.("waiting", { problem: new DoorAbsent().problem });
-      await waitForService(options.retryMs ?? 30_000, signal);
+      await waitForService(retryMs, signal);
     }
   }
 }

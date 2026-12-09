@@ -694,13 +694,15 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `checkpoint()` → `string`
   - `deliver(text: RollingText, apply: () => void | Promise<void>)` → `Promise<boolean>`
   - `accept(text: RollingText)` → `"new" | "duplicate" | "stale"`
-- [`RoomCalls`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.7/packages/rooms/src/roomCalls.ts#L130)
+- [`RoomCalls`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.7/packages/rooms/src/roomCalls.ts#L132)
   - `bindPlayback(peer: string, kind: RoomCallKind, url: string, element: HTMLMediaElement)` → `(() => void) | undefined`
   - `voiceLevel(peer?: string | undefined, currentTime?: number | undefined)` → `number | undefined`
   - `snapshot()` → `RoomCallState`
   - `subscribe(cb: () => void)` → `() => void`
   - `receiving(kind: RoomCallKind, peer?: string | undefined)` → `boolean`
   - `listening(kind: RoomCallKind, peer: string)` → `boolean`
+  - `decline(kind: RoomCallKind, peer: string)` → `void`
+  - `declined(kind: RoomCallKind, peer: string)` → `boolean`
   - `setListening(kind: RoomCallKind, peer: string, on: boolean)` → `void`
   - `setReceiving(kind: RoomCallKind, on: boolean, peer?: string | undefined)` → `void`
   - `setPlaying(peer: string, kind: RoomCallKind, playing: boolean, url: string)` → `void`

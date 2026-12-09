@@ -197,6 +197,62 @@ const makeProviders = () => {
 };
 
 describe("prototype WebRTC bootstrap transport", () => {
+  test("an SDP keeps gathering briefly when a candidate arrived before the listener", async () => {
+    class GatheringPeerConnection extends EventTarget {
+      iceGatheringState: RTCIceGatheringState = "new";
+      localDescription: RTCSessionDescriptionInit | null = null;
+      readonly channel = new FakeChannel();
+      createDataChannel() {
+        return this.channel.asRtc();
+      }
+      async createOffer() {
+        return { type: "offer" as const, sdp: "v=0\r\n" };
+      }
+      async setLocalDescription(description: RTCSessionDescriptionInit) {
+        this.localDescription = {
+          type: description.type,
+          sdp: description.sdp,
+        };
+        this.iceGatheringState = "gathering";
+        this.addCandidate(1);
+      }
+      close() {
+        this.channel.close();
+      }
+      addCandidate(id: number) {
+        this.localDescription = {
+          ...this.localDescription!,
+          sdp:
+            (this.localDescription!.sdp ?? "") +
+            `a=candidate:${id} 1 UDP 1 192.0.2.1 9 typ host\r\n`,
+        };
+        const event = new Event("icecandidate");
+        Object.defineProperty(event, "candidate", {
+          value: { candidate: `candidate:${id} 1 UDP 1 192.0.2.1 9 typ host` },
+        });
+        this.dispatchEvent(event);
+      }
+    }
+    const pc = new GatheringPeerConnection();
+    const provider = new WebRtcCandidateProvider(
+      { role: "initiator", rtcConfig: {}, gatheringTimeoutMs: 2500 },
+      pc as unknown as RTCPeerConnection,
+    );
+    const started = performance.now();
+    const offer = provider.createOffer();
+    setTimeout(() => pc.addCandidate(2), 0);
+    try {
+      const sdp = new TextDecoder().decode(await offer);
+      const elapsed = performance.now() - started;
+      expect(sdp).toContain("a=candidate:1");
+      expect(sdp).toContain("a=candidate:2");
+      expect(elapsed).toBeGreaterThanOrEqual(1400);
+      expect(elapsed).toBeLessThan(2500);
+    } finally {
+      provider.close();
+    }
+  });
+
   test("verifies the live data-channel certificate and sole local certificate when stats are absent", async () => {
     const { alice, bob, a } = makeProviders();
     try {

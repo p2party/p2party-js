@@ -1,4 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { preferAudioPacketTime } from "../src/nativeRoomCall";
 import { RoomCalls } from "../src/roomCalls";
 import { CallPlayback } from "../src/roomCallMedia";
 import { rollingBytes } from "../src/rollingGroupKeys";
@@ -43,6 +44,18 @@ const room = () =>
     envelopes: () => undefined,
     send: () => Promise.reject(Error("offline")),
   });
+
+test("native audio SDP requests a 10 ms packet time as an SDP media attribute", () => {
+  const sdp =
+    "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1\r\n";
+
+  const tuned = preferAudioPacketTime(sdp);
+
+  expect(tuned).toContain("m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ptime:10\r\n");
+  expect(tuned).toContain("a=fmtp:111 minptime=10;useinbandfec=1\r\n");
+  expect(tuned).not.toContain(";ptime=10");
+});
+
 afterEach(() => {
   setSystemTime();
   while (restore.length) restore.pop()!();
@@ -269,6 +282,8 @@ async function countedCall(
       startGate: undefined as ReturnType<typeof deferred<void>> | undefined,
       rejectStart: false,
       sentFragments: 0,
+      offers: 0,
+      goodbyes: 0,
       lastStart: new Uint8Array(),
       fragment: deferred<Uint8Array>(),
       nextIndex: 1,
@@ -319,10 +334,12 @@ async function countedCall(
     async send(id, index, part) {
       const p = byId(id);
       if (index === 0) {
+        p.offers++;
         p.offered.resolve();
         return;
       }
       const plain = await p.outgoing.reader.open(index, part.body);
+      if (plain[0] === 1) p.goodbyes++;
       if (plain[0] === FRAGMENT || plain[0] === 9) {
         p.sentFragments++;
         p.fragment.resolve(plain);
@@ -667,4 +684,205 @@ test("authenticated voice levels reach the current audible peer player and leave
   await h.send(capable, 9, Uint8Array.of(255, 30));
   expect(received).toHaveLength(2);
   expect(h.calls.voiceLevel(id, 0.25)).toBeUndefined();
+});
+
+test("declined reports which peers rejected an active stream and clears on subscribe or stop", async () => {
+  const h = await countedCall(["First", "Second"]);
+  const [first, second] = h.peers;
+  const firstId = first.member.signer.identity;
+  const secondId = second.member.signer.identity;
+  expect(h.calls.declined("video", firstId)).toBe(false);
+  expect(h.calls.declined("video", secondId)).toBe(false);
+
+  await h.send(first, 10, Uint8Array.fromHex(first.outgoing.id));
+  expect(h.calls.declined("video", firstId)).toBe(true);
+  expect(h.calls.declined("video", secondId)).toBe(false);
+
+  await h.send(second, 10, Uint8Array.fromHex(second.outgoing.id));
+  expect(h.calls.declined("video", secondId)).toBe(true);
+
+  await h.subscribe(first);
+  expect(h.calls.declined("video", firstId)).toBe(false);
+
+  await h.calls.setEnabled("video", false);
+  expect(h.calls.declined("video", secondId)).toBe(false);
+});
+
+test("native RoomCalls.decline signals decline state over the media edge to the caller", async () => {
+  const sentToCaller: Record<string, unknown>[] = [];
+  const callerEdge = {
+    peer: { identity: "caller", fingerprint: "fp" },
+    supportsAdaptiveMedia: true,
+    relayAllowed: false,
+    link: { companion: () => ({ close() {} }) },
+    send: async (frame: Record<string, unknown>) => {
+      sentToCaller.push(frame);
+    },
+  };
+  const recipientCalls = new RoomCalls({
+    adaptiveMedia: true,
+    mediaEdge: (id) => (id === "caller" ? (callerEdge as never) : undefined),
+    relayAddresses: () => new Set(),
+    groupId: "native-room",
+    signer: { identity: "recipient", sign: async () => "" },
+    envelopes: () => undefined,
+    send: async () => {},
+  });
+
+  const sentToRecipient: Record<string, unknown>[] = [];
+  const recipientEdge = {
+    peer: { identity: "recipient", fingerprint: "fp" },
+    supportsAdaptiveMedia: true,
+    relayAllowed: false,
+    link: { companion: () => ({ close() {} }) },
+    send: async (frame: Record<string, unknown>) => {
+      sentToRecipient.push(frame);
+    },
+  };
+  browser(async () => device("audio").stream);
+  const callerCalls = new RoomCalls({
+    adaptiveMedia: true,
+    mediaEdge: (id) =>
+      id === "recipient" ? (recipientEdge as never) : undefined,
+    relayAddresses: () => new Set(),
+    groupId: "native-room",
+    signer: { identity: "caller", sign: async () => "" },
+    envelopes: () => undefined,
+    send: async () => {},
+  });
+
+  try {
+    recipientCalls.peers(["caller"]);
+    callerCalls.peers(["recipient"]);
+    await callerCalls.setEnabled("audio", true);
+    const offerFrame = sentToRecipient.at(-1)!;
+    recipientCalls.receiveNative(callerEdge as never, offerFrame as never);
+    expect(recipientCalls.snapshot().offers).toEqual([
+      { peer: "caller", kind: "audio" },
+    ]);
+
+    recipientCalls.decline("audio", "caller");
+    const declineFrame = sentToCaller.at(-1)!;
+    expect(declineFrame.declined).toBe(true);
+
+    callerCalls.receiveNative(recipientEdge as never, declineFrame as never);
+    expect(callerCalls.declined("audio", "recipient")).toBe(true);
+
+    await callerCalls.setEnabled("audio", false);
+    expect(callerCalls.declined("audio", "recipient")).toBe(false);
+  } finally {
+    recipientCalls.close();
+    callerCalls.close();
+  }
+});
+
+test("an envelope that runs out of indices is replaced without a goodbye", async () => {
+  const h = await countedCall(["First"]);
+  const [first] = h.peers;
+  const id = first.member.signer.identity;
+  await h.subscribe(first);
+  await h.start(first);
+  expect(h.counts()).toEqual([1, 0]);
+  const pair = (
+    h.calls as unknown as {
+      pairs: Map<string, { outgoing?: { next: number }; incoming?: object }>;
+    }
+  ).pairs.get(id + "/video")!;
+  const incoming = pair.incoming;
+  pair.outgoing!.next = 3900;
+  const offers = first.offers;
+  // The room seals each new envelope under a key of its own.
+  first.outgoing = await envelope();
+  h.tick();
+  for (let i = 0; i < 100 && first.offers === offers; i++) await Bun.sleep(5);
+  // A fresh offer went out; the peer's own direction was left alone.
+  expect(first.offers).toBe(offers + 1);
+  expect(first.goodbyes).toBe(0);
+  // The new envelope has carried only the acknowledgement of the peer's.
+  expect(pair.outgoing!.next).toBeLessThan(8);
+  expect(pair.incoming).toBe(incoming);
+  // The peer confirms the new envelope and the capture reaches it again.
+  await h.subscribe(first);
+  await h.start(first);
+  expect(h.counts()).toEqual([1, 0]);
+  expect(first.goodbyes).toBe(0);
+});
+
+test("a choice to listen outlives a short loss of the member, and ends when it leaves", async () => {
+  const listener = await member("Listener");
+  const sharer = await member("Sharer");
+  const id = sharer.signer.identity;
+  const theirs = await envelope(),
+    mine = await envelope();
+  browser(async () => {
+    throw Error("Unexpected capture");
+  });
+  const calls = new RoomCalls({
+    groupId: "consent-room",
+    signer: listener.signer,
+    envelopes: async () => ({
+      sealFor: async () => ({
+        key: mine.writer,
+        envelope: mine.id,
+        digest: id,
+        capsule: Uint8Array.of(1),
+      }),
+      openKey: async (_from, envelopeId) =>
+        envelopeId === theirs.id ? theirs.reader : "unknown",
+    }),
+    send: async () => {},
+  });
+  restore.push(() => calls.close());
+  const offer = async () => {
+    const time = Date.now(),
+      mimes = ["audio/webm;codecs=opus"];
+    const signature = await sharer.signer.sign(
+      rollingBytes("one-room/live-call/v1", [
+        "consent-room",
+        id,
+        listener.signer.identity,
+        theirs.id,
+        "audio",
+        time,
+        mimes,
+      ]),
+    );
+    await calls.receive(id, 0, {
+      to: listener.signer.identity,
+      envelope: theirs.id,
+      capsule: Uint8Array.of(1),
+      body: await theirs.writer.seal(
+        0,
+        new TextEncoder().encode(
+          JSON.stringify(["audio", time, mimes, signature]),
+        ),
+      ),
+    });
+  };
+  const start = Date.now();
+  calls.peers([id], [id]);
+  await offer();
+  expect(calls.snapshot().offers).toEqual([{ peer: id, kind: "audio" }]);
+  calls.setListening("audio", id, true);
+  expect(calls.listening("audio", id)).toBe(true);
+
+  // Its connection drops and comes back within the room's grace.
+  calls.peers([], [id]);
+  setSystemTime(new Date(start + 30_000));
+  calls.peers([id], [id]);
+  expect(calls.listening("audio", id)).toBe(true);
+
+  // Away for longer than that, the visitor is asked again.
+  calls.peers([], [id]);
+  setSystemTime(new Date(start + 120_000));
+  calls.peers([id], [id]);
+  expect(calls.listening("audio", id)).toBe(false);
+
+  // A member that left the room keeps nothing.
+  await offer();
+  calls.setListening("audio", id, true);
+  expect(calls.listening("audio", id)).toBe(true);
+  calls.peers([], []);
+  calls.peers([id], [id]);
+  expect(calls.listening("audio", id)).toBe(false);
 });

@@ -62,6 +62,7 @@ export async function connectBlindPeer(options: Options): Promise<BrowserPeer> {
   const urls = options.filterLookup ? options.filterLookup(chosen) : chosen;
   signal.throwIfAborted();
   const rtc = iceConfig(urls);
+  if (!urls.length) rtc.iceCandidatePoolSize = 1;
   const remainingMs = access?.remainingMs ?? roomPilot().seconds * 1000;
   options.onAdmission?.(Date.now() + remainingMs);
   const deadline = new AbortController();
@@ -69,6 +70,7 @@ export async function connectBlindPeer(options: Options): Promise<BrowserPeer> {
   let stage: Stage = "discovery";
   let scanned = 0;
   let missed = 0;
+  let firstStoreRead = true;
   let iceFailed = false;
   const timer = setTimeout(() => {
     if (peer) peer.finishIntroduction();
@@ -99,6 +101,10 @@ export async function connectBlindPeer(options: Options): Promise<BrowserPeer> {
       onMeasurement: ({ stage, detail }) => {
         if (signal.aborted) return;
         if (stage === "store-checkin") {
+          if (firstStoreRead) {
+            firstStoreRead = false;
+            report.record("first-store-read");
+          }
           scanned = detail.scannedWindows;
           missed = detail.missedWindows;
         }

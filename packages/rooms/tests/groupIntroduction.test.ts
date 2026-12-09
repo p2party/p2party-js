@@ -91,6 +91,30 @@ test("a missed window counts once and the slow-link threshold is strictly over 2
   expect(discoveryProblem(3, 1)).toBe("slow");
 });
 
+test("the first hosted activation request asks the service to wait for its peer", async () => {
+  const seat = checkoutKey();
+  const tickets: [string, string] = [checkoutKey(), checkoutKey()];
+  const observed: { prefer?: string | null } = {};
+  const gateway = spyOn(globalThis, "fetch").mockImplementation((async (
+    _url: RequestInfo | URL,
+    init?: RequestInit,
+  ) => {
+    observed.prefer = new Headers(init?.headers).get("prefer");
+    return Response.json({
+      endsAt: Date.now() + 10_000,
+      remainingMs: 10_000,
+      tickets,
+    });
+  }) as unknown as typeof fetch);
+  try {
+    const result = await activateHosted(seat, AbortSignal.timeout(1000));
+    expect(result.tickets).toEqual(tickets);
+    expect(observed.prefer === "wait=6").toBe(true);
+  } finally {
+    gateway.mockRestore();
+  }
+});
+
 test("a failed direct path stops the current introduction after one guest reservation; each side scouts its candidates first", async () => {
   const entry = newGroupEntry("a".repeat(32), "b".repeat(64), false);
   entry.authority = { anchor: "", parent: "", verifier: "" };

@@ -85,14 +85,22 @@ export const GROUP_WIRE_CREDIT = 6;
 export const GROUP_WIRE_CONTROL = 7;
 export const GROUP_VOTES_PER_PAGE = 48;
 export const GROUP_WINDOW = 8;
-/** Sealed content: each record fills whole cells, so its size is hidden. */
+/** Sealed content: each record fills whole cells, so its size is hidden.
+ * Live audio and video (`group-call`) are sealed for their recipient like
+ * the rest and travel unpadded: a 65,490-byte cell for every 20 ms of voice
+ * costs megabits and the latency of sending them. A reader takes either
+ * form of any record, so an earlier release reads these as it read cells. */
 export const CELL_GROUP_KINDS: ReadonlySet<string> = new Set([
   "group-text",
-  "group-call",
   "group-file",
   "group-chunk",
   "group-door",
 ]);
+/** Records in flight before the writer waits for the reader's credit: this
+ * many cells, or this many small unpadded pieces (a live call sends fifty a
+ * second, and waits out a slow path's round trip). */
+export const GROUP_SMALL_PIECE = 4096;
+export const GROUP_SMALL_WINDOW = 48;
 // A coordinator-bound record holds one envelope capsule per relayed member.
 export const groupFrameBudget = (members: number) =>
   2 * 1024 * 1024 +

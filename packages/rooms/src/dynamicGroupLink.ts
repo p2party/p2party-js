@@ -13,6 +13,8 @@ import type { RollingMember } from "./rollingGroupMembership";
 import { ROLLING_VERSION } from "./rollingGroupProtocol";
 import {
   CELL_GROUP_KINDS,
+  GROUP_SMALL_PIECE,
+  GROUP_SMALL_WINDOW,
   GROUP_WINDOW,
   GROUP_WIRE_CONTROL,
   GROUP_WIRE_CREDIT,
@@ -473,7 +475,11 @@ export class DynamicGroupLink {
     const write = this.writes.then(async () => {
       for (const piece of groupPieces(bytes)) {
         const signal = this.stopped.signal;
-        if (this.credits.size >= GROUP_WINDOW) {
+        const window =
+          !cells && piece.length <= GROUP_SMALL_PIECE
+            ? GROUP_SMALL_WINDOW
+            : GROUP_WINDOW;
+        if (this.credits.size >= window) {
           const first = this.credits.values().next().value!;
           await until(
             first.promise,

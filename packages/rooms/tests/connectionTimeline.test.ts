@@ -47,19 +47,23 @@ test("relay errors apply only to the same peer and identifiers stay out of copie
 
 test("the public report orders stages by elapsed milliseconds and starts fresh for the next invitation", () => {
   recordStage("reservation", { httpStatus: 200 });
+  recordStage("admission-work", { durationMs: 1200 });
+  recordStage("first-store-read");
   recordStage("store-clock", { offsetMs: -5000, rttMs: 42 });
   recordStage("ice-connected", { localType: "host", remoteType: "srflx" });
   const rows = timelineReport().split("\n");
   expect(rows.map((line) => line.split(" ")[1])).toEqual([
     "invitation-opened",
     "reservation",
+    "admission-work",
+    "first-store-read",
     "store-clock",
     "ice-connected",
   ]);
   const times = rows.map((line) => Number(/^\+(\d+)ms /.exec(line)?.[1]));
   expect(times[0]).toBe(0);
   expect(times).toEqual([...times].sort((a, b) => a - b));
-  expect(rows[2]).toContain("offsetMs=-5000");
+  expect(rows[4]).toContain("offsetMs=-5000");
   recordStage("invitation-opened");
   expect(timelineReport()).toBe("+0ms invitation-opened");
 });

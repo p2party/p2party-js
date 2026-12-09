@@ -32,6 +32,7 @@ import {
   type FileReceiverHost,
   type FileStorage,
 } from "../src/roomFiles";
+import { deferred } from "../src/volunteerChannels";
 import { rollingBytes } from "../src/rollingGroupKeys";
 
 const anchor = "a".repeat(128);
@@ -349,6 +350,67 @@ describe("finding 12: the sender's have-list is linear", () => {
     run.abort();
     sender.close();
   });
+});
+
+test("a slow recipient does not hold up the file manifest for another recipient", async () => {
+  const author = await member("Author");
+  const first = await pair(),
+    second = await pair();
+  const [firstKey, secondKey] = await Promise.all([first(), second()]);
+  const content = random(1000);
+  const { manifest, levels } = await manifestOf(author, content);
+  const firstStarted = deferred<void>(),
+    releaseFirst = deferred<void>(),
+    secondSent = deferred<void>();
+  const sender = new FileSender(
+    {
+      self: author.card.identity,
+      sealFor: async (to) => {
+        const one = to === "slow" ? firstKey : secondKey;
+        return {
+          key: one.sealer,
+          envelope: one.envelope,
+          capsule: Uint8Array.of(1),
+          digest: to,
+        };
+      },
+      sendSealed: async (to, header) => {
+        if (header.kind !== "group-file") return;
+        if (to === "slow") {
+          firstStarted.resolve();
+          await releaseFirst.promise;
+        } else secondSent.resolve();
+      },
+      reachable: () => true,
+      seated: () => true,
+      member: () => true,
+      verifyReceipt: async () => false,
+      wake: () => new Promise(() => {}),
+      waiting: () => {},
+    },
+    manifest,
+    new Blob([content]),
+    levels,
+    ["slow", "fast"],
+  );
+  const controller = new AbortController();
+  const run = sender.run(controller.signal, () => {});
+  try {
+    await firstStarted.promise;
+    await Promise.race([
+      secondSent.promise,
+      Bun.sleep(250).then(() => {
+        throw new Error(
+          "The fast recipient was blocked by the slow recipient.",
+        );
+      }),
+    ]);
+  } finally {
+    releaseFirst.resolve();
+    controller.abort();
+    sender.close();
+    await run.catch(() => {});
+  }
 });
 
 describe("finding 13: receipt tokens", () => {

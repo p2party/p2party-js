@@ -220,20 +220,22 @@ export class FileSender {
         return;
       }
       const waiting: string[] = [];
-      for (const id of open) {
-        // Its receipt may have come while an earlier one stepped.
-        if (this.done.has(id)) continue;
-        if (!this.host.member(id) || !this.host.reachable(id)) {
-          waiting.push(id);
-          continue;
-        }
-        try {
-          if (!(await this.step(id, signal))) waiting.push(id);
-        } catch {
-          signal.throwIfAborted();
-          waiting.push(id);
-        }
-      }
+      await Promise.all(
+        open.map(async (id) => {
+          // Its receipt may have come while an earlier one stepped.
+          if (this.done.has(id)) return;
+          if (!this.host.member(id) || !this.host.reachable(id)) {
+            waiting.push(id);
+            return;
+          }
+          try {
+            if (!(await this.step(id, signal))) waiting.push(id);
+          } catch {
+            signal.throwIfAborted();
+            waiting.push(id);
+          }
+        }),
+      );
       this.host.waiting(waiting);
       confirmed(this.confirmedBytes());
       const pause = new AbortController();

@@ -69,7 +69,7 @@ PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs bun --no-env-file tests
 Install Playwright's matching Chromium before the browser run. The Node runner can also be copied into an empty Node 26 project with these packages installed:
 
 ```sh
-npm install --save-exact @p2party/crypto@0.1.4 @p2party/protocol@0.1.5 @p2party/wallet@0.1.4 @p2party/session@0.1.1 @p2party/net@0.1.1 @p2party/rendezvous@0.1.1
+npm install --save-exact @p2party/crypto@0.1.4 @p2party/protocol@0.1.5 @p2party/wallet@0.1.4 @p2party/session@0.1.1 @p2party/net@0.1.1 @p2party/rendezvous@0.1.2
 ```
 
 For two-store discovery timings, the [rendezvous study](../examples/browser-rendezvous/README.md#what-the-browser-spent-on-discovery) reports time to presence, identity verification and handoff, plus the bytes moved by each delivery profile.

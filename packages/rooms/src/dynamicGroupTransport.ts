@@ -253,6 +253,10 @@ export type DynamicGroupState = {
   reusableInvitation?: true;
   admissionQuorum?: true;
   checkingReturnHead?: true;
+  /** Still checking, and found no successor: this coordinator answers its
+   * members' returns, and grants nothing until one of them confirms its
+   * head. */
+  answeringReturns?: true;
   /** This member has a room with others in it and no live path to any of
    * them yet: after a reload, or while a lost link is retried. Messages
    * queue meanwhile. */
@@ -887,6 +891,22 @@ export async function createDynamicGroup(
         view.members.some((m) => m.identity === self) &&
         view.members.length - 1 < rollingMajority(view.members.length)
       ));
+  // A restored coordinator that found no successor answers returns while it
+  // still checks. Otherwise a room whose other members cannot elect (they
+  // are linked to this coordinator only) has every member calling and nobody
+  // answering. A return grants nothing: the member proves its certified key
+  // and its first record, a tip, confirms this head or replaces it.
+  let answeringReturns = false;
+  const headConfirmed = () => {
+    checkingReturnHead = false;
+    answeringReturns = false;
+  };
+  const answerReturns = () => {
+    if (answeringReturns || !checkingReturnHead || view?.host !== self) return;
+    answeringReturns = true;
+    syncRecoveryListener();
+    changed();
+  };
   let recoveryListener:
     { key: string; controller: AbortController } | undefined;
   const sentRecoveryContact = new WeakMap<DynamicGroupLink, RecoveryContact>();
@@ -1000,12 +1020,33 @@ export async function createDynamicGroup(
   let roomRecovery: AbortController | undefined;
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
   let recoveryAttempts = 0;
+  /** When this browser last found itself without any member, or 0. */
+  let roomLostAt = 0;
+  /** A new host may appear at any moment after the room is lost: ask again
+   * soon at first, then less often. */
+  const returnRetryMs = () => {
+    const lost = roomLostAt ? Date.now() - roomLostAt : Infinity;
+    return lost < 30_000
+      ? 2000
+      : lost < 90_000
+        ? 5000
+        : lost < 300_000
+          ? 15_000
+          : 30_000;
+  };
   const recoveryRelay = { directTried: false, signalingTried: false };
   const recoveryEdges = new WeakSet<DynamicGroupLink>();
   const returnOffers = new WeakMap<DynamicGroupLink, DynamicGroupInvite>();
   const waitUntil = new Map<string, number>();
   const recoveryGrace = 75_000;
   const hostRecoveryGrace = 24_000;
+  /** After a host of three or more closed its links on purpose. */
+  const closedHostGrace = 1000;
+  // A returning member asks at the room's contact and at its door in turn.
+  // The first has to outlast a puzzle and the store exchange (about 5 s),
+  // and a coordinator that answers one return at a time.
+  const returnIntroductionMs = 12_000;
+  const returnDoorMs = 8000;
   const filePeers = new Set<string>();
   // Receipts this tab sent, by author and text, for retries of the text.
   const sentReceipts = new Map<string, DynamicFrame>();
@@ -2234,6 +2275,8 @@ export async function createDynamicGroup(
       phase,
       ...(admissionQuorum && { admissionQuorum: true as const }),
       ...(checkingReturnHead && { checkingReturnHead: true as const }),
+      ...(checkingReturnHead &&
+        answeringReturns && { answeringReturns: true as const }),
       ...(!closed &&
         !leaveToken &&
         (localMember() || !!view?.paused?.some((m) => same(m, contact))) &&
@@ -2314,6 +2357,7 @@ export async function createDynamicGroup(
             return path && edges.get(path)?.supportsCalls;
           })
         : [],
+      state.members.map((m) => m.identity),
     );
   }
   function changed() {
@@ -2374,21 +2418,28 @@ export async function createDynamicGroup(
       ) {
         // A two-person host has already signed the current standby's authority.
         // On an explicit channel close it can take over at the next election
-        // tick. An interrupted network still gets the full recovery interval.
+        // tick. A larger room waits only until its other members have seen
+        // the same close, then elects. An interrupted network still gets the
+        // full recovery interval.
         scouted = undefined;
         if (!routeTimers.has(id)) searchPeerRoutes(id);
         const disconnectedAt = edge.link.disconnectedSince ?? Date.now();
-        const delegatedClose =
+        const closedHost =
           id === view?.host &&
-          view.members.length === 2 &&
-          delegation?.head === view.head &&
           !edge.peerRoutes?.available &&
           edge.link.closedByPeer &&
           edge.link.disconnectedSince === undefined;
+        const hostGrace = !closedHost
+          ? hostRecoveryGrace
+          : view!.members.length > 2
+            ? closedHostGrace
+            : delegation?.head === view!.head
+              ? 0
+              : hostRecoveryGrace;
         const deadline =
           id !== view?.host
             ? Date.now() + recoveryGrace
-            : disconnectedAt + (delegatedClose ? 0 : hostRecoveryGrace);
+            : disconnectedAt + hostGrace;
         waitUntil.set(id, Math.max(waitUntil.get(id) ?? 0, deadline));
         queueMicrotask(() => api.reconnect());
       }
@@ -2613,6 +2664,7 @@ export async function createDynamicGroup(
           clearTimeout(recoveryTimer);
           recoveryTimer = undefined;
           recoveryAttempts = 0;
+          roomLostAt = 0;
           recoveryRelay.directTried = false;
           recoveryRelay.signalingTried = false;
           if (heldRelay?.edge === edge) watchRelay(heldRelay);
@@ -3016,7 +3068,12 @@ export async function createDynamicGroup(
       : 0;
     const delay = Math.max(
       guestGraceLeft,
-      retryDelay(probe ? hostRecoveryGrace + 5000 : 1500, recoveryAttempts),
+      probe
+        ? retryDelay(hostRecoveryGrace + 5000, recoveryAttempts)
+        : Math.min(
+            retryDelay(1500, recoveryAttempts),
+            Math.max(5000, returnRetryMs()),
+          ),
     );
     recoveryTimer = setTimeout(() => {
       recoveryTimer = undefined;
@@ -3062,6 +3119,7 @@ export async function createDynamicGroup(
       snapshot().connected.length
     )
       return;
+    roomLostAt ||= Date.now();
     const before = view;
     const opening = view.invitation && contacts.get(view.invitation)?.entry;
     const possibleSuccessor =
@@ -3089,10 +3147,15 @@ export async function createDynamicGroup(
     ) {
       // Answer ordinary returns first. Once an acknowledged standby has lost
       // its link it can become coordinator, even while this tab stays open.
+      // A restored coordinator whose room has no link to look behind has
+      // nowhere to find a successor: it answers at once.
+      answerReturns();
       syncRecoveryListener();
       if (possibleSuccessor) scheduleRoomRecovery(true);
       return;
     }
+    // A restored coordinator looks for its successor briefly, then answers.
+    const checkingHost = checkingReturnHead && view.host === self && !probing;
     const controller = new AbortController();
     roomRecovery = controller;
     if (probing) {
@@ -3122,7 +3185,9 @@ export async function createDynamicGroup(
       const active = AbortSignal.any([
         lifetime.signal,
         controller.signal,
-        AbortSignal.timeout(probing ? 25_000 : recoveryGrace),
+        AbortSignal.timeout(
+          probing ? 25_000 : checkingHost ? 10_000 : recoveryGrace,
+        ),
       ]);
       const fastReturn = fastReload;
       fastReload = false;
@@ -3144,8 +3209,13 @@ export async function createDynamicGroup(
       const door = returnDoor(shared);
       const fastDoor = fastReturn && !!door;
       active.throwIfAborted();
+      // A successor holds the link's door. With that door to ask, a restored
+      // coordinator answers its members at once and keeps knocking. Without
+      // one it first looks for a successor at the room's contact.
+      if (checkingHost && door) answerReturns();
       const introduce = async () => {
-        if (!returningEntry) return false;
+        // While it answers returns at this contact it would meet itself.
+        if (!returningEntry || answeringReturns) return false;
         attempted = true;
         recoveringWith("introduction");
         try {
@@ -3158,7 +3228,10 @@ export async function createDynamicGroup(
             roomReturn: true,
             membersOnly: !shared,
             signal: door
-              ? AbortSignal.any([active, AbortSignal.timeout(7000)])
+              ? AbortSignal.any([
+                  active,
+                  AbortSignal.timeout(returnIntroductionMs),
+                ])
               : active,
           });
           return true;
@@ -3208,6 +3281,7 @@ export async function createDynamicGroup(
             seatFor: { own: async () => ({ identity, certificate }) },
             keepsRoom: true,
             relayOnReturn: firstKnock ? undefined : recoveryRelay,
+            retryMs: returnRetryMs,
             onRoute: (stage) => {
               recoveringWith(stage);
               // A previously contacted door completed its PIN exchange and
@@ -3238,7 +3312,7 @@ export async function createDynamicGroup(
                   firstKnock.signal,
                   AbortSignal.timeout(7000),
                 ])
-              : active,
+              : AbortSignal.any([active, AbortSignal.timeout(returnDoorMs)]),
           });
           return;
         } catch {
@@ -3266,13 +3340,16 @@ export async function createDynamicGroup(
         // Only a certified change or a matching tip from a member clears
         // the same fence that protects a coordinator returning from reload.
         if (
-          !attempted ||
           closed ||
           leaveToken ||
           snapshot().connected.length ||
           view !== before
         )
           return;
+        // Nobody held the room's door or answered at its contact, or there
+        // was neither to ask.
+        if (checkingHost) answerReturns();
+        if (!attempted) return;
         if (!probing && !recoveryAttempts) {
           error("seat-lost");
         }
@@ -3341,7 +3418,7 @@ export async function createDynamicGroup(
     const slot =
       options.recovery &&
       view?.host === self &&
-      !checkingReturnHead &&
+      (!checkingReturnHead || answeringReturns) &&
       localMember() &&
       view.members.length > 1 &&
       !view.reusableInvitation &&
@@ -3788,7 +3865,7 @@ export async function createDynamicGroup(
       peerRoutes.delete(id);
       clearRouteTimers(id);
     }
-    if (localMember()) checkingReturnHead = false;
+    if (localMember()) headConfirmed();
     if (
       !retainsSeat(self) ||
       (verified.host !== previous.host && !checkingReturnHead)
@@ -4744,7 +4821,7 @@ export async function createDynamicGroup(
         f.epoch === view.epoch &&
         f.head === view.head
       ) {
-        checkingReturnHead = false;
+        headConfirmed();
         for (const ready of edges.values()) void prepareRecovery(ready);
         syncRecoveryListener();
         changed();
@@ -5976,7 +6053,10 @@ export async function createDynamicGroup(
         ...(view.invitation && {
           introduction: contacts.get(view.invitation)?.contact,
         }),
-        ...(standbyAcknowledged &&
+        // A coordinator of two that is itself still checking whether its
+        // standby took over (it was restored, and reloads again) hands the
+        // same doubt on: the next document must check too.
+        ...((standbyAcknowledged || checkingReturnHead) &&
           view.host === self &&
           view.members.length === 2 && { standby: view.head }),
       };
@@ -6009,7 +6089,7 @@ export async function createDynamicGroup(
         );
       const acceptsReturn = !!(
         roomReturn &&
-        !checkingReturnHead &&
+        (!checkingReturnHead || (answeringReturns && roomReturn !== "door")) &&
         (options.recovery || roomReturn === "door") &&
         view &&
         view.host === self &&
@@ -6312,6 +6392,11 @@ export async function createDynamicGroup(
         !!active &&
         existing !== active.edge &&
         !existing.ready;
+      // A coordinator still checking its head answers a seated member's
+      // return, which grants nothing. Anything it would have to certify
+      // waits until the head is confirmed.
+      if (checkingReturnHead && (!returning || paused))
+        throw new Error("The room is still checking its membership.");
       if (
         !active ||
         active.accepting ||

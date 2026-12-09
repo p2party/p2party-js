@@ -77,7 +77,8 @@ type Pair = {
   lastHello: number;
   newestOffer: number;
   lastAck: number;
-  lastSubscription?: boolean;
+  lastAckKind?: number;
+  remoteDeclined?: boolean;
   lastRestart: number;
   lastRequestedRestart?: number;
   outgoing?: Outgoing;
@@ -111,11 +112,18 @@ const ACK = 0,
   PLAYING = 6,
   NOT_PLAYING = 7,
   VOICE_START = 8,
-  VOICE_FRAGMENT = 9;
+  VOICE_FRAGMENT = 9,
+  DECLINE = 10;
 const VOICE_LEVEL_FORMAT = "p2party/voice-level-v1";
 const LISTEN_ONLY = "p2party/receive-only-v1";
 const CALL_DOMAIN = "one-room/live-call/v1";
 const RETRY_MS = 4000;
+/** A choice to listen to a member, or to decline it, outlives a loss of its
+ * connection for this long: the room's own grace for a member's return. */
+const CONSENT_GRACE_MS = 75_000;
+/** An envelope's indices end at 4096 for its reader. Its writer moves to a
+ * fresh one before, as soon as a record passes this index. */
+const ROLL_AT = 3900;
 const EMPTY = new Uint8Array();
 const helloBytes = (
   group: string,
@@ -140,6 +148,12 @@ export class RoomCalls {
     audio: new Set<string>(),
     video: new Set<string>(),
   };
+  private readonly declinedByKind = {
+    audio: new Set<string>(),
+    video: new Set<string>(),
+  };
+  /** Since when a member this browser chose to hear or decline is away. */
+  private readonly absentSince = new Map<string, number>();
   // An absent peer means the whole room. These choices survive a changed transport.
   private readonly muted = {
     audio: new Set<string | undefined>(),
@@ -197,6 +211,32 @@ export class RoomCalls {
       (this.tracks.has(kind) || this.listenersByKind[kind].has(peer))
     );
   }
+  /** Explicitly decline an incoming peer's offer so the caller knows this recipient declined. */
+  decline(kind: RoomCallKind, peer: string) {
+    if (this.closed || !callKinds.includes(kind)) return;
+    this.listenersByKind[kind].delete(peer);
+    this.declinedByKind[kind].add(peer);
+    const direct = this.native.get(peer);
+    if (direct) {
+      direct[kind].decline();
+      this.changed();
+      return;
+    }
+    this.sync();
+    const pair = this.pairs.get(peer + "/" + kind);
+    if (pair) {
+      if (!this.listening(kind, peer)) this.stopPlayback(pair);
+      if (pair.outgoing) void this.ack(pair, true).catch(() => {});
+    }
+    this.changed();
+  }
+  /** Whether this peer has declined this device's active outgoing stream. */
+  declined(kind: RoomCallKind, peer: string) {
+    if (!this.tracks.has(kind)) return false;
+    const direct = this.native.get(peer);
+    if (direct) return direct[kind].declinedByRemote;
+    return !!this.pairs.get(peer + "/" + kind)?.remoteDeclined;
+  }
   /** Accept or stop one member's incoming call without opening a capture device. */
   setListening(kind: RoomCallKind, peer: string, on: boolean) {
     if (this.closed || !callKinds.includes(kind)) return;
@@ -208,6 +248,7 @@ export class RoomCalls {
       )
         return;
       listeners.add(peer);
+      this.declinedByKind[kind].delete(peer);
     } else listeners.delete(peer);
     this.sync();
     const pair = this.pairs.get(peer + "/" + kind);
@@ -362,12 +403,13 @@ export class RoomCalls {
         kind === "audio"
           ? {
               audio: this.host.adaptiveMedia
-                ? {
+                ? ({
                     channelCount: { ideal: 1 },
                     echoCancellation: { ideal: true },
                     noiseSuppression: { ideal: true },
                     autoGainControl: { ideal: true },
-                  }
+                    latency: { ideal: 0 },
+                  } as MediaTrackConstraints)
                 : true,
             }
           : {
@@ -388,6 +430,7 @@ export class RoomCalls {
         return;
       }
       this.tracks.set(kind, track);
+      this.declinedByKind[kind].clear();
       // A sealed receive-only hello describes the old capture state.
       for (const p of this.pairs.values())
         if (p.kind === kind && p.outgoing) this.drop(p, true);
@@ -412,10 +455,29 @@ export class RoomCalls {
       }
     }
   }
-  peers(identities: readonly string[]) {
+  /** The members this browser can reach now and, in `seated`, every member
+   * still in the room. A member that is away keeps the visitor's choice to
+   * hear or decline it for a short while; one that left loses it at once. */
+  peers(identities: readonly string[], seated: readonly string[] = identities) {
+    const now = Date.now();
     for (const kind of callKinds)
-      for (const peer of this.listenersByKind[kind])
-        if (!identities.includes(peer)) this.listenersByKind[kind].delete(peer);
+      for (const chosen of [
+        this.listenersByKind[kind],
+        this.declinedByKind[kind],
+      ])
+        for (const peer of chosen) {
+          const since = this.absentSince.get(peer);
+          if (
+            !seated.includes(peer) ||
+            (since !== undefined && now - since > CONSENT_GRACE_MS)
+          )
+            chosen.delete(peer);
+          else if (since === undefined && !identities.includes(peer))
+            this.absentSince.set(peer, now);
+        }
+    for (const peer of this.absentSince.keys())
+      if (identities.includes(peer) || !seated.includes(peer))
+        this.absentSince.delete(peer);
     this.reachable = identities;
     this.sync();
   }
@@ -449,12 +511,11 @@ export class RoomCalls {
         call = pair[medium],
         sharing = call.offered;
       call.accept(frame);
-      if (
-        sharing &&
-        !call.offered &&
-        this.listenersByKind[medium].delete(edge.peer.identity)
-      )
-        this.sync();
+      if (sharing && !call.offered) {
+        this.declinedByKind[medium].delete(edge.peer.identity);
+        if (this.listenersByKind[medium].delete(edge.peer.identity))
+          this.sync();
+      }
     }
   }
   private pair(peer: string, kind: RoomCallKind) {
@@ -520,7 +581,9 @@ export class RoomCalls {
       for (const kind of callKinds) {
         if (
           this.native.has(peer) ||
-          (!this.tracks.has(kind) && !this.listening(kind, peer))
+          (!this.tracks.has(kind) &&
+            !this.listening(kind, peer) &&
+            !this.declinedByKind[kind].has(peer))
         )
           continue;
         const p = this.pair(peer, kind);
@@ -536,15 +599,19 @@ export class RoomCalls {
             Date.now() >= encoder.playingUntil
           )
             this.updatePlaying(encoder);
-          if (
-            p.incoming &&
-            out &&
-            p.lastSubscription !== this.listening(p.kind, p.peer)
-          )
+          const expectedAck =
+            !this.listening(p.kind, p.peer) &&
+            this.declinedByKind[p.kind].has(p.peer)
+              ? DECLINE
+              : this.listening(p.kind, p.peer)
+                ? ACK
+                : ACK_PAUSED;
+          if (p.incoming && out && p.lastAckKind !== expectedAck)
             void this.ack(p).catch(() => {});
-          if (
+          if (out?.confirmed && out.next >= ROLL_AT) this.roll(p);
+          else if (
             out &&
-            (out.next >= 2048 ||
+            (out.next >= ROLL_AT ||
               (!out.confirmed && Date.now() - out.since >= 90_000))
           ) {
             this.drop(p, true);
@@ -552,7 +619,9 @@ export class RoomCalls {
             break;
           } else if (
             !out?.confirmed &&
-            (this.tracks.has(p.kind) || this.listening(p.kind, p.peer))
+            (this.tracks.has(p.kind) ||
+              this.listening(p.kind, p.peer) ||
+              this.declinedByKind[p.kind].has(p.peer))
           )
             void this.offer(p);
           else this.encode(p);
@@ -644,6 +713,12 @@ export class RoomCalls {
       if (!current()) return;
       const index = out.next++,
         headerLength = level === undefined ? 1 : 2;
+      // Voice in 20 ms chunks uses fifty indices a second: do not wait for
+      // the call timer to notice.
+      if (index >= ROLL_AT && out.confirmed)
+        queueMicrotask(() => {
+          if (p.outgoing === out) this.roll(p);
+        });
       const plain = new Uint8Array(headerLength + bytes.byteLength);
       plain[0] = tag;
       if (level !== undefined) {
@@ -671,21 +746,24 @@ export class RoomCalls {
   private async ack(p: Pair, preferenceChanged = false) {
     const incoming = p.incoming,
       outgoing = p.outgoing;
+    const on = this.listening(p.kind, p.peer);
+    const tag =
+      !on && this.declinedByKind[p.kind].has(p.peer)
+        ? DECLINE
+        : on
+          ? ACK
+          : ACK_PAUSED;
     if (
       !incoming ||
       !outgoing ||
-      (!preferenceChanged && Date.now() - p.lastAck < 500)
+      (!preferenceChanged &&
+        Date.now() - p.lastAck < 500 &&
+        p.lastAckKind === tag)
     )
       return;
     p.lastAck = Date.now();
-    const on = this.listening(p.kind, p.peer);
-    await this.send(
-      p,
-      on ? ACK : ACK_PAUSED,
-      Uint8Array.fromHex(incoming.envelope),
-    );
-    if (p.incoming === incoming && p.outgoing === outgoing)
-      p.lastSubscription = on;
+    await this.send(p, tag, Uint8Array.fromHex(incoming.envelope));
+    if (p.incoming === incoming && p.outgoing === outgoing) p.lastAckKind = tag;
   }
   private requestRestart(p: Pair) {
     if (
@@ -740,14 +818,16 @@ export class RoomCalls {
       : wireTag;
     const data = Uint8Array.from(plain.subarray(withLevel ? 2 : 1));
     if (
-      (tag === ACK || tag === ACK_PAUSED) &&
+      (tag === ACK || tag === ACK_PAUSED || tag === DECLINE) &&
       data.length === 64 &&
       p.outgoing?.envelope === data.toHex()
     ) {
       p.outgoing.confirmed = true;
       p.outgoing.subscribed = tag === ACK;
+      p.remoteDeclined = tag === DECLINE && this.tracks.has(p.kind);
       if (p.outgoing.subscribed) this.encode(p);
       else this.stopEncoder(p);
+      this.changed();
     } else if (
       (tag === PLAYING || tag === NOT_PLAYING) &&
       data.length === 66 &&
@@ -763,9 +843,11 @@ export class RoomCalls {
     } else if (tag === BYE && !data.length) {
       this.stopMedia(p);
       p.incoming = undefined;
+      p.remoteDeclined = false;
       p.outgoing?.key.wipe();
       p.outgoing = undefined;
       this.listenersByKind[p.kind].delete(author);
+      this.declinedByKind[p.kind].delete(author);
       // Retain the last signed offer time until departure so a delayed hello
       // cannot redisplay an invitation the sharer already ended.
       this.sync();
@@ -865,8 +947,12 @@ export class RoomCalls {
     if (p.newestOffer >= time) return;
     this.stopMedia(p);
     p.newestOffer = time;
+    const sharing = !mimes.includes(LISTEN_ONLY);
+    // A sharer that only moved to a fresh envelope stays declined.
+    if (sharing && !p.incoming?.sharing)
+      this.declinedByKind[p.kind].delete(author);
     p.incoming = {
-      sharing: !mimes.includes(LISTEN_ONLY),
+      sharing,
       envelope: part.envelope,
       key,
       mime,
@@ -874,10 +960,15 @@ export class RoomCalls {
       voiceLevels: kind === "audio" && mimes.includes(VOICE_LEVEL_FORMAT),
     };
     p.lastAck = 0;
-    p.lastSubscription = undefined;
+    p.lastAckKind = undefined;
+    p.remoteDeclined = false;
     if (p.outgoing) p.outgoing.confirmed = false;
     this.changed();
-    if (this.tracks.has(kind) || this.listening(kind, author))
+    if (
+      this.tracks.has(kind) ||
+      this.listening(kind, author) ||
+      this.declinedByKind[p.kind].has(author)
+    )
       void this.offer(p, true);
     void this.ack(p).catch(() => {});
   }
@@ -930,6 +1021,20 @@ export class RoomCalls {
       p.playback = undefined;
       this.changed();
     }
+  }
+  /** This direction's envelope has nearly used its indices. Replace it
+   * alone and say no goodbye: the peer keeps its choice to hear this member,
+   * and its own direction goes on under the envelope it already has. */
+  private roll(p: Pair) {
+    const out = p.outgoing;
+    if (!out) return;
+    this.stopEncoder(p);
+    p.outgoing = undefined;
+    p.lastAck = 0;
+    p.lastAckKind = undefined;
+    // A write still queued sees the envelope is no longer current and stops.
+    void out.writes.finally(() => out.key.wipe());
+    void this.offer(p, true);
   }
   private drop(p: Pair, announce = false) {
     this.pairs.delete(p.peer + "/" + p.kind);

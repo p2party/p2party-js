@@ -50,6 +50,14 @@ interface Host {
   fallback: () => void;
 }
 
+export function preferAudioPacketTime(sdp: string): string {
+  return sdp.replace(
+    /^(m=audio[^\r\n]*)(\r?\n)/m,
+    (_line, media: string, newline: string) =>
+      `${media}${newline}a=ptime:10${newline}`,
+  );
+}
+
 // Signal on the authenticated room link. A new capture or room link invalidates all earlier SDP and receipts.
 export class NativeRoomCall {
   private local = 0;
@@ -77,6 +85,8 @@ export class NativeRoomCall {
   private connected = false;
   private capabilitiesApplied = false;
   private disconnectedSince = 0;
+  private declined = false;
+  private remoteDeclined = false;
   constructor(private readonly host: Host) {}
   get sending() {
     return (
@@ -94,6 +104,9 @@ export class NativeRoomCall {
   }
   get offered() {
     return this.remoteOn;
+  }
+  get declinedByRemote() {
+    return !!this.track && this.remoteDeclined;
   }
   private get canConnect() {
     return (
@@ -132,7 +145,21 @@ export class NativeRoomCall {
       on: !!this.track,
       receive: this.receive,
       listenOnly: !this.track && this.receive,
+      ...(this.declined ? { declined: true } : {}),
     }).catch(() => {});
+  }
+  decline() {
+    if (
+      this.ended ||
+      !this.remoteOn ||
+      this.track ||
+      this.receive ||
+      this.declined
+    )
+      return;
+    this.declined = true;
+    this.local++;
+    this.announce();
   }
   update(track: MediaStreamTrack | undefined, receive: boolean) {
     if (this.ended || (track === this.track && receive === this.receive))
@@ -140,6 +167,7 @@ export class NativeRoomCall {
     const changedCapture = this.track !== track;
     const changedParticipation =
       (!!this.track || this.receive) !== (!!track || receive);
+    if (track || receive) this.declined = false;
     if (changedCapture || changedParticipation) {
       this.reset();
       this.local++;
@@ -184,10 +212,15 @@ export class NativeRoomCall {
       )
         return;
       const fresh = this.remote !== f.epoch;
-      if (fresh) this.reset();
+      if (fresh) {
+        this.reset();
+        if (!f.on) this.declined = false;
+      }
       this.remote = f.epoch as number;
       this.remoteOn = f.on;
       this.remoteReceive = f.receive && (f.on || f.listenOnly === true);
+      this.remoteDeclined =
+        !!this.track && f.declined === true && !f.receive && !f.on;
       if (!this.remoteReceive) this.playingUntil = 0;
       if (fresh && (this.track || this.receive)) this.announce();
       if (!this.canConnect && this.pc) this.reset();
@@ -332,7 +365,8 @@ export class NativeRoomCall {
       this.host.edge.relayAllowed ? 2000 : 1000,
     );
     signal.throwIfAborted();
-    const sdp = pc.localDescription!.sdp;
+    let sdp = pc.localDescription!.sdp;
+    if (this.host.kind === "audio") sdp = preferAudioPacketTime(sdp);
     const { key, wrapped } = await makeFrameKey(
       this.host.envelopes,
       this.host.edge.peer!.identity,
@@ -444,7 +478,11 @@ export class NativeRoomCall {
     this.pending = Promise.resolve();
     this.sender = this.receiver = this.inbound = undefined;
     this.quality = new RoomVideoQuality();
-    this.capabilitiesApplied = this.connected = this.remotePaused = false;
+    this.capabilitiesApplied =
+      this.connected =
+      this.remotePaused =
+      this.remoteDeclined =
+        false;
     this.impairedUntil = this.playingUntil = this.reported = 0;
     this.lastReport = -1;
   }

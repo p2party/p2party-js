@@ -5,8 +5,10 @@ import {
   MAX_RECORD,
   START,
   Inbox,
+  VolunteerLink,
   fingerprint,
   limitBytes,
+  peerAborted,
   validateContact,
 } from "../src/volunteerChannels";
 import {
@@ -153,6 +155,89 @@ describe("a volunteer that cannot forward a record", () => {
       expect(problems).toEqual(["buffer"]);
       expect(responder.sent).toEqual([1]);
       relay.close();
+    } finally {
+      globalThis.RTCPeerConnection = previous;
+    }
+  });
+});
+
+// What each engine reported when the other tab reloaded (a local test of
+// 8 December 2026): the same abort, with the cause code only in Chromium.
+describe("a link the other end closed on purpose", () => {
+  const abort = "User-Initiated Abort, reason=Close called";
+  test("is recognised with Chromium's cause code and without it", () => {
+    const failure = { errorDetail: "sctp-failure" } as const;
+    expect(peerAborted({ ...failure, sctpCauseCode: 12, message: abort })).toBe(
+      true,
+    );
+    // Firefox and WebKit.
+    expect(
+      peerAborted({ ...failure, sctpCauseCode: null, message: abort }),
+    ).toBe(true);
+    expect(
+      peerAborted({ ...failure, sctpCauseCode: null, message: "No route" }),
+    ).toBe(false);
+    expect(peerAborted({ ...failure, sctpCauseCode: 13, message: abort })).toBe(
+      false,
+    );
+    expect(
+      peerAborted({
+        errorDetail: "data-channel-failure",
+        sctpCauseCode: null,
+        message: abort,
+      }),
+    ).toBe(false);
+    expect(peerAborted(null)).toBe(false);
+  });
+  test("counts only while the connection itself still stands", () => {
+    type Fake = {
+      onerror?: (event: { error: unknown }) => void;
+      onclose?: () => void;
+    };
+    const previous = globalThis.RTCPeerConnection;
+    let channel: Fake | undefined;
+    let state = "connected";
+    globalThis.RTCPeerConnection = class {
+      get connectionState() {
+        return state;
+      }
+      createDataChannel() {
+        channel = {
+          label: "p2party",
+          ordered: true,
+          maxPacketLifeTime: null,
+          maxRetransmits: null,
+          close() {},
+        } as Fake;
+        return channel;
+      }
+      close() {}
+    } as unknown as typeof RTCPeerConnection;
+    try {
+      const open = (label: string) => {
+        const failures: string[] = [];
+        const link = new VolunteerLink({
+          initiator: true,
+          label,
+          onRecord() {},
+          onFailure: (message) => failures.push(message),
+        });
+        return { link, failures };
+      };
+      const error = {
+        errorDetail: "sctp-failure",
+        sctpCauseCode: null,
+        message: abort,
+      };
+      const closed = open("p2party");
+      channel!.onerror!({ error });
+      expect(closed.link.closedByPeer).toBe(true);
+      expect(closed.failures).toEqual(["The data channel was interrupted."]);
+
+      state = "disconnected";
+      const interrupted = open("p2party");
+      channel!.onerror!({ error });
+      expect(interrupted.link.closedByPeer).toBe(false);
     } finally {
       globalThis.RTCPeerConnection = previous;
     }

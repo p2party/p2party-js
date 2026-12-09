@@ -267,6 +267,23 @@ export async function gatherLinkCandidates(
   }
 }
 
+/** A tab closing or reloading aborts its SCTP association (User-Initiated
+ * Abort, cause 12). Chromium reports the cause code. Firefox and WebKit
+ * leave it null and carry the cause only in the message. */
+export function peerAborted(
+  error:
+    | Pick<RTCError, "errorDetail" | "sctpCauseCode" | "message">
+    | null
+    | undefined,
+): boolean {
+  return (
+    error?.errorDetail === "sctp-failure" &&
+    (error.sctpCauseCode === 12 ||
+      (error.sctpCauseCode == null &&
+        /user-initiated abort/i.test(error.message)))
+  );
+}
+
 export class VolunteerLink {
   readonly pc: RTCPeerConnection;
   /** Open a companion transport with this authenticated link’s exact ICE grant and certificate. */
@@ -329,12 +346,8 @@ export class VolunteerLink {
         fail("A peer closed the connection.");
       };
       channel.onerror = (event) => {
-        // Chromium reports a tab closing as SCTP User-Initiated Abort.
-        const error = event.error;
         this.peerClosed =
-          this.pc.connectionState === "connected" &&
-          error?.errorDetail === "sctp-failure" &&
-          error.sctpCauseCode === 12;
+          this.pc.connectionState === "connected" && peerAborted(event.error);
         fail("The data channel was interrupted.");
       };
       channel.onmessage = ({ data }) => {

@@ -1,6 +1,6 @@
 {
   "name": "@p2party/rendezvous",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Blind rendezvous for p2party: two browsers meet through stores that do not learn who meets whom",
   "keywords": [
     "rendezvous",

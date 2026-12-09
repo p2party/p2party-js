@@ -2,6 +2,12 @@
 
 All notable changes to `@p2party/rooms` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.8]
+
+- Reconnect after a host reload, including repeated reloads and rooms whose guests can only reach the host. A returning coordinator can reconnect seated members without admitting new ones while it checks the room's membership.
+- Send encrypted live audio and video without cell padding. Their sizes and timing are visible; text and file contents still use padded cells. Keep listening choices across brief disconnects and renew call keys without ending the call.
+- Report time spent solving the admission puzzle and when the first store read completes. Start file sends to reachable recipients without waiting for the slowest recipient's turn.
+
 ## [0.1.7]
 
 - A member can accept a specific peer’s voice or video share while keeping their own microphone and camera off. Incoming invitations use the established room connection.

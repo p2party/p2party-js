@@ -1,6 +1,6 @@
 {
   "name": "@p2party/rooms",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Group rooms kept by their members, as on p2party.com: coordinator election, doors, seats, admission, rolling group keys, per-recipient envelopes and room files",
   "keywords": [
     "rooms",

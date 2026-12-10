@@ -2,9 +2,12 @@
 
 All notable changes to `@p2party/rooms` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## [0.1.9]
 
-- Retry failed or interrupted file handoffs before issuing a receipt. On browsers without OPFS, save each verified chunk and its resume inventory in one transaction.
+- Send a file's receipt only after your `onFile` callback has succeeded. In 0.1.8 a callback that rejected still deleted the stored copy and left a signed receipt behind, so a later offer of the same file was answered with that receipt although your application had not kept it. Now the verified file stays stored until the callback succeeds, and another offer of the same file runs the callback again.
+- Resume an interrupted file more safely. Without the origin-private file system, each verified chunk and the resume record are saved in one transaction. A stored file shorter than its record is discarded and fetched again, and a sender sends again any chunk a resumed recipient reports missing, even one it had counted as delivered. A file whose chunks were all saved before a reload is handed over and receipted when it is offered again. Leftover chunks that belong to no resumable transfer are removed at startup.
+- Report a failure to save a partly received file when a room closes, as the `failed` problem, instead of ignoring it.
+- If you build a `FileReceiver` with your own storage, add `putAll` and `fileChunkIds` to it, and accept the resume record as the third argument of `ChunkStore.put`. `GroupReload` has both.
 
 ## [0.1.8]
 

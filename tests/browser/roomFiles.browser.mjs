@@ -30,12 +30,31 @@ const report = {};
 try {
   const context = await harness.browser.newContext();
   const page = await context.newPage();
+  page.on("pageerror", (error) => console.error(error));
   await page.goto(harness.origin);
   await page.evaluate(install);
-  for (const [name, run] of Object.entries({ farChunk, resume, stale, closed }))
-    report[name] = await page
-      .evaluate(run)
-      .catch((error) => ({ error: String(error?.message ?? error) }));
+  for (const [name, run] of Object.entries({
+    farChunk,
+    resume,
+    stale,
+    closed,
+    keyed,
+  })) {
+    let timeout;
+    try {
+      report[name] = await Promise.race([
+        page.evaluate(run),
+        new Promise((_, reject) => {
+          timeout = setTimeout(
+            () => reject(Error(`${name} timed out`)),
+            30_000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
   console.log(JSON.stringify(report, null, 2));
 
   const far = report.farChunk;
@@ -57,6 +76,11 @@ try {
   const kept = report.closed;
   assert.ok(kept.received > 0 && kept.received < kept.chunks);
   assert.deepEqual(kept.missing, [[kept.received, kept.chunks]]);
+  assert.deepEqual(report.keyed, {
+    missing: [[1, 2]],
+    verified: true,
+    chunksLeft: [],
+  });
 } finally {
   await harness.close();
 }
@@ -99,11 +123,6 @@ async function install() {
   };
   const from = await endpoint();
   const to = await endpoint();
-  await from.envelopes.acceptAdvert(
-    to.self,
-    await to.envelopes.advertise(from.self, 7),
-    async () => true,
-  );
   const sha512 = async (data) =>
     new Uint8Array(await crypto.subtle.digest("SHA-512", data)).toHex();
   /** A file in this page's directory of `room`, or null. */
@@ -131,6 +150,9 @@ async function install() {
     },
     /** A content key the author sealed and the recipient opened. */
     async seal() {
+      const advert = await to.envelopes.advertise(from.self, 1);
+      if (advert)
+        await from.envelopes.acceptAdvert(to.self, advert, async () => true);
       const id = random(64);
       const { key, capsules } = await from.envelopes.sealKey(id, [to.self]);
       const opener = await to.envelopes.openKey(
@@ -148,6 +170,17 @@ async function install() {
       return {
         store,
         key,
+        putAll: async (entries) => {
+          for (const [path, value] of structuredClone(entries))
+            store.set(key(path), value);
+        },
+        fileChunkIds: async () => [
+          ...new Set(
+            [...store.keys()]
+              .filter(under(["file-chunk"]))
+              .map((k) => JSON.parse(k)[1]),
+          ),
+        ],
         put: async (path, value) => {
           store.set(key(path), structuredClone(value));
         },
@@ -184,7 +217,7 @@ async function install() {
           },
           opfs: room,
           clean: async (keep) => {
-            await api.cleanRoomFiles(room, keep);
+            if (room) await api.cleanRoomFiles(room, keep);
             resolve([...keep]);
           },
         });
@@ -216,6 +249,55 @@ async function install() {
       );
     },
   };
+}
+
+/** A real IndexedDB vault, reopened without flushing the file receiver. */
+async function keyed() {
+  const { api, context, author, sha512, random } = window.t;
+  const { identity, certificate } = await api.memorySeat().own();
+  const lifetime = { lifetimeMs: 60_000 };
+  const vault = await api.GroupReload.create(identity, certificate, lifetime);
+  const data = random(70_000);
+  const { manifest, levels } = await api.prepareFile(
+    new File([data], "keyed.bin"),
+    context,
+    author,
+  );
+  const before = window.t.receiver(undefined, vault),
+    one = await window.t.seal();
+  await window.t.manifest(before.receiver, one, manifest);
+  await window.t.chunk(
+    before.receiver,
+    one,
+    levels,
+    0,
+    data.subarray(0, manifest.chunk),
+  );
+  await vault.put(["file-chunk", "orphan", 0], data);
+  const claim = vault.snapshot({});
+  vault.close(true);
+  const { vault: reopened } = await api.GroupReload.restore(claim, lifetime);
+  try {
+    const after = window.t.receiver(undefined, reopened),
+      two = await window.t.seal();
+    await window.t.manifest(after.receiver, two, manifest);
+    await window.t.chunk(
+      after.receiver,
+      two,
+      levels,
+      1,
+      data.subarray(manifest.chunk),
+    );
+    return {
+      missing: after.frames.find((f) => f.kind === "group-file-have").missing,
+      verified:
+        after.delivered.length === 1 &&
+        after.delivered[0] === (await sha512(data)),
+      chunksLeft: await reopened.fileChunkIds(),
+    };
+  } finally {
+    reopened.close();
+  }
 }
 
 /** Runs in the page: one sealed chunk at the end of a signed 1 GiB file. */
@@ -290,6 +372,14 @@ async function resume() {
   inner.setup();
   const received = 160;
   const first = await window.t.seal();
+  // The actual decryptor lives in the receiving document. Our fixture's
+  // key lives in the parent, so copy its output into the receiver's realm.
+  const bytesInFrame = frame.contentWindow.Uint8Array;
+  const opener = first.opener;
+  first.opener = {
+    open: async (...args) => bytesInFrame.from(await opener.open(...args)),
+    receipt: (bytes) => opener.receipt(Uint8Array.from(bytes)),
+  };
   const before = window.t.receiver(room, storage, inner).receiver;
   await window.t.manifest(before, first, manifest);
   for (let i = 0; i < received; i++)

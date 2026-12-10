@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/rooms` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Retry failed or interrupted file handoffs before issuing a receipt. On browsers without OPFS, save each verified chunk and its resume inventory in one transaction.
+
 ## [0.1.8]
 
 - Reconnect after a host reload, including repeated reloads and rooms whose guests can only reach the host. A returning coordinator can reconnect seated members without admitting new ones while it checks the room's membership.

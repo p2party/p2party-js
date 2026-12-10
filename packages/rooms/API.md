@@ -47,7 +47,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`checkoutKey()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/hostedBlindChat.ts#L14) → `string`
 - [`chunkLeaf(salt: Uint8Array<ArrayBufferLike>, index: number, chunk: Uint8Array<ArrayBufferLike>)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomContent.ts#L57) → `Promise<Uint8Array<ArrayBuffer>>`
   A salted leaf: SHA-512(0x00 ‖ salt ‖ u64(index) ‖ chunk).
-- [`cleanRoomFiles(room: string, keep: ReadonlySet<string>)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L697) → `Promise<void>`
+- [`cleanRoomFiles(room: string, keep: ReadonlySet<string>)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L707) → `Promise<void>`
   Remove what a room left in the origin-private file system: every file of its directory but those still being received (`keep`), and the files an older release wrote at the top of the directory.
 - [`configureRoom(next: RoomEnvironment)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/environment.ts#L123) → `void`
   Set or replace parts of the room's environment. Later calls merge.
@@ -103,7 +103,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   Read an untrusted door request, strictly.
 - [`doorSocketUrl(signalUrl: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/doorSignaling.ts#L150) → `string`
   The door socket for a signal-role URL. The server speaks protocol 8 on every socket, so the URL carries no query.
-- [`dropRoomFiles(room: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L729) → `Promise<void>`
+- [`dropRoomFiles(room: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L739) → `Promise<void>`
   Remove a room's directory of received files, when the room retires.
 - [`enabledSigningAlgorithms()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/signing.ts#L15) → `IdentitySigningSuite[]`
   The configured policy's signing algorithms, in the SDK's suite order.
@@ -126,7 +126,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   Rebuild the levels of a prepared file, as after a reload.
 - [`fileReceiptBytes(anchor: string, manifest: Pick<FileManifest, "author" | "file" | "root">, recipient: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomContent.ts#L299) → `Uint8Array<ArrayBuffer>`
   A recipient's signed receipt of a whole file.
-- [`fileStoreId(author: string, file: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L551) → `Promise<string>`
+- [`fileStoreId(author: string, file: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L560) → `Promise<string>`
   A file's address in this recipient's stores: one per author and file id, so no member can take another's file over by naming its id.
 - [`fingerprint(description: VolunteerDescription, type: "answer" | "offer")`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/volunteerChannels.ts#L110) → `string`
 - [`finishGroupOpening(key: string, claim: string, signal: AbortSignal, origin?: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/hostedBlindChat.ts#L341) → `Promise<void>`
@@ -189,7 +189,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`joinByLink(options: LinkArrival)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomEntry.ts#L90) → `Promise<LinkJoin>`
 - [`joinThroughCarrier(carrier: IntroductionCarrier, options)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/doorAdmission.ts#L786) → `Promise<{ group: JoiningGroup; invite: DynamicGroupInvite; }>`
   The arrival's side of a door session: the shared exchange (linkExchange.ts answerLink), with its half sealed to the coordinator.
-- [`keyedChunks(storeId: string, storage?: FileStorage | undefined)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L562) → `ChunkStore`
+- [`keyedChunks(storeId: string, storage?: FileStorage | undefined)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L571) → `ChunkStore`
   Chunks in the room's reload store, or in memory without one.
 - [`limitBytes(value?: number)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/volunteerChannels.ts#L83) → `number`
 - [`linkDoorInstances(entry: IntroducedBy, directory: readonly Instance[])`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/linkDoor.ts#L168) → `Instance[]`
@@ -263,7 +263,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`operatorName(value: unknown)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomOptions.ts#L23) → `boolean`
 - [`operatorOrigin(value: unknown)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomOptions.ts#L17) → `boolean`
 - [`operatorSeats(pair: OperatorPair, key: string, signal: AbortSignal)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/operatorBooking.ts#L104) → `Promise<{ host: Pair; guest: Pair; }>`
-- [`opfsChunks(room: string, storeId: string, chunkBytes: number, extent: number)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L621) → `Promise<ChunkStore | undefined>`
+- [`opfsChunks(room: string, storeId: string, chunkBytes: number, extent: number)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L630) → `Promise<ChunkStore | undefined>`
   Chunks written at their offsets into the origin-private file system, under the room's own directory. One writable stays open per file and is committed whenever the bytes written since the last commit reach half of what is committed (at least 8 MiB): reopening a writable copies the file, so committing every chunk would cost the square of the file's size.
 - [`opposite(role: VolunteerRole)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/volunteerChannels.ts#L76) → `VolunteerRole`
 - [`packChunk(proof: readonly Uint8Array<ArrayBufferLike>[], chunk: Uint8Array<ArrayBufferLike>)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomContent.ts#L115) → `Uint8Array<ArrayBuffer>`
@@ -302,7 +302,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   An added member proves it learned of its admission: it signs the room's head, which names it. The room certifies that proof as the member's seat. Until then the member is only arriving: it votes on nothing and counts toward no quorum, so a member that never learns it was added blocks nothing, however small the room.
 - [`purge()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/purge.ts#L13) → `Promise<void>`
   Delete everything p2party stores on this origin: the identity and its database, the rooms kept for a reload, the received files in the origin's private file system, the room preferences in localStorage, and this tab's reload handoffs in sessionStorage. Close the page's rooms first: a room still open keeps writing. A file the browser refuses to remove makes this reject with one StorageFailedError (`failures`: each file and the browser's error for it) after everything else was done.
-- [`ranges(bits: Uint8Array<ArrayBufferLike>, count: number, set: boolean)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L69) → `[number, number][]`
+- [`ranges(bits: Uint8Array<ArrayBufferLike>, count: number, set: boolean)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L71) → `[number, number][]`
   Ranges [start, end) of the indices set in `bits` below `count`, or not.
 - [`readBlindInvite(hash: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/blindChatInvite.ts#L103) → `BlindChatInvite`
 - [`readChunk(plain: Uint8Array<ArrayBufferLike>)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomContent.ts#L122) → `{ proof: Uint8Array<ArrayBufferLike>[]; chunk: Uint8Array<ArrayBufferLike>; }`
@@ -595,14 +595,14 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `take(isMember: (peer: K) => boolean, isPending: (peer: K) => boolean)` → `[K, V][]`
   - `drop(peer: K)` → `void`
   - `count(peer: K)` → `number`
-- [`FileReceiver`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L804)
+- [`FileReceiver`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L814)
   Receives files, from their author or from any member that re-seals.
   - `manifest(sealer: string, envelope: string, key: GroupContentKey, plain: Uint8Array<ArrayBufferLike>)` → `Promise<void>`
   - `knows(sealer: string, envelope: string)` → `boolean`
   - `chunk(sealer: string, envelope: string, index: number, body: Uint8Array<ArrayBufferLike>)` → `Promise<void>`
   - `forget(sealer: string)` → `void`
   - `flush()` → `Promise<void>`
-- [`FileSender`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L161)
+- [`FileSender`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L163)
   Sends one file to each recipient, under a key only it can open.
   - `run(signal: AbortSignal, confirmed: (bytes: number) => void)` → `Promise<void>`
   - `have(from: string, envelope: unknown, missing: unknown, token: unknown)` → `Promise<void>`
@@ -645,6 +645,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `putAll(entries: DataEntry[])` → `Promise<void>`
   - `get(path: (string | number)[])` → `Promise<T | undefined>`
   - `list(...path: string[])` → `Promise<T[]>`
+  - `fileChunkIds()` → `Promise<string[]>`
   - `drop(...path: DataPath)` → `Promise<void>`
   - `saveFile(path: DataPath, file: File, entry: DataEntry, signal?: AbortSignal | undefined)` → `Promise<void>`
   - `readFile(path: DataPath)` → `Promise<File>`
@@ -713,7 +714,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `receiveNative(edge: DynamicGroupLink, frame: DynamicFrame)` → `void`
   - `receive(author: string, index: number, part: SealedPart)` → `Promise<void>`
   - `close()` → `void`
-- [`RoomFileSeeds`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L446)
+- [`RoomFileSeeds`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L451)
   Verified room pieces are re-sealed under a dedicated key for each authorized reader.
   - `send(manifest: FileManifest, to: string, index: number, packed: Uint8Array<ArrayBufferLike>, signal: AbortSignal, host: Pick<FileSenderHost, "sealFor" | "sendSealed">, authorized: () => boolean)` → `Promise<void>`
   - `forget(to: string, envelope?: string | undefined)` → `void`
@@ -782,9 +783,9 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`ENVELOPE_CONTROL_KINDS`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/groupEnvelopeSession.ts#L41)
   Per-recipient envelopes for one peer-hosted group.
 - [`ENVELOPE_KEY_DOMAIN`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/groupEnvelopeSession.ts#L98)
-- [`FILES_IN_FLIGHT`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L798)
+- [`FILES_IN_FLIGHT`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L808)
   Files a recipient receives at once, in all and from one author.
-- [`FILES_IN_FLIGHT_PER_AUTHOR`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L799)
+- [`FILES_IN_FLIGHT_PER_AUTHOR`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L809)
 - [`FILE_WINDOW`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L40)
   Chunks in flight to one recipient before it acknowledges them.
 - [`GATHER_MS`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/volunteerChannels.ts#L71)
@@ -913,9 +914,9 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `stop()` → `Promise<unknown> | undefined`
 - [`CarrierHint`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/linkExchange.ts#L55)
   Where a link sends its newcomer.
-- [`ChunkStore`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L538)
+- [`ChunkStore`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L543)
   Where a recipient keeps a file's verified chunks, by index.
-  - `put(index: number, chunk: Uint8Array<ArrayBufferLike>)` → `Promise<void>`
+  - `put(index: number, chunk: Uint8Array<ArrayBufferLike>, inventory: () => SavedFile)` → `Promise<void>`
   - `commit()` → `Promise<void>`
   - `due()` → `boolean`
   - `file(manifest: FileManifest)` → `Promise<File>`
@@ -1029,12 +1030,12 @@ Each entry below is an import path. Select a name for its typed declaration and 
   A direct link keeps seven prekeys in stock, a coordinator path two.
 - [`FileManifest`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomContent.ts#L133)
   A file as its author signs it.
-- [`FileReceiverHost`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L741)
+- [`FileReceiverHost`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L751)
   - `anchor()` → `string`
   - `send(to: string, frame: Record<string, unknown> & { kind: string; })` → `Promise<void>`
   - `authorOf(manifest: FileManifest)` → `Promise<boolean>`
   - `deliver(author: string, progress: FileProgress, transferId: string)` → `void | Promise<void>`
-- [`FileSenderHost`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L107)
+- [`FileSenderHost`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L109)
   - `sealFor(to: string, signal: AbortSignal)`
   - `sendSealed(to: string, header: { kind: "group-file" | "group-chunk"; index: number; }, part: SealedPart)` → `Promise<void>`
   - `reachable(to: string)` → `boolean`
@@ -1046,6 +1047,8 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`FileStorage`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.8/packages/rooms/src/roomFiles.ts#L54)
   The part of the room's reload store files use.
   - `put(path: (string | number)[], value: unknown)` → `Promise<void>`
+  - `putAll(entries: [(string | number)[], unknown][])` → `Promise<void>`
+  - `fileChunkIds()` → `Promise<string[]>`
   - `get(path: (string | number)[])` → `Promise<T | undefined>`
   - `list(...path: string[])` → `Promise<T[]>`
   - `drop(...path: (string | number)[])` → `Promise<void>`

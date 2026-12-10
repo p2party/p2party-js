@@ -366,6 +366,26 @@ export class GroupReload {
         .getAll(keys(this.row.id, ...path)),
     );
   }
+  /** Enumerate transfers, not every chunk or its bytes. */
+  fileChunkIds(): Promise<string[]> {
+    const prefix = [this.row.id, "file-chunk"];
+    const cursor = this.db
+      .transaction("data")
+      .objectStore("data")
+      .openKeyCursor(keys(...prefix));
+    return new Promise((resolve, reject) => {
+      const ids: string[] = [];
+      cursor.onerror = () => reject(cursor.error);
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row) return resolve(ids);
+        const id = (row.key as IDBValidKey[])[2];
+        if (typeof id !== "string") return row.continue();
+        ids.push(id);
+        row.continue([...prefix, id, []]);
+      };
+    });
+  }
   async drop(...path: DataPath) {
     const tx = this.db.transaction("data", "readwrite");
     tx.objectStore("data").delete(keys(this.row.id, ...path));

@@ -5626,6 +5626,8 @@ export async function createDynamicGroup(
     storage: storage
       ? {
           put: (path, value) => storage.put(path, value),
+          putAll: (entries) => storage.putAll(entries),
+          fileChunkIds: () => storage.fileChunkIds(),
           get: (path) => storage.get(path),
           list: (...path) => storage.list(...path),
           drop: (...path) => storage.drop(...path),
@@ -5800,7 +5802,7 @@ export async function createDynamicGroup(
     void envelopeSession?.then((session) => session.destroy()).catch(() => {});
     // What arrived of a file is kept: a page that stays open after the room
     // closes, or opens it again, finds it, and no writable stays open.
-    void fileReceiver.flush();
+    void fileReceiver.flush().catch(() => error("failed"));
     wipeGroupIdentity(identity);
     changed();
   }

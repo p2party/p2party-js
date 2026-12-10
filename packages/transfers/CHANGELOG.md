@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.2]
+
+- Use Rooms 0.1.9. The transfer protocol is unchanged.
+
 ## [0.1.1]
 
 - Use Rooms 0.1.8 for host-reload recovery. The transfer protocol is unchanged.

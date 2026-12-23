@@ -211,6 +211,7 @@ export async function openHarness({ stores, mdns = false } = {}) {
     options = {},
   ) {
     const context = await browser.newContext();
+    if (options.setupContext) await options.setupContext(context);
     // `hold`: everything this page's first room link brings arrives `hold`
     // ms late, on each load of the page (as in the site's one-room test).
     if (options.hold)
@@ -338,6 +339,7 @@ export async function openHarness({ stores, mdns = false } = {}) {
       allowDirect,
       discovery: !!stores,
       recovery: options.recovery,
+      volunteerTexts: options.volunteerTexts,
       recoveryOperators: options.recoveryOperators,
       reload: options.reload,
       fakeEnvelopes: !!options.fakeEnvelopes,
@@ -802,6 +804,9 @@ async function start(a) {
     return {
       groupId,
       ...(restored && { restored }),
+      ...(window.testTextBoard && { textBoard: window.testTextBoard }),
+      ...(window.testTextAlerts && { textAlerts: window.testTextAlerts }),
+      ...(a.volunteerTexts && { volunteerTexts: true }),
       ...(a.recovery && { recovery: true }),
       ...(a.recoveryOperators && { recoveryOperators: a.recoveryOperators }),
       ...(a.reload && {

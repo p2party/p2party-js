@@ -10,9 +10,21 @@ npm install @p2party/rooms
 
 ## How peers connect
 
-A room has a coordinator elected from its members. A founder starts the first roster. A private link can introduce a guest through stores and, if that takes too long, through its backup signaling door. Words and a PIN go straight to their signaling door. The members authenticate the guest and certify its seat. Signaling helps establish the connection. Room text and file data travel on WebRTC data channels.
+A room has a coordinator elected from its members. A founder starts the first roster. A private link can introduce a guest through stores and, if that takes too long, through its backup signaling door. Words and a PIN go straight to their signaling door. The members authenticate the guest and certify its seat. Signaling helps establish the connection. Live room text and file data travel on WebRTC data channels.
 
 A member connects to the coordinator and may open direct links to other members. If a pair cannot connect directly, a member can forward their recipient-encrypted envelopes. A TURN server can carry packets for an eligible WebRTC link. TURN sees network addresses, times and traffic volumes. A forwarding member and a TURN server perform different jobs. The app chooses its invitation route, address-lookup consent and recovery policy. [Connection and relay rules](https://github.com/p2party/p2party-js/blob/master/docs/one-room.md#r1-for-every-member-and-every-link)
+
+### Store and recover offline texts
+
+The source version supports [optional offline delivery](https://github.com/p2party/p2party-js/blob/master/docs/room-api.md#offline-text-delivery) in `createDynamicGroup`. Supply a per-room `GroupReload` through `storage` and set `textBoard` to `[createTextBoard(firstOrigin), createTextBoard(secondOrigin)]` using trusted HTTPS origins. A single board is also supported. Omit the option to keep queued texts local until members reconnect. Pick an appropriate vault lifetime and keep the single-use return claim safe. The client must restore the same seat to decrypt earlier texts.
+
+- Compatible members exchange signed, directional 32-byte secrets through live hybrid envelopes. Each stored copy uses a fresh 32-byte salt and a random 12-byte IV. HKDF-SHA-512 binds the AES-256-GCM key to the room and ordered pair. The encrypted body carries the original signed text, expiry and up to 32 intervening membership certificates. Longer histories may need a live sync. The original signature, recipient membership, expiry and replay checks apply before `onMessage`. Secrets are wrapped in the local vault. Compromise of one secret can expose past copies for that direction.
+- Unreachable recipients appear in `pendingTexts[].waiting`. Its `stored` subset has been accepted by every configured board and still awaits live receipts. Exact ciphertexts are reused on retries. Live texts and key offers remain padded. Offline copies have no padding, cover posts, public identifiers or targeted reads. Every reader scans public batches. Servers observe request IPs, timing, sizes and replica equality. Publication and pickup are best effort and subject to capacity and 24-hour expiry.
+- After successful pickup, the recipient sends a one-use deletion proof to both boards, even when the author is offline. The author can also clear the copy after a verified live receipt. Operators can associate the caller’s IP with this particular copy. A compact public mark lasts through the original expiry to prevent replay and let returning volunteers purge their caches.
+- With `volunteerTexts: true`, a browser retains up to 512 copies or 8 MiB per room and passes them to returning direct peers. The board and volunteer never receive decryption credentials for the copies they store.
+- Optional `textAlerts.ticket()` supplies a short-lived opaque ticket carried inside an authenticated offer. `textAlerts.notify(ticket)` requests a generic wakeup after a store accepts an offline copy. A relay can correlate the requesting IP with the destination endpoint. Ask for consent before enabling this path. No alert is proof of a message.
+
+Run `tests/browser/roomOfflineText.browser.mjs` from the SDK root with Bun and Playwright for two-replica delivery, volunteer-only pickup and alerts.
 
 ### Recover a room when a phone changes networks
 
@@ -117,7 +129,7 @@ The SDK reports connection steps and failures as codes. Use `problemOf(error)` t
 
 ## Across a reload
 
-`GroupReload` snapshots a member's seat and `restore` consumes its claim once. The application chooses a lifetime and where to keep the claim. Treat the claim and key as credentials. The [room API](https://github.com/p2party/p2party-js/blob/master/docs/room-api.md#retry-and-return) covers recovery and rejoining.
+`GroupReload` snapshots a member's seat and `restore` consumes its claim once. The application chooses a lifetime and where to keep the claim. Treat the claim and key as credentials. To go offline, save the latest checkpoint with the claim before calling `room.close()` and `vault.close(true)`. To leave, request departure with `room.leave()` and remove the saved claim and vault when the member gives up the seat. The [room API](https://github.com/p2party/p2party-js/blob/master/docs/room-api.md#retry-and-return) covers recovery and rejoining.
 
 ## Without a bundler
 

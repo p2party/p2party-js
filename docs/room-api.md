@@ -110,6 +110,42 @@ A room cannot know that a guest received its admission. A guest therefore keeps 
 - `enterThroughDoor` and `joinByLink` retry by themselves with that identity (`seatFor` and `seat`). For a "Try again" button after a final failure, call them again with the same seat.
 - A newcomer is added, then seated: `state.members` lists it only once it has proven it learned of its admission, which the room does by itself. A seat nobody took is retired after `seatWaitMs` (15 minutes); that identity cannot join again, and a fresh one must.
 
+## Offline text delivery
+
+The source version supports pickup after the sender disconnects. Both members need a vault and a compatible room connection first. Each recipient sends the author a signed pickup key inside a live encrypted envelope. `state.offlinePeers` lists peers whose keys this browser has received. A fresh invitation gives a newcomer no access to earlier texts.
+
+Choose the board origins in the application and check consent before contacting them. Use the same options on the founder, guest and return paths. For example, an application that already has the room's `vault` can add these options to `createDynamicGroup`.
+
+```ts
+import { createTextBoard, type GroupReload } from "@p2party/rooms";
+
+function offlineOptions(vault: GroupReload, first: string, second: string) {
+  return {
+    storage: async () => vault,
+    textBoard: [createTextBoard(first), createTextBoard(second)] as const,
+  };
+}
+```
+
+For a new seat, create the vault in `storage(identity, certificate)` with `GroupReload.create(identity, certificate, lifetime)` and keep its handle. A single `TextBoard` also works. Without a vault or a board, queued texts wait for live delivery. Files and calls never go to the board.
+
+### Sending and returning
+
+1. When `state.canQueueText` is true, call `await room.send(text, showQueued)`. The callback receives the ID once the text enters the outbox for its original audience, including paused seats. `canSend` requires a reachable peer. Using `send(text)` without the callback waits for receipts from the peers reachable at send time.
+2. Reachable members receive the text over the live room. For each unreachable recipient with a pickup key, the author posts a separate encrypted copy. In `pendingTexts`, `waiting` lists outstanding recipients and `stored` lists those with unexpired copies accepted by **all** configured boards. Keep the sender open until storage succeeds. Queueing alone gives no assurance that any server has the text.
+3. To go offline, take the latest `state = room.checkpoint()` and save `vault.snapshot({ state })` locally before `room.close()` and `vault.close(true)`. Both checkpoint and snapshot can be unavailable. Keep only a current, valid handoff and protect it as a credential. The application controls the vault lifetime and calls `vault.renew()` while active.
+4. On return, validate the saved claim with `readVaultClaim` and consume it once with `GroupReload.restore(claim, lifetime)`. Use its returned `identity` and `certificate` together with the saved `state` as `restored`, and return its `vault` from `storage`. An optional third argument to `restore` sets the lifetime of the next claim. Discard spent copies. If the member explicitly leaves, use `room.leave()` and discard the handoff and vault when giving up the seat.
+5. While a member is unreachable, readers scan public pages and try their keys locally. The room verifies expiry, the certified audience and the author's signature before delivering through `onMessage`. The usual replay checks cover both live and stored copies. Only a live receipt confirms delivery to the sender. A member leaving before confirmation can put the text's ID in `unconfirmedTexts`.
+6. Once `onMessage` succeeds and the room records the text ID, it queues a one-use proof for each board's `ack` method. The author can also submit a proof after a verified live receipt. A board can link the caller’s IP to that copy. Explain this before users opt into a hosted board. Implement the optional `cleared` stream to let volunteers follow removals.
+
+Each pickup removes only that recipient's copy from reachable boards. Undelivered copies expire after 24 hours. An expired vault, a missing key, a full store or a long gap in membership history can prevent pickup. A live connection may still deliver a queued text. [The room design note](one-room.md#offline-texts-and-room-invitations) describes the wire format and the site's return policy.
+
+### Volunteer copies and alerts
+
+With `volunteerTexts: true`, a member can keep up to 512 encrypted copies or 8 MiB per room, whichever comes first, and offer them to returning direct peers. Holding copies gives the volunteer no extra decryption keys.
+
+For optional notifications, supply `textAlerts.ticket()` and `textAlerts.notify(ticket)`. The first resolves to an opaque, short-lived base64url ticket or `undefined`. The room sends the ticket inside a signed, encrypted key offer. The second can request a generic alert when at least one board has accepted a copy for an unreachable peer. Keep the service URL under application control. Ask for consent before sending or subscribing because the alert service can associate a requester's IP and timing with a destination subscription. An alert can be missed or spurious. The room still has to retrieve and verify the text.
+
 ## The words-and-PIN door
 
 A room may have a door that people enter by typing its two words and four PIN words. It is off by default. One member holds it at a signaling server that speaks protocol 8; the server keeps that member's socket and relays the PIN session between it and an arrival. It never sees the member list. [Design and wire](one-room.md)
@@ -207,7 +243,7 @@ Give each room handle its own `downloads` map and message callback. This lets tw
 
 ## One reader per ciphertext
 
-Every text is sealed for each recipient under that recipient's own content key, from its own envelope capsule, and every file under a per-recipient, per-file key. No byte a sender encrypts can be opened by two recipients, and a member that forwards a record opens none of it.
+On the live path every text is sealed for each recipient under that recipient's own content key, from its own envelope capsule, and every file under a per-recipient, per-file key. Each [offline copy](#offline-text-delivery) has its own encryption key too. A member forwarding another recipient's copy cannot open it.
 
 - **Texts.** One cell per recipient on a direct link; through the coordinator, one record with each relayed recipient's part. The receipt is `GroupContentKey.receipt` over the text's id: only that recipient and the author can make it.
 - **Files.** The author signs a manifest: file id, name, type, size, chunk size (59,392 bytes) and the SHA-512 Merkle root over the plaintext chunks, each leaf salted with a random per-file value. Each recipient receives the manifest at index 0 and chunk i at index i + 1, with its Merkle path inside the encryption, and checks every chunk against the signed root after decryption, whoever delivered it. It answers with what it misses, acknowledges runs with key tokens and signs a receipt over the root once the file verifies whole.

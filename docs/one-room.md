@@ -4,6 +4,8 @@ Stage 2 of `research/plans/2026-12-02/08-one-room.md`. Written on 5 December 202
 
 There is one kind of room, and its members keep it. A room has several doors, and every door leads to the same certified member list. The words-and-PIN door is off by default. When it is on, one member holds it on a signaling server. The server stores that member's socket, and it never stores the member list.
 
+For the current implementation, see [offline texts and room invitations](#offline-texts-and-room-invitations) and the [room API](room-api.md#offline-text-delivery).
+
 ## 1. What this builds on (verified on 5 December)
 
 - **Words to keys** (SDK `packages/rooms/src/oneRoomKeys.ts`, formerly `src/namedRoom.ts`): a two-word name and four PIN words, with an optional fifth check word. Argon2id (64 MiB, two passes) is salted by the name, then HKDF-SHA-512 gives `capability` and `pin`.
@@ -550,3 +552,27 @@ An in-band door session carries at most 64 records and 1 MiB each way and buffer
 ### Files
 
 A recipient keys an incoming file by its author and file id, so no member can take another's file over by reusing its id; receipts go to the true author. A manifest above 64 GiB is refused before anything is allocated. A recipient takes a chunk only within two windows (16 chunks) of the first chunk it lacks, and a sender never sends further ahead, so one chunk can no longer make a browser reserve space up to the file's end (0.24.0-room.5). An incomplete received file not written to for 24 hours is deleted at start, and a resumed file is cut back to the chunks its saved record holds. With OPFS, received files live in one directory per room and identity. The receiver records completion only after `onFile` succeeds, then removes the transfer's stored copy. Without OPFS, IndexedDB commits each verified chunk and its inventory together. OPFS keeps one writable per file, committed at half the written size (8 MiB at least): 56.6 MiB took 0.39 s instead of 39.9 s in Chromium.
+
+## Offline texts and room invitations
+
+The [optional text board](room-api.md#offline-text-delivery) extends the live room's outbox. The room still certifies membership. A member can go offline and retain a seat, including one the room has paused. A member who leaves gives up the seat. A fresh arrival cannot read earlier texts by scanning the invitation or entering the words.
+
+### What the board carries
+
+While connected, a recipient gives one author a random 32-byte secret in a signed `group-text-key` offer inside the live hybrid envelope. The room wraps these directional secrets in the local reload vault. Each copy has a random 12-byte IV. The two endpoints derive a 32-byte one-use deletion proof with HKDF-SHA-512 from that directional secret, the IV, the room anchor, author, recipient and signed text ID under a dedicated label. Its SHA-256 digest is the public 32-byte salt. HKDF-SHA-512 binds the AES-256-GCM key to the room anchor and the ordered pair. Anyone who obtains a directional secret may be able to read past copies for that direction.
+
+The public bytes are the salt, IV and authenticated ciphertext. Inside are the original signed text, its expiry and, when space permits, up to 32 membership certificates that the recipient may have missed. The recipient checks them against its own certified history. A longer gap can require live synchronization. A board response cannot change the room's membership or advance a member's votes.
+
+- `POST /service/text/v1` accepts one unpadded `application/octet-stream` body of 29 to 524,288 bytes. A successful store returns 204. Retries and replicas of one recipient's copy carry the same bytes.
+- `GET /service/text/v1/<after>` takes a public decimal cursor starting at zero. A 200 response contains up to 32 rows totaling at most 1 MiB, including framing. Each row has an increasing positive signed 64-bit cursor, an unsigned 32-bit length and that many bytes. Both integers are big-endian. Continue from the last cursor until a page is empty. Readers can save progress separately for each board.
+- The client omits credentials and referrers and refuses redirects. All readers see the same public sequence. No public field names a room, author or recipient. A deletion request can link the requesting IP to one copy. Operators can still infer relationships from addresses, sizes, matching copies, read positions and timing. There is no cover traffic. A public copy can be retained by third parties past its 24-hour validity.
+- After verifying and accepting the text, the recipient posts the proof to `/service/text/v1/ack` on both hosts. The sender can do the same after a verified live receipt. A matching digest removes the encrypted body and releases capacity. A duplicate is harmless. A missing replica or interrupted request can be retried while the room and vault are available. The host retains a compact mark until expiry to stop a retry from republishing the text.
+- Connected volunteers receive `group-text-clear` proofs. Returning volunteers can scan `GET /service/text/v1/cleared/<after>` to remove matching copies. Each entry contains an eight-byte big-endian cursor and the 32-byte digest. The public sequence reveals which stored copies were cleared and in what order. The sender still needs a live receipt to report delivery.
+
+### How the site uses the SDK
+
+The hosted room flow on p2party.com enables offline texts by default with two configured stores when the browser can retain the vault and the user allows contact with those stores. The SDK itself contacts no board unless the application supplies one. The site's manual exchange, volunteer introduction and custom operator paths do not select the hosted boards.
+
+- To come back after closing the tab, enable **Remember rooms on this device** before entering. The browser can then save an encrypted single-use return claim for up to 24 hours. Open `/r/` in the same browser profile and choose **Resume room**. Anyone using that profile can resume. An abrupt shutdown can prevent saving. **Leave room** removes the return key. The ordinary same-tab reload window is 15 minutes, extended to 24 hours for offline texts.
+- Local alerts work while the page is running. Optional Web Push requests a generic notification and can expose the subscription endpoint, requester IP and timing to the alert service. Opening an alert still requires the saved seat to read earlier texts.
+- The site shortens the invitation carried by its QR code in the URL fragment. It packs repeated and encoded fields locally and expands them back to the original SDK bytes before verification. Older uncompressed links still work. Long hand-carried codes and replies play as a sequence of smaller QR frames, normally up to 100 payload characters each. The frame checksum helps assemble the sequence. The room still verifies the complete invitation or reply.

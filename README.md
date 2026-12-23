@@ -28,7 +28,7 @@ node standalone-e2ee.ts
 1. **Meet.** A founder calls `createDynamicGroup`. A guest can open a private link (`joinByLink`), enter room words and a PIN (`enterThroughDoor`), or exchange signed invitation and reply objects through an application they already trust.
 2. **Connect.** The browsers negotiate a WebRTC data channel. ICE selects the path. STUN can discover a public address, and an eligible connection can use TURN when a direct path fails. Each direct peer learns its counterpart’s network address.
 3. **Admit and send.** Members certify the roster. Once the room reports `canSend`, an application calls `send` for text or `sendFile` for a file. Each recipient gets its own encrypted envelope. A coordinator can forward one without reading it as a forwarding peer.
-4. **Return.** A browser can save a protected seat with `GroupReload` and rejoin after a reload. Online members can elect a successor when the coordinator disappears. A new arrival needs a reachable member.
+4. **Return.** A browser can save a protected seat with `GroupReload` and rejoin after a reload. With [offline text delivery](docs/room-api.md#offline-text-delivery) enabled, members who exchanged keys while connected can pick up encrypted texts for up to 24 hours, even after the sender disconnects. Online members can elect a successor when the coordinator disappears. A new arrival needs a reachable member.
 
 [Connect two browsers with your own invitation carrier](packages/rooms#connect-two-browsers-with-your-own-invitation-carrier) · [Signaling, relay policy and failure recovery](docs/room-api.md)
 
@@ -37,6 +37,8 @@ node standalone-e2ee.ts
 What can an observer infer from the shape of an encrypted exchange? A short message and a longer message that fit one session cell each produce a **65,490-byte frame**. Random padding fills unused payload space. The recipient checks the authenticated Merkle root and recovers the original bytes. Frame count, timing, endpoint addresses and the existence of a transfer still carry information. Idle peer-hosted rooms do not send a constant stream of cover traffic.
 
 At introduction time, the rendezvous protocol has a different mechanism: a delivery profile sets the size and schedule of public store reads. A relay or shared store operator can still compare connection times and volumes. The package guides show the cost of each choice. [Inspect padded frames](packages/session#see-what-padding-hides) · [Introduction traffic and bandwidth](packages/rendezvous#scheduled-reads-and-their-cost) · [Security model](docs/protocol-v4-security.md)
+
+Offline texts use an optional public feed. Copies have no visible room, author or recipient identifier. Everyone reads the same feed and tries decryption locally. The copies are unpadded. A recipient can clear its copy while the author is offline. The proof links a request IP to that copy. Operators can also correlate IP addresses, sizes, timing and repeated ciphertexts. Optional push alerts expose additional metadata to the alert service.
 
 [Benchmarks and reproduction steps](docs/benchmarks.md) cover peer admission, text and file delivery, cryptographic operations and wallet restoration.
 

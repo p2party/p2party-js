@@ -51,6 +51,7 @@ export * from "./groupReload";
 export * from "./groupSigningIdentity";
 export * from "./groupTextOrder";
 export * from "./groupTextQueue";
+export * from "./textBoard";
 export * from "./hostedBlindChat";
 export * from "./introductionLookup";
 export * from "./introductionOperators";

@@ -2,6 +2,14 @@
 
 All notable changes to `@p2party/rooms` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- Add optional offline text delivery with `createTextBoard` and a `GroupReload` vault. Members exchange pickup keys while connected. A returning member can recover signed texts for up to 24 hours, even when the sender is gone. Files and calls stay on the live path.
+- Publish encrypted copies to one or two public feeds. Reads use a shared sequence of records and carry no room or member identifiers. Operators can still observe IP addresses, timing and unpadded sizes. Members can opt in to holding extra encrypted copies for other members with `volunteerTexts`.
+- Report peers with pickup keys in `offlinePeers` and recipients whose copies all configured stores accepted in `pendingTexts[].stored`. They remain in `waiting` until a live receipt or a membership change resolves delivery. Optional `textAlerts` callbacks let applications request a generic push alert after storage.
+- Remove each stored copy after verified pickup or a live receipt. Retry cleanup after a failed request and notify volunteers. The deletion proof can link the requesting network address to an encrypted copy.
+- Allow `GroupReload.restore` to take a new lifetime for the next claim. The current claim remains single-use and must still be valid under its original lifetime.
+
 ## [0.1.9]
 
 - Send a file's receipt only after your `onFile` callback has succeeded. In 0.1.8 a callback that rejected still deleted the stored copy and left a signed receipt behind, so a later offer of the same file was answered with that receipt although your application had not kept it. Now the verified file stays stored until the callback succeeds, and another offer of the same file runs the callback again.

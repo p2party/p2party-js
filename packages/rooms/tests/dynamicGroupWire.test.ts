@@ -32,6 +32,7 @@ describe("incremental room transport framing", () => {
       "group-text",
       "group-text-key",
       "group-text-copy",
+      "group-text-clear",
       "group-file",
       "group-advert",
     ])

@@ -8,6 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { call, invite, openHarness, ready, state } from "./roomHarness.mjs";
 
 const boards = [[], []];
@@ -15,6 +16,19 @@ async function setupContext(context) {
   // Playwright's bridge carries only the bytes of a cell or a public cursor.
   await context.exposeFunction("saveCell", (index, encoded) => {
     boards[index].push(encoded);
+  });
+  await context.exposeFunction("clearCell", (index, encoded) => {
+    const proof = Buffer.from(encoded, "base64");
+    assert.equal(proof.length, 32);
+    const commitment = createHash("sha256").update(proof).digest();
+    const board = boards[index];
+    for (let i = 0; i < board.length; i++) {
+      if (
+        board[i] &&
+        Buffer.from(board[i], "base64").subarray(0, 32).equals(commitment)
+      )
+        board[i] = null;
+    }
   });
   await context.exposeFunction("getCells", (index, after) =>
     boards[index].slice(after, after + 32),
@@ -39,15 +53,26 @@ async function setupContext(context) {
         await window.saveCell(index, cell.toBase64());
         stored++;
       },
+      async ack(proof, signal) {
+        signal.throwIfAborted();
+        await window.clearCell(index, proof.toBase64());
+        window.clears = (window.clears ?? 0) + 1;
+      },
       async read(after, signal) {
         signal.throwIfAborted();
         const page = await window.getCells(index, Number(after));
         signal.throwIfAborted();
         window.readAfter[index] = Number(after);
-        return page.map((raw, i) => ({
-          cursor: after + BigInt(i + 1),
-          cell: Uint8Array.fromBase64(raw),
-        }));
+        return page.flatMap((raw, i) =>
+          raw === null
+            ? []
+            : [
+                {
+                  cursor: after + BigInt(i + 1),
+                  cell: Uint8Array.fromBase64(raw),
+                },
+              ],
+        );
       },
     }));
   });
@@ -173,6 +198,10 @@ async function exercise(withVolunteer) {
       [text],
     );
     assert.deepEqual(boards, [[], []]);
+    await wait(
+      helper,
+      async () => (await window.vault.list("text-copy")).length === 0,
+    );
     return;
   }
   // Replay every cell under a fresh cursor. No peer can re-send over WebRTC.
@@ -182,6 +211,7 @@ async function exercise(withVolunteer) {
   damaged[damaged.length - 1] ^= 1;
   cells.unshift(damaged.toString("base64"));
   const end = boards.map((board) => board.length);
+  const replay = cells.at(-1);
   const started = performance.now();
   assert.deepEqual(await reader.reload(), reader.card);
   await wait(reader, (id) => window.chat.some((m) => m.id === id), id);
@@ -194,13 +224,13 @@ async function exercise(withVolunteer) {
     "Reload to pickup (ms)",
     Math.round(performance.now() - started),
     "stored bytes",
-    Buffer.from(cells[1], "base64").length,
+    Buffer.from(replay, "base64").length,
   );
   assert.equal((await state(reader)).connected, 0);
-  assert.deepEqual(
-    boards.map((board) => board.length),
-    end,
-    "No receipt through the public feed",
+  await wait(reader, () => window.clears >= 2);
+  assert.ok(
+    boards.every((board) => board.every((cell) => cell === null)),
+    "The verified recipient cleared both boards while the sender was away",
   );
   const messages = await reader.p.evaluate(() =>
     window.chat.map(({ from, id, text }) => ({ from, id, text })),
@@ -208,7 +238,7 @@ async function exercise(withVolunteer) {
   assert.deepEqual(messages, [{ from: sender.card.identity, id, text }]);
   // A replay after another reload must also stay out of onMessage.
   await suspend(reader);
-  cells.push(cells.at(-1));
+  cells.push(replay);
   assert.deepEqual(await reader.reload(), reader.card);
   await wait(reader, (end) => window.readAfter[0] >= end, cells.length);
   assert.deepEqual(await reader.p.evaluate(() => window.chat), []);

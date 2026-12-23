@@ -18,6 +18,7 @@ export const BINARY_GROUP_KINDS: ReadonlySet<string> = new Set([
   "group-text",
   "group-text-key",
   "group-text-copy",
+  "group-text-clear",
   "group-call",
   "group-file",
   "group-chunk",

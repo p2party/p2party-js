@@ -38,13 +38,15 @@ async function setup() {
   await writer.accept(to, view, offer);
   const expires = Date.now() + OFFLINE_TEXT_MS;
   const open = (cell: Uint8Array<ArrayBuffer>) =>
-    reader.open(
-      cell,
-      view,
-      (epoch, head) =>
-        epoch === view.epoch && head === view.head ? view : undefined,
-      signal,
-    );
+    reader
+      .open(
+        cell,
+        view,
+        (epoch, head) =>
+          epoch === view.epoch && head === view.head ? view : undefined,
+        signal,
+      )
+      .then((copy) => copy?.signed);
   return {
     devices,
     view,
@@ -64,6 +66,43 @@ async function setup() {
 }
 
 describe("offline text", () => {
+  test("returning members independently clear only their verified copy without the author", async () => {
+    const {
+      devices: [author, b, c],
+      view,
+    } = await group(3, true);
+    const writer = new OfflineTextKeys(vault(), author.signer, view.anchor);
+    const signed = await signRollingText(view, author.signer, "1", "two away");
+    const recipients = [];
+    for (const device of [b, c]) {
+      const reader = new OfflineTextKeys(vault(), device.signer, view.anchor);
+      const offer = await reader.offer(author.signer.identity, view);
+      await writer.accept(device.signer.identity, view, offer);
+      const cell = await writer.seal(
+        device.signer.identity,
+        signed,
+        [],
+        Date.now() + OFFLINE_TEXT_MS,
+      );
+      recipients.push({ reader, cell });
+    }
+    const cells = new Set(
+      recipients.map(({ cell }) => cell.slice(0, 32).toHex()),
+    );
+    expect(cells.size).toBe(2);
+    for (const [i, { reader, cell }] of recipients.entries()) {
+      expect(
+        await reader.open(recipients[1 - i].cell, view, () => view, signal),
+      ).toBeUndefined();
+      const copy = await reader.open(cell, view, () => view, signal);
+      expect(copy?.signed.id).toBe(signed.id);
+      const commitment = new Uint8Array(
+        await crypto.subtle.digest("SHA-256", copy!.proof),
+      );
+      expect(cells.delete(commitment.toHex())).toBe(true);
+      expect(cells.size).toBe(1 - i);
+    }
+  });
   test("the record grows by exactly the UTF-8 bytes, including the largest allowed text", async () => {
     const { view, a, writer, to, expires, open } = await setup();
     const seal = async (text: string) =>
@@ -118,9 +157,22 @@ describe("offline text", () => {
       await restored.matches(to, { ...signed, text: "other" }, cell, expires),
     ).toBe(false);
     expect(await restored.matches(from, signed, cell, expires)).toBe(false);
-    expect((await returning.open(cell, view, () => view, signal))?.id).toBe(
-      signed.id,
+    const pickedUp = await returning.open(cell, view, () => view, signal);
+    expect(pickedUp?.signed.id).toBe(signed.id);
+    expect(pickedUp?.expires).toBe(expires);
+    expect(pickedUp?.proof.byteLength).toBe(32);
+    expect(
+      new Uint8Array(await crypto.subtle.digest("SHA-256", pickedUp!.proof)),
+    ).toEqual(cell.slice(0, 32));
+    expect(await restored.sentProof(to, signed, cell)).toEqual(pickedUp?.proof);
+    expect(await restored.sentProof(from, signed, cell)).toBeUndefined();
+    const anotherCopy = await writer.seal(to, signed, [], expires);
+    expect(await restored.sentProof(to, signed, anotherCopy)).not.toEqual(
+      pickedUp?.proof,
     );
+    expect(
+      await restored.sentProof(to, { ...signed, id: "00".repeat(64) }, cell),
+    ).toBeUndefined();
     expect(await restored.open(cell, view, () => view, signal)).toBeUndefined();
     expect((await writer.seal(to, signed, [], expires)).toHex()).not.toBe(
       cell.toHex(),

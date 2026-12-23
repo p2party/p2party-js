@@ -15,6 +15,7 @@ import {
 import { OfflineTextKeys, OFFLINE_TEXT_MS } from "./offlineText";
 import { TEXT_BOARD_MAX_BYTES, type TextBoard } from "./textBoard";
 import {
+  TextCleanup,
   TextInbox,
   TextReader,
   VolunteerTexts,
@@ -1085,6 +1086,10 @@ export async function createDynamicGroup(
         ? [options.textBoard]
         : options.textBoard;
   const inbox = new TextInbox(receiveOffline);
+  const cleanup =
+    storage && boards.some((b) => b.ack)
+      ? new TextCleanup(boards, storage, lifetime.signal)
+      : undefined;
   const readers = boards.map(
     (board) => new TextReader(board, lifetime.signal, storage),
   );
@@ -2882,6 +2887,7 @@ export async function createDynamicGroup(
             data.kind === "group-text" ||
             data.kind === "group-text-key" ||
             data.kind === "group-text-copy" ||
+            data.kind === "group-text-clear" ||
             data.kind === "group-call" ||
             data.kind === "group-file" ||
             data.kind === "group-chunk" ||
@@ -4811,6 +4817,13 @@ export async function createDynamicGroup(
       return;
     }
     if (!view || !member(from)) return;
+    if (f.kind === "group-text-clear") {
+      if (volunteer && localMember() && f.bytes?.length === 32)
+        await volunteer.clear(
+          new Uint8Array(await crypto.subtle.digest("SHA-256", f.bytes)),
+        );
+      return;
+    }
     if (f.kind === "group-text-copy") {
       if (
         !offline ||
@@ -5467,6 +5480,15 @@ export async function createDynamicGroup(
       return;
     heard(source, f.from);
     job.waiting.delete(f.from);
+    const stored = job.copies?.get(f.from);
+    if (stored && offline && stored.expires > Date.now()) {
+      // The recipient may have received this via the live link without
+      // ever having opened the stored copy.
+      void offline
+        .sentProof(f.from, job.signed, stored.cell)
+        .then((proof) => proof && clearCopy(proof, stored.expires))
+        .catch(() => {});
+    }
     job.copies?.delete(f.from);
     job.confirmations?.get(f.from)?.resolve(true);
     report.record("first-ack");
@@ -5975,6 +5997,8 @@ export async function createDynamicGroup(
       const reachable = view.members.map((m) => m.identity).filter(isReachable);
       const participants = view.members.length + (view.paused?.length ?? 0);
       const away = participants > reachable.length + 1;
+      void cleanup?.flush().catch(() => {});
+      void volunteer?.sync(boards).catch(() => {});
       if (away && offline.canRead) {
         for (const reader of readers)
           if (reader.due())
@@ -6004,15 +6028,22 @@ export async function createDynamicGroup(
           if (volunteer && path === peer && !served.has(edge)) {
             served.add(edge);
             void volunteer
-              .share(async ({ cell }) => {
-                if (edges.get(peer) !== edge || !member(peer) || !localMember())
-                  throw Error("The member moved.");
-                await edge.send({
-                  kind: "group-text-copy",
-                  keep: false,
-                  bytes: cell,
-                });
-              })
+              .sync(boards, true)
+              .then(() =>
+                volunteer.share(async ({ cell }) => {
+                  if (
+                    edges.get(peer) !== edge ||
+                    !member(peer) ||
+                    !localMember()
+                  )
+                    throw Error("The member moved.");
+                  await edge.send({
+                    kind: "group-text-copy",
+                    keep: false,
+                    bytes: cell,
+                  });
+                }),
+              )
               .catch(() => served.delete(edge));
           }
         }
@@ -6103,28 +6134,42 @@ export async function createDynamicGroup(
       one.key.wipe();
     }
   }
+  async function clearCopy(proof: Uint8Array<ArrayBuffer>, expires: number) {
+    // Connected volunteers can forget the copy even if both stores are down.
+    // The preimage is specific to this one recipient and this one copy.
+    if (localMember())
+      for (const [peer, edge] of edges)
+        if (edge.ready && edge.volunteersTexts && member(peer))
+          void edge
+            .send({ kind: "group-text-clear", bytes: proof.slice() })
+            .catch(() => {});
+    await cleanup?.queue(proof, expires);
+  }
   async function receiveOffline(cell: Uint8Array<ArrayBuffer>) {
     const current = view;
     if (!current || closed || leaveToken || !retainsSeat(self) || !offline)
       return;
-    const signed = await offline.open(
+    const receivedCopy = await offline.open(
       cell,
       current,
       messageView,
       lifetime.signal,
     );
     if (
-      !signed ||
+      !receivedCopy ||
       closed ||
       leaveToken ||
       !retainsSeat(self) ||
-      !retainsSeat(signed.from)
+      !retainsSeat(receivedCopy.signed.from)
     )
       return;
     if (current !== view) throw Error("Retry after the membership change.");
-    await showText(signed);
-    // Receipt stays on the live link. A targeted HTTP acknowledgement or
-    // deletion would distinguish the reader of a particular ciphertext.
+    // Only successful application and a matching durable deduplication
+    // record authorize removal. Keep delivery receipts on the live link.
+    const { signed, proof, expires } = receivedCopy;
+    if ((await showText(signed)) !== signed.id) return;
+    await clearCopy(proof, expires);
+    await volunteer?.clear(cell.subarray(0, 32));
   }
   async function storeWaiting(keys: OfflineTextKeys) {
     const targets = new Set(keys.peers);
@@ -6217,6 +6262,7 @@ export async function createDynamicGroup(
     }
     if (volunteer) await volunteer.restore().catch(() => {});
     else await storage.drop("text-copy").catch(() => {});
+    void cleanup?.flush().catch(() => {});
     for (const id of await storage.list<string>("text-unconfirmed"))
       if (isRollingDigest(id)) unconfirmedTexts.add(id);
     const last = BigInt(

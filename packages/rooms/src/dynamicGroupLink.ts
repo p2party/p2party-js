@@ -474,7 +474,9 @@ export class DynamicGroupLink {
     if (frame.kind === "group-file" && !this.acceptsFiles)
       throw Error("A member must update their room before receiving files.");
     if (
-      (frame.kind === "group-text-key" || frame.kind === "group-text-copy") &&
+      (frame.kind === "group-text-key" ||
+        frame.kind === "group-text-copy" ||
+        frame.kind === "group-text-clear") &&
       !this.supportsTextBoard
     )
       throw Error("This member has no offline text support.");

@@ -60,7 +60,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   One source may sample a running phase repeatedly. A second peer connection gets its own rows, even when both connections gather candidates at once.
 - [`consentedLookupUrls(agreed: IntroductionLookup, entries)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/roomLookup.ts#L325) → `string[]`
   The lookup server the person agreed to use after an introduction (introductionLookupConsent), among signed directory entries: of an entry whose operator is the one agreed to, the URL agreed to, or without one a lookup at that operator's own hosts. At most one. A room gives it the entries of the operators this browser contacted for it (`confirmContactedLookup`).
-- [`createDynamicGroup(options: DynamicGroupOptions)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L641) → `Promise<DynamicGroup>`
+- [`createDynamicGroup(options: DynamicGroupOptions)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L642) → `Promise<DynamicGroup>`
 - [`createGroupEnvelopes(scope: GroupEnvelopeScope, options?: SessionCryptoOptions | undefined)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupEnvelopes.ts#L1109) → `Promise<GroupEnvelopes>`
   End-to-end envelopes for peer-hosted groups: a fresh X25519 + ML-KEM-1024 + HQC-5 secret per message and recipient, under single-use prekeys each member advertises in batches signed with its certified group identity.
 - [`createOneRoomDoor(options?: { wasmBinary?: ArrayBuffer | Uint8Array; } | undefined)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/oneRoomKeys.ts#L197)
@@ -69,13 +69,13 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`createRollingSigner(identity: Identity | { contact: ContactSigningKey; })`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/rollingGroupKeys.ts#L73) → `Promise<RollingSigner>`
   Reuse the fresh SDK channel identity in a nonextractable native signing key.
 - [`createRollingVoter(signer: RollingSigner)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/rollingGroupMembership.ts#L845) → `RollingVoter`
-- [`createTextBoard(origin: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/textBoard.ts#L92) → `TextBoard`
+- [`createTextBoard(origin: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/textBoard.ts#L109) → `Required<TextBoard>`
 - [`createVolunteerEndpoint(options)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/volunteerTransport.ts#L296) → `Promise<VolunteerEndpoint>`
 - [`createVolunteerRelay(options?)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/volunteerTransport.ts#L135) → `VolunteerRelay`
 - [`currentJournal(signer: RollingSigner, view)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/rollingGroupContext.ts#L165) → `LocalJournal`
 - [`dailyAllowanceReset(error: unknown)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/hostedBlindChat.ts#L196) → `number | undefined`
 - [`deadline(expiresAt?: number | undefined)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/volunteerChannels.ts#L88) → `number`
-- [`decodeGroupFrame(data: Uint8Array<ArrayBuffer>)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L49) → `DynamicFrame`
+- [`decodeGroupFrame(data: Uint8Array<ArrayBuffer>)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L50) → `DynamicFrame`
 - [`decodePrivateFields(input: string, prefix: string, maxLength: number)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/privateInviteFields.ts#L14) → `unknown[]`
 - [`defaultSigningAlgorithm()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/signing.ts#L17) → `IdentitySigningSuite`
 - [`deferred()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/volunteerChannels.ts#L140) → `{ promise: Promise<T>; resolve: (value: T) => void; }`
@@ -108,7 +108,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   Remove a room's directory of received files, when the room retires.
 - [`enabledSigningAlgorithms()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/signing.ts#L15) → `IdentitySigningSuite[]`
   The configured policy's signing algorithms, in the SDK's suite order.
-- [`encodeGroupFrame(frame: DynamicFrame)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L35) → `Uint8Array<ArrayBuffer>`
+- [`encodeGroupFrame(frame: DynamicFrame)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L36) → `Uint8Array<ArrayBuffer>`
 - [`encodePrivateFields(prefix: string, fields: unknown[])`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/privateInviteFields.ts#L5) → `string`
 - [`enterGroup(options: Meet)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupIntroduction.ts#L605) → `Promise<void>`
 - [`enterThroughDoor(options: DoorArrival)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/doorAdmission.ts#L1197) → `Promise<DoorEntry>`
@@ -142,7 +142,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`grantFields(g: Omit<RollingGrant, "signature">)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/rollingGroupRecords.ts#L358) → `(string | number | string[])[]`
 - [`grantRecord(value: unknown)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/rollingGroupRecords.ts#L323) → `RollingGrant`
 - [`groupEntryLink(e: GroupEntry)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupIntroduction.ts#L155) → `string`
-- [`groupFrameBudget(members: number)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L108) → `number`
+- [`groupFrameBudget(members: number)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L109) → `number`
 - [`groupIdentityId(identity: GroupIdentity)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupSigningIdentity.ts#L57) → `string`
 - [`groupLookupBinding(entry: GroupEntry)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupIntroduction.ts#L313) → `string[]`
   Host checkpoint copies of one-use invitations omit the bearer signing seed.
@@ -150,7 +150,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`groupOpenings(entry: Pick<GroupEntry, "key" | "secret" | "service">, membersOnly?: boolean)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupOpenings.ts#L26)
 - [`groupPayload(sequence: bigint, body?: Uint8Array<ArrayBufferLike> | undefined)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/privateGroupDelivery.ts#L25) → `Uint8Array<ArrayBuffer>`
 - [`groupPeerAuthentication(identity: GroupIdentity, peerId: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupSigningIdentity.ts#L69)
-- [`groupPieces(bytes: Uint8Array<ArrayBufferLike>)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L112) → `Generator<Uint8Array<ArrayBuffer>, void, unknown>`
+- [`groupPieces(bytes: Uint8Array<ArrayBufferLike>)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L113) → `Generator<Uint8Array<ArrayBuffer>, void, unknown>`
 - [`groupPolicyDigest(policy?: Readonly<{ envelope: typeof GROUP_ENVELOPE_SUITE; hop: typeof GROUP_HOP_SUITE; }>)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupMessagePolicy.ts#L46) → `Promise<Uint8Array<ArrayBuffer>>`
   SHA-512 of the canonical policy encoding, as bound into every envelope.
 - [`groupSequence(body: Uint8Array<ArrayBufferLike>)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/privateGroupDelivery.ts#L31) → `bigint`
@@ -225,11 +225,11 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`namedRelayProblems()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/connectionTimeline.ts#L63) → `ReadonlyMap<string, RelayProblem>`
 - [`nativeContactProvider()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/signing.ts#L28) → `Promise<ContactSignatureProvider>`
   The application's native ML-DSA and SLH-DSA signer.
-- [`needsPublicCandidate(sdp: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L156) → `boolean`
+- [`needsPublicCandidate(sdp: string)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L157) → `boolean`
   A local IPv6 candidate cannot reach an IPv4-only guest. When lookup is allowed, skip it only once the description offers a usable IPv4 path.
 - [`newDoorSigningKey()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/doorSignaling.ts#L72) → `Promise<DoorSigningKey>`
   A fresh Ed25519 key, for a socket's login or for a door.
-- [`newDynamicGroupId()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L602) → `string`
+- [`newDynamicGroupId()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L603) → `string`
 - [`newGroupEntry(groupId: string, coordinator: string, recovery: boolean)`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupIntroduction.ts#L143) → `GroupEntry`
 - [`newLinkCertificate()`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/joinSeat.ts#L31) → `Promise<RTCCertificate>`
   The certificate of a member's links: its pin is part of the member's card, so it lives as long as the identity.
@@ -611,7 +611,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `receipt(from: string, signature: unknown)` → `Promise<void>`
   - `forget(id: string, envelope?: string | undefined)` → `void`
   - `close()` → `void`
-- [`GroupAssembler`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L124)
+- [`GroupAssembler`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L125)
   - `push(piece: Uint8Array<ArrayBufferLike>, budget: number)` → `Uint8Array<ArrayBuffer> | undefined`
 - [`GroupElection`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupElection.ts#L39)
   Before reserving any membership vote, agree which survivor can actually collect the quorum. Reports contain certified room keys, never addresses. The room certificate still needs each voter's own ordinary signed ballot.
@@ -745,7 +745,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`BLIND_CHAT_PATH`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/blindChatRoute.ts#L1)
 - [`BLIND_GROUP_INVITE_PREFIX`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/privateGroupInviteRoute.ts#L13)
   How a room's link begins (groupEntryLink).
-- [`CELL_GROUP_KINDS`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L95)
+- [`CELL_GROUP_KINDS`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L96)
   Sealed content: each record fills whole cells, so its size is hidden. Live audio and video (`group-call`) are sealed for their recipient like the rest and travel unpadded: a 65,490-byte cell for every 20 ms of voice costs megabits and the latency of sending them. A reader takes either form of any record, so an earlier release reads these as it read cells.
 - [`CHUNK`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/volunteerChannels.ts#L65)
 - [`COMPACT_INVITE_PREFIX`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/blindChatRoute.ts#L3)
@@ -806,16 +806,16 @@ Each entry below is an import path. Select a name for its typed declaration and 
   Every hop between two members uses this pair-session suite.
 - [`GROUP_MESSAGE_POLICY`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupMessagePolicy.ts#L14)
   The founder certifies this policy in the genesis record. A group can only change it through a certified switch to a second approved suite, and none exists yet.
-- [`GROUP_PIECE_BYTES`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L82)
+- [`GROUP_PIECE_BYTES`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L83)
 - [`GROUP_SESSION_POLICY`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupMessagePolicy.ts#L18)
-- [`GROUP_SMALL_PIECE`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L105)
+- [`GROUP_SMALL_PIECE`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L106)
   Records in flight before the writer waits for the reader's credit: this many cells, or this many small unpadded pieces (a live call sends fifty a second, and waits out a slow path's round trip).
-- [`GROUP_SMALL_WINDOW`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L106)
-- [`GROUP_VOTES_PER_PAGE`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L88)
-- [`GROUP_WINDOW`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L89)
-- [`GROUP_WIRE_CONTROL`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L87)
+- [`GROUP_SMALL_WINDOW`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L107)
+- [`GROUP_VOTES_PER_PAGE`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L89)
+- [`GROUP_WINDOW`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L90)
+- [`GROUP_WIRE_CONTROL`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L88)
   An unpadded control record: tag, u32 sequence, AES-256-GCM piece.
-- [`GROUP_WIRE_CREDIT`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L85)
+- [`GROUP_WIRE_CREDIT`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L86)
 - [`HELLO`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/volunteerChannels.ts#L63)
 - [`HOSTED_INVITE_PREFIX`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/blindChatRoute.ts#L2)
 - [`INSTANCE_LIFETIME_MS`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupEnvelopeSession.ts#L97)
@@ -983,7 +983,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`DoorSigningKey`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/doorSignaling.ts#L66)
   An Ed25519 key pair held as WebCrypto keys, with its raw public key.
 - [`DynamicFrame`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupWire.ts#L8)
-- [`DynamicGroup`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L491)
+- [`DynamicGroup`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L492)
   - `lookupAfterIntroduction(stores: readonly string[], signal: AbortSignal)` → `Promise<string[]>`
   - `filterLookup(urls: readonly string[])` → `string[]`
   - `scout()` → `void`
@@ -1011,14 +1011,14 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `leave()` → `Promise<void>`
   - `close()` → `void`
   - `setDoor(on: boolean)` → `Promise<{ name: string; words: string; } | null>`
-- [`DynamicGroupAnswer`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L245)
-- [`DynamicGroupContact`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L230)
-- [`DynamicGroupDoorOptions`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L326)
+- [`DynamicGroupAnswer`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L246)
+- [`DynamicGroupContact`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L231)
+- [`DynamicGroupDoorOptions`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L327)
   The words-and-PIN door of a room (spec sections 2 to 6).
   - `instances()` → `Promise<readonly DoorInstance[]>`
-- [`DynamicGroupInvite`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L231)
-- [`DynamicGroupOptions`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L352)
-- [`DynamicGroupState`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L252)
+- [`DynamicGroupInvite`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L232)
+- [`DynamicGroupOptions`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L353)
+- [`DynamicGroupState`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L253)
 - [`EnvelopeControl`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupEnvelopeSession.ts#L146)
   A control record as its author's delegated key signs it.
 - [`EnvelopeHost`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupEnvelopeSession.ts#L61)
@@ -1058,7 +1058,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
   - `list(...path: string[])` → `Promise<T[]>`
   - `drop(...path: (string | number)[])` → `Promise<void>`
 - [`GroupChatMessage`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/privateGroupChatHistory.ts#L1)
-- [`GroupCheckpoint`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L430)
+- [`GroupCheckpoint`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/dynamicGroupTransport.ts#L431)
 - [`GroupContentKey`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/groupEnvelopes.ts#L84)
   - `seal(index: number, plaintext: Uint8Array<ArrayBufferLike>)` → `Promise<Uint8Array<ArrayBufferLike>>`
   - `open(index: number, ciphertext: Uint8Array<ArrayBufferLike>)` → `Promise<Uint8Array<ArrayBufferLike>>`
@@ -1187,7 +1187,7 @@ Each entry below is an import path. Select a name for its typed declaration and 
 - [`SigningAlgorithm`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/signing.ts#L9)
 - [`Stage`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/connectionTimeline.ts#L21)
 - [`StageEvent`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/connectionTimeline.ts#L22)
-- [`TextBoard`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/textBoard.ts#L17)
+- [`TextBoard`](https://github.com/p2party/p2party-js/blob/rooms-v0.1.9/packages/rooms/src/textBoard.ts#L20)
   Every reader sees the same sequence of opaque cells. Only a position in the public feed goes into the URL. The operator can see IPs, sizes and timing. Even a short page can have a successor. Continue until an empty page.
   - `post(cell: Uint8Array<ArrayBuffer>, signal: AbortSignal)` → `Promise<void>`
   - `read(after: bigint, signal: AbortSignal)` → `Promise<Row[]>`

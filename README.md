@@ -38,7 +38,7 @@ What can an observer infer from the shape of an encrypted exchange? A short mess
 
 At introduction time, the rendezvous protocol has a different mechanism: a delivery profile sets the size and schedule of public store reads. A relay or shared store operator can still compare connection times and volumes. The package guides show the cost of each choice. [Inspect padded frames](packages/session#see-what-padding-hides) · [Introduction traffic and bandwidth](packages/rendezvous#scheduled-reads-and-their-cost) · [Security model](docs/protocol-v4-security.md)
 
-Offline texts use an optional public feed. Copies have no visible room, author or recipient identifier. Everyone reads the same feed and tries decryption locally. The copies are unpadded. Operators can still correlate IP addresses, sizes, timing and repeated ciphertexts. Optional push alerts expose additional metadata to the alert service.
+Offline texts use an optional public feed. Copies have no visible room, author or recipient identifier. Everyone reads the same feed and tries decryption locally. The copies are unpadded. A recipient can clear its copy while the author is offline. The proof links a request IP to that copy. Operators can also correlate IP addresses, sizes, timing and repeated ciphertexts. Optional push alerts expose additional metadata to the alert service.
 
 [Benchmarks and reproduction steps](docs/benchmarks.md) cover peer admission, text and file delivery, cryptographic operations and wallet restoration.
 

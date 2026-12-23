@@ -26,6 +26,16 @@ function rows(...positions: bigint[]) {
   return bytes;
 }
 
+function commitments(...positions: bigint[]) {
+  const bytes = new Uint8Array(positions.length * 40);
+  const view = new DataView(bytes.buffer);
+  positions.forEach((cursor, i) => {
+    view.setBigUint64(i * 40, cursor);
+    bytes.fill(i + 1, i * 40 + 8, (i + 1) * 40);
+  });
+  return bytes;
+}
+
 describe("public text board", () => {
   test("sends opaque cells and reads the public cursor without credentials or a referrer", async () => {
     const request = spyOn(globalThis, "fetch")
@@ -54,6 +64,77 @@ describe("public text board", () => {
     }
   });
 
+  test("posts only the proof and downloads anonymous public clearances", async () => {
+    const request = spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(commitments(3n, 9n), { headers }))
+      .mockResolvedValueOnce(new Response(null, { headers }))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }));
+    try {
+      const proof = crypto.getRandomValues(new Uint8Array(32));
+      await board.ack(proof, signal);
+      expect(await board.cleared(1n, signal)).toEqual([
+        { cursor: 3n, commitment: new Uint8Array(32).fill(1) },
+        { cursor: 9n, commitment: new Uint8Array(32).fill(2) },
+      ]);
+      expect(await board.cleared(9n, signal)).toEqual([]);
+      const common = {
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        signal: expect.any(AbortSignal),
+      } as const;
+      expect(request.mock.calls).toEqual([
+        [url + "/ack", { ...common, method: "POST", headers, body: proof }],
+        [url + "/cleared/1", { ...common, method: "GET" }],
+        [url + "/cleared/9", { ...common, method: "GET" }],
+      ]);
+      await expect(board.ack(proof, signal)).rejects.toThrow("cleanup");
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  test("reads at most 512 complete 40-byte clearances in ascending cursor order", async () => {
+    const positions = Array.from(
+      { length: 512 },
+      (_, i) => (1n << 54n) + BigInt(2 * i),
+    );
+    const data = commitments(...positions);
+    const stream = new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < data.length; i += 23)
+          controller.enqueue(data.subarray(i, i + 23));
+        controller.close();
+      },
+    });
+    const request = spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(stream, { headers }))
+      .mockResolvedValueOnce(new Response("wrong MIME"));
+    try {
+      const page = await board.cleared(1n, signal);
+      expect(page.map(({ cursor }) => cursor)).toEqual(positions);
+      expect(page[510].commitment).toEqual(new Uint8Array(32).fill(255));
+      await expect(board.cleared(1n, signal)).rejects.toThrow("response");
+      for (const bytes of [
+        commitments(0n),
+        commitments(1n),
+        commitments(2n, 2n),
+        commitments(3n, 2n),
+        commitments(1n << 63n),
+        commitments(2n).slice(0, -1),
+        commitments(2n).slice(0, 7),
+        new Uint8Array(data.length + 1),
+      ]) {
+        request.mockResolvedValueOnce(new Response(bytes, { headers }));
+        await expect(board.cleared(1n, signal)).rejects.toThrow();
+      }
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   test("rejects unsafe origins and malformed inputs before any request", async () => {
     const request = spyOn(globalThis, "fetch").mockRejectedValue(
       Error("unexpected"),
@@ -71,9 +152,19 @@ describe("public text board", () => {
         await expect(board.post(new Uint8Array(size), signal)).rejects.toThrow(
           "cell",
         );
-      for (const cursor of [-1n, 1n << 63n])
+      for (const size of [0, 31, 33])
+        await expect(board.ack(new Uint8Array(size), signal)).rejects.toThrow(
+          "proof",
+        );
+      for (const cursor of [-1n, 1n << 63n]) {
         await expect(board.read(cursor, signal)).rejects.toThrow("cursor");
+        await expect(board.cleared(cursor, signal)).rejects.toThrow("cursor");
+      }
       const aborted = AbortSignal.abort(Error("left"));
+      await expect(board.cleared(0n, aborted)).rejects.toThrow("left");
+      await expect(board.ack(new Uint8Array(32), aborted)).rejects.toThrow(
+        "left",
+      );
       await expect(board.read(0n, aborted)).rejects.toThrow("left");
       await expect(board.post(new Uint8Array(29), aborted)).rejects.toThrow(
         "left",

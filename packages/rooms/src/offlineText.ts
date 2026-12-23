@@ -19,10 +19,43 @@ const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 type Bytes = Uint8Array<ArrayBuffer>;
 type Key = { key: CryptoKey; epoch: number; ticket?: string };
 const importSeed = (seed: Bytes) =>
-  crypto.subtle.importKey("raw", seed, "HKDF", false, ["deriveKey"]);
+  crypto.subtle.importKey("raw", seed, "HKDF", false, [
+    "deriveKey",
+    "deriveBits",
+  ]);
 
-// A recipient gives one random seed to one author over the live hybrid
-// envelope channel. A new salt selects a fresh AES key per stored copy.
+// Either endpoint can clear one copy after delivery. Hashing a separate
+// HKDF output supplies the public 32-byte salt without enlarging the cell.
+// Publishing its preimage gives no message key or reusable room credential.
+async function removal(
+  seed: CryptoKey,
+  iv: Bytes,
+  signed: RollingText,
+  to: string,
+) {
+  const proof = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      {
+        name: "HKDF",
+        hash: "SHA-512",
+        salt: iv,
+        info: rollingBytes("offline-text-removal/v1", [
+          signed.anchor,
+          signed.from,
+          to,
+          signed.id,
+        ]),
+      },
+      seed,
+      256,
+    ),
+  );
+  const commitment = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", proof),
+  );
+  return { proof, commitment };
+}
+
 async function messageKey(
   seed: CryptoKey,
   salt: Bytes,
@@ -238,8 +271,8 @@ export class OfflineTextKeys {
       signed.anchor !== this.anchor
     )
       throw Error("No recipient key for this text.");
-    const salt = randomBytes(32),
-      iv = randomBytes(12);
+    const iv = randomBytes(12);
+    const { commitment: salt } = await removal(target.key, iv, signed, peer);
     const key = await messageKey(
       target.key,
       salt,
@@ -289,6 +322,19 @@ export class OfflineTextKeys {
       plain.fill(0);
     }
   }
+  /** Reconstruct only the receipt for the copy matching this live delivery. */
+  async sentProof(peer: string, signed: RollingText, cell: Bytes) {
+    const target = this.outgoing.get(peer);
+    if (!target || cell.length < 65) return;
+    const { proof, commitment } = await removal(
+      target.key,
+      cell.subarray(32, 44),
+      signed,
+      peer,
+    );
+    if (commitment.toHex() === cell.subarray(0, 32).toHex()) return proof;
+    return;
+  }
   /** Before retrying a stored wire, check it against the locally verified
    * outbox entry and the key for this particular recipient. */
   async matches(
@@ -333,7 +379,9 @@ export class OfflineTextKeys {
       head: string,
     ) => RollingView | Promise<RollingView> | undefined,
     signal: AbortSignal,
-  ): Promise<RollingText | undefined> {
+  ): Promise<
+    { signed: RollingText; proof: Bytes; expires: number } | undefined
+  > {
     if (cell.length < 65 || cell.length > TEXT_BOARD_MAX_BYTES) return;
     const me = this.signer.identity;
     for (const [peer, seed] of this.incoming) {
@@ -362,7 +410,15 @@ export class OfflineTextKeys {
           v = await applyRollingCertificate(v, cert, signal);
       }
       if (!v) return;
-      return verifyRollingText(v, record, me);
+      const signed = await verifyRollingText(v, record, me);
+      const { proof, commitment } = await removal(
+        seed,
+        cell.subarray(32, 44),
+        signed,
+        me,
+      );
+      if (commitment.toHex() !== cell.subarray(0, 32).toHex()) return;
+      return { signed, proof, expires };
     }
     return;
   }

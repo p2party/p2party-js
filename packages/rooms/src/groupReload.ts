@@ -211,10 +211,14 @@ export class GroupReload {
   /**
    * Open the vault a claim names, once: the claim is spent, so a copy of
    * the tab cannot open it a second time. `lifetime` is the one the vault
-   * was made with.
-   */
-  static async restore(h: VaultClaim, lifetime: VaultLifetime) {
-    const lifetimeMs = lifetimeOf(lifetime);
+   * was made with. A change of storage preference applies to the next
+   * claim, without making an expired or spent one valid. */
+  static async restore(
+    h: VaultClaim,
+    lifetime: VaultLifetime,
+    nextLifetime = lifetime,
+  ) {
+    const lifetimeMs = lifetimeOf(nextLifetime);
     if (!readVaultClaim(h, lifetime))
       throw Error("The time to return to this group expired.");
     const db = await open(),
@@ -226,6 +230,8 @@ export class GroupReload {
       throw Error("This return to the group expired or was already used.");
     // Atomically consume the prior document's claim. A copied tab cannot become a second voter.
     row.claim = crypto.randomUUID();
+    if (lifetimeMs !== lifetime.lifetimeMs)
+      row.expires = Date.now() + lifetimeMs;
     store.put(row);
     await completion;
     const vault = new GroupReload(
@@ -334,6 +340,45 @@ export class GroupReload {
   }
   async put(path: (string | number)[], value: unknown) {
     return this.putAll([[path, value]]);
+  }
+  /** Offline text keys are credentials. Keep them under the same
+   * vault key as the identity, authenticated to their purpose and direction. */
+  private textKeyContext(path: string[]) {
+    if (this.closed) throw Error("The group has closed.");
+    return {
+      additionalData: new TextEncoder().encode(
+        JSON.stringify(["p2party/offline-key/v1", this.row.id, ...path]),
+      ),
+      key: crypto.subtle.importKey("raw", this.secret, "AES-GCM", false, [
+        "encrypt",
+        "decrypt",
+      ]),
+    };
+  }
+  async saveTextKey(path: string[], bytes: Uint8Array<ArrayBuffer>) {
+    const { key, additionalData } = this.textKeyContext(path);
+    const iv = randomBytes(12);
+    const body = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData },
+      await key,
+      bytes,
+    );
+    await this.put(["offline-key", ...path], { iv, body });
+  }
+  async loadTextKey(path: string[]) {
+    const value = await this.get<{
+      iv: Uint8Array<ArrayBuffer>;
+      body: ArrayBuffer;
+    }>(["offline-key", ...path]);
+    if (!value) return;
+    const { key, additionalData } = this.textKeyContext(path);
+    return new Uint8Array(
+      await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: value.iv, additionalData },
+        await key,
+        value.body,
+      ),
+    );
   }
   async putAll(entries: DataEntry[]) {
     if (this.closed) throw Error("The group has closed.");

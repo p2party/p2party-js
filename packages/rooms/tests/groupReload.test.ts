@@ -52,6 +52,21 @@ describe("a vault's snapshot and restore", () => {
     restored.vault.close();
   });
 
+  test("offline keys are wrapped for a single direction and disabling pickup shortens the next claim", async () => {
+    const lifetime = { lifetimeMs: 24 * 60 * 60_000 };
+    const vault = await GroupReload.create(identity(), certificate, lifetime);
+    const seed = crypto.getRandomValues(new Uint8Array(32));
+    await vault.saveTextKey(["room", "a", "b"], seed);
+    const wrapped = await vault.get(["offline-key", "room", "a", "b"]);
+    await vault.put(["offline-key", "room", "b", "a"], wrapped);
+    await expect(vault.loadTextKey(["room", "b", "a"])).rejects.toThrow();
+    const claim = vault.snapshot({})!;
+    vault.close(true);
+    const restored = await GroupReload.restore(claim, lifetime, LIFETIME);
+    expect(await restored.vault.loadTextKey(["room", "a", "b"])).toEqual(seed);
+    expect(readVaultClaim(restored.vault.snapshot({}), LIFETIME)).toBeDefined();
+    restored.vault.close();
+  });
   test("a claim that is malformed, spent in time or from too far ahead opens nothing", () => {
     const good: VaultClaim = {
       id: crypto.randomUUID(),

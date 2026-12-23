@@ -12,6 +12,14 @@ import {
   deriveOneRoomDoor,
   type OneRoomDoorKeys,
 } from "./oneRoomKeys";
+import { OfflineTextKeys, OFFLINE_TEXT_MS } from "./offlineText";
+import { TEXT_BOARD_MAX_BYTES, type TextBoard } from "./textBoard";
+import {
+  TextInbox,
+  TextReader,
+  VolunteerTexts,
+  type StoredCopy,
+} from "./textCopies";
 import { GroupTextQueue } from "./groupTextQueue";
 import {
   freshGroupIdentity,
@@ -283,7 +291,10 @@ export type DynamicGroupState = {
   canSend: boolean;
   /** A text handed to send(text, queued) can be kept for the current roster. */
   canQueueText?: true;
-  pendingTexts: { id: string; waiting: string[] }[];
+  /** Recipients whose signed pickup keys this tab has received. */
+  offlinePeers?: string[];
+  /** A stored recipient still owes a live receipt. */
+  pendingTexts: { id: string; waiting: string[]; stored?: string[] }[];
   /** Texts for which an original recipient left before acknowledging. */
   unconfirmedTexts?: string[];
   fileWaiting: string[];
@@ -339,6 +350,17 @@ type VerifyIntroducers = (
   signal: AbortSignal,
 ) => Promise<void>;
 export type DynamicGroupOptions = {
+  /** Optional public stores for unpadded encrypted offline text. Requires a
+   * reload vault. Stores see network addresses, sizes and times. */
+  textBoard?: TextBoard | readonly [TextBoard, TextBoard];
+  /** Hold up to 8 MiB of other members' offline copies for returning peers. */
+  volunteerTexts?: boolean;
+  /** Optional, opaque capability to request a generic push alert. Only
+   * shared in a signed and encrypted live peer exchange. */
+  textAlerts?: {
+    ticket(): Promise<string | undefined>;
+    notify(ticket: string): Promise<void>;
+  };
   /** Opt into adaptive encrypted RTP with participating direct peers. Packet sizes and timing become visible. */
   adaptiveMedia?: boolean;
   /** Volunteer to re-seal verified room attachment chunks to other original recipients. */
@@ -954,6 +976,7 @@ export async function createDynamicGroup(
   // recipient keeps the same signed text, regardless of later admissions.
   type QueuedText = {
     signed: RollingText;
+    copies?: Map<string, StoredCopy>;
     waiting: Set<string>;
     audience: Set<string>;
     confirmations?: Map<string, ReturnType<typeof deferred<boolean>>>;
@@ -1048,12 +1071,28 @@ export async function createDynamicGroup(
   const returnIntroductionMs = 12_000;
   const returnDoorMs = 8000;
   const filePeers = new Set<string>();
+  const boardPeers = new Set<string>();
   // Receipts this tab sent, by author and text, for retries of the text.
   const sentReceipts = new Map<string, DynamicFrame>();
   let directoryTimer: ReturnType<typeof setTimeout> | undefined;
   let tipTimer: ReturnType<typeof setTimeout> | undefined;
   let epoch = new AbortController();
   const lifetime = new AbortController();
+  const boards =
+    !options.textBoard || !storage
+      ? []
+      : "post" in options.textBoard
+        ? [options.textBoard]
+        : options.textBoard;
+  const inbox = new TextInbox(receiveOffline);
+  const readers = boards.map(
+    (board) => new TextReader(board, lifetime.signal, storage),
+  );
+  const volunteer =
+    options.volunteerTexts && boards.length && storage
+      ? new VolunteerTexts(storage, lifetime.signal)
+      : undefined;
+  let offline: OfflineTextKeys | undefined;
   const adaptiveMedia =
     options.adaptiveMedia === true && supportsNativeRoomMedia();
   const calls = new RoomCalls({
@@ -1125,6 +1164,7 @@ export async function createDynamicGroup(
           stock = deferred<void>();
           if (outbox.size) scheduleTexts();
           // A door secret that waited for this member's prekeys can go now.
+          scheduleOffline();
           void shareDoorSecrets();
         },
         reseal,
@@ -1194,6 +1234,7 @@ export async function createDynamicGroup(
     }, 30);
   }
   function forgetSealed(peer: string) {
+    offered.delete(peer);
     for (const job of outbox.values()) {
       job.sealed?.delete(peer);
       job.sentAt?.delete(peer);
@@ -1204,6 +1245,11 @@ export async function createDynamicGroup(
   }
   /** A recipient lost the prekey behind this envelope: seal again for it. */
   function reseal(from: string, envelope: string) {
+    if (offered.get(from)?.envelope === envelope) {
+      offered.delete(from);
+      scheduleOffline();
+      return;
+    }
     for (const job of outbox.values())
       if (job.sealed?.get(from)?.part.envelope === envelope) {
         job.sealed.delete(from);
@@ -2228,21 +2274,27 @@ export async function createDynamicGroup(
       rotationTries ? retryDelay(1000, rotationTries) : 0,
     );
   }
+  function available(id: string) {
+    return online(id) && !interrupted.has(id);
+  }
+  function isReachable(id: string) {
+    return (
+      id !== self &&
+      !!member(id) &&
+      (available(id) ||
+        (!!view &&
+          view.host !== self &&
+          available(view.host) &&
+          viaCoordinator.has(id)))
+    );
+  }
   function snapshot(): DynamicGroupState {
     const voters = view?.members ?? [];
-    const available = (id: string) => online(id) && !interrupted.has(id);
     const members = [...voters, ...(view?.paused ?? [])],
       connected = voters
         .map((m) => m.identity)
         .filter((id) => id !== self && available(id));
-    const hubReady = !!view && view.host !== self && available(view.host);
-    const reachable = voters
-      .map((m) => m.identity)
-      .filter(
-        (id) =>
-          id !== self &&
-          (available(id) || (hubReady && viaCoordinator.has(id))),
-      );
+    const reachable = voters.map((m) => m.identity).filter(isReachable);
     const relayed = reachable.filter((id) => !available(id));
     const recovering = voters
       .map((m) => m.identity)
@@ -2293,13 +2345,26 @@ export async function createDynamicGroup(
       ...(heldRelay?.relayed && { operatorRelay: heldRelay.relay.origin }),
       canSend: writable && reachable.length > 0,
       ...(writable &&
-        voters.some((m) => m.identity !== self) && {
+        (voters.some((m) => m.identity !== self) ||
+          (offline &&
+            view?.paused?.some((m) =>
+              offline?.peers.includes(m.identity),
+            ))) && {
           canQueueText: true as const,
         }),
       fileWaiting,
-      pendingTexts: [...outbox.values()].map(({ signed, waiting }) => ({
+      ...(offline && { offlinePeers: offline.peers }),
+      pendingTexts: [...outbox.values()].map(({ signed, waiting, copies }) => ({
         id: signed.id,
         waiting: [...waiting],
+        ...(copies && {
+          stored: [...waiting].filter((id) => {
+            const copy = copies.get(id);
+            return (
+              copy && copy.expires > Date.now() && copy.confirmed.every(Boolean)
+            );
+          }),
+        }),
       })),
       ...(unconfirmedTexts.size && { unconfirmedTexts: [...unconfirmedTexts] }),
       coordinator: view?.host ?? null,
@@ -2361,6 +2426,7 @@ export async function createDynamicGroup(
     );
   }
   function changed() {
+    scheduleOffline();
     const state = snapshot(),
       encoded = JSON.stringify(state);
     if (encoded !== previousStatus) {
@@ -2587,6 +2653,8 @@ export async function createDynamicGroup(
         anchor,
         useStun: ice,
         adaptiveMedia,
+        textBoard: !!boards.length,
+        volunteerTexts: !!volunteer,
         lookupUrls: () => iceUrls(),
         scouted: () =>
           scouted && performance.now() - scouted.at < SCOUT_FRESH_MS
@@ -2607,6 +2675,10 @@ export async function createDynamicGroup(
             : undefined;
         },
         capabilities: (edge) => {
+          if (edge.supportsTextBoard) {
+            scheduleDirectory();
+            scheduleOffline();
+          }
           syncCallPeers(snapshot());
           void prepareRecovery(edge);
         },
@@ -2808,6 +2880,8 @@ export async function createDynamicGroup(
           }
           if (
             data.kind === "group-text" ||
+            data.kind === "group-text-key" ||
+            data.kind === "group-text-copy" ||
             data.kind === "group-call" ||
             data.kind === "group-file" ||
             data.kind === "group-chunk" ||
@@ -3472,6 +3546,9 @@ export async function createDynamicGroup(
         online: view.members
           .filter((m) => online(m.identity))
           .map((m) => m.identity),
+        boardPeers: [...edges]
+          .filter(([id, edge]) => member(id) && edge.supportsTextBoard)
+          .map(([id]) => id),
         filePeers: [...edges]
           .filter(([id, edge]) => member(id) && edge.supportsRoomFiles)
           .map(([id]) => id),
@@ -3562,6 +3639,11 @@ export async function createDynamicGroup(
     pathsHead = v.head;
     viaCoordinator.clear();
     for (const id of ready) viaCoordinator.add(id);
+    boardPeers.clear();
+    if (Array.isArray(f.boardPeers) && f.boardPeers.length <= v.members.length)
+      for (const id of f.boardPeers)
+        if (viaCoordinator.has(id)) boardPeers.add(id);
+    scheduleOffline();
     filePeers.clear();
     if (Array.isArray(f.filePeers) && f.filePeers.length <= v.members.length)
       for (const id of f.filePeers)
@@ -3896,6 +3978,7 @@ export async function createDynamicGroup(
             .catch(() => {});
     }
     filePeers.clear();
+    boardPeers.clear();
     consents.clear();
     viaCoordinator.clear();
     signedLeaves.clear();
@@ -3941,10 +4024,13 @@ export async function createDynamicGroup(
       if (member(seat.identity)) pauseLimiter.restored(seat.identity);
     // A retired seat takes its prekeys and pending envelopes with it.
     for (const before of [...previous.members, ...(previous.paused ?? [])])
-      if (!retainsSeat(before.identity))
+      if (!retainsSeat(before.identity)) {
+        offered.delete(before.identity);
+        void offline?.forget(before.identity).catch(() => {});
         void envelopeSession
           ?.then((session) => session.dropPeer(before.identity))
           .catch(() => {});
+      }
     for (const before of previous.arriving ?? [])
       if (!member(before.identity) && !arriving(before.identity)) {
         arrivedAt.delete(before.identity);
@@ -4725,6 +4811,19 @@ export async function createDynamicGroup(
       return;
     }
     if (!view || !member(from)) return;
+    if (f.kind === "group-text-copy") {
+      if (
+        !offline ||
+        !localMember() ||
+        !f.bytes ||
+        f.bytes.length > TEXT_BOARD_MAX_BYTES
+      )
+        return;
+      if (f.keep === true && typeof f.expires === "number") {
+        await volunteer?.keep({ cell: f.bytes, expires: f.expires });
+      } else if (f.keep === false) await inbox.accept(f.bytes).catch(() => {});
+      return;
+    }
     if (
       f.kind === "member-return-request-v1" &&
       view.host === self &&
@@ -5015,6 +5114,7 @@ export async function createDynamicGroup(
       return;
     }
     if (
+      f.kind === "group-text-key" ||
       f.kind === "group-text" ||
       f.kind === "group-call" ||
       f.kind === "group-file" ||
@@ -5215,6 +5315,20 @@ export async function createDynamicGroup(
       void session.askReseal(author, own.envelope).catch(() => {});
       return;
     }
+    if (f.kind === "group-text-key") {
+      try {
+        if (!offline || f.head !== current.head || f.epoch !== current.epoch)
+          return;
+        await offline.accept(author, current, plain);
+        if (!retainsSeat(author)) await offline.forget(author);
+        changed();
+      } catch {
+        /* Wait for another authenticated key offer. */
+      } finally {
+        plain.fill(0);
+      }
+      return;
+    }
     if (f.kind === "group-door") {
       await onDoorSecret(author, plain);
       return;
@@ -5238,6 +5352,16 @@ export async function createDynamicGroup(
       signed.from !== author
     )
       return;
+    // A predecessor may arrive on this same link while we wait.
+    void showText(signed)
+      .then((id) => {
+        if (id === signed.id && !closed && view === current)
+          return acknowledge(signed, key, own.envelope);
+        return undefined;
+      })
+      .catch(() => {});
+  }
+  function showText(signed: RollingText) {
     const w = received.get(signed.from) ?? new RollingTextWindow();
     received.set(signed.from, w);
     const signal = epoch.signal;
@@ -5286,15 +5410,7 @@ export async function createDynamicGroup(
         .finally(() => receivingTexts.delete(name));
       receivingTexts.set(name, applying);
     }
-    // Show and acknowledge off the link's read loop: this text may wait
-    // for the one it follows, which can arrive next on this same link.
-    void applying
-      .then((id) => {
-        if (id === signed.id && !closed && view === current)
-          return acknowledge(signed, key, own.envelope);
-        return undefined;
-      })
-      .catch(() => {});
+    return applying;
   }
   /** This member's receipt for a delivered text: a token of its own content
    * key, which only it and the author hold, so no forwarder can forge it. */
@@ -5351,6 +5467,7 @@ export async function createDynamicGroup(
       return;
     heard(source, f.from);
     job.waiting.delete(f.from);
+    job.copies?.delete(f.from);
     job.confirmations?.get(f.from)?.resolve(true);
     report.record("first-ack");
     if (!job.waiting.size) outbox.delete(job.signed.id);
@@ -5462,6 +5579,7 @@ export async function createDynamicGroup(
       ? storage?.put(["text-outbox", job.signed.id], {
           signed: job.signed,
           waiting: [...job.waiting],
+          ...(job.copies && { copies: job.copies }),
         })
       : storage?.drop("text-outbox", job.signed.id);
   }
@@ -5489,6 +5607,7 @@ export async function createDynamicGroup(
           if (current.paused?.some((m) => m.identity === id)) continue;
           await markUnconfirmed(job.signed.id);
           job.waiting.delete(id);
+          job.copies?.delete(id);
           job.confirmations?.get(id)?.resolve(false);
           removed = true;
           continue;
@@ -5778,6 +5897,11 @@ export async function createDynamicGroup(
     clearTimeout(removalTimer);
     clearTimeout(directoryTimer);
     clearTimeout(outboxTimer);
+    clearTimeout(offlineTimer);
+    clearTimeout(offlineRetry);
+    clearTimeout(storedExpiry);
+    offline = undefined;
+    offered.clear();
     clearTimeout(tipTimer);
     for (const a of attempts.values()) clearTimeout(a.timer);
     for (const t of retryTimers.values()) clearTimeout(t);
@@ -5806,7 +5930,293 @@ export async function createDynamicGroup(
     wipeGroupIdentity(identity);
     changed();
   }
+  // Live credentials travel only over a negotiated room link, including
+  // through a compatible coordinator. A board never sees a key advertisement.
+  const offered = new Map<
+    string,
+    { head: string; edge: DynamicGroupLink; until: number; envelope: string }
+  >();
+  const offering = new Set<string>();
+  const served = new WeakSet<DynamicGroupLink>();
+  let offlineTimer: ReturnType<typeof setTimeout> | undefined;
+  let offlineRetry: ReturnType<typeof setTimeout> | undefined;
+  let posting = false,
+    retryAt = 0;
+  let storedExpiry: ReturnType<typeof setTimeout> | undefined;
+  let expiring = Infinity;
+  function updateStoredExpiry(expires: number) {
+    if (closed || expires <= Date.now() || expires >= expiring) return;
+    clearTimeout(storedExpiry);
+    expiring = expires;
+    storedExpiry = setTimeout(() => {
+      expiring = Infinity;
+      changed();
+      for (const job of outbox.values())
+        for (const copy of job.copies?.values() ?? [])
+          updateStoredExpiry(copy.expires);
+    }, expires - Date.now());
+  }
+  function scheduleOffline() {
+    if (
+      !boards.length ||
+      !storage ||
+      closed ||
+      leaveToken ||
+      !view ||
+      !retainsSeat(self)
+    )
+      return;
+    offline ??= new OfflineTextKeys(storage, signer, view.anchor);
+    if (offlineTimer !== undefined) return;
+    offlineTimer = setTimeout(() => {
+      offlineTimer = undefined;
+      if (closed || leaveToken || !view || !offline || !retainsSeat(self))
+        return;
+      const reachable = view.members.map((m) => m.identity).filter(isReachable);
+      const participants = view.members.length + (view.paused?.length ?? 0);
+      const away = participants > reachable.length + 1;
+      if (away && offline.canRead) {
+        for (const reader of readers)
+          if (reader.due())
+            void reader.scan((cell) => inbox.accept(cell)).catch(() => {});
+      }
+      if (localMember()) {
+        for (const peer of reachable) {
+          const path = sendPath(peer);
+          const edge = path && edges.get(path);
+          if (
+            !edge ||
+            !edge.supportsTextBoard ||
+            (path !== peer && !boardPeers.has(peer))
+          )
+            continue;
+          if (
+            !offering.has(peer) &&
+            (offered.get(peer)?.head !== view.head ||
+              offered.get(peer)?.edge !== edge ||
+              (offered.get(peer)?.until ?? 0) <= Date.now())
+          ) {
+            offering.add(peer);
+            void offerTextKey(offline, peer, edge, view)
+              .catch(() => {})
+              .finally(() => offering.delete(peer));
+          }
+          if (volunteer && path === peer && !served.has(edge)) {
+            served.add(edge);
+            void volunteer
+              .share(async ({ cell }) => {
+                if (edges.get(peer) !== edge || !member(peer) || !localMember())
+                  throw Error("The member moved.");
+                await edge.send({
+                  kind: "group-text-copy",
+                  keep: false,
+                  bytes: cell,
+                });
+              })
+              .catch(() => served.delete(edge));
+          }
+        }
+        if (
+          away &&
+          !posting &&
+          outbox.size &&
+          !checkingReturnHead &&
+          Date.now() >= retryAt
+        ) {
+          posting = true;
+          void storeWaiting(offline)
+            .catch(() => {
+              retryAt = Date.now() + 15_000;
+            })
+            .finally(() => {
+              posting = false;
+            });
+        }
+      }
+      if (!offlineRetry && participants > 1)
+        offlineRetry = setTimeout(() => {
+          offlineRetry = undefined;
+          scheduleOffline();
+        }, 5000);
+    }, 40);
+  }
+  async function offerTextKey(
+    keys: OfflineTextKeys,
+    peer: string,
+    edge: DynamicGroupLink,
+    v: RollingView,
+    readyTicket?: string,
+  ) {
+    // Never block the key exchange on a remote alert service. If a
+    // ticket arrives after the first offer, refresh over a new envelope.
+    if (closed || view !== v || !member(peer)) return;
+    const session = await envelopes();
+    if (!session) return;
+    let ticket = readyTicket;
+    const pending =
+      readyTicket || !(await session.available(peer))
+        ? undefined
+        : options.textAlerts
+            ?.ticket()
+            .then((value) => {
+              ticket = value;
+            })
+            .catch(() => {});
+    if (closed || view !== v || !member(peer)) return;
+    const one = await session.sealFor(peer, lifetime.signal);
+    if (!one) {
+      // A late ticket may have found the first offer using the last
+      // prekey. Retry when the stock has been replenished.
+      if (readyTicket) offered.delete(peer);
+      return;
+    }
+    const included = ticket;
+    try {
+      const plain = await keys.offer(peer, v, included);
+      let body: Uint8Array;
+      try {
+        body = await one.key.seal(0, plain);
+      } finally {
+        plain.fill(0);
+      }
+      if (closed || view !== v || !member(peer)) return;
+      await sendContentPart(
+        peer,
+        { kind: "group-text-key", index: 0 },
+        { to: one.digest, envelope: one.envelope, capsule: one.capsule, body },
+      );
+      offered.set(peer, {
+        envelope: one.envelope,
+        head: v.head,
+        edge,
+        until: Date.now() + OFFLINE_TEXT_MS,
+      });
+      if (!included && pending)
+        void pending.then(() => {
+          if (ticket && !closed && view === v && member(peer)) {
+            void offerTextKey(keys, peer, edge, v, ticket).catch(() =>
+              offered.delete(peer),
+            );
+          }
+        });
+    } finally {
+      one.key.wipe();
+    }
+  }
+  async function receiveOffline(cell: Uint8Array<ArrayBuffer>) {
+    const current = view;
+    if (!current || closed || leaveToken || !retainsSeat(self) || !offline)
+      return;
+    const signed = await offline.open(
+      cell,
+      current,
+      messageView,
+      lifetime.signal,
+    );
+    if (
+      !signed ||
+      closed ||
+      leaveToken ||
+      !retainsSeat(self) ||
+      !retainsSeat(signed.from)
+    )
+      return;
+    if (current !== view) throw Error("Retry after the membership change.");
+    await showText(signed);
+    // Receipt stays on the live link. A targeted HTTP acknowledgement or
+    // deletion would distinguish the reader of a particular ciphertext.
+  }
+  async function storeWaiting(keys: OfflineTextKeys) {
+    const targets = new Set(keys.peers);
+    for (const job of outbox.values()) {
+      for (const id of job.waiting) {
+        const eligible = () =>
+          !closed &&
+          !leaveToken &&
+          !!view &&
+          localMember() &&
+          !checkingReturnHead &&
+          retainsSeat(id) &&
+          job.waiting.has(id) &&
+          !isReachable(id);
+        if (!targets.has(id) || !eligible()) continue;
+        let copy = job.copies?.get(id);
+        if (!copy) {
+          const expires = Date.now() + OFFLINE_TEXT_MS;
+          const cell = await keys.seal(
+            id,
+            job.signed,
+            chain!.certificates,
+            expires,
+          );
+          if (!eligible()) continue;
+          copy = { cell, expires, confirmed: boards.map(() => false) };
+          (job.copies ??= new Map()).set(id, copy);
+          updateStoredExpiry(expires);
+          // Keep the exact ciphertext across interrupted POSTs and reloads.
+          await saveText(job);
+          if (!eligible()) continue;
+          for (const [peer, edge] of edges)
+            if (
+              edge.ready &&
+              edge.volunteersTexts &&
+              member(peer) &&
+              job.audience.has(peer)
+            )
+              void edge
+                .send({
+                  kind: "group-text-copy",
+                  keep: true,
+                  expires,
+                  bytes: cell,
+                })
+                .catch(() => {});
+        }
+        const record = copy;
+        const firstStore = !record.confirmed.some(Boolean);
+        if (record.expires <= Date.now() || record.confirmed.every(Boolean))
+          continue;
+        await Promise.all(
+          boards.map(async (board, i) => {
+            if (record.confirmed[i]) return;
+            try {
+              await board.post(record.cell, lifetime.signal);
+              record.confirmed[i] = true;
+            } catch {
+              // Keep the live outbox and retry only the missing replicas.
+              retryAt = Date.now() + 15_000;
+            }
+          }),
+        );
+        if (closed || !job.waiting.has(id)) continue;
+        const ticket = keys.ticket(id);
+        if (
+          firstStore &&
+          record.confirmed.some(Boolean) &&
+          ticket &&
+          eligible()
+        )
+          void options.textAlerts?.notify(ticket).catch(() => {});
+        await saveText(job);
+        changed();
+      }
+    }
+  }
   if (saved && storage && view) {
+    if (boards.length) {
+      const keys = (offline = new OfflineTextKeys(
+        storage,
+        signer,
+        view.anchor,
+      ));
+      for (const m of [...view.members, ...(view.paused ?? [])])
+        if (m.identity !== self) await keys.restore(m.identity).catch(() => {});
+    } else {
+      await storage.drop("offline-key").catch(() => {});
+      await storage.drop("text-cursor").catch(() => {});
+    }
+    if (volunteer) await volunteer.restore().catch(() => {});
+    else await storage.drop("text-copy").catch(() => {});
     for (const id of await storage.list<string>("text-unconfirmed"))
       if (isRollingDigest(id)) unconfirmedTexts.add(id);
     const last = BigInt(
@@ -5816,6 +6226,7 @@ export async function createDynamicGroup(
     for (const record of await storage.list<{
       signed: RollingText;
       waiting: string[];
+      copies?: Map<string, StoredCopy>;
     }>("text-outbox")) {
       // A saved text that no longer verifies costs the member that text,
       // never its group. This tab's own texts from before `after` are
@@ -5862,7 +6273,27 @@ export async function createDynamicGroup(
       if (record.waiting.some((id) => audience.has(id) && !waiting.has(id)))
         await markUnconfirmed(signed.id);
       if (waiting.size) {
-        const job = { signed, audience, waiting };
+        const job: QueuedText = { signed, audience, waiting };
+        if (offline && record.copies instanceof Map) {
+          for (const id of waiting) {
+            const copy = record.copies.get(id);
+            if (
+              !copy ||
+              !Array.isArray(copy.confirmed) ||
+              copy.confirmed.length !== boards.length ||
+              !copy.confirmed.every((value) => typeof value === "boolean")
+            )
+              continue;
+            if (
+              await offline
+                .matches(id, signed, copy.cell, copy.expires)
+                .catch(() => false)
+            ) {
+              (job.copies ??= new Map()).set(id, copy);
+              updateStoredExpiry(copy.expires);
+            }
+          }
+        }
         outbox.set(signed.id, job);
         if (resigned) await Promise.resolve(saveText(job)).catch(() => {});
       }

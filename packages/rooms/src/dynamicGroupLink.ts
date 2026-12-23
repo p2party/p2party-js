@@ -96,6 +96,8 @@ type Runtime = {
   groupId: string;
   anchor: string;
   adaptiveMedia?: boolean;
+  textBoard?: boolean;
+  volunteerTexts?: boolean;
   useStun: boolean | "auto";
   /** The room's lookup servers, read each time this link builds a
    * connection: one that turns to a lookup after looking at its own
@@ -143,6 +145,8 @@ export class DynamicGroupLink {
   peerRoutes?: PeerRoomRecovery;
   private parkTimer?: ReturnType<typeof setTimeout>;
   supportsCalls = false;
+  supportsTextBoard = false;
+  volunteersTexts = false;
   supportsAdaptiveMedia = false;
   private acceptsFiles = false;
   private acceptsTransferableInvites = false;
@@ -377,6 +381,8 @@ export class DynamicGroupLink {
         transferableInvitations: 1,
         roomReturn: 1,
         liveCalls: 1,
+        ...(this.runtime.textBoard && { textBoard: 1 }),
+        ...(this.runtime.volunteerTexts && { volunteerTexts: 1 }),
         ...(this.runtime.adaptiveMedia && { encryptedRtp: 1 }),
         iceControl: 1,
         ...(this.callbacks.peerRoutes && { peerIce: 1 }),
@@ -419,6 +425,9 @@ export class DynamicGroupLink {
       const item = decodeGroupFrame(assembled);
       if (item.kind === "room-file-capability") {
         this.acceptsFiles = item.version === 1;
+        this.supportsTextBoard = item.textBoard === 1;
+        this.volunteersTexts =
+          this.supportsTextBoard && item.volunteerTexts === 1;
         this.supportsCalls = item.liveCalls === 1;
         this.supportsAdaptiveMedia =
           !!this.runtime.adaptiveMedia && item.encryptedRtp === 1;
@@ -464,6 +473,11 @@ export class DynamicGroupLink {
       throw Error("This member has no live call support.");
     if (frame.kind === "group-file" && !this.acceptsFiles)
       throw Error("A member must update their room before receiving files.");
+    if (
+      (frame.kind === "group-text-key" || frame.kind === "group-text-copy") &&
+      !this.supportsTextBoard
+    )
+      throw Error("This member has no offline text support.");
     const bytes = encodeGroupFrame(frame);
     if (bytes.length > groupFrameBudget(this.callbacks.rosterSize()))
       throw new Error("The group record exceeds the transport limit.");

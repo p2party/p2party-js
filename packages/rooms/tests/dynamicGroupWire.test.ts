@@ -10,13 +10,15 @@ import {
   needsPublicCandidate,
 } from "../src/dynamicGroupWire";
 describe("incremental room transport framing", () => {
-  it("pads stored content into cells and leaves live calls unpadded", () => {
+  it("pads live texts and key offers while stored copies and live calls stay unpadded", () => {
     expect([...CELL_GROUP_KINDS].sort()).toEqual([
       "group-chunk",
       "group-door",
       "group-file",
       "group-text",
+      "group-text-key",
     ]);
+    expect(CELL_GROUP_KINDS.has("group-text-copy")).toBe(false);
   });
   it("keeps ordinary JSON controls and binary envelope bodies distinct", () => {
     const json = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
@@ -26,7 +28,13 @@ describe("incremental room transport framing", () => {
     expect(() =>
       encodeGroupFrame({ ...receipt, bytes: Uint8Array.of(1) }),
     ).toThrow();
-    for (const kind of ["group-text", "group-file", "group-advert"])
+    for (const kind of [
+      "group-text",
+      "group-text-key",
+      "group-text-copy",
+      "group-file",
+      "group-advert",
+    ])
       for (const bytes of [Uint8Array.of(0, 255, 1), new Uint8Array(0)]) {
         const sealed = { kind, head: "h", bytes };
         expect(decodeGroupFrame(encodeGroupFrame(sealed))).toEqual(sealed);

@@ -1,6 +1,10 @@
 import { sha512 } from "@p2party/crypto";
 import type { GroupReload } from "./groupReload";
-import { TEXT_BOARD_MAX_BYTES, type TextBoard } from "./textBoard";
+import {
+  TEXT_BOARD_MAX_BYTES,
+  TextBoardError,
+  type TextBoard,
+} from "./textBoard";
 import { OFFLINE_TEXT_MS } from "./offlineText";
 
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -9,6 +13,38 @@ export type StoredCopy = Copy & { confirmed: boolean[] };
 const CACHE_BYTES = 8 * 1024 * 1024;
 const CACHE_COUNT = 512;
 const RETRY_MS = 15_000;
+// Retry-After is a hint from a single host. Keep a floor on immediate
+// retries and a ceiling on the delay a host can impose on a room.
+function retryDelay(error: unknown) {
+  const seconds =
+    error instanceof TextBoardError ? error.retryAfterSeconds : undefined;
+  return seconds === undefined
+    ? RETRY_MS
+    : Math.max(1, Math.min(300, seconds)) * 1000;
+}
+
+/** One store being full must not stall publication to another. Keep the
+ * deadline across messages to avoid retrying once per waiting recipient. */
+export class TextPostSchedule {
+  private deadlines = new Map<TextBoard, number>();
+  due(board: TextBoard) {
+    return Date.now() >= (this.deadlines.get(board) ?? 0);
+  }
+  async post(board: TextBoard, cell: Bytes, signal: AbortSignal) {
+    if (signal.aborted || !this.due(board)) return false;
+    try {
+      await board.post(cell, signal);
+      this.deadlines.delete(board);
+      return true;
+    } catch (error) {
+      this.deadlines.set(
+        board,
+        Date.now() + retryDelay(error) + Math.floor(Math.random() * 1000),
+      );
+      return false;
+    }
+  }
+}
 const commitmentOf = (cell: Bytes) => cell.subarray(0, 32).toHex();
 
 type PendingAck = {
@@ -412,7 +448,12 @@ export class TextReader {
       try {
         for (let page = 0; page < 32 && bytes < 4 * 1024 * 1024; page++) {
           this.signal.throwIfAborted();
-          const rows = await this.board.read(this.cursor, this.signal);
+          const rows = await this.board
+            .read(this.cursor, this.signal)
+            .catch((error: unknown) => {
+              this.nextRead = Date.now() + retryDelay(error);
+              throw error;
+            });
           if (!rows.length) return;
           const cells = rows.map(({ cell }) => {
             bytes += cell.length;

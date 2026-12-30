@@ -37,7 +37,7 @@ type VaultRow = {
 type DataPath = (string | number)[];
 type DataEntry = [DataPath, unknown];
 type StoredFile = Pick<File, "name" | "size" | "type" | "lastModified">;
-type SavedMessage = Omit<GroupChatMessage, "attachment"> & {
+export type SavedChatMessage = Omit<GroupChatMessage, "attachment"> & {
   attachment?: { file?: File; mimeType: string };
 };
 const filePartBytes = 256 * 1024;
@@ -479,12 +479,14 @@ export class GroupReload {
       throw error;
     }
   }
-  async readFile(path: DataPath) {
+  async readFile(path: DataPath, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const value = await this.get<File | StoredFile>(path);
     if (value instanceof File) return value;
     if (!value) throw Error("The browser lost the saved attachment.");
     const parts: Blob[] = [];
     for (let offset = 0; offset < value.size; offset += filePartBytes) {
+      signal?.throwIfAborted();
       const bytes = await this.get<Uint8Array<ArrayBuffer>>([...path, offset]);
       if (
         !bytes ||
@@ -507,20 +509,25 @@ export class GroupReload {
       { ...message, attachment: { mimeType } },
     ]);
   }
+  /** Read the transcript without fetching separately stored files. */
+  messageIndex() {
+    return this.list<SavedChatMessage>("chat");
+  }
+  /** Resolve a single row, including attachments saved inline by older clients. */
+  async readMessage(
+    row: SavedChatMessage,
+    signal?: AbortSignal,
+  ): Promise<GroupChatMessage> {
+    const { attachment, ...message } = row;
+    if (!attachment) return message;
+    const file =
+      attachment.file ?? (await this.readFile(["attachments", row.id], signal));
+    return { ...message, attachment: { file, mimeType: attachment.mimeType } };
+  }
   async messages(): Promise<GroupChatMessage[]> {
     const history: GroupChatMessage[] = [];
-    for (const { attachment, ...message } of await this.list<SavedMessage>(
-      "chat",
-    )) {
-      const file =
-        attachment &&
-        (attachment.file ?? (await this.readFile(["attachments", message.id])));
-      history.push(
-        file && attachment
-          ? { ...message, attachment: { file, mimeType: attachment.mimeType } }
-          : message,
-      );
-    }
+    for (const row of await this.messageIndex())
+      history.push(await this.readMessage(row));
     return history;
   }
   close(keep = false) {

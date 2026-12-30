@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/net` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.2]
+
+- Use Crypto 0.1.5 for directory verification.
+
 ## [0.1.1]
 
 - Verify signed server directories with the existing SDK cryptography on browsers without native Ed25519. Add renewable relay leases for volunteer connections.

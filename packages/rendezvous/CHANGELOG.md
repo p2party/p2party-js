@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/rendezvous` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.3]
+
+- Update the exact Crypto, Session and Net dependencies. No changes to the introduction protocol.
+
 ## [0.1.2]
 
 - Blind WebRTC offers and answers no longer wait for a stalled interface once a candidate is available. Gathering ends at completion or 1.5 seconds after the first candidate; later candidates are not sent.

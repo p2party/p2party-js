@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
 
       - name: Fetch the exact libsodium release object
-        run: git -C packages/crypto/libsodium fetch --depth=1 origin 05de1ce8088d4281a6264800070baf4ddf17b6a4
+        run: git -C packages/crypto/libsodium fetch --depth=1 origin b31e16007ab367999aa20228e6e47bb069dd0693
 
       - name: Setup Emscripten
         uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16

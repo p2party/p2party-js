@@ -71,8 +71,8 @@ console.log(new TextDecoder().decode(bytes)); // sensor reading
 <script type="importmap">
   {
     "imports": {
-      "@p2party/net": "https://cdn.p2party.com/net@0.1.1/net.mjs",
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
+      "@p2party/net": "https://cdn.p2party.com/net@0.1.2/net.mjs",
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.5/crypto.mjs",
       "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.5/protocol.mjs"
     }
   }

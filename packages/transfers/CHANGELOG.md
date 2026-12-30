@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.3]
+
+- Use Rooms 0.1.10 and update the Crypto and Net dependencies. The transfer protocol is unchanged.
+
 ## [0.1.2]
 
 - Use Rooms 0.1.9. The transfer protocol is unchanged.

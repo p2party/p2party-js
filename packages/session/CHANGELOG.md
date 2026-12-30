@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/session` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.2]
+
+- Use Crypto 0.1.5 for the session and identity APIs.
+
 ## [0.1.1]
 
 - Update the exact protocol dependency to 0.1.5.

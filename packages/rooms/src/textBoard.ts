@@ -1,7 +1,7 @@
 import { operatorOrigin } from "./roomOptions";
 
 export const TEXT_BOARD_MAX_BYTES = 524_288;
-export const TEXT_BOARD_PAGE = 32;
+export const TEXT_BOARD_PAGE = 256;
 const MAX_PAGE_BYTES = 1024 * 1024;
 const CLEARED_PAGE = 512;
 const PROOF_BYTES = 32;
@@ -10,9 +10,38 @@ const validSize = (length: number) =>
   length >= 29 && length <= TEXT_BOARD_MAX_BYTES;
 const MAX_CURSOR = (1n << 63n) - 1n;
 const BINARY = "application/octet-stream";
+// Accept is a simple request header. Old v1 hosts ignore the preference
+// and return up to 32 rows, with no probe or second request needed.
+const ACCEPT = `${BINARY}; rows=${TEXT_BOARD_PAGE}, ${BINARY}`;
 
 type Row = { cursor: bigint; cell: Uint8Array<ArrayBuffer> };
 type Clearance = { cursor: bigint; commitment: Uint8Array<ArrayBuffer> };
+
+export class TextBoardError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfterSeconds?: number,
+  ) {
+    super(message);
+    this.name = "TextBoardError";
+  }
+}
+
+function responseError(response: Response, message: string) {
+  void response.body?.cancel().catch(() => {});
+  const { status } = response;
+  const delay = response.headers.get("retry-after");
+  const seconds =
+    (status === 429 || status === 503) && delay && /^\d+$/.test(delay)
+      ? Number(delay)
+      : undefined;
+  return new TextBoardError(
+    message,
+    status,
+    Number.isSafeInteger(seconds) ? seconds : undefined,
+  );
+}
 
 /** Every reader sees the same sequence of opaque cells. Only a position in
  * the public feed goes into the URL. The operator can see IPs, sizes and timing.
@@ -124,10 +153,11 @@ export function createTextBoard(origin: string): Required<TextBoard> {
     });
     // A replica may still be waiting for the original POST when it answers
     // an acknowledgement with 202. Only 204 completes the operation.
-    if (response.status !== 204) {
-      void response.body?.cancel().catch(() => {});
-      throw Error("Text board did not confirm storage or cleanup.");
-    }
+    if (response.status !== 204)
+      throw responseError(
+        response,
+        "Text board did not confirm storage or cleanup.",
+      );
     active.throwIfAborted();
   }
   async function read(after: bigint, signal: AbortSignal, cleared = false) {
@@ -138,15 +168,14 @@ export function createTextBoard(origin: string): Required<TextBoard> {
     const response = await fetch(url + path + String(after), {
       ...request,
       method: "GET",
+      ...(!cleared && { headers: { Accept: ACCEPT } }),
       signal: active,
     });
     if (
       response.status !== 200 ||
       response.headers.get("content-type")?.toLowerCase() !== BINARY
-    ) {
-      void response.body?.cancel().catch(() => {});
-      throw Error("Invalid text board response.");
-    }
+    )
+      throw responseError(response, "Invalid text board response.");
     return page(response, after, active, cleared);
   }
   return {

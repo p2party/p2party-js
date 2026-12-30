@@ -688,6 +688,8 @@ export const verifyMerkleProof = async (
   const proofLen = proof.length;
   if (proofLen % (crypto_hash_sha512_BYTES + 1) !== 0)
     throw new Error("Proof length not multiple of hash length + 1.");
+  if (root.length !== crypto_hash_sha512_BYTES)
+    throw new Error("Merkle root length not equal to hash length.");
 
   const proofArtifactsLen = proofLen / (crypto_hash_sha512_BYTES + 1);
 
@@ -699,57 +701,57 @@ export const verifyMerkleProof = async (
   // }));
 
   const ptr1 = cryptoModule._malloc(crypto_hash_sha512_BYTES);
+  const ptr2 = cryptoModule._malloc(crypto_hash_sha512_BYTES);
+  const ptr3 = cryptoModule._malloc(Math.max(proofLen, 1));
   const elementHash = new Uint8Array(
     wasmMemory.buffer,
     ptr1,
     crypto_hash_sha512_BYTES,
   );
-  // Receive-side leaf hash in libsodium (C), not browser crypto.
-  elementHash.set(hashMerkleLeafWasm(item, cryptoModule));
-
-  const ptr2 = cryptoModule._malloc(crypto_hash_sha512_BYTES);
   const rootArray = new Uint8Array(
     wasmMemory.buffer,
     ptr2,
     crypto_hash_sha512_BYTES,
   );
-  rootArray.set(root);
-
-  const ptr3 = cryptoModule._malloc(proofLen);
   const proofArray = new Uint8Array(wasmMemory.buffer, ptr3, proofLen);
-  proofArray.set(proof);
+  try {
+    // Receive-side leaf hash in libsodium (C), not browser crypto.
+    elementHash.set(hashMerkleLeafWasm(item, cryptoModule));
+    rootArray.set(root);
+    proofArray.set(proof);
 
-  const result = cryptoModule._verify_merkle_proof(
-    proofArtifactsLen,
-    elementHash.byteOffset,
-    rootArray.byteOffset,
-    proofArray.byteOffset,
-  );
+    const result = cryptoModule._verify_merkle_proof(
+      proofArtifactsLen,
+      elementHash.byteOffset,
+      rootArray.byteOffset,
+      proofArray.byteOffset,
+    );
 
-  cryptoModule._free(ptr1);
-  cryptoModule._free(ptr2);
-  cryptoModule._free(ptr3);
+    switch (result) {
+      case 0:
+        return true;
 
-  switch (result) {
-    case 0:
-      return true;
+      case 1:
+        return false;
 
-    case 1:
-      return false;
+      case -1:
+        throw new Error("If 1 artifact then proof is its hash");
 
-    case -1:
-      throw new Error("If 1 artifact then proof is its hash");
+      case -2:
+        throw new Error("Could not allocate memory for hashes helper array.");
 
-    case -2:
-      throw new Error("Could not allocate memory for hashes helper array.");
+      case -3:
+        throw new Error("Proof artifact position is neither left nor right.");
 
-    case -3:
-      throw new Error("Proof artifact position is neither left nor right.");
+      case -4:
+        throw new Error("Could not calculate hash.");
 
-    case -4:
-      throw new Error("Could not calculate hash.");
-
-    default:
-      throw new Error("Unexpected error occured.");
+      default:
+        throw new Error("Unexpected error occured.");
+    }
+  } finally {
+    cryptoModule._free(ptr1);
+    cryptoModule._free(ptr2);
+    cryptoModule._free(ptr3);
   }
 };

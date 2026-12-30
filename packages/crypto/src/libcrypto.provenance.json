@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "sources": {
     "libsodium": {
-      "releaseLine": "1.0.22-stable",
-      "commit": "05de1ce8088d4281a6264800070baf4ddf17b6a4",
-      "tree": "08eb21829cd70a2bf53acae3f88f435eef0cfd5f",
+      "releaseLine": "1.0.23-RELEASE",
+      "commit": "b31e16007ab367999aa20228e6e47bb069dd0693",
+      "tree": "5977f70f2e3c3902f3b7d4c881ec0253c843be1a",
       "extraction": "git-archive",
       "configuredBuild": true
     },
@@ -53,8 +53,8 @@
   },
   "artifact": {
     "file": "libcrypto.wasm",
-    "bytes": 274789,
-    "sha512": "792ecb4f077b0ea1d3ec42a690732b325630d77536ba5f240be32c3076bbd50cd122bb29281bc4d171353e7b0cbf1d3358cbbc112c53ea165866fd483813d221",
-    "sri": "sha512-eS7LTwd7DqHT7EKmkHMrMlYw13U2ul8kC+MsMHa71QzRIrspKBvE0XE1PnsMvx0zWMu8ESxT6hZYZv1IOBPSIQ=="
+    "bytes": 274682,
+    "sha512": "538bf85a6f02db369ce6db2abf0fa4280430befb725b75e9c6a2f5442eb12cd570266686ac61502ef8eb1ae989010a7d4e878b3857e2ad80ea055f3ee5e746d3",
+    "sri": "sha512-U4v4Wm8C2zac5tsqvw+kKAQwvvtyW3XpxqL1RC6xLNVwJmaGrGFQLvjrGumJAQp9ToeLOFfirYDqBV8+5edG0w=="
   }
 }

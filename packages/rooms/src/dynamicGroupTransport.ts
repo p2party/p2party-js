@@ -17,6 +17,7 @@ import { TEXT_BOARD_MAX_BYTES, type TextBoard } from "./textBoard";
 import {
   TextCleanup,
   TextInbox,
+  TextPostSchedule,
   TextReader,
   VolunteerTexts,
   type StoredCopy,
@@ -295,7 +296,12 @@ export type DynamicGroupState = {
   /** Recipients whose signed pickup keys this tab has received. */
   offlinePeers?: string[];
   /** A stored recipient still owes a live receipt. */
-  pendingTexts: { id: string; waiting: string[]; stored?: string[] }[];
+  pendingTexts: {
+    id: string;
+    waiting: string[];
+    stored?: string[];
+    audience?: string[];
+  }[];
   /** Texts for which an original recipient left before acknowledging. */
   unconfirmedTexts?: string[];
   fileWaiting: string[];
@@ -2359,18 +2365,23 @@ export async function createDynamicGroup(
         }),
       fileWaiting,
       ...(offline && { offlinePeers: offline.peers }),
-      pendingTexts: [...outbox.values()].map(({ signed, waiting, copies }) => ({
-        id: signed.id,
-        waiting: [...waiting],
-        ...(copies && {
-          stored: [...waiting].filter((id) => {
-            const copy = copies.get(id);
-            return (
-              copy && copy.expires > Date.now() && copy.confirmed.every(Boolean)
-            );
+      pendingTexts: [...outbox.values()].map(
+        ({ signed, waiting, copies, audience }) => ({
+          id: signed.id,
+          audience: [...audience],
+          waiting: [...waiting],
+          ...(copies && {
+            stored: [...waiting].filter((id) => {
+              const copy = copies.get(id);
+              return (
+                copy &&
+                copy.expires > Date.now() &&
+                copy.confirmed.every(Boolean)
+              );
+            }),
           }),
         }),
-      })),
+      ),
       ...(unconfirmedTexts.size && { unconfirmedTexts: [...unconfirmedTexts] }),
       coordinator: view?.host ?? null,
       ...(view?.invitation && {
@@ -5962,6 +5973,7 @@ export async function createDynamicGroup(
   const served = new WeakSet<DynamicGroupLink>();
   let offlineTimer: ReturnType<typeof setTimeout> | undefined;
   let offlineRetry: ReturnType<typeof setTimeout> | undefined;
+  const posts = new TextPostSchedule();
   let posting = false,
     retryAt = 0;
   let storedExpiry: ReturnType<typeof setTimeout> | undefined;
@@ -6219,18 +6231,19 @@ export async function createDynamicGroup(
         }
         const record = copy;
         const firstStore = !record.confirmed.some(Boolean);
-        if (record.expires <= Date.now() || record.confirmed.every(Boolean))
+        if (
+          record.expires <= Date.now() ||
+          !boards.some((board, i) => !record.confirmed[i] && posts.due(board))
+        )
           continue;
         await Promise.all(
           boards.map(async (board, i) => {
             if (record.confirmed[i]) return;
-            try {
-              await board.post(record.cell, lifetime.signal);
-              record.confirmed[i] = true;
-            } catch {
-              // Keep the live outbox and retry only the missing replicas.
-              retryAt = Date.now() + 15_000;
-            }
+            record.confirmed[i] = await posts.post(
+              board,
+              record.cell,
+              lifetime.signal,
+            );
           }),
         );
         if (closed || !job.waiting.has(id)) continue;

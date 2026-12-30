@@ -2,8 +2,9 @@
 
 All notable changes to `@p2party/rooms` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.10]
 
+- Reduce file acknowledgment work, load saved attachments on demand, and include the original recipient list with pending texts. Request larger pages where supported and honor each store’s retry delay independently.
 - Add optional offline text delivery with `createTextBoard` and a `GroupReload` vault. Members exchange pickup keys while connected. A returning member can recover signed texts for up to 24 hours, even when the sender is gone. Files and calls stay on the live path.
 - Publish encrypted copies to one or two public feeds. Reads use a shared sequence of records and carry no room or member identifiers. Operators can still observe IP addresses, timing and unpadded sizes. Members can opt in to holding extra encrypted copies for other members with `volunteerTexts`.
 - Report peers with pickup keys in `offlinePeers` and recipients whose copies all configured stores accepted in `pendingTexts[].stored`. They remain in `waiting` until a live receipt or a membership change resolves delivery. Optional `textAlerts` callbacks let applications request a generic push alert after storage.

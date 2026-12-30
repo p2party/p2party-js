@@ -425,6 +425,41 @@ test("a slow recipient does not hold up the file manifest for another recipient"
   }
 });
 
+test("chunk ACKs merge only pending indices, including reorders and repeats", async () => {
+  const [author, bob] = await Promise.all([member("Author"), member("Bob")]);
+  const bytes = new Uint8Array(ROOM_CHUNK_BYTES * 12);
+  const { manifest, levels } = await manifestOf(author, bytes);
+  const sent: Sent[] = [];
+  const recipient = receiver(bob, sent, []);
+  const one = await (await pair())();
+  await sendManifest(recipient, author, one, manifest);
+  const chunks = await Promise.all(
+    Array.from({ length: manifest.chunks }, (_, i) =>
+      one.sealer.seal(i + 1, piece(bytes, levels, i)),
+    ),
+  );
+  // The repeated 3 still counts towards the batch. Filling the gap at 0
+  // and completing the file both flush a short batch.
+  for (const i of [11, 3, 2, 3, 1, 0, 4, 5, 6, 7, 8, 9, 10])
+    await recipient.chunk(author.card.identity, one.envelope, i, chunks[i]);
+  const acks = sent.filter(({ frame }) => frame.kind === "group-file-ack");
+  expect(acks.map(({ frame }) => frame.got)).toEqual([
+    [
+      [2, 4],
+      [11, 12],
+    ],
+    [[0, 2]],
+    [[4, 8]],
+    [[8, 11]],
+  ]);
+  for (const { frame } of acks) {
+    const data = ["p2party/one-room/file", "ack", one.envelope, frame.got];
+    expect(frame.token).toBe(
+      hex(await one.sealer.receipt(utf8.encode(JSON.stringify(data)))),
+    );
+  }
+});
+
 describe("finding 13: receipt tokens", () => {
   test("an ack or have whose token a forwarder altered changes nothing", async () => {
     const author = await member("Author");

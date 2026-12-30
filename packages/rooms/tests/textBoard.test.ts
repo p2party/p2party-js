@@ -3,6 +3,7 @@ import {
   createTextBoard,
   TEXT_BOARD_MAX_BYTES,
   TEXT_BOARD_PAGE,
+  TextBoardError,
 } from "../src/textBoard";
 
 const origin = "https://board.example";
@@ -43,7 +44,7 @@ describe("public text board", () => {
       .mockResolvedValueOnce(new Response(null, { headers }));
     try {
       expect(TEXT_BOARD_MAX_BYTES).toBe(524288);
-      expect(TEXT_BOARD_PAGE).toBe(32);
+      expect(TEXT_BOARD_PAGE).toBe(256);
       const cell = crypto.getRandomValues(new Uint8Array(29));
       await board.post(cell, signal);
       const after = (1n << 63n) - 1n;
@@ -57,8 +58,61 @@ describe("public text board", () => {
       } as const;
       expect(request.mock.calls).toEqual([
         [url, { ...common, method: "POST", headers, body: cell }],
-        [url + "/9223372036854775807", { ...common, method: "GET" }],
+        [
+          url + "/9223372036854775807",
+          {
+            ...common,
+            method: "GET",
+            headers: {
+              Accept:
+                "application/octet-stream; rows=256, application/octet-stream",
+            },
+          },
+        ],
       ]);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  test("reads a legacy 32-row response without a probe or retry", async () => {
+    const positions = Array.from({ length: 32 }, (_, i) => BigInt(i + 1));
+    const request = spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(rows(...positions), { headers }),
+    );
+    try {
+      const page = await board.read(0n, signal);
+      expect(page.map(({ cursor }) => cursor)).toEqual(positions);
+      expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  test("retains safe integer Retry-After seconds only on 429 and 503", async () => {
+    const request = spyOn(globalThis, "fetch");
+    try {
+      const post = () => board.post(new Uint8Array(29), signal);
+      const read = () => board.read(0n, signal);
+      const ack = () => board.ack(new Uint8Array(32), signal);
+      for (const [run, status, delay, seconds] of [
+        [post, 429, "60", 60],
+        [read, 503, "5", 5],
+        [ack, 429, "1", 1],
+        [ack, 202, "1", undefined],
+        [read, 503, "0.5", undefined],
+        [post, 429, "-1", undefined],
+        [post, 429, "9007199254740992", undefined],
+        [post, 503, "", undefined],
+      ] as const) {
+        request.mockResolvedValueOnce(
+          new Response(null, { status, headers: { "Retry-After": delay } }),
+        );
+        const error = await run().catch((cause: unknown) => cause);
+        expect(error).toBeInstanceOf(TextBoardError);
+        expect((error as TextBoardError).status).toBe(status);
+        expect((error as TextBoardError).retryAfterSeconds).toBe(seconds);
+      }
     } finally {
       request.mockRestore();
     }
@@ -177,7 +231,7 @@ describe("public text board", () => {
 
   test("accepts a full page split across arbitrary chunk boundaries, with gaps and exact bigints", async () => {
     const positions = Array.from(
-      { length: 32 },
+      { length: 256 },
       (_, i) => (1n << 55n) + BigInt(3 * i),
     );
     const data = rows(...positions);
@@ -197,7 +251,7 @@ describe("public text board", () => {
       expect(page.map(({ cursor }) => cursor)).toEqual(positions);
       page.forEach(({ cell }, i) => {
         expect(cell.byteLength).toBe(29 + i);
-        expect(cell.every((b) => b === i + 1)).toBe(true);
+        expect(cell.every((b) => b === (i + 1) % 256)).toBe(true);
       });
     } finally {
       request.mockRestore();
@@ -246,7 +300,7 @@ describe("public text board", () => {
         rows(2n).slice(0, -1),
         rows(2n).slice(0, 12),
         rows(2n).slice(0, 11),
-        rows(...Array.from({ length: 33 }, (_, i) => 2n + BigInt(i))),
+        rows(...Array.from({ length: 257 }, (_, i) => 2n + BigInt(i))),
       ]) {
         request.mockResolvedValueOnce(new Response(bytes, { headers }));
         await expect(board.read(1n, signal)).rejects.toThrow();

@@ -3,8 +3,8 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const LIBSODIUM_COMMIT = "05de1ce8088d4281a6264800070baf4ddf17b6a4";
-const LIBSODIUM_TREE = "08eb21829cd70a2bf53acae3f88f435eef0cfd5f";
+const LIBSODIUM_COMMIT = "b31e16007ab367999aa20228e6e47bb069dd0693";
+const LIBSODIUM_TREE = "5977f70f2e3c3902f3b7d4c881ec0253c843be1a";
 const MLKEM_NATIVE_COMMIT = "4d69d6b0358e678e3a694ea1bb8404a41770f68e";
 const MLKEM_NATIVE_SOURCE_TREE_SHA512 =
   "df70593dba385182236c4a60bf9a4f27faf32bb1906f777e1f59d8c2e49aefea038fc428b2d4df4fac22ff1cb9d54a44f44a3c057c23823517d360f2efe034cd";

@@ -2,6 +2,10 @@
 
 All notable changes to `@p2party/crypto` are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.5]
+
+- Use libsodium 1.0.23. Check fixed-size inputs before entering WASM, handle empty messages and release temporary buffers even if native verification throws.
+
 ## [0.1.4]
 
 Keep benchmark results in the linked measurement report.

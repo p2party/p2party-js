@@ -153,10 +153,10 @@ In Node and Bun the loader reads the installed file. In a browser it fetches it 
 <details>
 <summary>WASM URL and integrity</summary>
 
-`https://cdn.p2party.com/crypto@0.1.4/libcrypto.wasm`
+`https://cdn.p2party.com/crypto@0.1.5/libcrypto.wasm`
 
 ```text
-sha512-eS7LTwd7DqHT7EKmkHMrMlYw13U2ul8kC+MsMHa71QzRIrspKBvE0XE1PnsMvx0zWMu8ESxT6hZYZv1IOBPSIQ==
+sha512-U4v4Wm8C2zac5tsqvw+kKAQwvvtyW3XpxqL1RC6xLNVwJmaGrGFQLvjrGumJAQp9ToeLOFfirYDqBV8+5edG0w==
 ```
 
 </details>
@@ -170,8 +170,8 @@ sha512-eS7LTwd7DqHT7EKmkHMrMlYw13U2ul8kC+MsMHa71QzRIrspKBvE0XE1PnsMvx0zWMu8ESxT6
 <script type="importmap">
   {
     "imports": {
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
-      "@p2party/crypto/libcrypto.provenance.json": "https://cdn.p2party.com/crypto@0.1.4/libcrypto.provenance.json"
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.5/crypto.mjs",
+      "@p2party/crypto/libcrypto.provenance.json": "https://cdn.p2party.com/crypto@0.1.5/libcrypto.provenance.json"
     }
   }
 </script>

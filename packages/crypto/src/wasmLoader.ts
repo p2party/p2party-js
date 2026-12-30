@@ -24,7 +24,7 @@ let wasmSourcePinned = false;
  */
 const cdnRequest = {
   integrity:
-    "sha512-eS7LTwd7DqHT7EKmkHMrMlYw13U2ul8kC+MsMHa71QzRIrspKBvE0XE1PnsMvx0zWMu8ESxT6hZYZv1IOBPSIQ==",
+    "sha512-U4v4Wm8C2zac5tsqvw+kKAQwvvtyW3XpxqL1RC6xLNVwJmaGrGFQLvjrGumJAQp9ToeLOFfirYDqBV8+5edG0w==",
 };
 
 /** `sha512-<base64>` of `bytes`, by this runtime's WebCrypto. */

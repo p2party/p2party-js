@@ -140,13 +140,13 @@ The SDK reports connection steps and failures as codes. Use `problemOf(error)` t
 <script type="importmap">
   {
     "imports": {
-      "@p2party/rooms": "https://cdn.p2party.com/rooms@0.1.9/rooms.mjs",
-      "@p2party/rooms/words": "https://cdn.p2party.com/rooms@0.1.9/words.mjs",
-      "@p2party/net": "https://cdn.p2party.com/net@0.1.1/net.mjs",
-      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.4/crypto.mjs",
+      "@p2party/rooms": "https://cdn.p2party.com/rooms@0.1.10/rooms.mjs",
+      "@p2party/rooms/words": "https://cdn.p2party.com/rooms@0.1.10/words.mjs",
+      "@p2party/net": "https://cdn.p2party.com/net@0.1.2/net.mjs",
+      "@p2party/crypto": "https://cdn.p2party.com/crypto@0.1.5/crypto.mjs",
       "@p2party/protocol": "https://cdn.p2party.com/protocol@0.1.5/protocol.mjs",
-      "@p2party/session": "https://cdn.p2party.com/session@0.1.1/session.mjs",
-      "@p2party/session/internal": "https://cdn.p2party.com/session@0.1.1/internal.mjs"
+      "@p2party/session": "https://cdn.p2party.com/session@0.1.2/session.mjs",
+      "@p2party/session/internal": "https://cdn.p2party.com/session@0.1.2/internal.mjs"
     }
   }
 </script>

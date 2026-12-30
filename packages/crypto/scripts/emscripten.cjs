@@ -377,7 +377,7 @@ try {
     schemaVersion: 2,
     sources: {
       libsodium: {
-        releaseLine: "1.0.22-stable",
+        releaseLine: "1.0.23-RELEASE",
         commit: LIBSODIUM_COMMIT,
         tree: LIBSODIUM_TREE,
         extraction: "git-archive",

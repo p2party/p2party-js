@@ -1,6 +1,6 @@
 {
   "name": "@p2party/session",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "An end-to-end encrypted p2party session over any ordered transport: identity, the protocol-4 post-quantum handshake, the Double Ratchet, padded chunk framing and file transfer",
   "keywords": [
     "e2ee",
@@ -52,7 +52,7 @@
     "./package.json": "./package.json"
   },
   "dependencies": {
-    "@p2party/crypto": "0.1.4",
+    "@p2party/crypto": "0.1.5",
     "@p2party/protocol": "0.1.5"
   },
   "devDependencies": {

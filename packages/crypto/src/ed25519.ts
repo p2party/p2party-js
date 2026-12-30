@@ -68,6 +68,10 @@ export const keyPairFromSeed = async (
   seed: Uint8Array,
   module?: LibCrypto,
 ): Promise<SignKeyPair> => {
+  if (seed.length !== crypto_sign_ed25519_SEEDBYTES)
+    throw new Error(
+      `Ed25519 seed must be ${String(crypto_sign_ed25519_SEEDBYTES)} bytes`,
+    );
   const wasmMemory = module?.wasmMemory ?? memory.keyPairFromSeedMemory();
 
   // const cryptoModule = module ?? (await libcrypto({ wasmMemory }));
@@ -93,35 +97,24 @@ export const keyPairFromSeed = async (
     ptr3,
     crypto_sign_ed25519_SEEDBYTES,
   );
-  seedBytes.set(seed);
+  try {
+    seedBytes.set(seed);
 
-  const result = cryptoModule._keypair_from_seed(
-    publicKey.byteOffset,
-    secretKey.byteOffset,
-    seedBytes.byteOffset,
-  );
+    const result = cryptoModule._keypair_from_seed(
+      publicKey.byteOffset,
+      secretKey.byteOffset,
+      seedBytes.byteOffset,
+    );
+    if (result !== 0) throw new Error("An unexpected error occured.");
 
-  zeroFree(cryptoModule, seedBytes);
-
-  switch (result) {
-    case 0: {
-      const keyPair = {
-        publicKey: Uint8Array.from(publicKey),
-        secretKey: Uint8Array.from(secretKey),
-      };
-
-      cryptoModule._free(ptr1);
-      zeroFree(cryptoModule, secretKey);
-
-      return keyPair;
-    }
-
-    default: {
-      cryptoModule._free(ptr1);
-      zeroFree(cryptoModule, secretKey);
-
-      throw new Error("An unexpected error occured.");
-    }
+    return {
+      publicKey: Uint8Array.from(publicKey),
+      secretKey: Uint8Array.from(secretKey),
+    };
+  } finally {
+    cryptoModule._free(ptr1);
+    zeroFree(cryptoModule, secretKey);
+    zeroFree(cryptoModule, seedBytes);
   }
 };
 
@@ -197,8 +190,6 @@ export const sign = async (
     ptr1,
     messageLen * Uint8Array.BYTES_PER_ELEMENT,
   );
-  dataArray.set(message);
-
   const ptr2 = cryptoModule._malloc(crypto_sign_ed25519_BYTES);
   const signature = new Uint8Array(
     wasmMemory.buffer,
@@ -212,9 +203,9 @@ export const sign = async (
     ptr3,
     crypto_sign_ed25519_SECRETKEYBYTES,
   );
-  sk.set(secretKey);
-
   try {
+    dataArray.set(message);
+    sk.set(secretKey);
     const result = cryptoModule._sign(
       messageLen,
       dataArray.byteOffset,
@@ -236,6 +227,14 @@ export const verify = async (
   publicKey: Uint8Array,
   module?: LibCrypto,
 ): Promise<boolean> => {
+  if (signature.length !== crypto_sign_ed25519_BYTES)
+    throw new Error(
+      `Ed25519 signature must be ${String(crypto_sign_ed25519_BYTES)} bytes`,
+    );
+  if (publicKey.length !== crypto_sign_ed25519_PUBLICKEYBYTES)
+    throw new Error(
+      `Ed25519 public key must be ${String(crypto_sign_ed25519_PUBLICKEYBYTES)} bytes`,
+    );
   const len = message.length;
 
   const wasmMemory = module ? module.wasmMemory : memory.verifyMemory(len);
@@ -243,40 +242,41 @@ export const verify = async (
   // const cryptoModule = module ?? (await libcrypto({ wasmMemory }));
   const cryptoModule = module ?? (await wasmLoader(wasmMemory));
 
-  const ptr1 = cryptoModule._malloc(len * Uint8Array.BYTES_PER_ELEMENT);
+  const ptr1 = cryptoModule._malloc(
+    Math.max(len * Uint8Array.BYTES_PER_ELEMENT, 1),
+  );
   const dataArray = new Uint8Array(
     wasmMemory.buffer,
     ptr1,
     len * Uint8Array.BYTES_PER_ELEMENT,
   );
-  dataArray.set(message);
-
   const ptr2 = cryptoModule._malloc(crypto_sign_ed25519_BYTES);
   const sig = new Uint8Array(
     wasmMemory.buffer,
     ptr2,
     crypto_sign_ed25519_BYTES,
   );
-  sig.set(signature);
-
   const ptr3 = cryptoModule._malloc(crypto_sign_ed25519_PUBLICKEYBYTES);
   const key = new Uint8Array(
     wasmMemory.buffer,
     ptr3,
     crypto_sign_ed25519_PUBLICKEYBYTES,
   );
-  key.set(publicKey);
+  try {
+    dataArray.set(message);
+    sig.set(signature);
+    key.set(publicKey);
+    const result = cryptoModule._verify(
+      len,
+      dataArray.byteOffset,
+      key.byteOffset,
+      sig.byteOffset,
+    );
 
-  const result = cryptoModule._verify(
-    len,
-    dataArray.byteOffset,
-    key.byteOffset,
-    sig.byteOffset,
-  );
-
-  cryptoModule._free(ptr1);
-  cryptoModule._free(ptr2);
-  cryptoModule._free(ptr3);
-
-  return result === 0;
+    return result === 0;
+  } finally {
+    cryptoModule._free(ptr1);
+    cryptoModule._free(ptr2);
+    cryptoModule._free(ptr3);
+  }
 };

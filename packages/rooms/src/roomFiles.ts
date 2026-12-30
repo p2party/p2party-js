@@ -81,6 +81,18 @@ export function ranges(bits: Uint8Array, count: number, set: boolean) {
   }
   return out;
 }
+/** Encode only this ACK's verified indices. Scanning the whole file bitmap
+ * every ACK_EVERY chunks would make the receiver's total work quadratic. */
+function ackRanges(pending: number[]) {
+  const out: [number, number][] = [];
+  for (const index of pending.sort((a, b) => a - b)) {
+    const last = out[out.length - 1];
+    if (!last || index > last[1]) out.push([index, index + 1]);
+    else if (index === last[1]) last[1]++;
+    // A repeated index already belongs to the last range.
+  }
+  return out;
+}
 const expand = (list: unknown, count: number): number[] | undefined => {
   if (!Array.isArray(list) || list.length > 4096) return;
   const out: number[] = [];
@@ -1068,10 +1080,8 @@ export class FileReceiver {
       slot.pending.push(index);
       const last = entry.count === entry.manifest.chunks;
       if (slot.pending.length >= ACK_EVERY || last || filled) {
-        const bits = new Uint8Array(entry.have.length);
-        for (const i of slot.pending) bits[i >> 3] |= 1 << (i & 7);
+        const got = ackRanges(slot.pending);
         slot.pending = [];
-        const got = ranges(bits, entry.manifest.chunks, true);
         await this.host.send(sealer, {
           kind: "group-file-ack",
           from: this.host.self,
